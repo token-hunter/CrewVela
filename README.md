@@ -17,8 +17,6 @@
 
 [宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](docs/workflows.md) · [使用手册](docs/user-guide.md) · [English](README.en.md)
 
-**如果你也想让多个编程 Agent 配合干活，点个 Star，方便回来看看它们又学会了什么。**
-
 </div>
 
 CrewVela 是一个基于 **Tauri 2 + React + Rust** 的桌面多 Agent 工作台，把独立会话、会话通信、项目协作和工作交接放进同一个窗口。沿用各 Agent 的本机安装、账号与权限机制，让你围绕任务组织工具。
