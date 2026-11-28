@@ -17,8 +17,6 @@ Let Claude Code implement, Codex review, and another agent pick up the next step
 
 [Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](docs/workflows.md) · [User guide](docs/user-guide.md) · [简体中文](README.md)
 
-**Want your coding agents to work together? Star the project and come back to see what they can do next.**
-
 </div>
 
 CrewVela is a desktop workspace built with **Tauri 2, React, and Rust**. It brings separate agent sessions, messaging, project collaboration, and work handoffs into one window, while retaining each agent's local installation, accounts, and permission mechanisms.
