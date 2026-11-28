@@ -169,7 +169,7 @@ try {
   await app.getByRole("button", { name: "切换右侧栏", exact: true }).click();
   await workPanel.getByRole("button", { name: "多智能体" }).click();
   await openBot.waitFor();
-  assert.equal(await openBot.getAttribute("title"), "Bot模式");
+  assert.equal(await openBot.getAttribute("title"), null);
   const resourceTabs = workPanel.getByRole("tablist", { name: "工作面板标签" });
   const shellToolbar = workPanel.locator(".right-sidebar-panel.active .conversation-shell-header");
   await resourceTabs.waitFor();
@@ -251,7 +251,7 @@ try {
   assert.deepEqual(await checkUserMessage(), botAvatarStyle, "The same avatar remains visible in the docked panel");
   assert.equal(await project.inputValue(), "A");
   assert.equal(await appEditor.inputValue(), "保留在原面板的输入");
-  assert.equal(await openBot.getAttribute("title"), "Bot模式");
+  assert.equal(await openBot.getAttribute("title"), null);
   const splitWidth = await workPanel.evaluate(panel => parseFloat(getComputedStyle(panel).getPropertyValue("--right-sidebar-width")));
   await openBot.press("Enter");
   await appNav.getByRole("button", { name: "协作项目 B 运行中" }).click();

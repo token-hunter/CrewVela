@@ -74,7 +74,7 @@ export function RightSidebarActivityBar(props: Props) {
         <button ref={addRef} type="button" aria-label={t("新建工作面板标签")} title={t("新建标签")} aria-expanded={props.menuOpen}
           aria-haspopup="menu" onClick={() => props.onMenuChange(!props.menuOpen)}><PlusIcon size={18} /></button>
         <button ref={props.modeButtonRef} type="button" aria-label={maximizeLabel}
-          title={isCollaboration ? maximizeLabel : (props.maximized ? "恢复" : "最大化")} onClick={props.onToggleMaximize}>
+          title={isCollaboration ? undefined : (props.maximized ? "恢复" : "最大化")} onClick={props.onToggleMaximize}>
           {props.maximized ? <CornersInIcon size={17} /> : <CornersOutIcon size={17} />}</button>
       </div>
       {props.menuOpen && <>
