@@ -4,8 +4,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowElbowDownLeft, ArrowLeft, At, File, Flask, Gear, MagnifyingGlass, Paperclip, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { botPresence, botPresenceLabels, botRuntimeLabels, botTemplateId, botTemplates, groupPullRequest, resolveGroupBot, type Bot, type BotGroup, type BotPresence, type BotReply, type BotRuntime, type BotTemplate } from "../bots";
-import type { Project } from "../types";
+import { botPresence, botPresenceLabels, botReplyText, botRuntimeLabels, botTemplateId, botTemplates, groupBotMentionName, groupBotMentions, groupPullRequest, type Bot, type BotGroup, type BotGroupDelivery, type BotPresence, type BotReply, type BotRuntime, type BotTemplate } from "../bots";
+import type { HarnessChatMessage, Project } from "../types";
 import type { BotsWorkspaceController } from "../useBotsWorkspace";
 import { useInterfaceLanguage, useTranslation } from "../useInterfaceLanguage";
 import { LocalizedErrorText } from "./LocalizedErrorText";
@@ -19,6 +19,14 @@ const conversationAvatarSize = 28;
 const memberPreviewAvatarSize = 19;
 type FormView = "templates" | "blank" | "group";
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const deliveryLabels: Record<BotGroupDelivery["stage"], string> = {
+  queued: "已排队", starting: "正在连接", running: "已提交", completed: "已完成",
+  failed: "失败", stopped: "已停止", unconfirmed: "结果未确认",
+};
+
+function supportsPrCheck(bot?: Bot | null) {
+  return Boolean(bot && botTemplateId(bot) === "code-review");
+}
 
 function BotStatus({ state, label }: { state: BotPresence; label: string }) {
   return <span className="bots-status" data-state={state}><span className="bots-status-dot" aria-hidden="true" />{label}</span>;
@@ -50,7 +58,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState("");
-  const [recipients, setRecipients] = useState<Record<string, string>>({});
+  const [chosenMentions, setChosenMentions] = useState<Record<string, Record<string, string>>>({});
   const [replies, setReplies] = useState<Record<string, BotReply | undefined>>({});
   const [mention, setMention] = useState<{ query: string; start: number; end: number; index: number } | null>(null);
   const [plansError, setPlansError] = useState("");
@@ -59,8 +67,10 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [permissionAction, setPermissionAction] = useState(false);
   const [openPermission, setOpenPermission] = useState("");
+  const [focusTarget, setFocusTarget] = useState("");
   const [expandedTrial, setExpandedTrial] = useState<string | null>(null);
   const sending = useRef(false);
+  const sendAttempts = useRef(new Map<string, { id: string; key: string }>());
   const end = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -78,9 +88,22 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const relatedSessions = group ? [...group.members, ...(group.formerMembers ?? [])] : bot ? [{ botId: bot.id, sessionId: bot.id }] : [];
   const draft = drafts[conversationId] ?? "";
   const files = attachments[conversationId] ?? [];
-  const messages = relatedSessions.flatMap(({ botId, sessionId }) =>
-    (controller.snapshots[sessionId]?.history ?? []).map(message => ({ botId, sessionId, message })),
-  ).sort((a, b) => a.message.createdAt - b.message.createdAt || Number(a.message.role === "assistant") - Number(b.message.role === "assistant"));
+  const groupMessages = group ? (controller.workspace.groupMessages ?? []).filter(item => item.groupId === group.id) : [];
+  const canonicalMessages = new Map(groupMessages.map(item => [item.id, item]));
+  const messages: { botId: string; sessionId: string; message: HarnessChatMessage }[] = [
+    ...relatedSessions.flatMap(({ botId, sessionId }) => (controller.snapshots[sessionId]?.history ?? [])
+      .filter(message => !(group && message.role === "user" && message.botMetadata?.groupMessageId))
+      .map(message => ({ botId, sessionId, message }))),
+    ...groupMessages.map(item => ({
+      botId: item.relay?.senderBotId ?? "",
+      sessionId: item.groupId,
+      message: {
+        id: item.id, role: "user" as const, text: item.text, createdAt: item.createdAt,
+        botMetadata: { replyTo: item.replyTo ?? undefined },
+        attachments: item.attachments.map(path => ({ path, uri: path, name: fileName(path) })),
+      },
+    })),
+  ].sort((a, b) => a.message.createdAt - b.message.createdAt || Number(a.message.role === "assistant") - Number(b.message.role === "assistant"));
   const lastMessage = messages[messages.length - 1]?.message;
   const targets = [
     ...bots.map(item => ({ bot: item, group: null, sessionId: item.id })),
@@ -104,9 +127,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   };
   const privatePose = bot ? presence(bot.id, true) : "idle";
   const stateLabel = (state: BotPresence) => t(botPresenceLabels[state]);
-  const groupReviewer = groupBots.find(item => item.id === group?.defaultBotId && botTemplateId(item) === "code-review")
-    ?? groupBots.find(item => botTemplateId(item) === "code-review");
-  const prBot = groupReviewer ?? (botTemplateId(bot) === "code-review" ? bot : null);
+  const groupReviewer = groupBots.find(item => item.id === group?.defaultBotId && supportsPrCheck(item))
+    ?? groupBots.find(supportsPrCheck);
+  const prBot = groupReviewer ?? (supportsPrCheck(bot) ? bot : null);
   const groupCheck = group ? controller.prChecks[group.id] : undefined;
   const groupState = (members: BotGroup["members"], id: string) => {
     if (controller.prChecks[id]?.busy) return "working";
@@ -120,20 +143,30 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const dayLabel = (at: number) => day(at) === day(Date.now()) ? t("今天") : new Date(at).toLocaleDateString(language === "en" ? "en" : "zh-CN");
   const query = search.trim().toLocaleLowerCase();
   const matches = (...values: (string | undefined)[]) => !query || values.some(value => value?.toLocaleLowerCase().includes(query));
-  const selectedRecipient = group && (groupBots.find(item => item.id === recipients[group.id] || (!recipients[group.id] && item.id === group.defaultBotId))?.id
-    || groupBots.find(item => item.id === group.defaultBotId)?.id || groupBots[0]?.id || "");
-  const mentionChoices = mention ? groupBots.filter(item => item.name.toLowerCase().includes(mention.query.toLowerCase())) : [];
+  const mentionQuery = mention?.query.toLowerCase() ?? "";
+  const mentionChoices = mention ? [
+    ...(groupBots.length && "all".startsWith(mentionQuery) ? [null] : []),
+    ...groupBots.filter(item => item.name.toLowerCase().includes(mentionQuery)),
+  ] : [];
   const reply = replies[conversationId];
+  const quotedBotId = reply?.role === "assistant" ? group?.members.find(item => item.sessionId === reply.sessionId)?.botId
+    : reply?.role === "pr" ? group?.pullReviews?.find(item => item.id === reply.messageId)?.botId
+    : reply && reply.sessionId === group?.id ? canonicalMessages.get(reply.messageId)?.relay?.senderBotId : undefined;
+  const defaultRecipient = groupBots.find(item => item.id === quotedBotId)
+    ?? groupBots.find(item => item.id === group?.defaultBotId) ?? groupBots[0];
+  const draftMentions = groupBotMentions(draft, groupBots, chosenMentions[conversationId]);
+  const mentionedBots = draftMentions.bots;
   const messageId = (sessionId: string, messageKey: string, role = "user") => `${workspaceDomId}-${sessionId}-${messageKey}-${role}`;
   const findReply = (value?: BotReply) => value && messages.find(item => item.sessionId === value.sessionId && item.message.id === value.messageId && item.message.role === value.role);
-  const replyAuthor = (item?: typeof messages[number]) => item?.message.role === "user" ? t("我") : bots.find(bot => bot.id === item?.botId)?.name ?? t("原消息");
+  const replyAuthor = (item?: typeof messages[number]) => item?.message.role === "user" && !canonicalMessages.get(item.message.id)?.relay
+    ? t("我") : bots.find(bot => bot.id === item?.botId)?.name ?? t("原消息");
   const quotePreview = (source: BotReply) => {
     if (source.role === "pr") {
       const review = group?.pullReviews?.find(item => item.id === source.messageId);
       return { author: bots.find(item => item.id === review?.botId)?.name ?? t("PR 审查"), text: review?.report.status.title };
     }
     const item = findReply(source);
-    return { author: replyAuthor(item), text: item?.message.text.replace(/\s+/gu, " ").slice(0, 130) };
+    return { author: replyAuthor(item), text: item && botReplyText(item.message.text).replace(/\s+/gu, " ").slice(0, 130) };
   };
   const conversationPlans = controller.plans.filter(plan => group ? plan.action.groupId === group.id : bot && !plan.action.groupId && plan.action.botId === bot.id);
   const planNotices = conversationPlans.flatMap(plan => plan.recentRuns.slice(-6).filter(run =>
@@ -162,6 +195,13 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [conversationId, lastMessage?.id, lastMessage?.text, timeline.length, groupCheck?.busy]);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const target = document.getElementById(focusTarget);
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+    setFocusTarget("");
+  }, [focusTarget]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && (event.code === "KeyK" || event.key.toLowerCase() === "k") && searchBox.current?.getClientRects().length) {
@@ -204,9 +244,6 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
 
   function quote(item: typeof messages[number]) {
     setReplies(current => ({ ...current, [conversationId]: { sessionId: item.sessionId, messageId: item.message.id, role: item.message.role } }));
-    if (group && item.message.role === "assistant" && groupBots.some(member => member.id === item.botId)) {
-      setRecipients(current => ({ ...current, [group.id]: item.botId }));
-    }
     composer.current?.focus();
   }
 
@@ -216,14 +253,15 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     setMention(match ? { query: match[1], start: cursor - match[1].length - 1, end: cursor, index: 0 } : null);
   }
 
-  function chooseMention(target: Bot) {
+  function chooseMention(target: Bot | null) {
     if (!group || !mention) return;
+    const name = target ? groupBotMentionName(target) : "all";
     const prefix = draft.slice(0, mention.start);
     const separator = prefix && !/\s$/u.test(prefix) ? " " : "";
-    const value = `${prefix}${separator}@${target.name} ${draft.slice(mention.end)}`;
-    const cursor = mention.start + separator.length + target.name.length + 2;
+    const value = `${prefix}${separator}@${name} ${draft.slice(mention.end)}`;
+    const cursor = mention.start + separator.length + name.length + 2;
     setDrafts(previous => ({ ...previous, [conversationId]: value }));
-    setRecipients(previous => ({ ...previous, [group.id]: target.id }));
+    if (target) setChosenMentions(previous => ({ ...previous, [conversationId]: { ...previous[conversationId], [name]: target.id } }));
     setMention(null);
     requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(cursor, cursor); });
   }
@@ -236,7 +274,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
 
   async function send(message: string, fromDraft: boolean) {
     const paths = fromDraft ? files : [];
-    if ((!message.trim() && !paths.length) || sending.current || turnRunning || groupCheck?.busy || !selected) return;
+    if ((!message.trim() && !paths.length) || sending.current || (!group && turnRunning) || !selected) return;
     sending.current = true;
     setError(null);
     const clearDraft = () => {
@@ -245,21 +283,38 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       setReplies(previous => previous[conversationId] === reply ? { ...previous, [conversationId]: undefined } : previous);
       if (paths.length) setAttachments(previous => ({ ...previous, [conversationId]: (previous[conversationId] ?? []).filter(path => !paths.includes(path)) }));
     };
+    const replyTo = fromDraft ? reply : undefined;
     try {
-      const target = group ? resolveGroupBot(message, groupBots, selectedRecipient || "") : bot;
+      const mentions = group ? (fromDraft ? draftMentions : groupBotMentions(message, groupBots)) : undefined;
+      const named = mentions?.bots;
+      if (named && !named.length && /(^|\s)@[^\s]/u.test(message)) throw new Error("未找到被点名的群聊 Bot");
+      const targets = named?.length ? named : [group ? defaultRecipient : bot].filter((item): item is Bot => !!item);
+      const [target] = targets;
       if (!target || !project) throw new Error("请先选择有效的项目和 Bot");
-      if (!isRuntimeEnabled(target.runtime)) throw new Error("该 Agent CLI 未启用");
-      const pr = group && !reply && !paths.length && botTemplateId(target) === "code-review" ? groupPullRequest(message) : undefined;
+      if (!group && !isRuntimeEnabled(target.runtime)) throw new Error("该 Agent CLI 未启用");
+      const pr = group && !mentions?.all && targets.length === 1 && !replyTo && !paths.length && supportsPrCheck(target) ? groupPullRequest(message) : undefined;
       if (pr && group) {
+        if (groupCheck?.busy) throw new Error("已有 PR 正在检查");
         void controller.checkPr(target.id, pr, language === "en", group.id, message).then(ok => { if (ok) clearDraft(); });
-        setMention(null);
+        if (fromDraft) setMention(null);
         return;
       }
       setPending(conversationId);
-      await controller.send({ botId: target.id, groupId: group?.id, message,
-        ...(fromDraft && reply ? { replyTo: reply } : {}), ...(paths.length ? { attachments: paths } : {}) });
+      const input = { message, ...(replyTo ? { replyTo } : {}), ...(paths.length ? { attachments: paths } : {}) };
+      if (group) {
+        const envelope = { ...input, groupId: group.id, botIds: targets.map(item => item.id) };
+        const key = JSON.stringify(envelope);
+        const previous = sendAttempts.current.get(group.id);
+        const id = previous?.key === key ? previous.id : crypto.randomUUID();
+        sendAttempts.current.set(group.id, { key, id });
+        await controller.sendGroup({ ...envelope, id });
+        sendAttempts.current.delete(group.id);
+        if (fromDraft) setChosenMentions(previous => ({ ...previous, [conversationId]: {} }));
+      } else {
+        await controller.send({ ...input, botId: target.id });
+      }
       clearDraft();
-      setMention(null);
+      if (fromDraft) setMention(null);
       setExpandedTrial(null);
     } catch (e) {
       setError({ id: conversationId, message: e instanceof Error ? e.message : String(e) });
@@ -401,7 +456,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   <button type="button" className="btn" disabled={!project || pending !== null || turnRunning} onClick={() => void send(t(bot.trial!), false)}>{t("运行示例")}</button>
                 </div>}
               </div>}
-              {group && !timeline.length && !groupCheck?.busy && <p className="bots-muted">{t("发消息或用 @ 指定一位 Bot。")}</p>}
+              {group && !timeline.length && !groupCheck?.busy && <p className="bots-muted">{t("发消息或用 @ 指定 Bot。")}</p>}
               {timeline.map((entry, index) => {
                 const separator = index === 0 || day(timeline[index - 1].at) !== day(entry.at)
                   ? <div className="bots-date-divider"><span>{dayLabel(entry.at)}</span></div> : null;
@@ -423,7 +478,6 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                           <span><strong>{t("我")}</strong> · {review.request}</span></button>
                         <BotGroupPrCard report={review.report} projectIds={project?.collaborationProjectIds ?? []} onReply={() => {
                           setReplies(previous => ({ ...previous, [conversationId]: { sessionId: conversationId, messageId: review.id, role: "pr" } }));
-                          if (author && groupBots.some(item => item.id === author.id)) setRecipients(previous => ({ ...previous, [conversationId]: author.id }));
                           composer.current?.focus();
                         }} />
                       </div>
@@ -431,21 +485,25 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 }
                 const { item } = entry;
                 const { botId, sessionId, message } = item;
+                const delivery = message.role === "user" && sessionId === group?.id ? canonicalMessages.get(message.id) : undefined;
                 const source = message.botMetadata?.replyTo;
                 const quoted = source && quotePreview(source);
                 const planName = message.botMetadata?.planName;
                 const current = controller.snapshots[sessionId]?.history;
-                const mine = message.role === "user" && !planName;
+                const mine = message.role === "user" && !planName && !delivery?.relay;
+                const id = messageId(sessionId, message.id, message.role);
+                const text = message.role === "assistant" ? botReplyText(message.text) : message.text;
                 const isActiveMessage = message.role === "assistant" && current?.[current.length - 1]?.id === message.id && controller.snapshots[sessionId]?.busy;
                 const pose = isActiveMessage ? presence(sessionId) : message.streamStatus === "completed" ? "done"
                   : ["failed", "interrupted", "abandoned"].includes(message.streamStatus ?? "") ? "blocked" : "idle";
-                if (isActiveMessage && !message.text) return null;
-                return <div key={`${sessionId}:${message.id}:${message.role}`}>{separator}<article className={`bots-message${mine ? " is-mine" : ""}`} id={messageId(sessionId, message.id, message.role)} tabIndex={-1}>
+                if (!text.trim() && (isActiveMessage || (message.role === "assistant" && text !== message.text))) return null;
+                return <div key={`${sessionId}:${message.id}:${message.role}`}>{separator}<article className={`bots-message${mine ? " is-mine" : ""}`} id={id} tabIndex={-1}>
                 {mine ? <span className="bots-user-avatar"><User size={21} /></span>
                   : <BotAvatar templateId={botTemplateId(bots.find(item => item.id === botId))} size={conversationAvatarSize} pose={pose} animate={Boolean(isActiveMessage)} />}
                 <div className="bots-message-body"><div className="bots-message-head"><strong>{planName ? `${t(message.botMetadata?.planOrigin === "manual" ? "手动运行" : "定时运行")} · ${planName}` : replyAuthor(item)}</strong>
                   {isActiveMessage && <BotStatus state={pose} label={stateLabel(pose)} />}
                   {timestamp}
+                  {delivery?.relay && <small>{t(delivery.relay.purpose === "question" ? "提问" : "交接")} · @{bots.find(bot => bot.id === delivery.deliveries[0]?.botId)?.name ?? t("历史成员")}</small>}
                   {isActiveMessage && <button type="button" className="bots-reply-button" onClick={() => void cancel(sessionId)}>{t("停止")}</button>}
                   {group && message.text && !isActiveMessage && message.streamStatus !== "streaming" && <button type="button" className="bots-reply-button" onClick={() => quote(item)}>{t("引用回复")}</button>}
                 </div>
@@ -455,17 +513,35 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   }}><Quotes size={16} weight="fill" /><span><strong>{quoted.author}</strong> · {quoted.text ?? t("原消息尚不可用")}</span></button>}
                   {message.role === "assistant" ? <div className="bots-markdown"><ReactMarkdown
                     remarkPlugins={[remarkGfm]} skipHtml components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}
-                  >{message.text}</ReactMarkdown></div> : message.text && <p className="bots-message-text">{message.text}</p>}
+                  >{text}</ReactMarkdown></div> : text && <p className="bots-message-text">{text}</p>}
                   {message.attachments?.map(file => <span key={file.uri} className="bots-file-chip"><Paperclip size={15} />{file.name}</span>)}
                   {message.streamStatus === "failed" || message.streamStatus === "interrupted" || message.streamStatus === "abandoned"
                     ? <small>{t("本轮未完成")}</small> : null}
                 </div>
+                {delivery && <div className="bots-deliveries" aria-label={t("投递状态")}>{delivery.deliveries.map(recipient => {
+                  const snapshot = controller.snapshots[recipient.sessionId];
+                  const replyStarted = recipient.stage === "running"
+                    && snapshot?.history.some(item => item.role === "assistant" && item.id === recipient.turnId);
+                  const waiting = recipient.stage === "running" && snapshot?.pendingPermission
+                    && [...snapshot.history].reverse().find(item => item.role === "user")?.id === recipient.turnId;
+                  const name = bots.find(item => item.id === recipient.botId)?.name ?? t("历史成员");
+                  return <div key={recipient.botId} className="bots-delivery">
+                    <span>{name} · {t(waiting ? "等你确认" : replyStarted ? "正在执行" : deliveryLabels[recipient.stage])}</span>
+                    {["queued", "starting", "running"].includes(recipient.stage) && <button type="button"
+                      onClick={() => void controller.stopGroupDelivery(delivery.id, recipient.turnId).catch(e => setError({ id: conversationId, message: String(e) }))}>{t("停止投递")}</button>}
+                    {(recipient.stage === "failed" || recipient.stage === "stopped") && groupBots.some(item => item.id === recipient.botId) && <button type="button"
+                      onClick={() => void controller.retryGroupDelivery(delivery.id, recipient.turnId).catch(e => setError({ id: conversationId, message: String(e) }))}>{t("重试投递")}</button>}
+                    {recipient.detail && <small><LocalizedErrorText source={recipient.detail} /></small>}
+                    {recipient.relayNotice && <small><LocalizedErrorText source={recipient.relayNotice} /></small>}
+                  </div>;
+                })}</div>}
                 </div>
               </article></div>; })}
               {planNotices.map(({ plan, run }) => <p key={`${plan.id}:${run.id ?? run.at}`} className="bots-plan-notice">
                 <strong>{t("运行计划")} · {plan.name}</strong> <small>{run.detail} · {new Date(run.at).toLocaleString()}</small>
               </p>)}
-              {visibleApprovals.map(target => <article className="bots-message" key={target.permission.id}>
+              {visibleApprovals.map(target => <article className="bots-message" key={target.permission.id}
+                id={messageId(target.sessionId, target.permission.id, "permission")} tabIndex={-1}>
                 <BotAvatar templateId={botTemplateId(target.bot)} size={conversationAvatarSize} pose="waiting" animate />
                 <div className="bots-message-body"><div className="bots-message-head"><strong>{target.bot.name}</strong>
                   <BotStatus state="waiting" label={t("等你确认")} />{target.permission.at && <time>{time(target.permission.at)}</time>}</div>
@@ -510,6 +586,12 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               {files.length > 0 && <div className="bots-composer-files">{files.map(path => <span className="bots-file-chip" key={path}><Paperclip size={15} />{fileName(path)}
                 <button type="button" className="btn btn-icon" aria-label={`${t("移除附件")} ${fileName(path)}`}
                   onClick={() => setAttachments(previous => ({ ...previous, [conversationId]: files.filter(item => item !== path) }))}><X size={14} /></button></span>)}</div>}
+              {group && defaultRecipient && <div className="bots-recipients" aria-label={t("本轮收件人")}>
+                {draftMentions.all ? <strong>{t("发送给 {count} 位 Bot", { count: mentionedBots.length })}</strong> : <>
+                  <span>{t(mentionedBots.length ? "发送给" : quotedBotId ? "回复给" : "默认答复")}</span>
+                  {(mentionedBots.length ? mentionedBots : [defaultRecipient]).map(item => <strong key={item.id}>{item.name}</strong>)}
+                </>}
+              </div>}
               <div className="bots-input-row">
                 {group && <button type="button" className="btn secondary" aria-label={t("选择 @ 成员")} aria-expanded={Boolean(mention)}
                   onClick={() => setMention(mention ? null : { query: "", start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length, index: 0 })}><At size={16} /><span>{t("指定 Bot")}</span></button>}
@@ -525,19 +607,20 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                         return;
                       }
                       if (mentionChoices.length && event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault(); chooseMention(mentionChoices[mention.index]); return;
+                        event.preventDefault(); chooseMention(mentionChoices[Math.min(mention.index, mentionChoices.length - 1)]); return;
                       }
                     }
                     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                       event.preventDefault();
-                      if (!turnRunning && !groupCheck?.busy) void send(draft, true);
+                      if (group || !turnRunning) void send(draft, true);
                     }
                   }} />
-                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || turnRunning || pending !== null || !project || groupCheck?.busy}><ArrowElbowDownLeft size={17} aria-hidden="true" /><span>{t("发送")}</span></button>
+                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || (!group && turnRunning) || pending !== null || !project}><ArrowElbowDownLeft size={17} aria-hidden="true" /><span>{t("发送")}</span></button>
               </div>
               {mention && <div className="bots-mention-list" role="group" aria-label={t("@ 成员")}>
-                {mentionChoices.map((item, index) => <button key={item.id} type="button" className="btn secondary" aria-pressed={mention.index === index} onClick={() => chooseMention(item)}>
-                  <BotAvatar templateId={botTemplateId(item)} size={22} />{item.name}</button>)}
+                {mentionChoices.map((item, index) => <button key={item?.id ?? "@all"} type="button" className="btn secondary" aria-pressed={mention.index === index} onClick={() => chooseMention(item)}>
+                  {item ? <><BotAvatar templateId={botTemplateId(item)} size={22} />{item.name}</>
+                    : <><Users size={22} aria-hidden="true" />{t("@all 全部 Bot（{count}）", { count: groupBots.length })}</>}</button>)}
                 {!mentionChoices.length && <span className="bots-muted">{t("没有匹配的群成员")}</span>}
                 {!mention.query && group && groupReviewer && <button type="button" className="btn secondary" onClick={() => {
                   controller.updatePrCheck(group.id, { open: true }); setMention(null);

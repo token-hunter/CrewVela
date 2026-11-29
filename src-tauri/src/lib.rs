@@ -5450,6 +5450,7 @@ fn automation_tick(
     supervisor: State<'_, MultiAgentSupervisor>,
     collaboration_bridge: State<'_, CollaborationBridge>,
 ) -> Result<(), String> {
+    bots::group_chat::pump(&app);
     session_state.ingest_events().map_err(to_err)?;
     flush_cli_messages(
         &multi_agent_store,
@@ -6775,6 +6776,9 @@ pub fn run() {
             bots::plans::bots_plans,
             bots::plans::bots_save_plan,
             bots::bots_send,
+            bots::group_chat::bots_send_group,
+            bots::group_chat::bots_retry_group_delivery,
+            bots::group_chat::bots_stop_group_delivery,
             bots::pull_request::bots_check_pr,
             bots::bots_chat_snapshots,
             app_help::app_data_directory,

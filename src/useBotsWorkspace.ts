@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { defaultBotPreferences, type BotConversationSettings, type BotDraft, type BotPlan, type BotPlanInput, type BotPreferences, type BotPullReview, type BotReply, type BotWorkspaceData } from "./bots";
+import { defaultBotPreferences, type BotConversationSettings, type BotDraft, type BotGroupMessageInput, type BotPlan, type BotPlanInput, type BotPreferences, type BotPullReview, type BotReply, type BotWorkspaceData } from "./bots";
 import { deliverDesktopNotice } from "./notificationCenter";
 import { loadNotificationSettings } from "./notificationSettings";
 import type { HarnessSessionSnapshot } from "./types";
@@ -109,11 +109,17 @@ export function useBotsWorkspace(preview: boolean) {
     let disposed = false;
     const listeners = ["codex-chat-update", "claude-chat-update"].map(name =>
       listen<NativeBotEvent>(name, event => { if (!disposed) onEvent(event); }).catch(() => undefined));
+    const groupChanges = listen<number>("bots-group-deliveries-changed", ({ payload: revision }) => {
+      if (disposed || revision <= current.current.revision) return;
+      void invoke<BotWorkspaceData>("bots_workspace").then(next => { if (!disposed) applyWorkspace(next); })
+        .catch(error => { if (!disposed) setLoadError(String(error)); });
+    }).catch(() => undefined);
     void invoke<BotWorkspaceData>("bots_workspace").then(next => { if (!disposed) applyWorkspace(next); })
       .catch(error => { if (!disposed && current.current === empty) setLoadError(String(error)); });
     return () => {
       disposed = true;
       for (const listener of listeners) void listener.then(unlisten => unlisten?.());
+      void groupChanges.then(unlisten => unlisten?.());
     };
   }, [applySnapshot, applyWorkspace, preview]);
 
@@ -161,6 +167,9 @@ export function useBotsWorkspace(preview: boolean) {
       await refreshPlans();
     },
     savePreferences: async (preferences: BotPreferences) => { await mutate("bots_save_preferences", { preferences }); },
+    sendGroup: async (input: BotGroupMessageInput) => { await mutate("bots_send_group", { input }); },
+    retryGroupDelivery: async (messageId: string, turnId: string) => { await mutate("bots_retry_group_delivery", { messageId, turnId }); },
+    stopGroupDelivery: async (messageId: string, turnId: string) => { await mutate("bots_stop_group_delivery", { messageId, turnId }); },
     send: async (input: { botId: string; groupId?: string; message: string; replyTo?: BotReply; attachments?: string[] }) => {
       const snapshot = await invoke<HarnessSessionSnapshot>("bots_send", { input });
       applySnapshot(snapshot);

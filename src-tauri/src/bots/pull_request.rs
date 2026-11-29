@@ -148,11 +148,11 @@ pub(crate) struct PullReview {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GroupPullReview {
-    id: String,
-    bot_id: String,
-    requested_at: u64,
-    completed_at: u64,
-    request: String,
+    pub(super) id: String,
+    pub(super) bot_id: String,
+    pub(super) requested_at: u64,
+    pub(super) completed_at: u64,
+    pub(super) request: String,
     report: PullReview,
 }
 
@@ -341,6 +341,7 @@ pub(crate) async fn bots_check_pr(
                 let group = workspace.group(id)?;
                 ensure!(group.project_id == bot.project_id
                     && group.members.iter().any(|member| member.bot_id == bot.id), "该 Bot 不在此群聊中");
+                super::group_context::prepare(&app, id)?;
             }
             let requested_at = crate::automation::now_millis();
             let pr = PullRequest::resolve(&url, Path::new(&bot.cwd))?;
@@ -355,6 +356,9 @@ pub(crate) async fn bots_check_pr(
                 store.update(|workspace| {
                     let group = workspace.groups.iter_mut().find(|group| group.id == id)
                         .context("未找到 Bots 群聊")?;
+                    let summary = entry.quote(&entry.id);
+                    super::group_context::publish_pr(workspace.group_context.entry(id.clone()).or_default(),
+                        &id, &entry.id, &bot.name, &entry.request, summary.as_deref());
                     group.pull_reviews.push(entry);
                     Ok(())
                 })?;

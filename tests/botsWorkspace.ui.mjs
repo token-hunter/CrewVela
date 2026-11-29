@@ -17,10 +17,61 @@ try {
     const base = mock.invoke.bind(mock);
     const snapshots = {};
     const plans = [];
+    workspace.groupMessages = [];
     window.botsTest = { workspace, snapshots, sends: [], approvals: [], prChecks: [], plans, tasks: [] };
+    const refreshDeliveries = () => mock.emit("bots-group-deliveries-changed", ++workspace.revision);
+    const runDelivery = async (message, delivery) => {
+      if (snapshots[delivery.sessionId]?.busy) return;
+      if (window.botsTest.failNextDelivery === delivery.botId) {
+        delete window.botsTest.failNextDelivery;
+        delivery.stage = "failed";
+        delivery.detail = "测试连接失败";
+        return;
+      }
+      const input = { botId: delivery.botId, groupId: message.groupId, message: message.text,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+        ...(message.attachments.length ? { attachments: message.attachments } : {}) };
+      const snapshot = await mock.invoke("bots_send", { input, groupMessageId: message.id, turnId: delivery.turnId });
+      delivery.stage = snapshot.busy ? "running" : "completed";
+    };
+    const completeDelivery = async (sessionId, stage) => {
+      const match = workspace.groupMessages.flatMap(message => message.deliveries)
+        .find(item => item.sessionId === sessionId && item.stage === "running");
+      if (match) match.stage = stage;
+      for (const message of workspace.groupMessages) {
+        const next = message.deliveries.find(item => item.sessionId === sessionId && item.stage === "queued");
+        if (next) await runDelivery(message, next);
+      }
+      refreshDeliveries();
+    };
+    window.botsTest.completeDelivery = completeDelivery;
     mock.invoke = async (command, args) => {
       if (command === "bots_workspace") return structuredClone(workspace);
       if (command === "bots_chat_snapshots") return structuredClone(Object.values(snapshots));
+      if (command === "bots_send_group") {
+        const input = args.input;
+        if (workspace.groupMessages.some(message => message.id === input.id)) return structuredClone(workspace);
+        const group = workspace.groups.find(item => item.id === input.groupId);
+        const message = { id: input.id, groupId: input.groupId, text: input.message, replyTo: input.replyTo, createdAt: Date.now(),
+          attachments: input.attachments ?? [], deliveries: input.botIds.map(botId => ({
+            botId, sessionId: group.members.find(item => item.botId === botId).sessionId, turnId: crypto.randomUUID(), stage: "queued",
+          })) };
+        workspace.groupMessages.push(message);
+        for (const delivery of message.deliveries) await runDelivery(message, delivery);
+        refreshDeliveries();
+        return structuredClone(workspace);
+      }
+      if (command === "bots_retry_group_delivery" || command === "bots_stop_group_delivery") {
+        const message = workspace.groupMessages.find(item => item.id === args.messageId);
+        const delivery = message.deliveries.find(item => item.turnId === args.turnId);
+        if (command === "bots_retry_group_delivery") {
+          delivery.stage = "queued";
+          delivery.turnId = crypto.randomUUID();
+          await runDelivery(message, delivery);
+        } else delivery.stage = "stopped";
+        refreshDeliveries();
+        return structuredClone(workspace);
+      }
       if (command === "bots_plans") return structuredClone(plans);
       if (command === "bots_update_conversation") {
         const input = args.input;
@@ -105,7 +156,7 @@ try {
         const id = args.input.groupId ? `group-${args.input.botId}` : args.input.botId;
         const bot = workspace.bots.find(item => item.id === args.input.botId);
         const previous = snapshots[id];
-        const turnId = `turn-${window.botsTest.sends.length}`;
+        const turnId = args.turnId ?? `turn-${window.botsTest.sends.length}`;
         const event = bot.runtime === "claude_chat" ? "claude-chat-update" : "codex-chat-update";
         const waiting = args.input.message.startsWith("@") && args.input.message.includes("确认");
         const snapshot = {
@@ -113,7 +164,7 @@ try {
           pendingPermission: waiting ? { requestId: "decision-1", toolCall: { title: "读取测试日志", rawInput: { path: "test.log" } } } : null,
           history: [...(previous?.history ?? []), { id: turnId, role: "user", text: args.input.message, createdAt: Date.now(),
             attachments: args.input.attachments?.map(path => ({ path, uri: `file:///${path}`, name: path.split("\\").at(-1) })),
-            botMetadata: { replyTo: args.input.replyTo, planId: args.input.planId, planName: args.input.planName, planOrigin: args.input.planOrigin } },
+            botMetadata: { replyTo: args.input.replyTo, planId: args.input.planId, planName: args.input.planName, planOrigin: args.input.planOrigin, groupMessageId: args.groupMessageId } },
             { id: turnId, role: "assistant", text: args.input.groupId ? "群内核对结果" : "私聊核对结果", createdAt: Date.now(), streamStatus: "completed" }],
         };
         snapshots[id] = snapshot;
@@ -596,6 +647,33 @@ try {
     await page.locator("html").evaluate(element => { element.dataset.theme = "light"; });
     await panel.screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bots-reference-light.png`, animations: "disabled" });
   }
+  await roster.getByRole("button", { name: "发布协作群", exact: true }).click();
+  const relayFixture = await page.evaluate(() => {
+    const { workspace, snapshots } = window.botsTest;
+    const group = workspace.groups[0];
+    const [sender, recipient] = group.members;
+    const senderName = workspace.bots.find(bot => bot.id === sender.botId).name;
+    const recipientName = workspace.bots.find(bot => bot.id === recipient.botId).name;
+    const source = snapshots[sender.sessionId];
+    source.sequence++;
+    source.history.push({ id: "relay-source", role: "assistant", createdAt: Date.now(), streamStatus: "completed",
+      text: "请同事接手。\n<crewvela-bot-action>内部派发数据</crewvela-bot-action>" });
+    workspace.groupMessages.push({ id: "bot-relay", groupId: group.id, text: "请核对本轮结果", createdAt: Date.now(),
+      relay: { senderBotId: sender.botId, purpose: "question" }, attachments: [],
+      replyTo: { sessionId: sender.sessionId, messageId: "relay-source", role: "assistant" },
+      deliveries: [{ ...recipient, turnId: "relay-target-turn", stage: "completed" }] });
+    window.appSessionMock.emit("codex-chat-update", { sessionId: source.sessionId, sequence: source.sequence,
+      kind: "turn_end", data: {}, snapshot: source });
+    window.appSessionMock.emit("bots-group-deliveries-changed", ++workspace.revision);
+    return { senderName, recipientName };
+  });
+  const relay = panel.locator(".bots-message").filter({ hasText: "请核对本轮结果" });
+  await relay.getByText(`提问 · @${relayFixture.recipientName}`, { exact: true }).waitFor();
+  await relay.locator(".bots-message-head").getByText(relayFixture.senderName, { exact: true }).waitFor();
+  await relay.getByText(`${relayFixture.recipientName} · 已完成`, { exact: true }).waitFor();
+  await panel.getByText("请同事接手。", { exact: true }).first().waitFor();
+  assert.equal(await panel.getByText(/内部派发数据/).count(), 0);
+
   assert.deepEqual(errors, []);
   console.log("Bots 工作区通过：六套头像及动效、默认 B、选择保存和重开、群聊与审批回归、窄屏和全屏尺寸一致");
 } finally {

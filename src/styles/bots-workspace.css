@@ -110,6 +110,13 @@
 .bots-reply-button { color: var(--bots-subtle); border: 0; background: transparent; font: inherit; font-size: 13px; cursor: pointer; padding: 0 3px; opacity: 0; }
 .bots-message:is(:hover, :focus-within) .bots-reply-button { opacity: 1; }
 .bots-reply-button:hover { color: var(--accent-strong); }
+.bots-recipients, .bots-delivery { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; color: var(--bots-subtle); font-size: var(--text-lg); }
+.bots-recipients { margin: 0 0 6px; }
+.bots-recipients strong { border: 1px solid var(--bots-line); border-radius: 9px; padding: 1px 6px; color: var(--bots-text); font-weight: 500; overflow-wrap: anywhere; }
+.bots-deliveries { margin-top: 5px; display: grid; gap: 3px; }
+.bots-delivery { justify-content: flex-end; }
+.bots-delivery small { flex-basis: 100%; text-align: end; overflow-wrap: anywhere; }
+.bots-delivery button { background: transparent; border: 0; color: var(--accent-strong); font: inherit; cursor: pointer; }
 .bots-quote { display: flex; align-items: center; width: 100%; gap: 12px; padding: 8px 13px; margin-bottom: 8px; text-align: start; border: 0; border-left: 3px solid var(--bots-control-line); border-radius: 8px; background: color-mix(in srgb, var(--bots-card) 93%, var(--bots-text)); color: var(--bots-subtle); cursor: pointer; overflow-wrap: anywhere; font: inherit; }
 .bots-quote span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bots-composer-quote { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }

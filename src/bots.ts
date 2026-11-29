@@ -5,7 +5,43 @@ import type { Automation, AutomationAction, AutomationTrigger, HarnessSessionSna
 export type BotNotifications = "inherit" | "important" | "all" | "muted";
 export type BotPresence = "idle" | "thinking" | "working" | "replying" | "waiting" | "blocked" | "done";
 export interface BotReply { sessionId: string; messageId: string; role: string }
-export interface BotMessageMetadata { replyTo?: BotReply; planId?: string; planName?: string; planOrigin?: string }
+export interface BotMessageMetadata { replyTo?: BotReply; planId?: string; planName?: string; planOrigin?: string; groupMessageId?: string }
+export interface BotGroupDelivery {
+  botId: string;
+  sessionId: string;
+  turnId: string;
+  stage: "queued" | "starting" | "running" | "completed" | "failed" | "stopped" | "unconfirmed";
+  detail?: string | null;
+  relayNotice?: string | null;
+}
+export interface BotGroupMessage {
+  id: string;
+  groupId: string;
+  createdAt: number;
+  text: string;
+  replyTo?: BotReply | null;
+  attachments: string[];
+  deliveries: BotGroupDelivery[];
+  relay?: { senderBotId: string; purpose: "question" | "handoff" };
+}
+export interface BotGroupMessageInput {
+  id: string;
+  groupId: string;
+  botIds: string[];
+  message: string;
+  replyTo?: BotReply;
+  attachments?: string[];
+}
+
+const questionLine = /(?:^|\n)<crewvela-question>([^<>\r\n]{1,500})<\/crewvela-question>\s*$/u;
+const actionLine = /(?:^|\n)<crewvela-bot-action>[\s\S]*$/u;
+export function botQuestion(text: string): string | undefined {
+  return questionLine.exec(text.replace(actionLine, ""))?.[1].trim() || undefined;
+}
+
+export function botReplyText(text: string): string {
+  return text.replace(actionLine, "").replace(/(^|\n)<crewvela-question>/u, "$1").replace(/<\/crewvela-question>\s*$/u, "");
+}
 export type BotPlan = Automation & {
   action: Extract<AutomationAction, { kind: "bot_conversation" }>;
   trigger: Extract<AutomationTrigger, { kind: "bot_calendar" }>;
@@ -96,6 +132,7 @@ export interface BotWorkspaceData {
   bots: Bot[];
   groups: BotGroup[];
   preferences: BotPreferences;
+  groupMessages?: BotGroupMessage[];
 }
 
 export const defaultBotPreferences: BotPreferences = {
@@ -179,20 +216,36 @@ export function groupPullRequest(message: string) {
     ?? message.match(/\bPR\s*#(\d+)\b/i)?.[0].replace(/^PR\s*/i, "");
 }
 
-export function resolveGroupBot(message: string, members: readonly Bot[], selectedId: string): Bot | undefined {
-  const mentions = new Map<number, Bot>();
+function hasMentionBoundary(message: string, index: number, length: number) {
+  const next = message[index + length];
+  const before = !index || /[\s,，:：。！？!?（(]/u.test(message[index - 1]);
+  const after = !next || /[\s,，:：。！？!?）)]/u.test(next);
+  return before && after;
+}
+
+export function groupBotMentionName(bot: Bot) {
+  // Keep an existing Bot named "all" individually addressable.
+  return /^all$/iu.test(bot.name) ? '"' + bot.name + '"' : bot.name;
+}
+
+export function groupBotMentions(message: string, members: readonly Bot[], selections: Readonly<Record<string, string>> = {}) {
+  const mentions = new Map<number, { bot: Bot; length: number }>();
   for (const bot of members) {
-    const mention = `@${bot.name}`;
-    for (let index = message.indexOf(mention); index >= 0; index = message.indexOf(mention, index + mention.length)) {
-      const next = message[index + mention.length];
-      const before = !index || /[\s,，:：。！？!?（(]/u.test(message[index - 1]);
-      const after = !next || /[\s,，:：。！？!?）)]/u.test(next);
-      if (before && after && bot.name.length > (mentions.get(index)?.name.length ?? 0)) mentions.set(index, bot);
+    const names = new Set([groupBotMentionName(bot), ...Object.keys(selections).filter(name => selections[name] === bot.id)]);
+    for (const name of names) {
+      if (Object.prototype.hasOwnProperty.call(selections, name) && selections[name] !== bot.id) continue;
+      const mention = `@${name}`;
+      for (let index = message.indexOf(mention); index >= 0; index = message.indexOf(mention, index + mention.length)) {
+        if (hasMentionBoundary(message, index, mention.length) && name.length > (mentions.get(index)?.length ?? 0)) {
+          mentions.set(index, { bot, length: name.length });
+        }
+      }
     }
   }
-  const targets = [...new Set(mentions.values())];
-  if (targets.length > 1) throw new Error("每条群消息请指定一位 Bot");
-  if (targets.length === 1) return targets[0];
-  if (/(^|\s)@[^\s]/u.test(message)) throw new Error("未找到被点名的群聊 Bot");
-  return members.find(bot => bot.id === selectedId) ?? members[0];
+  const named = [...mentions.entries()].sort(([left], [right]) => left - right);
+  const all = [...message.matchAll(/@all/giu)].some(({ 0: token, index }) =>
+    hasMentionBoundary(message, index, token.length) &&
+    !named.some(([start, mention]) => start <= index && start + mention.length >= index + token.length - 1));
+  const bots = all ? members : [...new Set(named.map(([, mention]) => mention.bot))];
+  return { all, bots };
 }

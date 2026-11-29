@@ -1268,12 +1268,16 @@ impl NativeAcpSessions {
         }
         drop(connection_slot);
         let scheduled = bot_prompt.as_ref().and_then(|input| input.scheduled_turn);
+        let group_message_id = bot_prompt.as_ref().and_then(|input| input.metadata.as_ref())
+            .and_then(|metadata| metadata.group_message_id.clone());
+        let group_context = bot_prompt.as_ref().and_then(|input| input.metadata.as_ref())
+            .and_then(|metadata| metadata.group_context.clone());
         let turn_id = scheduled.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         if let Err(error) = self.append_user_message(session_id, &turn_id, &message, &attachments, bot_prompt.and_then(|input| input.metadata)) {
             live.busy.store(false, Ordering::Release);
             return Err(error);
         }
-        if scheduled.is_some() {
+        if scheduled.is_some() && group_message_id.is_none() {
             sessions.start_native_automation_turn(session_id, &turn_id);
         }
         if !is_bot && self.flavor == NativeChatFlavor::CodexChat && message == "/clear" {
@@ -1423,6 +1427,12 @@ impl NativeAcpSessions {
                             }
                         };
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, recorded_outcome);
+                        if let Some(cursor) = group_context.as_ref().filter(|_| recorded_outcome == SessionStatus::Completed) {
+                            crate::bots::group_context::completed(&app_for_worker, cursor, &session_id, &turn_id, &text);
+                        }
+                        if let Some(message_id) = &group_message_id {
+                            crate::bots::group_chat::finish(&app_for_worker, message_id, &turn_id, recorded_outcome, None);
+                        }
                         live_for_worker.busy.store(false, Ordering::Release);
                         manager.emit(&app_for_worker, &live_for_worker, &session_id, "turn_end", json!({
                             "cancelled": cancelled || live_for_worker.cancelled.load(Ordering::Acquire),
@@ -1448,6 +1458,9 @@ impl NativeAcpSessions {
                         }
                         live_for_worker.connected.store(false, Ordering::Release);
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Stopped);
+                        if let Some(message_id) = &group_message_id {
+                            crate::bots::group_chat::finish(&app_for_worker, message_id, &turn_id, SessionStatus::Stopped, None);
+                        }
                         live_for_worker.busy.store(false, Ordering::Release);
                         if let Ok(record) = sessions_for_worker.mark_native_runtime_status(
                             &session_id,
@@ -1464,6 +1477,9 @@ impl NativeAcpSessions {
                     }
                     Err(error) => {
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Error);
+                        if let Some(message_id) = &group_message_id {
+                            crate::bots::group_chat::finish(&app_for_worker, message_id, &turn_id, SessionStatus::Error, Some(error.to_string()));
+                        }
                         if let Ok(mut slot) = live_for_worker.connection.lock() {
                             *slot = None;
                         }

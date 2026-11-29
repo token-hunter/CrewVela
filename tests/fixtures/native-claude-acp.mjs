@@ -51,6 +51,20 @@ for await (const line of readline.createInterface({input:process.stdin})) {
   } else if (frame.method==='session/prompt') {
     promptId = frame.id; permissionId = frame.id;
     const text = frame.params.prompt[0]?.text ?? '';
+    if (text.endsWith('CV_RELAY_FIXTURE_START')) {
+      const turnId = text.match(/"turnId":"([a-f0-9-]+)"/)?.[1];
+      if (!turnId || !text.includes('["reviewer","Claude Code"]')) throw Error('Missing group action instructions');
+      const action = { turnId, targetBotId: 'reviewer', purpose: 'question', message: 'CV_RELAY_FIXTURE_QUESTION' };
+      update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'我请 Claude Code 核对。\n<crewvela-bot-action>'+JSON.stringify(action)+'</crewvela-bot-action>'}});
+      reply({stopReason:'end_turn'});
+      continue;
+    }
+    if (text.endsWith('CV_RELAY_FIXTURE_QUESTION')) {
+      if (!text.includes('「开发简报」发起提问') || !text.includes('CV_RELAY_FIXTURE_START')) throw Error('Missing sender or source request');
+      update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'已核对，@Codex CLI 仅作说明。'}});
+      reply({stopReason:'end_turn'});
+      continue;
+    }
     if (text === '[bot-fixture] role then user message') {
       update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Bot prompt reached ACP'}});
       reply({stopReason:'end_turn'});
