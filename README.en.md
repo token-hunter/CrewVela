@@ -65,6 +65,7 @@ For message flow and agent integration details, see the [technical architecture 
 | **CLI and native chat** | Use different session types in one desktop workspace |
 | **Session messaging** | Select recipients and use session discovery, message origins, and reply instructions |
 | **Project collaboration and delivery** | Open the project chat in Bot Mode. Run automated delivery with one agent or assign implementation, review, and integration across a team |
+| **Bots workspace** | Create Bots from built-in templates using your existing Agent CLI. Use direct chats, `@` handoffs in group chats, and PR checks. Scheduled results return to the original conversation |
 | **Work handoffs** | Prepare and preview context; stop the source session while retaining visible history |
 | **Session and workspace management** | Split views, workspace search, session filters, and Git worktree management |
 | **Optional shared memory** | Set up built-in local memory or use the legacy integrations to retrieve project context in later sessions |
