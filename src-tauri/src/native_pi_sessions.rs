@@ -1333,6 +1333,7 @@ impl NativePiSessions {
                 attachments: attachments.to_vec(),
                 reasoning: String::new(),
                 stream_status: String::new(),
+                bot_metadata: None,
             });
             Ok(())
         })
@@ -1375,6 +1376,7 @@ impl NativePiSessions {
                     attachments: Vec::new(),
                     reasoning: reasoning.into(),
                     stream_status: String::new(),
+                    bot_metadata: None,
                 });
             }
             Ok(())

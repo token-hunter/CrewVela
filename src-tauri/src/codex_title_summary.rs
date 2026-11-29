@@ -256,6 +256,23 @@ pub(crate) fn summarize(prompt: &str, model: Option<&str>) -> Result<String> {
     summarize_command(command, prompt, model, true)
 }
 
+pub(crate) fn answer_without_tools(instructions: &str, prompt: &str) -> Result<String> {
+    use crate::multi_agent::AgentRuntimeKind;
+    let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;
+    let path = crate::multi_agent::resolve_runtime_executable(AgentRuntimeKind::Codex)
+        .context("Codex 未安装")?;
+    let mut command = crate::multi_agent::command_for_path(&path);
+    command.arg("app-server");
+    let raw = structured_command(command, prompt, None, instructions, Some(json!({
+        "type":"object", "properties":{"review":{"type":"string"}},
+        "required":["review"], "additionalProperties":false
+    })))?;
+    serde_json::from_str::<Value>(&raw)?["review"].as_str()
+        .filter(|review| !review.trim().is_empty())
+        .map(str::to_owned)
+        .context("Codex 未返回审查结论")
+}
+
 fn summarize_command(
     command: std::process::Command,
     prompt: &str,

@@ -14,7 +14,7 @@ function platformModule(platform = 'Win32') {
   return module.exports;
 }
 
-for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页完整显示五个入口，图标更新且分别调用对应工具`, () => {
+for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页显示六个入口，Bots 紧跟多智能体`, () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/components/RightSidebarActivityBar.tsx'), 'utf8');
   const componentAst = ts.createSourceFile('sidebar.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const start = componentAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'RightSidebarStart');
@@ -25,7 +25,7 @@ for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页完整�
     useTranslation: () => source => source,
     React: { createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }) },
     FolderSimpleIcon: 'folder', TerminalIcon: 'terminal', GlobeIcon: 'globe',
-    GitBranchIcon: 'git-branch', RobotIcon: 'robot', HouseIcon: 'house', CaretRightIcon: 'caret-right',
+    GitBranchIcon: 'git-branch', RobotIcon: 'robot', ChatCircleDotsIcon: 'chat-dots', HouseIcon: 'house', CaretRightIcon: 'caret-right',
   };
   const declarations = ['RightSidebarStart', 'ResourceIcon', 'sidebarTabKind'].map(name => componentAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(componentAst).replace(/^export\s+/, '')).join('\n');
   const js = ts.transpileModule(declarations, {
@@ -36,17 +36,17 @@ for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页完整�
   const render = root => scope.RightSidebarStart({ root, onOpenTool: tool => opened.push(tool) });
   const cards = tree => tree.children.find(child => child?.props.className === 'right-sidebar-start-tools').children;
   const entries = cards(render('C:/example/crewvela'));
-  assert.equal(entries.length, 5);
+  assert.equal(entries.length, 6);
   assert.deepEqual(entries.map(entry => entry.children[1].children[0]),
-    ['文件', '终端', '浏览器', 'Git', '多智能体']);
+    ['文件', '终端', '浏览器', 'Git', '多智能体', 'Bots']);
   const icons = entries.map(entry => entry.children[0].children[0].type);
-  assert.deepEqual(icons, ['folder', 'terminal', 'globe', 'git-branch', 'robot']);
-  for (const [index, id] of ['files:one', 'terminal:one', 'browser:one', 'git:one', 'multi_agent:one'].entries()) {
+  assert.deepEqual(icons, ['folder', 'terminal', 'globe', 'git-branch', 'robot', 'chat-dots']);
+  for (const [index, id] of ['files:one', 'terminal:one', 'browser:one', 'git:one', 'multi_agent:one', 'bots'].entries()) {
     assert.equal(scope.ResourceIcon({ id }).type, icons[index], `${id}: tab and menu icon must match start entry`);
   }
   entries.forEach(entry => entry.props.onClick());
-  assert.deepEqual(opened, ['files', platform === 'MacIntel' ? 'zsh' : 'powershell', 'browser', 'git', 'multi_agent']);
-  assert.deepEqual(cards(render(null)).map(entry => entry.props.disabled === true), [true, true, false, false, false]);
+  assert.deepEqual(opened, ['files', platform === 'MacIntel' ? 'zsh' : 'powershell', 'browser', 'git', 'multi_agent', 'bots']);
+  assert.deepEqual(cards(render(null)).map(entry => entry.props.disabled === true), [true, true, false, false, false, false]);
 });
 const ast = ts.createSourceFile('App.tsx', app, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function callback(name, context) {
@@ -169,7 +169,7 @@ test('无持久化状态首次打开开始页，既有有效标签保持恢复',
   }
   walk(ast); assert.ok(loader);
   const js = ts.transpileModule(`${loader}\nresult = loadRightSidebarTab;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  for (const [stored, expected] of [[null, 'start'], ['files', 'files'], ['browser', 'browser'], ['git', 'git'], ['multi_agent', 'multi_agent'], ['start', 'start']]) {
+  for (const [stored, expected] of [[null, 'start'], ['files', 'files'], ['browser', 'browser'], ['git', 'git'], ['multi_agent', 'multi_agent'], ['bots', 'bots'], ['start', 'start']]) {
     const context = { RIGHT_SIDEBAR_TAB_STORAGE_KEY: 'test-sidebar', window: { localStorage: { getItem: () => stored, setItem() {} } },
       normalizeRightSidebarTab: value => ['files', 'browser', 'git'].includes(value) ? value : 'multi_agent' };
     vm.runInNewContext(js, context); assert.equal(context.result(), expected);

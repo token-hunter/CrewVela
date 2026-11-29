@@ -12,6 +12,9 @@ import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
+import { BotsSettings } from "./BotsSettings";
+import type { BotsWorkspaceController } from "../useBotsWorkspace";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
@@ -68,6 +71,7 @@ import {
 } from "../sidebarShortcuts";
 
 interface Props {
+  botsController?: BotsWorkspaceController;
   quickContext?: QuickContext;
   onSessionsChange?: (sessions: SessionRecord[]) => void;
   sessions: SessionRecord[];
@@ -98,6 +102,7 @@ interface Props {
 export type SettingsSection =
   | "generalSettings"
   | "collaboration"
+  | "bots"
   | "projectManagement"
   | "sharedMemory"
   | "automation"
@@ -113,6 +118,7 @@ export type SettingsSection =
   | "privacy";
 
 export function SettingsDialog({
+  botsController,
   quickContext,
   onSessionsChange,
   sessions,
@@ -225,6 +231,8 @@ export function SettingsDialog({
           keywords: "项目 agent 多智能体 协作",
           icon: <UsersIcon size={16} weight="regular" />,
         },
+        ...(botsController ? [{ id: "bots" as const, label: "Bots", keywords: "Bot 通知 默认 CLI",
+          icon: <ChatCircleDotsIcon size={16} /> }] : []),
         {
           id: "projectManagement" as const,
           label: "项目管理",
@@ -293,6 +301,7 @@ export function SettingsDialog({
       description: "管理协作项目、Agent 团队和任务执行状态。",
       note: "",
     },
+    bots: { eyebrow: "", title: "Bots 设置", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
     sharedMemory: {
       eyebrow: "设置 / 智能体",
@@ -603,6 +612,8 @@ export function SettingsDialog({
               />
             ) : activeSection === "collaboration" ? (
               <CollaborationSettingsPanel onClose={onClose} initialTab={privacyCollaborationRequested ? "records" : initialCollaborationTab} initialDiagnosticGlobal={initialCollaborationDiagnosticGlobal} initialProjectId={initialCollaborationProjectId} projectRequest={projectRequest} />
+            ) : activeSection === "bots" && botsController ? (
+              <BotsSettings controller={botsController} />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}

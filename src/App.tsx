@@ -3,6 +3,8 @@ import { syncDesktopInterfaceLanguage, translateCurrent } from "./interfaceLangu
 import { attentionOpenMode, type AttentionKind } from "./sidebarAttention";
 import { IS_MAC, isTerminalShell, shellLabel, terminalShells } from "./platform";
 import { existingViewPanel, type AppViewMenuProps, type ViewPanel } from "./appView";
+import { BotsWorkspace } from "./components/BotsWorkspace";
+import { useBotsWorkspace } from "./useBotsWorkspace";
 import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
 import { sidebarTabKind } from "./components/RightSidebarActivityBar";
 import "./components/native-chat-tab-sort.css";
@@ -224,7 +226,7 @@ function loadRightSidebarTab(): RightSidebarTab {
   try {
     const value = window.localStorage.getItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY);
     if (value === null) return "start";
-    const tab = value === "start" ? "start" : normalizeRightSidebarTab(value);
+    const tab = value === "start" || value === "bots" ? value : normalizeRightSidebarTab(value);
     if (value === "group_chat") window.localStorage.setItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY, sidebarTabKind(tab));
     return tab;
   } catch {
@@ -368,6 +370,8 @@ export default function App() {
     return () => { disposed=true; };
   }, []);
   const { isRuntimeEnabled } = useRuntimeAvailability();
+  const botsController = useBotsWorkspace(UI_PREVIEW);
+  const reloadBots = botsController.reload;
   const [providers, setProviders] = useState<ProviderConfig[]>(
     UI_PREVIEW ? PREVIEW_PROVIDERS : [],
   );
@@ -2042,9 +2046,10 @@ export default function App() {
         setExtraRightSidebarTab(tab);
         return;
       }
-      if (tab === "start" || tab.startsWith("terminal:")) {
+      if (tab === "start" || tab === "bots" || tab.startsWith("terminal:")) {
         setControlOpen(false); setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
         setExtraRightSidebarTab(tab);
+        if (tab === "bots") void reloadBots();
         return;
       }
     if (tab === "multi_agent") {
@@ -2085,7 +2090,7 @@ export default function App() {
       setBrowserOpen(false);
       setGitOpen(true);
     },
-    [controlDetached, mountRightSidebarTab, rememberRightSidebarTab, showError],
+    [controlDetached, mountRightSidebarTab, rememberRightSidebarTab, reloadBots, showError],
   );
 
   const collaborationTabActive = sidebarTabKind(activeRightSidebarTab ?? "") === "multi_agent";
@@ -2235,6 +2240,10 @@ export default function App() {
   };
   usePtyPolling(handleSessionSnapshot, openRightSidebarTabs.some(tab => tab.startsWith("terminal:")) && !UI_PREVIEW);
   const openSidebarTool = async (tool: SidebarTool) => {
+    if (tool === "bots") {
+      await selectRightSidebarTab("bots");
+      return;
+    }
     if (!isTerminalShell(tool)) {
       await selectRightSidebarTab(`${tool}:${crypto.randomUUID()}`);
       return;
@@ -2394,7 +2403,7 @@ export default function App() {
   const viewMenu: AppViewMenuProps = {
     leftSidebarVisible: !sidebarCollapsed && !collaborationOverviewOpen,
     rightSidebarVisible: rightSidebarOpen,
-    activePanel: activeRightSidebarTab && sidebarTabKind(activeRightSidebarTab) !== "start" ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
+    activePanel: activeRightSidebarTab && activeRightSidebarTab !== "bots" && sidebarTabKind(activeRightSidebarTab) !== "start" ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
     filesAvailable: Boolean(activeWorkspaceRoot),
     terminalAvailable: Boolean(activeWorkspaceRoot || existingViewPanel("terminal", openRightSidebarTabs, activeRightSidebarTab, lastRightSidebarTab)),
     focused: selectedSessionId !== null,
@@ -2693,7 +2702,7 @@ export default function App() {
                   {!collaborationOverviewOpen && <RightSidebarActivityBar
                     activeTab={activeRightSidebarTab ?? lastRightSidebarTab}
                     onSelect={(tab) => void selectRightSidebarTab(tab)}
-                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : sidebarTabKind(id ?? "") === "multi_agent" ? t("多智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
+                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "bots" ? "Bots" : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : sidebarTabKind(id ?? "") === "multi_agent" ? t("多智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
                     onCloseTab={tab => void closeSidebarResource(tab)}
                     maximized={sidebarMaximized}
                     onToggleMaximize={toggleSidebarMaximized}
@@ -2714,6 +2723,17 @@ export default function App() {
                         }
                         onOpenAppearanceSettings={() => openSettingsSection("appearance")}
                       />
+                    )}
+                    {mountedRightSidebarTabs.has("bots") && (
+                      <div className={`right-sidebar-panel${activeRightSidebarTab === "bots" ? " active" : ""}`}>
+                        <BotsWorkspace controller={botsController} projects={activeProjects} preferredProjectId={activeProjectId}
+                          isRuntimeEnabled={isRuntimeEnabled} onOpenSettings={() => openSettingsSection("bots")}
+                          onOpenProject={project => {
+                            const [linked] = project.collaborationProjectIds ?? [];
+                            if (linked) openCollaborationSettings(linked);
+                            else openSettingsSection("projectManagement");
+                          }} />
+                      </div>
                     )}
                     {sidebarTerminalIds.map(id => {
                       const tab: RightSidebarTab = `terminal:${id}`;
@@ -2813,6 +2833,7 @@ export default function App() {
           )}
           {settingsOpen && (
             <SettingsDialog
+              botsController={botsController}
               quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
               onSessionsChange={handleSessionSnapshot}
               sessions={sessions}

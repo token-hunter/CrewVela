@@ -81,6 +81,23 @@ pub fn summarize_runtime(kind: &str, prompt: &str, model: Option<&str>) -> Resul
 }
 
 pub(crate) fn answer_without_tools(runtime: crate::multi_agent::AgentRuntimeKind, instructions: &str, prompt: &str) -> Result<String> {
+    answer_without_tools_with_options(runtime, instructions, prompt, SUMMARY_TIMEOUT, "独立标题摘要", None)
+}
+
+pub(crate) fn review_with_claude(instructions: &str, prompt: &str, timeout: Duration) -> Result<String> {
+    answer_without_tools_with_options(
+        crate::multi_agent::AgentRuntimeKind::ClaudeCode, instructions, prompt, timeout, "Claude Code PR 审查", Some("0"),
+    )
+}
+
+fn answer_without_tools_with_options(
+    runtime: crate::multi_agent::AgentRuntimeKind,
+    instructions: &str,
+    prompt: &str,
+    timeout: Duration,
+    operation: &str,
+    claude_retries: Option<&str>,
+) -> Result<String> {
     use crate::multi_agent::AgentRuntimeKind;
     anyhow::ensure!(matches!(runtime, AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Pi), "此 Agent 暂无独立文本接口");
     let _lease = crate::runtime_preferences::acquire(runtime)?;
@@ -91,13 +108,16 @@ pub(crate) fn answer_without_tools(runtime: crate::multi_agent::AgentRuntimeKind
         command.args(["--print", "--no-session", "--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--system-prompt", instructions, "--", prompt]);
     } else {
         command.args(["-p", "--output-format", "json", "--no-session-persistence", "--safe-mode", "--tools", "", "--permission-mode", "dontAsk", "--max-turns", "1", "--system-prompt", instructions, "--", prompt]);
+        if let Some(retries) = claude_retries {
+            command.env("CLAUDE_CODE_MAX_RETRIES", retries);
+        }
     }
     // 独立临时目录隔离项目上下文；运行时仍读取自己的账户配置。
     let directory = std::env::temp_dir().join(format!("cc-title-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
     command.current_dir(&directory).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
-    let result = run_runtime_text(command, runtime == AgentRuntimeKind::Pi);
+    let result = run_runtime_text(command, runtime == AgentRuntimeKind::Pi, timeout, operation);
     let _ = std::fs::remove_dir(&directory);
     result
 }
@@ -245,15 +265,25 @@ pub(crate) fn run_cli_until_cancelled(
     result
 }
 
-fn run_runtime_text(command: Command, pi: bool) -> Result<String> {
-    let output = run_cli_with_timeout(command, None, SUMMARY_TIMEOUT, 64 * 1024, "独立标题摘要")?;
+fn run_runtime_text(command: Command, pi: bool, timeout: Duration, operation: &str) -> Result<String> {
+    let output = run_cli_with_timeout(command, None, timeout, 64 * 1024, operation)?;
+    let raw = String::from_utf8_lossy(&output.stdout);
+    if !pi {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if value["is_error"].as_bool() == Some(true) {
+                if let Some(detail) = value["result"].as_str().filter(|text| !text.trim().is_empty()) {
+                    let detail: String = detail.trim().chars().take(400).collect();
+                    return Err(anyhow!("{operation}失败：{detail}"));
+                }
+            }
+        }
+    }
     if !output.status.success() {
         let detail: String = String::from_utf8_lossy(&output.stderr).chars().take(400).collect();
-        return Err(anyhow!("独立标题摘要失败：{}（{detail}）", output.status));
+        return Err(anyhow!("{operation}失败：{}（{detail}）", output.status));
     }
-    let raw = String::from_utf8_lossy(&output.stdout);
     if pi { return Ok(raw.into_owned()); }
-    parse_claude_text_response(&raw).context("Agent 未返回有效文本")
+    parse_claude_text_response(&raw).with_context(|| format!("{operation}未返回有效文本"))
 }
 
 /// 从模型输出提取单行标题：取首个非空行，去引号/书名号/结尾标点，限长。
@@ -404,6 +434,17 @@ mod tests {
             command.creation_flags(0x08000000);
         }
         command
+    }
+
+    #[test]
+    fn runtime_text_reports_claude_api_errors_before_stderr_warnings() {
+        let command = node_command(r#"
+            console.log(JSON.stringify({ is_error: true, num_turns: 1, result: "API Error: Request rejected (429)" }));
+            console.error("unrecognized_model");
+            process.exitCode = 1;
+        "#);
+        let error = run_runtime_text(command, false, Duration::from_secs(5), "Claude Code PR 审查").unwrap_err();
+        assert_eq!(error.to_string(), "Claude Code PR 审查失败：API Error: Request rejected (429)");
     }
 
     #[test]

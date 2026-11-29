@@ -51,6 +51,11 @@ for await (const line of readline.createInterface({input:process.stdin})) {
   } else if (frame.method==='session/prompt') {
     promptId = frame.id; permissionId = frame.id;
     const text = frame.params.prompt[0]?.text ?? '';
+    if (text === '[bot-fixture] role then user message') {
+      update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Bot prompt reached ACP'}});
+      reply({stopReason:'end_turn'});
+      continue;
+    }
     if (text.startsWith('/')) {
       update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'命令已执行：'+text}});
       reply({stopReason:'end_turn'});

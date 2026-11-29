@@ -2,6 +2,7 @@ mod acp;
 mod app_instance;
 mod app_help;
 mod app_updater;
+mod bots;
 mod ai_memory;
 mod ai_memory_access;
 mod approvals;
@@ -4601,7 +4602,7 @@ async fn list_sessions(
     blocking_command(move || {
         state.ingest_events().map_err(to_err)?;
         flush_title_summaries(&app, &state);
-        Ok(state.list())
+        Ok(bots::ordinary_sessions(&app, &state))
     }).await
 }
 
@@ -4623,7 +4624,7 @@ async fn session_snapshot(app: AppHandle, state: State<'_, SessionManager>) -> R
     let state = state.inner().clone();
     blocking_command(move || {
         flush_title_summaries(&app, &state);
-        Ok(state.list())
+        Ok(bots::ordinary_sessions(&app, &state))
     }).await
 }
 
@@ -5386,12 +5387,22 @@ fn dispatch_due_automations(
     action_queue: &SessionActionQueue,
     automation_state: &AutomationManager,
     multi_agent_store: &MultiAgentStore,
+    app: Option<&AppHandle>,
 ) -> Result<(), String> {
     let now = automation::now_millis();
     automation_state.reconcile(action_queue, session_state, multi_agent_store, now).map_err(to_err)?;
     let mut report_error = None;
     let busy = busy_automation_ids(automation_state, session_state, action_queue, Some(multi_agent_store));
     for (automation_id, execution_id, action) in automation_state.collect_due_for_projects(now, &busy, Some(multi_agent_store)).map_err(to_err)? {
+        if let AutomationAction::BotConversation { bot_id, group_id, body } = &action {
+            let result = if let Some(app) = app {
+                bots::plans::dispatch(app, automation_state, &automation_id, &execution_id, bot_id, group_id.as_deref(), body)
+            } else {
+                automation_state.finish_dispatch(&automation_id, &execution_id, false, "Bots 工作区不可用".into(), now)
+            };
+            if let Err(error) = result { report_error.get_or_insert_with(|| to_err(error)); }
+            continue;
+        }
         let mut targets = Vec::new();
         let (ok, detail) = execute_automation_action_tracked(
             &action,
@@ -5430,6 +5441,7 @@ async fn optimize_prompt(
 
 #[tauri::command(async)]
 fn automation_tick(
+    app: AppHandle,
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
@@ -5453,6 +5465,7 @@ fn automation_tick(
         &action_queue,
         &automation_state,
         &multi_agent_store,
+        Some(&app),
     )?;
     action_queue.flush_ready(&session_state, &pty_state);
     action_queue.flush_pending_submits(&session_state, &pty_state);
@@ -5643,6 +5656,7 @@ fn execute_automation_action_tracked(
     }
 
     match action {
+        AutomationAction::BotConversation { .. } => (false, "Bots 计划必须派发到原会话".into()),
         AutomationAction::ConversationTemplate(template) => {
             let result = (|| -> anyhow::Result<()> {
                 let (manager, run_id) = execution.ok_or_else(|| anyhow::anyhow!("缺少模板执行编号"))?;
@@ -5821,13 +5835,18 @@ fn execute_automation_action_tracked(
 }
 
 #[tauri::command(async)]
-fn run_automation_now(id: String, request_id: String, retry_of: Option<String>,
+fn run_automation_now(app: AppHandle, id: String, request_id: String, retry_of: Option<String>,
     pty: State<'_, PtyManager>, sessions: State<'_, SessionManager>, queue: State<'_, SessionActionQueue>,
     state: State<'_, AutomationManager>, store: State<'_, MultiAgentStore>, admission: State<'_, runtime_admission::RuntimeAdmission>,
 ) -> Result<Vec<Automation>, String> {
     let _admission = admission.admit().map_err(to_err)?;
     state.reconcile(&queue, &sessions, &store, automation::now_millis()).map_err(to_err)?;
     if let Some((run_id, action)) = state.begin_manual(&id, &request_id, retry_of.as_deref(), automation::now_millis()).map_err(to_err)? {
+        if let AutomationAction::BotConversation { bot_id, group_id, body } = &action {
+            bots::plans::dispatch(&app, &state, &id, &run_id, bot_id, group_id.as_deref(), body).map_err(to_err)?;
+            state.reconcile(&queue, &sessions, &store, automation::now_millis()).map_err(to_err)?;
+            return Ok(state.list());
+        }
         let mut targets = Vec::new();
         let (ok, detail) = execute_automation_action_tracked(&action, &pty, &sessions, &queue, Some(&store), &mut targets, Some((&state, &run_id)));
         state.finish_dispatch(&id, &run_id, ok, detail, automation::now_millis()).map_err(to_err)?;
@@ -5889,6 +5908,9 @@ fn update_automation(
 }
 
 fn save_automation_inner(id: Option<&str>, input: NewAutomation, session_state: &SessionManager, multi_agent_store: &MultiAgentStore, automation_state: &AutomationManager) -> Result<Automation, String> {
+    if id.is_some_and(|id| automation_state.list().iter().any(|plan| plan.id == id && matches!(plan.action, AutomationAction::BotConversation { .. }))) {
+        return Err("请在 Bots 会话中编辑运行计划".into());
+    }
     let direct_target_lifecycle = match &input.action {
         AutomationAction::Message { session_id, project_id: None, agent_id: None, .. } | AutomationAction::SendAgent { session_id, project_id: None, agent_id: None, .. } => Some(session_state.lifecycle_lock(session_id)),
         _ => None,
@@ -5901,6 +5923,7 @@ fn save_automation_inner(id: Option<&str>, input: NewAutomation, session_state: 
     }
     // 模块外校验：provider / 目标会话真实存在（模块内只校验自洽性）。
     match &input.action {
+        AutomationAction::BotConversation { .. } => return Err("请在 Bots 会话中编辑运行计划".into()),
         AutomationAction::ConversationTemplate(template) => template.validate(multi_agent_store).map_err(to_err)?,
         AutomationAction::RunAgent { runtime_kind, provider_id, model, cwd, .. } => {
             automation_runtime::validate_launch(*runtime_kind, provider_id.as_deref(), model.as_deref(), cwd).map_err(to_err)?;
@@ -6319,6 +6342,7 @@ fn pty_poll_all(
         &action_queue,
         &automation_state,
         &multi_agent_store,
+        Some(&app),
     )?;
     let mut chunks = pty_state.poll_all();
     mark_interactive_runtime_prompts(&chunks, &session_state);
@@ -6334,7 +6358,7 @@ fn pty_poll_all(
     action_queue.flush_ready(&session_state, &pty_state);
     // 文本已投递的会话补发提交回车（延迟到达的在本轮生效）。
     action_queue.flush_pending_submits(&session_state, &pty_state);
-    let sessions = session_state.list();
+    let sessions = bots::ordinary_sessions(&app, &session_state);
     let working_cli_pty_ids = session_state.working_cli_pty_ids(&sessions);
     let communication_deliveries = action_queue.take_communication_deliveries();
     Ok(PollResult { chunks, sessions, working_cli_pty_ids, communication_deliveries })
@@ -6596,6 +6620,7 @@ pub fn run() {
             app.manage(native_opencode);
             app.manage(native_pi);
             app.manage(session_manager);
+            app.manage(bots::BotsStore::new(config_dir.join("bots-workspace.json")));
             let multi_agent_store = MultiAgentStore::new()
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             multi_agent_store
@@ -6742,6 +6767,16 @@ pub fn run() {
             app_help::app_check_update,
             app_updater::app_download_update,
             app_updater::app_install_update,
+            bots::bots_workspace,
+            bots::bots_save_preferences,
+            bots::bots_create,
+            bots::bots_create_group,
+            bots::bots_update_conversation,
+            bots::plans::bots_plans,
+            bots::plans::bots_save_plan,
+            bots::bots_send,
+            bots::pull_request::bots_check_pr,
+            bots::bots_chat_snapshots,
             app_help::app_data_directory,
             general_settings::general_settings_save,
             terminal_fonts::terminal_fonts_list,
@@ -7761,7 +7796,7 @@ mod tests {
             let before_edit = serde_json::to_value(automations.list()).unwrap();
             assert!(save_automation_inner(Some(&legacy.id), input, &sessions, &store, &automations).is_err());
             assert_eq!(serde_json::to_value(automations.list()).unwrap(), before_edit);
-            dispatch_due_automations(&PtyManager::new(), &sessions, &queue, &automations, &store).unwrap();
+            dispatch_due_automations(&PtyManager::new(), &sessions, &queue, &automations, &store, None).unwrap();
             assert!(queue.peek_next(&record.id).is_none());
             let task = automations.list().into_iter().find(|task| task.id == legacy.id).unwrap();
             assert_eq!(task.run_count, 1);
@@ -8031,7 +8066,7 @@ mod tests {
         }, automation::now_millis()).unwrap();
         let ptys = PtyManager::new();
         let queue = SessionActionQueue::open_at(root.join("mailbox.json"), root.join("outbox")).unwrap();
-        let tick = || dispatch_due_automations(&ptys, &sessions, &queue, &automations, &store).unwrap();
+        let tick = || dispatch_due_automations(&ptys, &sessions, &queue, &automations, &store, None).unwrap();
         let count = |id: &str| automations.list().into_iter().find(|item| item.id == id).unwrap().run_count;
         sessions.mark_native_runtime_status(&native.id, SessionStatus::Running, None, None).unwrap();
         sessions.record_native_turn_outcome(&native.id, "turn-1", SessionStatus::Completed).unwrap();

@@ -76,6 +76,9 @@ pub enum AutomationTrigger {
     },
     /// cron 高级模式：5 段（分 时 日 月 周）自动补秒位，6/7 段原样使用。
     Cron { expr: String },
+    /// Bots calendar plans share the scheduler and can use a fixed UTC offset.
+    #[serde(rename_all = "camelCase")]
+    BotCalendar { weekdays: Vec<u32>, hour: u32, minute: u32, offset_minutes: Option<i32> },
     /// 会话状态事件：任一会话执行完成/失败时触发；一轮 poll 的一批事件合并触发一次。
     OnSessionEvent { event: SessionEventKind },
     #[serde(rename_all = "camelCase")]
@@ -95,6 +98,8 @@ pub enum SessionEventKind {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AutomationAction {
     ConversationTemplate(TemplateAction),
+    #[serde(rename_all = "camelCase")]
+    BotConversation { bot_id: String, group_id: Option<String>, body: String },
     #[serde(rename_all = "camelCase")]
     RunAgent { runtime_kind: crate::multi_agent::AgentRuntimeKind, #[serde(skip)] provider_id: Option<String>, #[serde(skip)] model: Option<String>, cwd: String, prompt: String },
     #[serde(rename_all = "camelCase")]
@@ -278,6 +283,16 @@ fn next_weekly_after(weekdays: &[u32], hour: u32, minute: u32, after_ms: u64) ->
     })
 }
 
+fn next_bot_calendar(weekdays: &[u32], hour: u32, minute: u32, offset: Option<i32>, after_ms: u64) -> Option<u64> {
+    use chrono::{FixedOffset, TimeZone};
+    let Some(offset) = offset else { return next_weekly_after(weekdays, hour, minute, after_ms); };
+    let zone = FixedOffset::east_opt(offset.checked_mul(60)?)?;
+    let after = zone.timestamp_millis_opt(i64::try_from(after_ms).ok()?).single()?;
+    next_calendar_after(Some(weekdays), hour, minute, after_ms, after.date_naive(), |candidate| {
+        zone.from_local_datetime(candidate).map(|dt| dt.timestamp_millis())
+    })
+}
+
 /// 经典 cron 的星期为 0/7=周日、1=周一；cron crate 则为 1=周日、7=周六。
 /// 先在经典编号中展开范围/步长，再映射，避免 */2 与包含 7 的范围改变含义。
 fn normalize_standard_cron_weekdays(field: &str) -> Result<String> {
@@ -426,6 +441,7 @@ fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
             minute,
         } => next_weekly_after(weekdays, *hour, *minute, now),
         AutomationTrigger::Cron { expr } => next_cron_after(expr, now),
+        AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => next_bot_calendar(weekdays, *hour, *minute, *offset_minutes, now),
         AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
     }
 }
@@ -450,6 +466,7 @@ fn advance_after_run(
             minute,
         } => next_weekly_after(weekdays, *hour, *minute, now),
         AutomationTrigger::Cron { expr } => next_cron_after(expr, now),
+        AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => next_bot_calendar(weekdays, *hour, *minute, *offset_minutes, now),
     }
 }
 
@@ -519,6 +536,12 @@ impl AutomationManager {
         if migrate { migrate_legacy_cron_schedules(&mut items, now); }
         let mut recovered = false;
         for item in &mut items {
+            if matches!(item.action, AutomationAction::BotConversation { .. }) && item.enabled && item.next_run_at.is_some_and(|at| at < now) {
+                let due = item.next_run_at.unwrap_or(now);
+                item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
+                append_skipped_with_reason(item, due, "到点时 CrewVela 未运行，已跳过");
+                recovered = true;
+            }
             for run in &mut item.recent_runs {
                 if run.id.is_empty() { run.id = uuid::Uuid::new_v4().to_string(); recovered = true; }
                 if run.updated_at == 0 { run.updated_at = run.at; recovered = true; }
@@ -610,9 +633,15 @@ impl AutomationManager {
                 // 必须可解析且存在未来触发点（如「2 月 31 号」这种永不触发的要拦住）。
                 cron_next_runs(expr, now, 1)?;
             }
+            AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => {
+                validate_clock(*hour, *minute)?;
+                anyhow::ensure!(!weekdays.is_empty() && weekdays.iter().all(|day| (1..=7).contains(day)), "请选择有效的运行日期");
+                anyhow::ensure!(offset_minutes.is_none_or(|offset| (-720..=840).contains(&offset)), "无效的 UTC 偏移");
+            }
             _ => {}
         }
         match &input.action {
+            AutomationAction::BotConversation { .. } => anyhow::ensure!(matches!(input.trigger, AutomationTrigger::BotCalendar { .. }), "Bots 计划需要日历时间"),
             AutomationAction::ConversationTemplate(template) => {
                 if let Some(id) = &template.creation_id { uuid::Uuid::parse_str(id).context("无效的模板计划编号")?; }
                 if matches!(&input.trigger, AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. }) {
@@ -631,6 +660,7 @@ impl AutomationManager {
         }
         let body = match &input.action {
             AutomationAction::ConversationTemplate(template) => &template.body,
+            AutomationAction::BotConversation { body, .. } => body,
             AutomationAction::RunAgent { prompt, .. } => prompt,
             AutomationAction::SendAgent { body, .. } | AutomationAction::BroadcastAgent { body, .. } => body,
             AutomationAction::Launch { prompt, .. } => prompt,
@@ -792,6 +822,13 @@ impl AutomationManager {
                 continue;
             }
             changed = true;
+            if matches!(item.action, AutomationAction::BotConversation { .. })
+                && item.next_run_at.is_some_and(|at| now.saturating_sub(at) >= 60_000) {
+                let due = item.next_run_at.unwrap_or(now);
+                item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
+                append_skipped_with_reason(item, due, "到点时本机未能执行，已跳过");
+                continue;
+            }
             if let (AutomationAction::ConversationTemplate(template), Some(store)) = (&item.action, store) {
                 if let Some(reason) = store.template_schedule_hold(&template.project_id)? {
                     item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
@@ -890,6 +927,35 @@ impl AutomationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_plan_keeps_destination_and_skips_missed_occurrences() {
+        let root = std::env::temp_dir().join(format!("crewvela-bot-schedule-{}", uuid::Uuid::new_v4()));
+        let path = root.join("automations.json");
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-30T00:00:00Z").unwrap().timestamp_millis() as u64;
+        let first_due = now + 60 * 60_000;
+        let manager = AutomationManager::open_at_time(path.clone(), now).unwrap();
+        let mut draft = input(
+            AutomationTrigger::BotCalendar { weekdays: vec![1,2,3,4,5], hour: 9, minute: 0, offset_minutes: Some(480) },
+            AutomationAction::BotConversation { bot_id: "bot".into(), group_id: Some("group".into()), body: "read CI".into() },
+        );
+        draft.overlap_policy = OverlapPolicy::Skip;
+        let plan = manager.create(draft, now).unwrap();
+        assert_eq!(plan.next_run_at, Some(first_due));
+        assert!(manager.collect_due(first_due - 1).unwrap().is_empty());
+        let due = manager.collect_due(first_due).unwrap();
+        assert!(matches!(&due[..], [(id, _, AutomationAction::BotConversation { bot_id, group_id: Some(group_id), .. })]
+            if id == &plan.id && bot_id == "bot" && group_id == "group"));
+        assert!(manager.collect_due(first_due).unwrap().is_empty());
+        drop(manager);
+        let restarted = AutomationManager::open_at_time(path, first_due + 2 * 86_400_000 + 90_000).unwrap();
+        let row = &restarted.list()[0];
+        assert!(row.recent_runs.iter().any(|run| run.stage.as_deref() == Some("skipped")));
+        assert_eq!(row.next_run_at, Some(first_due + 3 * 86_400_000));
+        assert!(restarted.collect_due(first_due + 2 * 86_400_000 + 90_000).unwrap().is_empty());
+        std::fs::remove_file(root.join("automations.json")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn historical_unconfirmed_automation_does_not_block_app_restart() {

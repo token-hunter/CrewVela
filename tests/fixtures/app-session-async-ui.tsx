@@ -155,10 +155,13 @@ const api = {
       if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
     }
     if (location.search.includes('cli-launch')) {
+      if (command === 'bots_workspace') return { revision: 0, bots: [], groups: [], preferences: { runtime: 'codex_chat', directory: 'project', waiting: true, failed: true, completed: false } };
+      if (command === 'bots_plans' || command === 'bots_chat_snapshots') return [];
       if (command === 'runtime_chat_dependencies' && location.search.includes('chat-setup')) {
         return { claude_chat: { label: '缺少兼容的 Node.js', needsSetup: true } };
       }
-      if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
+      if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0,
+        ...(location.search.includes('bots-design') ? { collaborationProjectIds: ['collaboration-fixture'] } : {})}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
       if (command === 'plugin:dialog|open') {
         api.cliLaunch.pickerCalls.push(args);
         if (api.cliLaunch.pickerFails) throw Error('fixture 目录选择失败');

@@ -129,6 +129,14 @@ pub struct HarnessChatMessage {
     pub stream_status: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<HarnessAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_metadata: Option<crate::bots::BotMessageMetadata>,
+}
+
+struct BotPrompt<'a> {
+    text: &'a str,
+    metadata: Option<crate::bots::BotMessageMetadata>,
+    scheduled_turn: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -413,6 +421,19 @@ impl NativeAcpSessions {
         sessions: &SessionManager,
         record: &SessionRecord,
     ) -> Result<HarnessSessionSnapshot> {
+        self.start_session(app, sessions, record, true)
+    }
+
+    pub(crate) fn start_bot<R: tauri::Runtime>(
+        &self, app: AppHandle<R>, sessions: &SessionManager, record: &SessionRecord,
+    ) -> Result<HarnessSessionSnapshot> {
+        self.start_session(app, sessions, record, false)
+    }
+
+    fn start_session<R: tauri::Runtime>(
+        &self, app: AppHandle<R>, sessions: &SessionManager, record: &SessionRecord,
+        shared_memory: bool,
+    ) -> Result<HarnessSessionSnapshot> {
         crate::worktree_management::verify_start(record, sessions)?;
         sessions.claim_worktree_runtime(record)?;
         let _admission = app.try_state::<crate::runtime_admission::RuntimeAdmission>()
@@ -421,7 +442,7 @@ impl NativeAcpSessions {
         let live = self.live_session(&record.id)?;
         let _lifecycle = live.lifecycle.lock().map_err(|_| anyhow!("{} 生命周期锁已损坏", self.flavor.label()))?;
         let generation = live.generation.load(Ordering::Acquire);
-        let result = self.start_connection(app.clone(), sessions, record, &live);
+        let result = self.start_connection(app.clone(), sessions, record, &live, shared_memory);
         if let Err(error) = &result {
             if live.generation.load(Ordering::Acquire) == generation
                 && sessions.get(&record.id).is_some_and(|current| current.archived_at.is_none())
@@ -436,7 +457,7 @@ impl NativeAcpSessions {
 
     fn start_connection<R: tauri::Runtime>(
         &self, app: AppHandle<R>, sessions: &SessionManager,
-        record: &SessionRecord, live: &Arc<LiveSession>,
+        record: &SessionRecord, live: &Arc<LiveSession>, shared_memory: bool,
     ) -> Result<HarnessSessionSnapshot> {
         let locator = self.locator(&record.id)?;
         let cwd = canonical_directory(&record.cwd)?;
@@ -498,7 +519,7 @@ impl NativeAcpSessions {
             eprintln!("[crewvela] 读取原生聊天 MCP 配置失败：{error:#}");
             Vec::new()
         });
-        if let Some(server) = crate::ai_memory::embedded::acp_server(record) {
+        if let Some(server) = shared_memory.then(|| crate::ai_memory::embedded::acp_server(record)).flatten() {
             mcp_servers.retain(|existing| existing["name"] != server["name"]);
             mcp_servers.push(server);
         }
@@ -1038,7 +1059,7 @@ impl NativeAcpSessions {
                 existing.reasoning = reasoning.to_string();
                 existing.stream_status = status.to_string();
             } else {
-                locator.history.push(HarnessChatMessage { id: id.clone(), role: "assistant".into(), text: text.into(), reasoning: reasoning.into(), stream_status: status.into(), created_at: now_millis(), attachments: Vec::new() });
+                locator.history.push(HarnessChatMessage { id: id.clone(), role: "assistant".into(), text: text.into(), reasoning: reasoning.into(), stream_status: status.into(), created_at: now_millis(), attachments: Vec::new(), bot_metadata: None });
             }
             Ok(())
         })?;
@@ -1153,11 +1174,34 @@ impl NativeAcpSessions {
         &self, app: AppHandle<R>, sessions: &SessionManager,
         session_id: &str, message: &str, paths: &[String], plugins: &[String],
     ) -> Result<()> {
+        self.send_prompt(app, sessions, session_id, message, None, paths, plugins)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn send_bot_message<R: tauri::Runtime>(
+        &self, app: AppHandle<R>, sessions: &SessionManager,
+        session_id: &str, message: &str, prompt: &str,
+    ) -> Result<()> {
+        self.send_bot_message_with_origin(app, sessions, session_id, message, prompt, None, None, &[])
+    }
+
+    pub(crate) fn send_bot_message_with_origin<R: tauri::Runtime>(
+        &self, app: AppHandle<R>, sessions: &SessionManager, session_id: &str,
+        message: &str, prompt: &str, metadata: Option<crate::bots::BotMessageMetadata>,
+        scheduled_turn: Option<&str>, paths: &[String],
+    ) -> Result<()> {
+        self.send_prompt(app, sessions, session_id, message, Some(BotPrompt { text: prompt, metadata, scheduled_turn }), paths, &[])
+    }
+
+    fn send_prompt<R: tauri::Runtime>(
+        &self, app: AppHandle<R>, sessions: &SessionManager, session_id: &str,
+        message: &str, bot_prompt: Option<BotPrompt<'_>>, paths: &[String], plugins: &[String],
+    ) -> Result<()> {
         validate_cc_session_id(session_id)?;
         let message = message.trim().to_string();
         // The public slash command and composer menu share the same goal
         // lifecycle. A goal must never become an ordinary manual-prompt worker.
-        if self.flavor == NativeChatFlavor::CodexChat && message.strip_prefix("/goal").is_some_and(|rest| rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace)) {
+        if bot_prompt.is_none() && self.flavor == NativeChatFlavor::CodexChat && message.strip_prefix("/goal").is_some_and(|rest| rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace)) {
             if !paths.is_empty() || !plugins.is_empty() { return Err(anyhow!("目标命令不能同时发送附件或插件，请使用普通消息")); }
             let argument = message.strip_prefix("/goal").unwrap_or_default().trim();
             if argument.is_empty() { return Err(anyhow!("请输入 /goal <目标内容> 或使用目标菜单")); }
@@ -1173,6 +1217,11 @@ impl NativeAcpSessions {
         if !plugins.is_empty() && self.flavor != NativeChatFlavor::CodexChat { return Err(anyhow!("仅 Codex Chat 支持原生插件引用")); }
         if (message.is_empty() && attachments.is_empty() && plugins.is_empty()) || message.chars().count() > PROMPT_MAX_CHARS {
             return Err(anyhow!("消息不能为空且不能超过 {PROMPT_MAX_CHARS} 个字符"));
+        }
+        let prompt = bot_prompt.as_ref().map_or(message.as_str(), |input| input.text).to_owned();
+        let is_bot = bot_prompt.is_some();
+        if prompt.chars().count() > PROMPT_MAX_CHARS {
+            return Err(anyhow!("本轮上下文不能超过 {PROMPT_MAX_CHARS} 个字符"));
         }
         let live = self.live_session(session_id)?;
         if self.flavor == NativeChatFlavor::CodexChat && (live.busy.load(Ordering::Acquire) || self.locator(session_id)?.codex_goal.is_some_and(|goal| goal.status == "active")) {
@@ -1218,12 +1267,16 @@ impl NativeAcpSessions {
             return Err(anyhow!("{} 会话尚未连接，请先恢复会话", self.flavor.label()));
         }
         drop(connection_slot);
-        let turn_id = uuid::Uuid::new_v4().to_string();
-        if let Err(error) = self.append_user_message(session_id, &turn_id, &message, &attachments) {
+        let scheduled = bot_prompt.as_ref().and_then(|input| input.scheduled_turn);
+        let turn_id = scheduled.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+        if let Err(error) = self.append_user_message(session_id, &turn_id, &message, &attachments, bot_prompt.and_then(|input| input.metadata)) {
             live.busy.store(false, Ordering::Release);
             return Err(error);
         }
-        if self.flavor == NativeChatFlavor::CodexChat && message == "/clear" {
+        if scheduled.is_some() {
+            sessions.start_native_automation_turn(session_id, &turn_id);
+        }
+        if !is_bot && self.flavor == NativeChatFlavor::CodexChat && message == "/clear" {
             if let Err(error) = self.mutate_store(|store| {
                 store.sessions.get_mut(session_id).ok_or_else(|| anyhow!("Codex 会话定位已删除"))?.context_usage = None;
                 Ok(())
@@ -1257,8 +1310,10 @@ impl NativeAcpSessions {
             if crate::chat_turn_changes::is_exclusive(&root, &session_id, sessions) { Some(root) } else { None }
         });
         self.emit_unlocked(&app, &live, &session_id, "user_message", json!({"id": turn_id, "text": message}), None);
-        if let Some(record) = sessions.get(&session_id) {
-            crate::ai_memory::embedded::capture_prompt(&record, &message);
+        if !is_bot {
+            if let Some(record) = sessions.get(&session_id) {
+                crate::ai_memory::embedded::capture_prompt(&record, &message);
+            }
         }
         live.prompt_inflight.store(true, Ordering::Release);
         std::thread::spawn(move || {
@@ -1274,7 +1329,7 @@ impl NativeAcpSessions {
                     return;
                 };
                 let mut content = Vec::new();
-                if !message.is_empty() { content.push(json!({"type":"text","text":message})); }
+                if !prompt.is_empty() { content.push(json!({"type":"text","text":prompt})); }
                 content.extend(attachments.iter().map(|file| json!({"type":"resource_link","name":file.name,"uri":file.uri})));
                 content.extend(plugins.iter().map(|id| json!({"type":"resource_link","name":id.split('@').next().unwrap_or(id),"uri":format!("plugin://{id}")})));
                 let mut result = connection.prompt_content_interactive(content, &live_for_worker.cancelled);
@@ -1305,7 +1360,7 @@ impl NativeAcpSessions {
                 }
                 match result {
                     Ok(AcpPromptResult { text, cancelled, .. }) => {
-                        if !cancelled && !live_for_worker.cancelled.load(Ordering::Acquire) && manager.flavor != NativeChatFlavor::DeepSeekHarness {
+                        if !is_bot && !cancelled && !live_for_worker.cancelled.load(Ordering::Acquire) && manager.flavor != NativeChatFlavor::DeepSeekHarness {
                             let upstream = manager.locator(&session_id).ok().and_then(|locator| locator.acp_session_id);
                             let model = manager.locator(&session_id).ok().and_then(|locator| locator.config_options.iter().find(|option| option["category"] == "model" || option["id"] == "model").and_then(|option| option["currentValue"].as_str()).map(str::to_string));
                             sessions_for_worker.queue_title_summary_for_model(&session_id, &message, upstream, model);
@@ -1360,12 +1415,19 @@ impl NativeAcpSessions {
                                 }
                             }
                         }
-                        if let Err(error) = sessions_for_worker.record_native_turn_outcome(&session_id, &turn_id, outcome) {
-                            manager.emit(&app_for_worker, &live_for_worker, &session_id, "error", json!({"message": format!("记录轮次事件失败：{error:#}")}), None);
-                        }
+                        let recorded_outcome = match sessions_for_worker.record_native_turn_outcome(&session_id, &turn_id, outcome) {
+                            Ok(()) => outcome,
+                            Err(error) => {
+                                manager.emit(&app_for_worker, &live_for_worker, &session_id, "error", json!({"message": format!("记录轮次事件失败：{error:#}")}), None);
+                                SessionStatus::Error
+                            }
+                        };
+                        sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, recorded_outcome);
                         live_for_worker.busy.store(false, Ordering::Release);
                         manager.emit(&app_for_worker, &live_for_worker, &session_id, "turn_end", json!({
-                            "cancelled": cancelled || live_for_worker.cancelled.load(Ordering::Acquire)
+                            "cancelled": cancelled || live_for_worker.cancelled.load(Ordering::Acquire),
+                            "status": recorded_outcome,
+                            "turnId": turn_id,
                         }), None);
                     }
                     Err(error) if live_for_worker.cancelled.load(Ordering::Acquire) && live_for_worker.stream_failure.lock().ok().is_some_and(|failure| failure.is_none()) => {
@@ -1385,6 +1447,7 @@ impl NativeAcpSessions {
                             *slot = None;
                         }
                         live_for_worker.connected.store(false, Ordering::Release);
+                        sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Stopped);
                         live_for_worker.busy.store(false, Ordering::Release);
                         if let Ok(record) = sessions_for_worker.mark_native_runtime_status(
                             &session_id,
@@ -1400,6 +1463,7 @@ impl NativeAcpSessions {
                         }), None);
                     }
                     Err(error) => {
+                        sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Error);
                         if let Ok(mut slot) = live_for_worker.connection.lock() {
                             *slot = None;
                         }
@@ -1683,6 +1747,7 @@ impl NativeAcpSessions {
             manager.emit(&app, &live, &session_id, "state", json!({"status": "waiting"}), Some(record));
             manager.emit(&app, &live, &session_id, "permission_request", json!({
                 "requestId": request_id,
+                "createdAt": now_millis(),
                 "toolCall": request.pointer("/params/toolCall").cloned().unwrap_or(Value::Null),
                 "options": request.pointer("/params/options").cloned().unwrap_or(Value::Array(Vec::new())),
                 "default": "reject_once"
@@ -1722,7 +1787,7 @@ impl NativeAcpSessions {
         })
     }
 
-    fn append_user_message(&self, session_id: &str, id: &str, text: &str, attachments: &[HarnessAttachment]) -> Result<()> {
+    fn append_user_message(&self, session_id: &str, id: &str, text: &str, attachments: &[HarnessAttachment], bot_metadata: Option<crate::bots::BotMessageMetadata>) -> Result<()> {
         self.mutate_store(|store| {
             let locator = store
                 .sessions
@@ -1734,6 +1799,7 @@ impl NativeAcpSessions {
                 text: text.into(),
                 created_at: now_millis(),
                 attachments: attachments.to_vec(), reasoning: String::new(), stream_status: String::new(),
+                bot_metadata,
             });
             Ok(())
         })
@@ -1768,6 +1834,7 @@ impl NativeAcpSessions {
                     text: text.into(),
                     created_at: now_millis(),
                     attachments: Vec::new(), reasoning: reasoning.into(), stream_status: String::new(),
+                    bot_metadata: None,
                 });
             }
             Ok(())
@@ -1841,6 +1908,7 @@ impl NativeAcpSessions {
                     text: text.into(),
                     created_at: now_millis(),
                     attachments: Vec::new(), reasoning: String::new(), stream_status: String::new(),
+                    bot_metadata: None,
                 });
             }
             Ok(())
@@ -2551,7 +2619,7 @@ mod tests {
             let entry = store.sessions.get_mut(&record.id).unwrap();
             entry.cwd = legacy.clone();
             entry.history.push(HarnessChatMessage {
-                id: "old-message".into(), role: "user".into(), text: "保留原消息".into(), created_at: 1, attachments: Vec::new(), reasoning: String::new(), stream_status: String::new(),
+                id: "old-message".into(), role: "user".into(), text: "保留原消息".into(), created_at: 1, attachments: Vec::new(), reasoning: String::new(), stream_status: String::new(), bot_metadata: None,
             });
             Ok(())
         }).unwrap();
@@ -2720,6 +2788,77 @@ mod tests {
         manager.test_peer = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/native-claude-acp.mjs"));
         manager.register(&record.id, &record.cwd).unwrap();
         (root, manager, sessions, record, tauri::test::mock_app())
+    }
+
+    #[test]
+    fn bot_prompt_reaches_runtime_without_becoming_visible_history() {
+        let (root, manager, sessions, record, app) = claude_fixture();
+        manager.start_bot(app.handle().clone(), &sessions, &record).unwrap();
+        manager.send_bot_message(app.handle().clone(), &sessions, &record.id,
+            "visible user message", "[bot-fixture] role then user message").unwrap();
+        let done = wait_for(&manager, &record.id, |snapshot| {
+            !snapshot.busy && snapshot.history.iter().any(|message| message.role == "assistant")
+        });
+        assert_eq!(done.history[0].text, "visible user message");
+        assert_eq!(done.history[1].text, "Bot prompt reached ACP");
+        assert!(sessions.drain_transitions().into_iter()
+            .any(|transition| transition.session_id == record.id && transition.to == SessionStatus::Completed));
+        manager.stop(&record.id, &sessions, app.handle()).unwrap();
+        let reopened = NativeAcpSessions::open_at_flavor(root.join("claude.json"), NativeChatFlavor::ClaudeChat).unwrap();
+        assert_eq!(reopened.snapshot(&record.id).unwrap().history, done.history);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scheduled_bot_turn_persists_original_conversation_and_settles_the_plan() {
+        use crate::automation::{self, AutomationAction, AutomationManager, AutomationTarget, AutomationTrigger, NewAutomation, OverlapPolicy};
+
+        let (root, manager, sessions, record, app) = claude_fixture();
+        let plan_path = root.join("plans.json");
+        let plans = AutomationManager::open_at(plan_path.clone()).unwrap();
+        let queue = crate::control::SessionActionQueue::open_at(root.join("mailbox.json"), root.join("outbox")).unwrap();
+        let projects = crate::multi_agent::MultiAgentStore::open_at(root.join("projects.json")).unwrap();
+        let now = automation::now_millis();
+        let plan = plans.create(NewAutomation {
+            name: "Build check".into(),
+            action: AutomationAction::BotConversation { bot_id: "fixture-bot".into(), group_id: Some("fixture-group".into()), body: "Check build".into() },
+            trigger: AutomationTrigger::BotCalendar { weekdays: vec![1], hour: 9, minute: 0, offset_minutes: Some(480) },
+            max_runs: None,
+            max_consecutive_failures: None,
+            overlap_policy: OverlapPolicy::Skip,
+        }, now).unwrap();
+        let (turn, _) = plans.begin_manual(&plan.id, &uuid::Uuid::new_v4().to_string(), None, now).unwrap().unwrap();
+        plans.register_target(&turn, AutomationTarget {
+            session_id: record.id.clone(), message_id: turn.clone(), project_id: None, task_id: None, run_id: None,
+            stage: "queued".into(), detail: String::new(),
+        }).unwrap();
+        let metadata = serde_json::from_value(json!({ "planId": plan.id, "planName": plan.name, "planOrigin": "manual" })).unwrap();
+        manager.start_bot(app.handle().clone(), &sessions, &record).unwrap();
+        manager.send_bot_message_with_origin(app.handle().clone(), &sessions, &record.id,
+            "Check build", "[bot-fixture] read the build result", Some(metadata), Some(&turn), &[]).unwrap();
+        plans.finish_dispatch(&plan.id, &turn, true, "queued".into(), now).unwrap();
+        let waiting = wait_for(&manager, &record.id, |snapshot| snapshot.pending_permission.is_some());
+        plans.reconcile(&queue, &sessions, &projects, automation::now_millis()).unwrap();
+        assert_eq!(plans.list()[0].recent_runs[0].stage.as_deref(), Some("waiting"));
+        let permission = waiting.pending_permission.unwrap();
+        manager.answer_permission(&record.id, permission["requestId"].as_str().unwrap(), true).unwrap();
+        let done = wait_for(&manager, &record.id, |snapshot| {
+            !snapshot.busy && snapshot.history.iter().any(|message| message.role == "assistant")
+        });
+        plans.reconcile(&queue, &sessions, &projects, automation::now_millis()).unwrap();
+        let saved = AutomationManager::open_at(plan_path).unwrap().list().remove(0);
+        let result = &saved.recent_runs[0];
+        assert_eq!(result.stage.as_deref(), Some("completed"));
+        assert_eq!(result.targets[0].session_id, record.id);
+        assert_eq!(result.targets[0].message_id, turn);
+        assert_eq!(done.history[0].id, turn);
+        assert_eq!(serde_json::to_value(&done.history[0].bot_metadata).unwrap()["planId"], plan.id);
+        assert!(done.history[1].text.contains("批准完成"));
+        manager.stop(&record.id, &sessions, app.handle()).unwrap();
+        let reopened = NativeAcpSessions::open_at_flavor(root.join("claude.json"), NativeChatFlavor::ClaudeChat).unwrap();
+        assert_eq!(reopened.snapshot(&record.id).unwrap().history, done.history);
+        drop(projects);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

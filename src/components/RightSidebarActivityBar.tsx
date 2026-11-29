@@ -8,6 +8,7 @@ import type { RightSidebarStartStyle, TerminalShell } from "../types";
 import { useEffect, useRef } from "react";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
@@ -18,8 +19,8 @@ import {
   RightSidebarStartStyleCorner,
 } from "./RightSidebarStartCreative";
 
-export type RightSidebarTab = "multi_agent" | "files" | "git" | "browser" | "start" | `terminal:${string}` | `${"files" | "git" | "browser" | "multi_agent"}:${string}`;
-export type SidebarTool = "files" | "browser" | "multi_agent" | "git" | TerminalShell;
+export type RightSidebarTab = "multi_agent" | "bots" | "files" | "git" | "browser" | "start" | `terminal:${string}` | `${"files" | "git" | "browser" | "multi_agent"}:${string}`;
+export type SidebarTool = "files" | "browser" | "multi_agent" | "bots" | "git" | TerminalShell;
 export interface SidebarResourceTab { id: RightSidebarTab; label: string }
 interface Props {
   activeTab: RightSidebarTab;
@@ -41,6 +42,7 @@ function ResourceIcon({ id }: { id: string }) {
   if (id === "browser") return <GlobeIcon size={16} />;
   if (id === "git") return <GitBranchIcon size={16} weight="regular" />;
   if (id === "multi_agent") return <RobotIcon size={16} />;
+  if (id === "bots") return <ChatCircleDotsIcon size={16} />;
   if (id === "terminal") return <TerminalIcon size={16} aria-hidden="true" />;
   return <HouseIcon size={16} />;
 }
@@ -132,6 +134,7 @@ export function RightSidebarStart({
         <button type="button" title={t("打开网页或搜索内容")} onClick={() => onOpenTool("browser")}><i className="right-sidebar-start-icon" aria-hidden="true"><GlobeIcon size={17} /></i><span>{t("浏览器")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
         <button type="button" title={t("查看 Git 更改与提交记录")} onClick={() => onOpenTool("git")}><i className="right-sidebar-start-icon" aria-hidden="true"><GitBranchIcon size={17} weight="regular" /></i><span>Git</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
         <button type="button" title={t("协调智能体任务与协作进度")} onClick={() => onOpenTool("multi_agent")}><i className="right-sidebar-start-icon" aria-hidden="true"><RobotIcon size={17} /></i><span>{t("多智能体")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
+        <button type="button" onClick={() => onOpenTool("bots")}><i className="right-sidebar-start-icon" aria-hidden="true"><ChatCircleDotsIcon size={17} /></i><span>Bots</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
       </div>
       {onStartStyleChange && (
         <RightSidebarStartStyleCorner

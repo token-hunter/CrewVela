@@ -226,6 +226,7 @@ export interface SessionWorktree {
 }
 
 export type AutomationTrigger =
+  | { kind: "bot_calendar"; weekdays: number[]; hour: number; minute: number; offsetMinutes: number | null }
   | { kind: "once"; at: number }
   | { kind: "interval"; minutes: number }
   | { kind: "daily"; hour: number; minute: number }
@@ -236,6 +237,7 @@ export type AutomationTrigger =
 // Legacy actions remain readable; new forms persist Agent identity explicitly.
 
 export type AutomationAction =
+  | { kind: "bot_conversation"; botId: string; groupId?: string | null; body: string }
   | { kind: "conversation_template"; templateId: "pr_review" | "issue_triage" | "release_check"; projectId: string; conversationId: string; agentId: string; body: string; creationId?: string }
   | { kind: "run_agent"; runtimeKind: AgentRuntimeKind; providerId: string | null; model: string | null; cwd: string; prompt: string }
   | { kind: "send_agent"; runtimeKind: AgentRuntimeKind; sessionId: string; body: string; projectId: string | null; agentId: string | null }
@@ -513,6 +515,7 @@ export interface AcpStatus {
 }
 
 export interface HarnessChatMessage {
+  botMetadata?: import("./bots").BotMessageMetadata;
   id: string;
   role: "user" | "assistant";
   text: string;

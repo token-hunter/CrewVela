@@ -15,6 +15,7 @@ export const SIDEBAR_SHORTCUT_OPTIONS: SidebarShortcutOption[] = [
   { id: "appearance", label: "外观", group: "通用" },
   { id: "companionship", label: "陪伴", group: "通用" },
   { id: "collaboration", label: "协作中心", group: "智能体" },
+  { id: "bots", label: "Bots", group: "智能体" },
   { id: "projectManagement", label: "项目管理", group: "智能体" },
   { id: "sharedMemory", label: "共享记忆", group: "智能体" },
   { id: "automation", label: "自动化", group: "智能体" },

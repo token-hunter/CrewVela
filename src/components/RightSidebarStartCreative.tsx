@@ -18,9 +18,10 @@ import {
 import { shellLabel, terminalShells } from "../platform";
 import type { RightSidebarStartStyle } from "../types";
 import type { SidebarTool } from "./RightSidebarActivityBar";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 
 interface StartToolEntry {
-  key: "files" | "terminal" | "browser" | "git" | "multi_agent";
+  key: "files" | "terminal" | "browser" | "git" | "multi_agent" | "bots";
   tool: SidebarTool;
   label: string;
   code: string;
@@ -198,6 +199,17 @@ export function RightSidebarStartCreative({
       disabled: false,
       accentColor: "#9b7af0",
       icon: <RobotIcon size={17} />,
+    },
+    {
+      key: "bots",
+      tool: "bots",
+      label: "Bots",
+      code: "BOTS",
+      num: "06",
+      title: "打开 Bots 对话",
+      disabled: false,
+      accentColor: "#d97757",
+      icon: <ChatCircleDotsIcon size={17} />,
     },
   ];
 

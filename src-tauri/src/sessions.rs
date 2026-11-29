@@ -627,6 +627,7 @@ struct AutomationTurnEvidence {
     session_id: String,
     prompt: String,
     bound_at: u64,
+    native: bool,
     stage: String,
     detail: String,
 }
@@ -2953,11 +2954,11 @@ impl SessionManager {
     pub(crate) fn bind_automation_message(&self, session: &str, message: &str, prompt: &str) {
         if !message.starts_with("automation-") { return; }
         let mut turns = self.automation_turns.lock().unwrap();
-        for previous in turns.values_mut().filter(|t| t.session_id == session && matches!(t.stage.as_str(), "submitted" | "running")) {
+        for previous in turns.values_mut().filter(|t| !t.native && t.session_id == session && matches!(t.stage.as_str(), "submitted" | "running")) {
             previous.stage = "unconfirmed".into(); previous.detail = "原会话已收到后续输入，上一轮结果未确认".into();
         }
         if turns.len() >= 1000 { turns.retain(|_, t| matches!(t.stage.as_str(), "submitted" | "running")); }
-        turns.entry(message.into()).or_insert_with(|| AutomationTurnEvidence { session_id:session.into(), prompt:prompt.into(), bound_at:now_nanos(), stage:"submitted".into(), detail:"文本已写入，等待 CLI 回执".into() });
+        turns.entry(message.into()).or_insert_with(|| AutomationTurnEvidence { session_id:session.into(), prompt:prompt.into(), bound_at:now_nanos(), native:false, stage:"submitted".into(), detail:"文本已写入，等待 CLI 回执".into() });
     }
 
     fn observe_automation_hook(&self, session: &str, name: &str, event: &serde_json::Value) {
@@ -2966,7 +2967,7 @@ impl SessionManager {
             event["prompt"].as_str().map(|p| claude_pasted_transcript_text(p).to_string())
         } else { event_prompt(event) };
         let mut turns = self.automation_turns.lock().unwrap();
-        for turn in turns.values_mut().filter(|t| t.session_id == session && t.bound_at < at && matches!(t.stage.as_str(), "submitted" | "running")) {
+        for turn in turns.values_mut().filter(|t| !t.native && t.session_id == session && t.bound_at < at && matches!(t.stage.as_str(), "submitted" | "running")) {
             if name == "UserPromptSubmit" {
                 if prompt.as_deref() == Some(turn.prompt.as_str()) && turn.stage == "submitted" {
                     turn.stage = "running".into(); turn.detail = "CLI 已确认收到本轮消息，正在执行".into();
@@ -2980,6 +2981,27 @@ impl SessionManager {
 
     pub(crate) fn automation_message_evidence(&self, message: &str) -> Option<(String, String)> {
         self.automation_turns.lock().unwrap().get(message).map(|t| (t.stage.clone(), t.detail.clone()))
+    }
+
+    pub(crate) fn start_native_automation_turn(&self, session: &str, turn: &str) {
+        let mut evidence = self.automation_turns.lock().unwrap();
+        if evidence.len() >= 1000 { evidence.retain(|_, t| matches!(t.stage.as_str(), "submitted" | "running")); }
+        evidence.insert(turn.into(), AutomationTurnEvidence {
+            session_id: session.into(), prompt: String::new(), bound_at: now_nanos(), native: true,
+            stage: "running".into(), detail: "Bot 已接手本轮计划".into(),
+        });
+    }
+
+    pub(crate) fn settle_native_automation_turn(&self, session: &str, turn: &str, outcome: SessionStatus) {
+        let mut evidence = self.automation_turns.lock().unwrap();
+        let Some(entry) = evidence.get_mut(turn).filter(|target| target.native && target.session_id == session) else { return; };
+        let (stage, detail) = match outcome {
+            SessionStatus::Completed => ("completed", "Bot 已完成本轮计划"),
+            SessionStatus::Stopped => ("cancelled", "Bot 本轮计划已取消"),
+            _ => ("failed", "Bot 本轮计划失败，详见原对话"),
+        };
+        entry.stage = stage.into();
+        entry.detail = detail.into();
     }
 
     pub fn agent_turn_summary_after(

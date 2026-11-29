@@ -162,7 +162,7 @@ export function AutomationPanel({
     manualRequests.current.set(key, requestId);
     try {
       const rows = await invoke<Automation[]>(acknowledge ? "acknowledge_automation_run" : stop ? "stop_automation_run" : "run_automation_now", acknowledge ? { id: item.id, runId: run?.id, confirmed: true } : stop ? { id: item.id, runId: run?.id } : { id: item.id, requestId, retryOf: run?.id ?? null });
-      listSequence.current += 1; setAutomations(rows); manualRequests.current.delete(key); setConfirmUnknownId(null);
+      listSequence.current += 1; setAutomations(rows.filter(item => item.action.kind !== "bot_conversation")); manualRequests.current.delete(key); setConfirmUnknownId(null);
     } catch (reason) { setError(String(reason)); }
     finally { mutationInFlight.current = false; setBusy(false); }
   };
@@ -259,7 +259,7 @@ export function AutomationPanel({
     try {
       const latest = await invoke<Automation[]>("list_automations");
       if (sequence === listSequence.current) {
-        setAutomations(latest);
+        setAutomations(latest.filter(item => item.action.kind !== "bot_conversation"));
         for (const [key,id] of manualRequests.current) if (latest.some(a => a.requestReceipts?.[id])) manualRequests.current.delete(key);
       }
     } catch (reason) {
@@ -419,7 +419,7 @@ export function AutomationPanel({
     if (trigger.kind === "daily") {
       return t("每天 {time}", { time: pad(trigger.hour) + ":" + pad(trigger.minute) });
     }
-    if (trigger.kind === "weekly") {
+    if (trigger.kind === "weekly" || trigger.kind === "bot_calendar") {
       const days = [...trigger.weekdays].sort((a, b) => a - b);
       const key = days.join(",");
       const label =

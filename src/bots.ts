@@ -1,0 +1,185 @@
+import { collaborationMemberTemplates } from "./collaborationMemberTemplates";
+import { translate } from "./interfaceLanguage";
+import type { Automation, AutomationAction, AutomationTrigger, HarnessSessionSnapshot } from "./types";
+
+export type BotNotifications = "inherit" | "important" | "all" | "muted";
+export type BotPresence = "idle" | "thinking" | "working" | "replying" | "waiting" | "blocked" | "done";
+export interface BotReply { sessionId: string; messageId: string; role: string }
+export interface BotMessageMetadata { replyTo?: BotReply; planId?: string; planName?: string; planOrigin?: string }
+export type BotPlan = Automation & {
+  action: Extract<AutomationAction, { kind: "bot_conversation" }>;
+  trigger: Extract<AutomationTrigger, { kind: "bot_calendar" }>;
+};
+export interface BotPlanInput {
+  id?: string; name: string; botId: string; groupId?: string; body: string;
+  weekdays: number[]; hour: number; minute: number; offsetMinutes: number | null;
+}
+export type BotConversationSettings =
+  | { kind: "private"; id: string; name: string; instructions: string; notifications: BotNotifications }
+  | { kind: "group"; id: string; name: string; botIds: string[]; defaultBotId: string; notifications: BotNotifications };
+
+export const botPresenceLabels: Record<BotPresence, string> = {
+  idle: "待命", thinking: "思考中", working: "执行中", replying: "正在回复", waiting: "等你确认", blocked: "受阻", done: "已完成",
+};
+
+export function botPresence(snapshot?: HarnessSessionSnapshot, error?: string, activity?: string): BotPresence {
+  const last = snapshot?.history[snapshot.history.length - 1];
+  if (snapshot?.pendingPermission) return "waiting";
+  if (error) return "blocked";
+  if (snapshot?.busy) {
+    if (last?.role === "assistant" && last.streamStatus === "streaming") return last.text ? "replying" : last.reasoning ? "thinking" : "working";
+    return activity === "assistant_delta" && last?.role === "assistant" && last.text ? "replying"
+      : activity === "assistant_delta" && last?.role === "assistant" && last.reasoning ? "thinking" : "working";
+  }
+  if (activity === "stopped") return "idle";
+  if (last?.streamStatus && ["failed", "interrupted", "abandoned"].includes(last.streamStatus)) return "blocked";
+  return last?.streamStatus === "completed" || activity === "completed" ? "done" : "idle";
+}
+
+export type BotRuntime = "codex_chat" | "claude_chat";
+
+export const botRuntimeLabels: Record<BotRuntime, string> = {
+  codex_chat: "Codex CLI",
+  claude_chat: "Claude Code",
+};
+
+export interface BotPreferences {
+  runtime: BotRuntime;
+  directory: "project" | "choose";
+  waiting: boolean;
+  failed: boolean;
+  completed: boolean;
+}
+
+export interface BotDraft {
+  name: string;
+  instructions: string;
+  runtime: BotRuntime;
+  projectId: string;
+  cwd: string | null;
+  trial: string | null;
+  templateId?: string | null;
+}
+
+export interface Bot extends Omit<BotDraft, "cwd"> {
+  id: string;
+  cwd: string;
+  notifications?: BotNotifications;
+}
+
+export interface BotGroup {
+  id: string;
+  name: string;
+  projectId: string;
+  members: { botId: string; sessionId: string }[];
+  formerMembers?: { botId: string; sessionId: string }[];
+  defaultBotId?: string | null;
+  notifications?: BotNotifications;
+  pullReviews?: BotGroupPullReview[];
+}
+
+export interface BotWorkspaceData {
+  revision: number;
+  bots: Bot[];
+  groups: BotGroup[];
+  preferences: BotPreferences;
+}
+
+export const defaultBotPreferences: BotPreferences = {
+  runtime: "codex_chat", directory: "project", waiting: true, failed: true, completed: false,
+};
+
+const engineeringExamples = [
+  { sample: "提交改动，附受影响文件、已运行的验证和剩余风险。", trial: "只读查看当前项目，列出可以手动验证的一条主流程和对应测试入口。" },
+  { sample: "按严重程度列出发现，每条附文件行号、触发条件和缺失测试。", trial: "对当前工作区的 Git 改动做只读审查，按严重程度列出有证据的问题。" },
+  { sample: "记录最小复现、已证实的根因、修复内容和回归结果。", trial: "只读查看当前项目的测试与日志入口，给出定位 Bug 所需的信息清单。" },
+  { sample: "列出候选版本、用例、验证证据及通过、失败和未测结果。", trial: "只读核对当前项目的测试配置，列出一组最小回归用例和所需环境。" },
+];
+
+export const botTemplates = [
+  ...collaborationMemberTemplates.map((template, index) => ({ ...template, ...engineeringExamples[index] })),
+  {
+    id: "ci-diagnosis", name: "CI 故障排查", summary: "定位流水线的失败步骤和证据。",
+    description: "使用用户提供的 CI 日志与当前项目配置定位第一个失败步骤。区分真正原因、随后报错和证据不足的假设。给出最小验证建议，未经用户明确授权不重跑或修改流水线。",
+    sample: "失败步骤：Windows 构建。证据：首条编译错误。下一步：本地验证该目标。",
+    trial: "只读检查本项目的 CI 配置，列出失败时最先核对的步骤和日志位置。",
+  },
+  {
+    id: "issue-triage", name: "Issue 分诊", summary: "分类、整理缺失信息并起草回复。",
+    description: "根据用户提供的 Issue 内容区分 Bug、需求和求助，列出可能重复项及可核对依据，指出缺少的场景、版本和复现步骤。给出回复草稿，未经明确授权不发布。",
+    sample: "分类：待确认的 Bug。需补充：版本、系统和复现步骤。附回复草稿。",
+    trial: "根据当前项目的 Issue 表单或贡献指南，整理收到 Bug 报告时要核对的信息。",
+  },
+  {
+    id: "release-check", name: "发布检查", summary: "核对构建、签名和安装实测记录。",
+    description: "检查当前项目的构建、签名、测试及安装实测证据。逐项标记已核对、缺证据或阻塞，说明发布条件。未经明确授权不发布、不推送、不替用户确认实测。",
+    sample: "发布检查报告.md\n构建与签名 · 已核对\nWindows x64 覆盖安装 · 待实测",
+    trial: "只读检查当前项目的发布要求和现有证据，输出发布阻塞项。遇到无法核实的实测，请标记待人工确认。",
+  },
+  {
+    id: "development-brief", name: "开发简报", summary: "汇总项目进展、阻塞和待确认事项。",
+    description: "只读汇总当前项目的提交与用户指定的工作记录。列出关键进展、阻塞、需要用户确认的事项及各自来源。不依据缺失记录推断已完成。",
+    sample: "已完成：构建改进。待确认：安装包覆盖测试。每项附来源。",
+    trial: "只读根据当前项目的最近提交，生成简短开发简报，并标出无法从提交确认的事项。",
+  },
+];
+
+// Template IDs are kept stable so duties shared with member templates can evolve independently.
+export type BotTemplate = (typeof botTemplates)[number];
+
+export function botTemplateId(bot?: Bot | null) {
+  if (!bot) return undefined;
+  return bot.templateId ?? botTemplates.find(template =>
+    bot.trial === template.trial || bot.trial === translate("en", template.trial))?.id;
+}
+
+export interface BotPullReview {
+  url: string;
+  status: {
+    title: string;
+    state: string;
+    isDraft: boolean;
+    reviewDecision: string;
+    mergeStateStatus: string;
+    mergeable: string;
+    statusCheckRollup: { name?: string; context?: string; workflowName?: string; status?: string; conclusion?: string; state?: string }[];
+  };
+  discussions: { path: string; line: number | null }[] | null;
+  discussionsError: string | null;
+  review: string | null;
+  reviewError: string | null;
+  partialDiff: boolean;
+}
+
+export interface BotGroupPullReview {
+  id: string;
+  botId: string;
+  requestedAt: number;
+  completedAt: number;
+  request: string;
+  report: BotPullReview;
+}
+
+export function groupPullRequest(message: string) {
+  if (!/(检查|审查|评审|合并|review|check|merge)/i.test(message)) return;
+  return message.match(/https:\/\/github\.com\/[a-z\d-]+\/[\w.-]+\/pull\/\d+/i)?.[0]
+    ?? message.match(/\bPR\s*#(\d+)\b/i)?.[0].replace(/^PR\s*/i, "");
+}
+
+export function resolveGroupBot(message: string, members: readonly Bot[], selectedId: string): Bot | undefined {
+  const mentions = new Map<number, Bot>();
+  for (const bot of members) {
+    const mention = `@${bot.name}`;
+    for (let index = message.indexOf(mention); index >= 0; index = message.indexOf(mention, index + mention.length)) {
+      const next = message[index + mention.length];
+      const before = !index || /[\s,，:：。！？!?（(]/u.test(message[index - 1]);
+      const after = !next || /[\s,，:：。！？!?）)]/u.test(next);
+      if (before && after && bot.name.length > (mentions.get(index)?.name.length ?? 0)) mentions.set(index, bot);
+    }
+  }
+  const targets = [...new Set(mentions.values())];
+  if (targets.length > 1) throw new Error("每条群消息请指定一位 Bot");
+  if (targets.length === 1) return targets[0];
+  if (/(^|\s)@[^\s]/u.test(message)) throw new Error("未找到被点名的群聊 Bot");
+  return members.find(bot => bot.id === selectedId) ?? members[0];
+}

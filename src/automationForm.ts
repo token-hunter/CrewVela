@@ -27,6 +27,7 @@ export interface AutomationFormAction {
 }
 export function automationFormFromAction(action: AutomationAction, sessions: SessionRecord[], agents: AgentProfile[]): AutomationFormAction {
   const form: AutomationFormAction = { runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "", projectId: "", agentId: "" };
+  if (action.kind === "bot_conversation") throw Error("请在 Bots 会话中编辑运行计划");
   if (action.kind === "conversation_template") return { ...form, mode: "member", projectId: action.projectId, agentId: action.agentId, prompt: action.body,
     runtime: agents.find(a => a.id === action.agentId && a.projectId === action.projectId)?.runtimeKind ?? "" };
   if (action.kind === "run_agent") return { ...form, runtime: action.runtimeKind, cwd: action.cwd, prompt: action.prompt };
