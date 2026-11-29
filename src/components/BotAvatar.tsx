@@ -9,6 +9,7 @@ import embroidery from "../assets/bot-avatars/embroidery.webp";
 import "../styles/bot-avatar.css";
 
 export const BotAvatarThemeContext = createContext<BotAvatarTheme>(defaultBotAvatarTheme);
+export const botConversationAvatarSize = 28;
 
 // Atlas coordinates are measured on the 1536 × 1024 originals. The WebP files
 // are exported at half size, with the same layout and aspect ratio.

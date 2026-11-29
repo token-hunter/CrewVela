@@ -4,8 +4,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowClockwise, ArrowElbowDownLeft, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, Lightning, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SidebarSimple, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, Lightning, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SidebarSimple, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
+import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationMentionHighlight } from "./ConversationMentionHighlight";
 import { ResizableConversationComposer } from "./ResizableConversationComposer";
 import { ConversationMarkdown } from "./ConversationMarkdown";
@@ -1578,10 +1579,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
               }}>
               <span id={sendScopeId} className="conversation-send-scope">{sendScopeLabel}</span><X size={13} aria-hidden="true" />
             </button> : <span id={sendScopeId} className="conversation-send-scope" title={sendScopeLabel}>{sendScopeLabel}</span>}
-           <button type="submit" className="conversation-send" aria-label={sendLabel} title={sendLabel} aria-describedby={sendScopeId}
-             disabled={busy || pickingFiles || (mentionOpen && mentionMultiple) || !healthy || !active || !runtimeReady || !!runtimeError || !projectId || (!draft.trim() && !draftFiles.length) || !!pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")}>
-             <ArrowElbowDownLeft size={17} aria-hidden="true" />
-           </button></div></div>
+           <ConversationSendButton label={sendLabel} describedBy={sendScopeId}
+             disabled={busy || pickingFiles || (mentionOpen && mentionMultiple) || !healthy || !active || !runtimeReady || !!runtimeError || !projectId || (!draft.trim() && !draftFiles.length) || !!pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")} />
+           </div></div>
         {membersOpen === "composer" && <div id={membersId} ref={membersMenu} className="conversation-recipient-menu" aria-label={t("选择参与成员")}><header><strong>{t("分工与托管成员")}</strong>
             <div className="conversation-recipient-actions">
               <button type="button" disabled={busy || !availablePlanMembers.length} onClick={() => setSelected(allRecipientsSelected ? [] : availablePlanMembers)}>{allRecipientsSelected ? "取消全选" : t("全选")}</button>

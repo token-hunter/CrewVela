@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Quotes } from "@phosphor-icons/react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useTranslation } from "../useInterfaceLanguage";
@@ -6,7 +6,7 @@ import { conversationQuote } from "../collaborationConversation";
 import "../styles/conversation-message-copy.css";
 
 /** Copy the authoritative message body, never DOM text containing status/actions. */
-export function ConversationMessageCopy({body, quoteSource}: {body:string; quoteSource?: string}) {
+export function ConversationMessageCopy({body, quoteSource, children}: {body:string; quoteSource?: string; children?: ReactNode}) {
   const t = useTranslation();
   const [copiedBody,setCopiedBody] = useState<string | null>(null);
   const [error,setError] = useState<{body:string;text:string} | null>(null);
@@ -42,9 +42,10 @@ export function ConversationMessageCopy({body, quoteSource}: {body:string; quote
   return <div className="conversation-message-actions">
     {error?.body===body && <span className="conversation-copy-error" role="alert">{error.text}</span>}
     <span className="conversation-copy-feedback" role="status">{copied ? "已复制" : ""}</span>
-    <span className="conversation-copy-action"><button type="button" className="conversation-copy-button" aria-label="复制消息" aria-describedby={tooltip} aria-busy={busy} disabled={busy} onClick={()=>void copy()}>{copied ? <Check size={17} aria-hidden="true"/> : <Copy size={17} aria-hidden="true"/>}</button><span id={tooltip} role="tooltip" className="conversation-copy-tooltip">{busy ? "正在复制…" : copied ? "已复制" : "复制消息"}</span></span>
+    {body.trim() && <span className="conversation-copy-action"><button type="button" className="conversation-copy-button" aria-label={t("复制消息")} aria-describedby={tooltip} aria-busy={busy} disabled={busy} onClick={()=>void copy()}>{copied ? <Check size={17} aria-hidden="true"/> : <Copy size={17} aria-hidden="true"/>}</button><span id={tooltip} role="tooltip" className="conversation-copy-tooltip">{t(busy ? "正在复制…" : copied ? "已复制" : "复制消息")}</span></span>}
     {quoteSource && <button type="button" className="conversation-copy-button" title={t("复制为话题引用")} aria-label={t("复制为话题引用")} disabled={busy} onClick={() => void copy(true)}>
       <Quotes size={17} aria-hidden="true" />
     </button>}
+    {children}
   </div>;
 }

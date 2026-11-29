@@ -433,6 +433,7 @@ export function AutomationPanel({
       return `${label} ${pad(trigger.hour)}:${pad(trigger.minute)}`;
     }
     if (trigger.kind === "cron") return `cron · ${trigger.expr}`;
+    if (trigger.kind === "bot_github") return `GitHub · ${trigger.repository} · ${trigger.branch}`;
     if (trigger.kind === "on_session_event" || trigger.kind === "on_session_event_filtered") {
       const scope = trigger.kind === "on_session_event_filtered" ? trigger.sessionId ? ` · 会话 ${trigger.sessionId.slice(0, 8)}` : trigger.projectId ? ` · 项目 ${trigger.projectId.slice(0, 8)}` : ` · ${AUTOMATION_LABELS[trigger.runtimeKind!] ?? "所选 Agent"}` : " · 旧任务：任意会话";
       return t(trigger.event === "completed" ? "会话完成时" : "会话失败时") + scope;
@@ -469,7 +470,7 @@ export function AutomationPanel({
         : t("已停用");
     }
     if (automation.nextRunAt) return formatDateTime(automation.nextRunAt);
-    if (automation.trigger.kind === "on_session_event" || automation.trigger.kind === "on_session_event_filtered") return t("等待事件");
+    if (automation.trigger.kind === "on_session_event" || automation.trigger.kind === "on_session_event_filtered" || automation.trigger.kind === "bot_github") return t("等待事件");
     return t("触发已结束");
   };
 

@@ -57,6 +57,8 @@ pub struct Automation {
     pub overlap_policy: OverlapPolicy,
     #[serde(default)]
     pub active_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_scan: Option<BotGithubScan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,10 +81,26 @@ pub enum AutomationTrigger {
     /// Bots calendar plans share the scheduler and can use a fixed UTC offset.
     #[serde(rename_all = "camelCase")]
     BotCalendar { weekdays: Vec<u32>, hour: u32, minute: u32, offset_minutes: Option<i32> },
+    #[serde(rename_all = "camelCase")]
+    BotGithub { repository: String, branch: String, event: BotGithubEvent },
     /// 会话状态事件：任一会话执行完成/失败时触发；一轮 poll 的一批事件合并触发一次。
     OnSessionEvent { event: SessionEventKind },
     #[serde(rename_all = "camelCase")]
     OnSessionEventFiltered { event: SessionEventKind, runtime_kind: Option<crate::multi_agent::AgentRuntimeKind>, project_id: Option<String>, session_id: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotGithubEvent { CiFailed, ReviewRequested }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotGithubScan {
+    pub checked_at: u64,
+    pub error: Option<String>,
+    pub initialized: bool,
+    #[serde(default)]
+    seen: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,7 +460,7 @@ fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
         } => next_weekly_after(weekdays, *hour, *minute, now),
         AutomationTrigger::Cron { expr } => next_cron_after(expr, now),
         AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => next_bot_calendar(weekdays, *hour, *minute, *offset_minutes, now),
-        AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
+        AutomationTrigger::BotGithub { .. } | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
     }
 }
 
@@ -457,7 +475,8 @@ fn advance_after_run(
         return None;
     }
     match trigger {
-        AutomationTrigger::Once { .. } | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
+        AutomationTrigger::Once { .. } | AutomationTrigger::BotGithub { .. }
+        | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
         AutomationTrigger::Interval { minutes } => Some(now + u64::from(*minutes) * 60_000),
         AutomationTrigger::Daily { hour, minute } => next_daily_after(*hour, *minute, now),
         AutomationTrigger::Weekly {
@@ -605,6 +624,17 @@ impl AutomationManager {
             Ok(())
         };
         match &input.trigger {
+            AutomationTrigger::BotGithub { repository, branch, .. } => {
+                let valid_repository = repository.split_once('/').is_some_and(|(owner, repo)| {
+                    !owner.is_empty() && owner.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                        && !repo.is_empty() && repo != "." && repo != ".."
+                        && repo.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+                });
+                anyhow::ensure!(valid_repository && repository.len() <= 200, "请输入 OWNER/REPO 格式的 GitHub 仓库");
+                anyhow::ensure!(!branch.is_empty() && branch.len() <= 200 && !branch.chars().any(|c| c.is_control() || c.is_whitespace()),
+                    "请输入完整的 GitHub 分支名");
+                anyhow::ensure!(matches!(input.action, AutomationAction::BotConversation { .. }), "此 GitHub 触发器只适用于 Bot 计划");
+            }
             AutomationTrigger::OnSessionEventFiltered { runtime_kind, project_id, session_id, .. } => {
                 let count = usize::from(runtime_kind.is_some()) + usize::from(project_id.is_some()) + usize::from(session_id.is_some());
                 if count != 1 || project_id.as_ref().is_some_and(|id| id.trim().is_empty()) || session_id.as_ref().is_some_and(|id| id.trim().is_empty()) {
@@ -641,7 +671,7 @@ impl AutomationManager {
             _ => {}
         }
         match &input.action {
-            AutomationAction::BotConversation { .. } => anyhow::ensure!(matches!(input.trigger, AutomationTrigger::BotCalendar { .. }), "Bots 计划需要日历时间"),
+            AutomationAction::BotConversation { .. } => anyhow::ensure!(matches!(input.trigger, AutomationTrigger::BotCalendar { .. } | AutomationTrigger::BotGithub { .. }), "请选择 Bots 计划的触发方式"),
             AutomationAction::ConversationTemplate(template) => {
                 if let Some(id) = &template.creation_id { uuid::Uuid::parse_str(id).context("无效的模板计划编号")?; }
                 if matches!(&input.trigger, AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. }) {
@@ -715,6 +745,7 @@ impl AutomationManager {
             recent_runs: Vec::new(),
             overlap_policy: input.overlap_policy,
             active_session_ids: Vec::new(),
+            github_scan: None,
         };
         let mut updated = items.clone();
         updated.push(automation.clone());
@@ -736,6 +767,7 @@ impl AutomationManager {
         }
         let reschedule = trigger_changed || item.max_runs != input.max_runs;
         item.name = input.name.trim().into();
+        if trigger_changed { item.github_scan = None; }
         item.trigger = input.trigger;
         item.action = input.action;
         item.max_runs = input.max_runs;
@@ -765,6 +797,7 @@ impl AutomationManager {
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or_else(|| anyhow!("未找到自动化任务: {id}"))?;
+            let was_enabled = item.enabled;
             item.enabled = enabled;
             item.next_run_at = if enabled {
                 // 一次性已跑过的任务重新启用没有意义，保持 None。
@@ -778,6 +811,9 @@ impl AutomationManager {
             };
             if enabled {
                 item.consecutive_failures = 0;
+                if !was_enabled && matches!(item.trigger, AutomationTrigger::BotGithub { .. }) {
+                    item.github_scan = None;
+                }
             }
             item.clone()
         };

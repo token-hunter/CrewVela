@@ -107,7 +107,7 @@ export function useBotsWorkspace(preview: boolean) {
       });
     };
     let disposed = false;
-    const listeners = ["codex-chat-update", "claude-chat-update"].map(name =>
+    const listeners = ["codex-chat-update", "claude-chat-update", "antigravity-bot-update"].map(name =>
       listen<NativeBotEvent>(name, event => { if (!disposed) onEvent(event); }).catch(() => undefined));
     const groupChanges = listen<number>("bots-group-deliveries-changed", ({ payload: revision }) => {
       if (disposed || revision <= current.current.revision) return;

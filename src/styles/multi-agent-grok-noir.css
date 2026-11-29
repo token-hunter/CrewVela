@@ -1876,22 +1876,6 @@
   padding: 2px 9px;
 }
 
-/* Iconic Grok Circular Pure-White / High-Contrast Up-Arrow Send Button */
-.collaboration-project-host[data-multi-agent-style="grok_noir"] .conversation-send {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--gn-cta-bg);
-  color: var(--gn-cta-fg);
-  transition: transform 130ms ease, opacity 130ms ease;
-}
-
-.collaboration-project-host[data-multi-agent-style="grok_noir"] .conversation-send:not(:disabled):hover {
-  background: var(--gn-cta-bg);
-  opacity: 0.92;
-  transform: scale(1.05);
-}
-
 /* ==================== Tasks Tab Harmony in Grok Noir ==================== */
 .collaboration-project-host[data-multi-agent-style="grok_noir"] .team-tasks-panel {
   background: var(--gn-shell);

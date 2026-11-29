@@ -473,6 +473,15 @@ pub(crate) fn is_standalone_codex_chat(session: &SessionRecord) -> bool {
         && session.multi_agent_agent_id.is_none()
 }
 
+pub(crate) fn can_host_antigravity_bot(session: &SessionRecord) -> bool {
+    session.kind == SessionKind::Terminal
+        && session.agent_runtime_kind.as_deref() == Some("antigravity")
+        && session.provider_id == "local-runtime-antigravity"
+        && session.multi_agent_project_id.is_none()
+        && session.multi_agent_agent_id.is_none()
+        && session.pty_id.is_none()
+}
+
 pub(crate) fn is_standalone_pi_chat(session: &SessionRecord) -> bool {
     session.kind == SessionKind::Terminal
         && session.agent_runtime_kind.as_deref() == Some("pi_chat")
@@ -1593,7 +1602,7 @@ impl SessionManager {
             .find(|session| session.id == id)
             .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
         let zcode_cli_projection = session.agent_runtime_kind.as_deref() == Some("zcode_cli") && session.provider_id == "local-runtime-zcode_cli" && session.multi_agent_project_id.is_none() && session.multi_agent_agent_id.is_none() && session.pty_id.is_none();
-        if !is_standalone_deepseek_harness(session) && !is_standalone_zcode(session) && !zcode_cli_projection && !is_standalone_claude_chat(session) && !is_standalone_kimi_chat(session) && !is_standalone_codex_chat(session) && !is_standalone_pi_chat(session) && !is_standalone_opencode_chat(session) {
+        if !is_standalone_deepseek_harness(session) && !is_standalone_zcode(session) && !zcode_cli_projection && !is_standalone_claude_chat(session) && !is_standalone_kimi_chat(session) && !is_standalone_codex_chat(session) && !is_standalone_pi_chat(session) && !is_standalone_opencode_chat(session) && !can_host_antigravity_bot(session) {
             return Err(anyhow!("会话不是独立原生 Agent 会话: {id}"));
         }
         let previous = session.clone();

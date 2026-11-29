@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     native_acp_sessions::{
-        HarnessSessionSnapshot, NativeAcpSessions, NativeClaudeSessions, NativeCodexChatSessions,
+        HarnessSessionSnapshot, NativeAcpSessions, NativeAntigravityBotSessions, NativeClaudeSessions, NativeCodexChatSessions,
     },
     sessions::{NewRuntimeSession, SessionManager},
 };
@@ -17,6 +17,7 @@ pub(crate) mod plans;
 pub(crate) mod group_chat;
 pub(crate) mod group_context;
 mod group_relay;
+pub(crate) mod github_watch;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,14 +35,17 @@ pub(crate) enum BotRuntime {
     #[default]
     CodexChat,
     ClaudeChat,
+    Antigravity,
 }
 
 impl BotRuntime {
+    const ALL: [Self; 3] = [Self::CodexChat, Self::ClaudeChat, Self::Antigravity];
 
     fn key(self) -> &'static str {
         match self {
             Self::CodexChat => "codex_chat",
             Self::ClaudeChat => "claude_chat",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -49,6 +53,7 @@ impl BotRuntime {
         match self {
             Self::CodexChat => app.state::<NativeCodexChatSessions>().0.clone(),
             Self::ClaudeChat => app.state::<NativeClaudeSessions>().0.clone(),
+            Self::Antigravity => app.state::<NativeAntigravityBotSessions>().0.clone(),
         }
     }
 }
@@ -180,6 +185,7 @@ pub(crate) struct BotsStore {
     path: PathBuf,
     lock: Mutex<()>,
     group_dispatching: Mutex<std::collections::HashSet<String>>,
+    github_polling: Mutex<std::collections::HashSet<String>>,
 }
 
 impl BotsStore {
@@ -188,6 +194,7 @@ impl BotsStore {
             path,
             lock: Mutex::new(()),
             group_dispatching: Mutex::new(std::collections::HashSet::new()),
+            github_polling: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -754,7 +761,7 @@ pub(crate) async fn bots_chat_snapshots(
     crate::blocking_command(move || {
         let workspace = app.state::<BotsStore>().read().map_err(crate::to_err)?;
         let mut snapshots = Vec::new();
-        for runtime in [BotRuntime::CodexChat, BotRuntime::ClaudeChat] {
+        for runtime in BotRuntime::ALL {
             let cli = runtime.manager(&app);
             for id in workspace.session_ids().filter(|id| cli.contains(id)) {
                 let mut snapshot = cli.snapshot(id).map_err(crate::to_err)?;
@@ -771,4 +778,20 @@ pub(crate) async fn bots_chat_snapshots(
         Ok(snapshots)
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) fn answer_antigravity_permission(
+    session_id: String, request_id: String, allow: bool, native: State<'_, NativeAntigravityBotSessions>,
+) -> Result<(), String> {
+    if !native.0.contains(&session_id) { return Err("未找到 Antigravity Bot 会话".into()); }
+    native.0.answer_permission(&session_id, &request_id, allow).map_err(crate::to_err)
+}
+
+#[tauri::command]
+pub(crate) fn cancel_antigravity_turn(
+    session_id: String, native: State<'_, NativeAntigravityBotSessions>,
+) -> Result<bool, String> {
+    if !native.0.contains(&session_id) { return Err("未找到 Antigravity Bot 会话".into()); }
+    native.0.cancel_turn(&session_id).map_err(crate::to_err)
 }

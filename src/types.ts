@@ -227,6 +227,7 @@ export interface SessionWorktree {
 
 export type AutomationTrigger =
   | { kind: "bot_calendar"; weekdays: number[]; hour: number; minute: number; offsetMinutes: number | null }
+  | { kind: "bot_github"; repository: string; branch: string; event: "ci_failed" | "review_requested" }
   | { kind: "once"; at: number }
   | { kind: "interval"; minutes: number }
   | { kind: "daily"; hour: number; minute: number }
@@ -270,6 +271,7 @@ export interface AutomationTarget {
 }
 
 export interface Automation {
+  githubScan?: { checkedAt: number; initialized: boolean; error?: string | null };
   requestReceipts?: Record<string, string>;
   overlapPolicy?: "skip" | "allow";
   activeSessionIds?: string[];

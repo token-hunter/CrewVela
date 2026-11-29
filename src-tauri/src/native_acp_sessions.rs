@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::acp::{terminate_acp_process, AcpConnection, AcpPromptResult, ManagedPermissionHandler};
 use crate::sessions::{is_standalone_claude_chat, is_standalone_codex_chat, is_standalone_deepseek_harness, is_standalone_kimi_chat, is_standalone_opencode_chat, SessionManager, SessionRecord, SessionStatus};
 
-/// 原生 ACP 聊天会话的运行时分支：dsh 走控制插件 + TCP 流，Claude / Kimi / Codex / OpenCode 只走标准 ACP。
+/// DeepSeek Harness 额外使用控制插件和 TCP 流，其余聊天使用标准 ACP。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeChatFlavor {
     DeepSeekHarness,
@@ -22,6 +22,7 @@ pub enum NativeChatFlavor {
     KimiChat,
     CodexChat,
     OpenCodeChat,
+    AntigravityBot,
 }
 
 impl NativeChatFlavor {
@@ -32,6 +33,7 @@ impl NativeChatFlavor {
             Self::KimiChat => "Kimi Code Chat",
             Self::CodexChat => "Codex Chat",
             Self::OpenCodeChat => "OpenCode Chat",
+            Self::AntigravityBot => "Antigravity CLI",
         }
     }
 
@@ -42,6 +44,7 @@ impl NativeChatFlavor {
             Self::KimiChat => "kimi-chat-update",
             Self::CodexChat => "codex-chat-update",
             Self::OpenCodeChat => "opencode-chat-update",
+            Self::AntigravityBot => "antigravity-bot-update",
         }
     }
 
@@ -52,6 +55,7 @@ impl NativeChatFlavor {
             Self::KimiChat => "kimi-chat-error",
             Self::CodexChat => "codex-chat-error",
             Self::OpenCodeChat => "opencode-chat-error",
+            Self::AntigravityBot => "antigravity-bot-error",
         }
     }
 
@@ -63,6 +67,7 @@ impl NativeChatFlavor {
             Self::CodexChat => "agent",
             // opencode 权限模型是逐工具 ask（映射审批卡片），没有全局 bypass mode。
             Self::OpenCodeChat => "default",
+            Self::AntigravityBot => "default",
         }
     }
 
@@ -73,6 +78,7 @@ impl NativeChatFlavor {
             Self::KimiChat => is_standalone_kimi_chat(record),
             Self::CodexChat => is_standalone_codex_chat(record),
             Self::OpenCodeChat => is_standalone_opencode_chat(record),
+            Self::AntigravityBot => crate::sessions::can_host_antigravity_bot(record),
         }
     }
 }
@@ -308,6 +314,16 @@ pub struct NativeCodexChatSessions(pub NativeAcpSessions);
 #[derive(Clone)]
 pub struct NativeOpenCodeChatSessions(pub NativeAcpSessions);
 
+#[derive(Clone)]
+pub struct NativeAntigravityBotSessions(pub NativeAcpSessions);
+
+impl NativeAntigravityBotSessions {
+    pub(crate) fn for_session<R: tauri::Runtime>(app: &AppHandle<R>, id: &str) -> Option<NativeAcpSessions> {
+        let manager = app.try_state::<Self>()?;
+        manager.0.contains(id).then(|| manager.0.clone())
+    }
+}
+
 impl NativeAcpSessions {
     pub fn open_at(path: PathBuf) -> Result<Self> {
         Self::open_at_flavor(path, NativeChatFlavor::DeepSeekHarness)
@@ -515,10 +531,15 @@ impl NativeAcpSessions {
         }).or(command_override);
         // 原生聊天统一注入启用的 stdio MCP（浏览器控制等）；http/sse 条目
         // 需要 agent 侧能力协商，暂不进入原生聊天。读取失败不阻塞会话启动。
-        let mut mcp_servers = crate::mcp::enabled_native_chat_servers().unwrap_or_else(|error| {
-            eprintln!("[crewvela] 读取原生聊天 MCP 配置失败：{error:#}");
+        let mut mcp_servers = if self.flavor == NativeChatFlavor::AntigravityBot {
+            // Keep the same CLI-owned tool configuration as Antigravity team chat.
             Vec::new()
-        });
+        } else {
+            crate::mcp::enabled_native_chat_servers().unwrap_or_else(|error| {
+                eprintln!("[crewvela] 读取原生聊天 MCP 配置失败：{error:#}");
+                Vec::new()
+            })
+        };
         if let Some(server) = shared_memory.then(|| crate::ai_memory::embedded::acp_server(record)).flatten() {
             mcp_servers.retain(|existing| existing["name"] != server["name"]);
             mcp_servers.push(server);
@@ -603,6 +624,14 @@ impl NativeAcpSessions {
                 return Err(anyhow!("OpenCode Chat 会话恢复失败：上游回退到了新会话，请新建会话；原消息历史保留"));
             }
             connection
+        } else if self.flavor == NativeChatFlavor::AntigravityBot {
+            AcpConnection::spawn_native_antigravity_bot(
+                &cwd, resume_id, permission_handler, Arc::clone(&live.process_id), command_override,
+            ).map_err(|error| {
+                if format!("{error:#}").to_ascii_lowercase().contains("authentication required") {
+                    error.context("请先打开 Antigravity CLI 登录，再重试 Bot")
+                } else { error }
+            })?
         } else {
             AcpConnection::spawn_native_deepseek_harness(
                 &cwd,
@@ -2827,9 +2856,101 @@ mod tests {
 
     #[test]
     fn scheduled_bot_turn_persists_original_conversation_and_settles_the_plan() {
-        use crate::automation::{self, AutomationAction, AutomationManager, AutomationTarget, AutomationTrigger, NewAutomation, OverlapPolicy};
+        assert_scheduled_bot_turn(claude_fixture());
+    }
 
-        let (root, manager, sessions, record, app) = claude_fixture();
+    fn antigravity_bot_fixture() -> (PathBuf, NativeAcpSessions, SessionManager, SessionRecord, tauri::App<tauri::test::MockRuntime>) {
+        let root = std::env::temp_dir().join(format!("cc-native-antigravity-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let sessions = SessionManager::open_at(root.join("records.json"), root.join("events")).unwrap();
+        let record = sessions.create_runtime(crate::sessions::NewRuntimeSession {
+            runtime_kind: "antigravity".into(), cwd: root.display().to_string(), project_id: None,
+        }).unwrap();
+        let mut manager = NativeAcpSessions::open_at_flavor(root.join("antigravity.json"), NativeChatFlavor::AntigravityBot).unwrap();
+        manager.test_peer = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/native-antigravity-acp.mjs"));
+        manager.register(&record.id, &record.cwd).unwrap();
+        (root, manager, sessions, record, tauri::test::mock_app())
+    }
+
+    #[test]
+    fn antigravity_bot_scheduled_turn_waits_for_one_time_approval() {
+        assert_scheduled_bot_turn(antigravity_bot_fixture());
+    }
+
+    #[test]
+    fn antigravity_bot_publishes_group_reply_and_settles_only_its_delivery() {
+        let (root, manager, sessions, record, app) = antigravity_bot_fixture();
+        let path = root.join("bots.json");
+        let turn_id = uuid::Uuid::new_v4().to_string();
+        fs::write(&path, serde_json::to_vec(&json!({
+            "bots": [{"id":"agy","name":"反重力复核","instructions":"只读","runtime":"antigravity","projectId":"project","cwd":record.cwd}],
+            "groups": [{"id":"group","name":"验收群","projectId":"project","members":[{"botId":"agy","sessionId":record.id}]}],
+            "groupMessages": [{
+                "id":"source","groupId":"group","createdAt":1,"text":"查一下","attachments":[],
+                "deliveries":[
+                    {"botId":"agy","sessionId":record.id,"turnId":turn_id,"stage":"starting"},
+                    {"botId":"other","sessionId":"other-session","turnId":"next-turn","stage":"queued"}
+                ]
+            }],
+            "groupContext":{"group":{"entries":[{
+                "messageId":"source","sessionId":"group","role":"user","author":"用户","text":"查一下"
+            }],"seen":{}}}
+        })).unwrap()).unwrap();
+        app.manage(crate::bots::BotsStore::new(path.clone()));
+        let metadata = serde_json::from_value(json!({
+            "groupMessageId":"source","groupContext":{"groupId":"group","through":1}
+        })).unwrap();
+        manager.start_bot(app.handle().clone(), &sessions, &record).unwrap();
+        manager.send_bot_message_with_origin(app.handle().clone(), &sessions, &record.id,
+            "查一下", "查一下", Some(metadata), Some(&turn_id), &[]).unwrap();
+        wait_for(&manager, &record.id, |snapshot| !snapshot.busy && snapshot.history.len() == 2);
+        let durable: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(durable["groupMessages"][0]["deliveries"][0]["stage"], "completed");
+        assert_eq!(durable["groupMessages"][0]["deliveries"][1]["stage"], "queued");
+        assert_eq!(durable["groupContext"]["group"]["entries"][1]["text"], "新会话");
+        assert_eq!(durable["groupContext"]["group"]["seen"][&record.id], 1);
+        manager.stop(&record.id, &sessions, app.handle()).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_bot_restores_exact_session_and_can_cancel() {
+        let (root, manager, sessions, record, app) = antigravity_bot_fixture();
+        manager.start_bot(app.handle().clone(), &sessions, &record).unwrap();
+        manager.send_bot_message(app.handle().clone(), &sessions, &record.id, "one", "one").unwrap();
+        let first = wait_for(&manager, &record.id, |snapshot| !snapshot.busy && snapshot.history.len() == 2);
+        assert_eq!(first.history[1].text, "新会话");
+        let remote_id = manager.locator(&record.id).unwrap().acp_session_id;
+        manager.stop(&record.id, &sessions, app.handle()).unwrap();
+
+        let mut reopened = NativeAcpSessions::open_at_flavor(manager.path.clone(), NativeChatFlavor::AntigravityBot).unwrap();
+        reopened.test_peer = manager.test_peer.clone();
+        reopened.start_bot(app.handle().clone(), &sessions, &record).unwrap();
+        assert_eq!(reopened.locator(&record.id).unwrap().acp_session_id, remote_id);
+        reopened.send_bot_message(app.handle().clone(), &sessions, &record.id, "two", "two").unwrap();
+        let second = wait_for(&reopened, &record.id, |snapshot| !snapshot.busy && snapshot.history.len() == 4);
+        assert_eq!(second.history[..2], first.history);
+        assert_eq!(second.history[3].text, "已恢复原会话");
+
+        reopened.send_bot_message(app.handle().clone(), &sessions, &record.id, "stop", "wait for cancellation").unwrap();
+        wait_for(&reopened, &record.id, |snapshot| snapshot.busy && snapshot.history.len() == 6);
+        assert!(reopened.cancel_turn(&record.id).unwrap());
+        wait_for(&reopened, &record.id, |snapshot| !snapshot.busy);
+        reopened.stop(&record.id, &sessions, app.handle()).unwrap();
+        reopened.mutate_store(|store| {
+            store.sessions.get_mut(&record.id).unwrap().acp_session_id = Some("wrong-session".into());
+            Ok(())
+        }).unwrap();
+        let error = reopened.start_bot(app.handle().clone(), &sessions, &record).unwrap_err();
+        assert!(format!("{error:#}").contains("不同的原生会话 ID"));
+        assert_eq!(reopened.locator(&record.id).unwrap().acp_session_id.as_deref(), Some("wrong-session"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn assert_scheduled_bot_turn(
+        (root, manager, sessions, record, app): (PathBuf, NativeAcpSessions, SessionManager, SessionRecord, tauri::App<tauri::test::MockRuntime>),
+    ) {
+        use crate::automation::{self, AutomationAction, AutomationManager, AutomationTarget, AutomationTrigger, NewAutomation, OverlapPolicy};
         let plan_path = root.join("plans.json");
         let plans = AutomationManager::open_at(plan_path.clone()).unwrap();
         let queue = crate::control::SessionActionQueue::open_at(root.join("mailbox.json"), root.join("outbox")).unwrap();
@@ -2871,7 +2992,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&done.history[0].bot_metadata).unwrap()["planId"], plan.id);
         assert!(done.history[1].text.contains("批准完成"));
         manager.stop(&record.id, &sessions, app.handle()).unwrap();
-        let reopened = NativeAcpSessions::open_at_flavor(root.join("claude.json"), NativeChatFlavor::ClaudeChat).unwrap();
+        let reopened = NativeAcpSessions::open_at_flavor(manager.path.clone(), manager.flavor).unwrap();
         assert_eq!(reopened.snapshot(&record.id).unwrap().history, done.history);
         drop(projects);
         fs::remove_dir_all(root).unwrap();

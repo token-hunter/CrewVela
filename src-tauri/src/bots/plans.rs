@@ -3,7 +3,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Manager, State};
 
 use super::{active_project, send, BotMessage, BotsStore, BotWorkspace, ScheduledSource};
-use crate::automation::{self, Automation, AutomationAction, AutomationManager, AutomationTarget, AutomationTrigger, NewAutomation, OverlapPolicy};
+use crate::automation::{self, Automation, AutomationAction, AutomationManager, AutomationTarget, AutomationTrigger, BotGithubEvent, NewAutomation, OverlapPolicy};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,9 +17,18 @@ pub(crate) struct PlanInput {
     hour: u32,
     minute: u32,
     offset_minutes: Option<i32>,
+    github: Option<GithubPlanInput>,
 }
 
-fn target_session<'a>(workspace: &'a BotWorkspace, bot_id: &str, group_id: Option<&str>) -> Result<&'a str> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GithubPlanInput {
+    repository: String,
+    branch: String,
+    event: BotGithubEvent,
+}
+
+pub(super) fn target_session<'a>(workspace: &'a BotWorkspace, bot_id: &str, group_id: Option<&str>) -> Result<&'a str> {
     let bot = workspace.bot(bot_id)?;
     active_project(&bot.project_id)?;
     match group_id {
@@ -52,8 +61,15 @@ pub(crate) fn bots_save_plan(input: PlanInput, store: State<'_, BotsStore>, stat
         let draft = NewAutomation {
             name: super::conversation_name(&input.name, "计划名称")?,
             action: AutomationAction::BotConversation { bot_id: input.bot_id, group_id: input.group_id, body: input.body },
-            trigger: AutomationTrigger::BotCalendar {
-                weekdays: input.weekdays, hour: input.hour, minute: input.minute, offset_minutes: input.offset_minutes,
+            trigger: match input.github {
+                Some(github) => AutomationTrigger::BotGithub {
+                    repository: github.repository.trim().to_ascii_lowercase(),
+                    branch: github.branch.trim().into(),
+                    event: github.event,
+                },
+                None => AutomationTrigger::BotCalendar {
+                    weekdays: input.weekdays, hour: input.hour, minute: input.minute, offset_minutes: input.offset_minutes,
+                },
             },
             max_runs: None,
             max_consecutive_failures: None,

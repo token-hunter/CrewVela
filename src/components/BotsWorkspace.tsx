@@ -1,23 +1,32 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowElbowDownLeft, ArrowLeft, At, File, Flask, Gear, MagnifyingGlass, Paperclip, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
+import { ArrowLeft, At, Bell, File, Flask, Gear, MagnifyingGlass, Paperclip, PencilSimple, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
+import { ConversationSendButton } from "./ConversationSendButton";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { botPresence, botPresenceLabels, botReplyText, botRuntimeLabels, botTemplateId, botTemplates, groupBotMentionName, groupBotMentions, groupPullRequest, type Bot, type BotGroup, type BotGroupDelivery, type BotPresence, type BotReply, type BotRuntime, type BotTemplate } from "../bots";
+import { botPlanOrigin, botPresence, botPresenceLabels, botQuestion, botReplyText, botRuntimeLabels, botTemplateId, botTemplateSetup, botTemplates, groupBotMentionName, groupBotMentions, groupPullRequest, type Bot, type BotGroup, type BotGroupDelivery, type BotPresence, type BotReply, type BotRuntime, type BotTemplate } from "../bots";
 import type { HarnessChatMessage, Project } from "../types";
 import type { BotsWorkspaceController } from "../useBotsWorkspace";
 import { useInterfaceLanguage, useTranslation } from "../useInterfaceLanguage";
 import { LocalizedErrorText } from "./LocalizedErrorText";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar, botConversationAvatarSize } from "./BotAvatar";
 import { BotGroupPrCard, BotPrCheck } from "./BotPrCheck";
 import { BotConversationDetails } from "./BotConversationDetails";
+import { ConversationMessageCopy } from "./ConversationMessageCopy";
 import "../styles/bots-workspace.css";
 
 const selectionKey = "crewvela-bots-selection";
-const conversationAvatarSize = 28;
 const memberPreviewAvatarSize = 19;
+const botRuntimes = Object.keys(botRuntimeLabels) as BotRuntime[];
 type FormView = "templates" | "blank" | "group";
+interface MessageEdit {
+  id: string;
+  text: string;
+  attachments: string[];
+  replyTo?: BotReply;
+  botIds?: string[];
+}
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const deliveryLabels: Record<BotGroupDelivery["stage"], string> = {
   queued: "已排队", starting: "正在连接", running: "已提交", completed: "已完成",
@@ -25,7 +34,7 @@ const deliveryLabels: Record<BotGroupDelivery["stage"], string> = {
 };
 
 function supportsPrCheck(bot?: Bot | null) {
-  return Boolean(bot && botTemplateId(bot) === "code-review");
+  return Boolean(bot && bot.runtime !== "antigravity" && botTemplateId(bot) === "code-review");
 }
 
 function BotStatus({ state, label }: { state: BotPresence; label: string }) {
@@ -56,6 +65,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [form, setForm] = useState<FormView | null>(null);
   const [side, setSide] = useState<"attention" | "details" | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [edits, setEdits] = useState<Record<string, MessageEdit | undefined>>({});
   const [attachments, setAttachments] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState("");
   const [chosenMentions, setChosenMentions] = useState<Record<string, Record<string, string>>>({});
@@ -64,7 +74,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [plansError, setPlansError] = useState("");
   const workspaceDomId = useId();
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+  const [error, setError] = useState<{ id: string; message: string; editId?: string } | null>(null);
   const [permissionAction, setPermissionAction] = useState(false);
   const [openPermission, setOpenPermission] = useState("");
   const [focusTarget, setFocusTarget] = useState("");
@@ -87,6 +97,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   }) ?? [];
   const relatedSessions = group ? [...group.members, ...(group.formerMembers ?? [])] : bot ? [{ botId: bot.id, sessionId: bot.id }] : [];
   const draft = drafts[conversationId] ?? "";
+  const edit = edits[conversationId];
   const files = attachments[conversationId] ?? [];
   const groupMessages = group ? (controller.workspace.groupMessages ?? []).filter(item => item.groupId === group.id) : [];
   const canonicalMessages = new Map(groupMessages.map(item => [item.id, item]));
@@ -116,8 +127,28 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     const permission = permissionDetails(controller.snapshots[target.sessionId]?.pendingPermission);
     return permission ? [{ ...target, permission }] : [];
   });
+  const questions = targets.flatMap(target => {
+    const history = controller.snapshots[target.sessionId]?.history ?? [];
+    const answered = new Set(history.flatMap(message => {
+      const source = message.botMetadata?.replyTo;
+      return message.role === "user" && source?.sessionId === target.sessionId && source.role === "assistant"
+        ? [source.messageId] : [];
+    }));
+    return history.flatMap(message => {
+      if (message.role !== "assistant" || message.streamStatus !== "completed" || answered.has(message.id)) return [];
+      const question = botQuestion(message.text);
+      return question ? [{ ...target, messageId: message.id, question }] : [];
+    });
+  });
+  const planIssues = controller.plans.flatMap(plan => {
+    const run = plan.recentRuns[plan.recentRuns.length - 1];
+    const detail = (plan.enabled ? plan.githubScan?.error : null)
+      || (run && ["failed", "skipped", "unconfirmed"].includes(run.stage ?? "") ? run.detail : undefined);
+    return detail ? [{ plan, detail }] : [];
+  });
+  const attentionCount = approvals.length + questions.length + planIssues.length;
   const visibleApprovals = approvals.filter(target => (target.group?.id ?? target.bot.id) === conversationId);
-  const visibleError = error?.id === conversationId ? error.message : relatedSessions.map(item => controller.errors[item.sessionId]).find(Boolean);
+  const visibleError = error?.id === conversationId && !error.editId ? error.message : relatedSessions.map(item => controller.errors[item.sessionId]).find(Boolean);
   const turnRunning = relatedSessions.some(item => controller.snapshots[item.sessionId]?.busy);
   const presence = (sessionId: string, privateBot = false): BotPresence => {
     const state = botPresence(controller.snapshots[sessionId], controller.errors[sessionId], controller.activities[sessionId]);
@@ -156,6 +187,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     ?? groupBots.find(item => item.id === group?.defaultBotId) ?? groupBots[0];
   const draftMentions = groupBotMentions(draft, groupBots, chosenMentions[conversationId]);
   const mentionedBots = draftMentions.bots;
+  const editMentions = edit && group ? groupBotMentions(edit.text, groupBots) : undefined;
+  const originalEditTargets = edit?.botIds?.flatMap(id => groupBots.filter(item => item.id === id));
+  const editNeedsRecipient = Boolean(edit?.botIds && originalEditTargets?.length !== edit.botIds.length && !editMentions?.bots.length);
   const messageId = (sessionId: string, messageKey: string, role = "user") => `${workspaceDomId}-${sessionId}-${messageKey}-${role}`;
   const findReply = (value?: BotReply) => value && messages.find(item => item.sessionId === value.sessionId && item.message.id === value.messageId && item.message.role === value.role);
   const replyAuthor = (item?: typeof messages[number]) => item?.message.role === "user" && !canonicalMessages.get(item.message.id)?.relay
@@ -272,30 +306,40 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     setSide(null);
   }
 
-  async function send(message: string, fromDraft: boolean) {
-    const paths = fromDraft ? files : [];
+  async function send(message: string, origin: "draft" | "trial" | MessageEdit) {
+    const fromDraft = origin === "draft";
+    const revision = typeof origin === "object" ? origin : undefined;
+    const paths = fromDraft ? files : revision?.attachments ?? [];
+    const replyTo = fromDraft ? reply : revision?.replyTo;
     if ((!message.trim() && !paths.length) || sending.current || (!group && turnRunning) || !selected) return;
     sending.current = true;
     setError(null);
-    const clearDraft = () => {
+    const clearSentInput = () => {
+      if (revision) {
+        setEdits(previous => previous[conversationId] === revision ? { ...previous, [conversationId]: undefined } : previous);
+      }
       if (!fromDraft) return;
       setDrafts(previous => previous[conversationId] === message ? { ...previous, [conversationId]: "" } : previous);
       setReplies(previous => previous[conversationId] === reply ? { ...previous, [conversationId]: undefined } : previous);
       if (paths.length) setAttachments(previous => ({ ...previous, [conversationId]: (previous[conversationId] ?? []).filter(path => !paths.includes(path)) }));
     };
-    const replyTo = fromDraft ? reply : undefined;
     try {
-      const mentions = group ? (fromDraft ? draftMentions : groupBotMentions(message, groupBots)) : undefined;
+      const mentions = group ? (fromDraft ? draftMentions : editMentions) : undefined;
       const named = mentions?.bots;
       if (named && !named.length && /(^|\s)@[^\s]/u.test(message)) throw new Error("未找到被点名的群聊 Bot");
-      const targets = named?.length ? named : [group ? defaultRecipient : bot].filter((item): item is Bot => !!item);
+      if (revision && editNeedsRecipient) {
+        throw new Error("原收件人已不在群聊，请用 @ 重新指定 Bot。");
+      }
+      const originalTargets = revision ? originalEditTargets : undefined;
+      const targets = named?.length ? named : originalTargets?.length ? originalTargets
+        : [group ? defaultRecipient : bot].filter((item): item is Bot => !!item);
       const [target] = targets;
       if (!target || !project) throw new Error("请先选择有效的项目和 Bot");
       if (!group && !isRuntimeEnabled(target.runtime)) throw new Error("该 Agent CLI 未启用");
       const pr = group && !mentions?.all && targets.length === 1 && !replyTo && !paths.length && supportsPrCheck(target) ? groupPullRequest(message) : undefined;
       if (pr && group) {
         if (groupCheck?.busy) throw new Error("已有 PR 正在检查");
-        void controller.checkPr(target.id, pr, language === "en", group.id, message).then(ok => { if (ok) clearDraft(); });
+        void controller.checkPr(target.id, pr, language === "en", group.id, message).then(ok => { if (ok) clearSentInput(); });
         if (fromDraft) setMention(null);
         return;
       }
@@ -313,15 +357,65 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       } else {
         await controller.send({ ...input, botId: target.id });
       }
-      clearDraft();
+      clearSentInput();
       if (fromDraft) setMention(null);
       setExpandedTrial(null);
     } catch (e) {
-      setError({ id: conversationId, message: e instanceof Error ? e.message : String(e) });
+      setError({ id: conversationId, message: e instanceof Error ? e.message : String(e), editId: revision?.id });
     } finally {
       sending.current = false;
       setPending(null);
     }
+  }
+
+  function messageActions(body: string, source?: MessageEdit) {
+    if (!body.trim() && !source) return null;
+    return <ConversationMessageCopy body={body}>
+      {source && <button type="button" className="conversation-copy-button bots-message-edit-button"
+        aria-label={t("编辑消息")} title={t("编辑消息")} aria-expanded={edit?.id === source.id}
+        disabled={Boolean(edit) || pending !== null || !project}
+        onClick={() => setEdits(previous => ({ ...previous, [conversationId]: source }))}>
+        <PencilSimple size={17} aria-hidden="true" />
+      </button>}
+    </ConversationMessageCopy>;
+  }
+
+  function messageEditor(id: string) {
+    if (edit?.id !== id) return null;
+    const busy = pending !== null || Boolean(groupCheck?.busy);
+    const recipients = editMentions?.bots.length ? editMentions.bots : originalEditTargets;
+    const editError = error?.id === conversationId && error.editId === id ? error.message : undefined;
+    const cancelEdit = () => {
+      setEdits(previous => ({ ...previous, [conversationId]: undefined }));
+      if (editError) setError(null);
+      requestAnimationFrame(() => document.getElementById(id)?.querySelector<HTMLButtonElement>(".bots-message-edit-button")?.focus());
+    };
+    return <form className="bots-message-editor" aria-label={t("编辑消息")} onSubmit={event => {
+      event.preventDefault();
+      if (!busy) void send(edit.text, edit);
+    }}>
+      <textarea autoFocus rows={3} maxLength={16000} aria-label={t("编辑用户消息")} value={edit.text} readOnly={busy}
+        onChange={event => {
+          const text = event.target.value;
+          setEdits(previous => ({ ...previous, [conversationId]: { ...edit, text } }));
+          if (editError) setError(null);
+        }}
+        onKeyDown={event => {
+          if (event.key === "Escape" && !busy && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelEdit();
+          }
+        }} />
+      {editNeedsRecipient ? <p className="bots-error">{t("原收件人已不在群聊，请用 @ 重新指定 Bot。")}</p>
+        : !!recipients?.length && <div className="bots-recipients"><span>{t("发送给")}</span>{recipients.map(item => <strong key={item.id}>{item.name}</strong>)}</div>}
+      {editError && <p className="bots-error" role="alert"><LocalizedErrorText source={editError} /></p>}
+      <div className="bots-message-editor-actions">
+        <span>{t("修改后会作为新消息发送。")}</span>
+        <button type="button" className="btn secondary" disabled={busy} onClick={cancelEdit}>{t("取消编辑")}</button>
+        <button type="submit" className="btn secondary" disabled={busy || editNeedsRecipient || !project || (!group && turnRunning) || (!edit.text.trim() && !edit.attachments.length)}>{t("发送修改")}</button>
+      </div>
+    </form>;
   }
 
   async function attachFiles() {
@@ -398,7 +492,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const latest = controller.snapshots[item.id]?.history.slice(-1)[0];
               return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name}
                 onContextMenu={event => { event.preventDefault(); select(item.id); setSide("details"); }}
-                onClick={() => select(item.id)} title={stateLabel(state)}><BotAvatar templateId={botTemplateId(item)} size={conversationAvatarSize} pose={state} animate />
+                onClick={() => select(item.id)} title={stateLabel(state)}><BotAvatar templateId={botTemplateId(item)} size={botConversationAvatarSize} pose={state} animate />
                 <span className="bots-roster-name"><strong>{item.name}</strong><small><BotStatus state={state} label={stateLabel(state)} />{latest?.text && <span> · {latest.text}</span>}</small></span>
                 {latest && <time dateTime={new Date(latest.createdAt).toISOString()}>{time(latest.createdAt)}</time>}</button>;
             })}
@@ -421,10 +515,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       <div className="bots-main">
         <header className="bots-chat-header">
           <div className="bots-chat-title">{group ? <span className="bots-group-avatar"><Users size={16} /></span>
-            : <BotAvatar templateId={botTemplateId(bot)} size={conversationAvatarSize} pose={privatePose} animate />}
+            : <BotAvatar templateId={botTemplateId(bot)} size={botConversationAvatarSize} pose={privatePose} animate />}
             <div><h2 aria-label={selected?.name}>{selected ? <button type="button" aria-label={t("编辑会话名称")} className="bots-title-button" onClick={() => setSide(side === "details" ? null : "details")}>{selected.name}</button> : "Bots"}</h2>
-              {selected && <small>{approvals.length ? <button className="bots-attention-toggle" type="button"
-                aria-label={`${t("待我处理")} · ${approvals.length}`} aria-pressed={side === "attention"} onClick={() => setSide(side === "attention" ? null : "attention")}>{chatStatus}</button> : chatStatus}
+              {selected && <small>{chatStatus}
                 {bot && <> · {botRuntimeLabels[bot.runtime]} · {project?.name ?? t("项目不可用")}</>}
                 {group && <> · {conversationPlans.find(plan => plan.enabled)?.name ?? project?.name ?? t("项目不可用")}</>}</small>}
             </div>
@@ -438,6 +531,10 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const label = `${item.name} · ${waiting?.title || controller.errors[member.sessionId] || stateLabel(state)}`;
               return <span key={member.sessionId} title={label} aria-label={label}><BotAvatar templateId={botTemplateId(item)} size={memberPreviewAvatarSize} pose={state} animate /><span data-state={state} className="bots-member-status" /></span>;
             })}</div>}
+            <button type="button" className="btn secondary" aria-label={`${t("待我处理")} · ${attentionCount}`}
+              title={t("待我处理")} aria-pressed={side === "attention"} onClick={() => setSide(side === "attention" ? null : "attention")}>
+              <Bell size={16} />{attentionCount > 0 && attentionCount}
+            </button>
             {selected && <button type="button" className="btn secondary" aria-pressed={side === "details"} onClick={() => setSide(side === "details" ? null : "details")}><Gear size={16} />{t("会话设置")}</button>}
           </div>
         </header>
@@ -453,7 +550,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 <div><strong>{t("可以开始对话了")}</strong><p>{t("给 Bot 发消息，或先试跑一条示例任务。")}</p></div>
                 {bot.trial && <button type="button" className="btn secondary" onClick={() => setExpandedTrial(expandedTrial === bot.id ? null : bot.id)}>{t("试跑一次")}</button>}
                 {expandedTrial === bot.id && bot.trial && <div className="bots-trial"><p>{t(bot.trial)}</p>
-                  <button type="button" className="btn" disabled={!project || pending !== null || turnRunning} onClick={() => void send(t(bot.trial!), false)}>{t("运行示例")}</button>
+                  <button type="button" className="btn" disabled={!project || pending !== null || turnRunning} onClick={() => void send(t(bot.trial!), "trial")}>{t("运行示例")}</button>
                 </div>}
               </div>}
               {group && !timeline.length && !groupCheck?.busy && <p className="bots-muted">{t("发消息或用 @ 指定 Bot。")}</p>}
@@ -464,13 +561,18 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 if (entry.kind !== "message") {
                   const { review } = entry;
                   const author = bots.find(item => item.id === review.botId);
-                  if (entry.kind === "pr-request") return <div key={`request-${review.id}`} id={messageId(group!.id, review.id)} tabIndex={-1}>
-                    {separator}<article className="bots-message is-mine"><span className="bots-user-avatar"><User size={21} /></span>
-                      <div className="bots-message-body"><div className="bots-message-head"><strong>{t("我")}</strong>{timestamp}</div>
-                        <div className="bots-message-bubble"><p className="bots-message-text">{review.request}</p></div></div></article>
-                  </div>;
+                  if (entry.kind === "pr-request") {
+                    const id = messageId(group!.id, review.id);
+                    return <div key={`request-${review.id}`} id={id} tabIndex={-1}>
+                      {separator}<article className="bots-message is-mine"><span className="bots-user-avatar"><User size={21} /></span>
+                        <div className="bots-message-body"><div className="bots-message-head"><strong>{t("我")}</strong>{timestamp}</div>
+                          <div className="bots-message-bubble">{messageEditor(id) ?? <p className="bots-message-text">{review.request}</p>}</div>
+                          {messageActions(review.request, { id, text: review.request, attachments: [], botIds: [review.botId] })}
+                        </div></article>
+                    </div>;
+                  }
                   return <div key={`review-${review.id}`}>{separator}<article className="bots-message" id={messageId(group!.id, review.id, "pr")} tabIndex={-1}>
-                    <BotAvatar templateId={botTemplateId(author)} size={conversationAvatarSize} pose={review.report.reviewError ? "blocked" : "done"} />
+                    <BotAvatar templateId={botTemplateId(author)} size={botConversationAvatarSize} pose={review.report.reviewError ? "blocked" : "done"} />
                     <div className="bots-message-body"><div className="bots-message-head"><strong>{author?.name ?? t("PR 审查")}</strong>
                       <BotStatus state={review.report.reviewError ? "blocked" : "done"} label={t(review.report.reviewError ? "审查未完成" : "审查完成")} />{timestamp}</div>
                       <div className="bots-message-bubble">
@@ -481,6 +583,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                           composer.current?.focus();
                         }} />
                       </div>
+                      {messageActions(review.report.review ?? "")}
                     </div></article></div>;
                 }
                 const { item } = entry;
@@ -493,14 +596,18 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 const mine = message.role === "user" && !planName && !delivery?.relay;
                 const id = messageId(sessionId, message.id, message.role);
                 const text = message.role === "assistant" ? botReplyText(message.text) : message.text;
+                const editSource = mine && (text.trim() || message.attachments?.length) ? {
+                  id, text, replyTo: source, attachments: message.attachments?.map(file => file.path) ?? [],
+                  botIds: group ? delivery?.deliveries.map(recipient => recipient.botId) ?? [botId] : undefined,
+                } : undefined;
                 const isActiveMessage = message.role === "assistant" && current?.[current.length - 1]?.id === message.id && controller.snapshots[sessionId]?.busy;
                 const pose = isActiveMessage ? presence(sessionId) : message.streamStatus === "completed" ? "done"
                   : ["failed", "interrupted", "abandoned"].includes(message.streamStatus ?? "") ? "blocked" : "idle";
                 if (!text.trim() && (isActiveMessage || (message.role === "assistant" && text !== message.text))) return null;
                 return <div key={`${sessionId}:${message.id}:${message.role}`}>{separator}<article className={`bots-message${mine ? " is-mine" : ""}`} id={id} tabIndex={-1}>
                 {mine ? <span className="bots-user-avatar"><User size={21} /></span>
-                  : <BotAvatar templateId={botTemplateId(bots.find(item => item.id === botId))} size={conversationAvatarSize} pose={pose} animate={Boolean(isActiveMessage)} />}
-                <div className="bots-message-body"><div className="bots-message-head"><strong>{planName ? `${t(message.botMetadata?.planOrigin === "manual" ? "手动运行" : "定时运行")} · ${planName}` : replyAuthor(item)}</strong>
+                  : <BotAvatar templateId={botTemplateId(bots.find(item => item.id === botId))} size={botConversationAvatarSize} pose={pose} animate={Boolean(isActiveMessage)} />}
+                <div className="bots-message-body"><div className="bots-message-head"><strong>{planName ? `${t(botPlanOrigin(message.botMetadata?.planOrigin))} · ${planName}` : replyAuthor(item)}</strong>
                   {isActiveMessage && <BotStatus state={pose} label={stateLabel(pose)} />}
                   {timestamp}
                   {delivery?.relay && <small>{t(delivery.relay.purpose === "question" ? "提问" : "交接")} · @{bots.find(bot => bot.id === delivery.deliveries[0]?.botId)?.name ?? t("历史成员")}</small>}
@@ -513,11 +620,12 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   }}><Quotes size={16} weight="fill" /><span><strong>{quoted.author}</strong> · {quoted.text ?? t("原消息尚不可用")}</span></button>}
                   {message.role === "assistant" ? <div className="bots-markdown"><ReactMarkdown
                     remarkPlugins={[remarkGfm]} skipHtml components={{ a: ({ children }) => <span>{children}</span>, img: ({ alt }) => <span>{alt}</span> }}
-                  >{text}</ReactMarkdown></div> : text && <p className="bots-message-text">{text}</p>}
+                  >{text}</ReactMarkdown></div> : messageEditor(id) ?? (text && <p className="bots-message-text">{text}</p>)}
                   {message.attachments?.map(file => <span key={file.uri} className="bots-file-chip"><Paperclip size={15} />{file.name}</span>)}
                   {message.streamStatus === "failed" || message.streamStatus === "interrupted" || message.streamStatus === "abandoned"
                     ? <small>{t("本轮未完成")}</small> : null}
                 </div>
+                {!isActiveMessage && message.streamStatus !== "streaming" && messageActions(text, editSource)}
                 {delivery && <div className="bots-deliveries" aria-label={t("投递状态")}>{delivery.deliveries.map(recipient => {
                   const snapshot = controller.snapshots[recipient.sessionId];
                   const replyStarted = recipient.stage === "running"
@@ -542,7 +650,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               </p>)}
               {visibleApprovals.map(target => <article className="bots-message" key={target.permission.id}
                 id={messageId(target.sessionId, target.permission.id, "permission")} tabIndex={-1}>
-                <BotAvatar templateId={botTemplateId(target.bot)} size={conversationAvatarSize} pose="waiting" animate />
+                <BotAvatar templateId={botTemplateId(target.bot)} size={botConversationAvatarSize} pose="waiting" animate />
                 <div className="bots-message-body"><div className="bots-message-head"><strong>{target.bot.name}</strong>
                   <BotStatus state="waiting" label={t("等你确认")} />{target.permission.at && <time>{time(target.permission.at)}</time>}</div>
                   <div className="bots-permission"><div className="bots-permission-summary"><Flask size={23} />
@@ -564,7 +672,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 if (!author) return null;
                 const at = controller.snapshots[item.sessionId]?.history.slice(-1)[0]?.createdAt || (group?.id === item.sessionId && groupCheck?.requestedAt);
                 return <article className="bots-message" key={item.sessionId} role="status">
-                  <BotAvatar templateId={botTemplateId(author)} size={conversationAvatarSize} pose="working" animate />
+                  <BotAvatar templateId={botTemplateId(author)} size={botConversationAvatarSize} pose="working" animate />
                   <div className="bots-message-body"><div className="bots-message-head"><strong>{author.name}</strong><BotStatus state="replying" label={t("正在回复…")} />
                     {at && <time>{time(at)}</time>}
                     {item.sessionId !== group?.id && <button type="button" className="bots-reply-button" onClick={() => void cancel(item.sessionId)}>{t("停止")}</button>}</div>
@@ -579,7 +687,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               <div ref={end} />
             </div>
             {(!group || groupCheck?.open) && <BotPrCheck botId={prBot?.id ?? ""} groupId={group?.id} enabled={Boolean(project && !turnRunning)} controller={controller} />}
-            {selected && <form className="bots-composer" onSubmit={event => { event.preventDefault(); void send(draft, true); }}>
+            {selected && <form className="bots-composer" onSubmit={event => { event.preventDefault(); void send(draft, "draft"); }}>
               {reply && <div className="bots-composer-quote"><button type="button" className="bots-quote" onClick={() => jump(reply.sessionId, reply.messageId, reply.role)}>
                 <strong>{t("回复")} {quotePreview(reply).author}</strong><span>{quotePreview(reply).text}</span></button>
                 <button type="button" className="btn btn-icon" aria-label={t("取消引用")} onClick={() => setReplies(previous => ({ ...previous, [conversationId]: undefined }))}><X size={15} /></button></div>}
@@ -612,10 +720,10 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                     }
                     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                       event.preventDefault();
-                      if (group || !turnRunning) void send(draft, true);
+                      if (group || !turnRunning) void send(draft, "draft");
                     }
                   }} />
-                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || (!group && turnRunning) || pending !== null || !project}><ArrowElbowDownLeft size={17} aria-hidden="true" /><span>{t("发送")}</span></button>
+                <ConversationSendButton label={t("发送消息")} disabled={(!draft.trim() && !files.length) || (!group && turnRunning) || pending !== null || !project} />
               </div>
               {mention && <div className="bots-mention-list" role="group" aria-label={t("@ 成员")}>
                 {mentionChoices.map((item, index) => <button key={item?.id ?? "@all"} type="button" className="btn secondary" aria-pressed={mention.index === index} onClick={() => chooseMention(item)}>
@@ -632,11 +740,35 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       </div>
       {side && <aside className="bots-inspector" aria-label={side === "attention" ? t("待我处理") : t("会话设置")}>
             <div className="bots-inspector-title"><strong>{side === "attention" ? t("待我处理") : t("会话设置")}</strong>
-              <button type="button" className="btn btn-icon" aria-label={t("关闭")} onClick={() => setSide(null)}><X size={17} /></button></div>
-            {side === "attention" ? (approvals.length ? approvals.map(target => <button className="btn secondary bots-attention-item" type="button" key={target.permission.id}
-              onClick={() => { select(target.group?.id ?? target.bot.id); setOpenPermission(target.permission.id); setSide(null); }}>
-              <strong>{target.bot.name}</strong><span>{target.permission.title ?? t("查看审批请求")}</span>
-            </button>) : <p className="bots-muted">{t("暂无待确认事项")}</p>) :
+              <button type="button" className="btn btn-icon" aria-label={t("关闭")} onClick={() => setSide(null)}><X size={16} /></button></div>
+            {side === "attention" ? <div className="bots-attention-list">
+              {!attentionCount && <p className="bots-muted">{t("暂无待确认事项")}</p>}
+              {approvals.map(target => <button className="btn secondary bots-attention-item" type="button" key={target.permission.id}
+                onClick={() => {
+                  select(target.group?.id ?? target.bot.id); setOpenPermission(target.permission.id); setSide(null);
+                  setFocusTarget(messageId(target.sessionId, target.permission.id, "permission"));
+                }}>
+                <strong>{target.bot.name}</strong><span>{target.permission.title ?? t("查看审批请求")}</span>
+              </button>)}
+              {questions.map(target => <button className="btn secondary bots-attention-item" type="button" key={`${target.sessionId}:${target.messageId}`}
+                onClick={() => {
+                  const id = target.group?.id ?? target.bot.id;
+                  select(id);
+                  setReplies(previous => ({ ...previous, [id]: { sessionId: target.sessionId, messageId: target.messageId, role: "assistant" } }));
+                  setSide(null);
+                  setFocusTarget(messageId(target.sessionId, target.messageId, "assistant"));
+                }}>
+                <strong>{target.bot.name} · {t("等待答复")}</strong><span>{target.question}</span>
+              </button>)}
+              {planIssues.map(({ plan, detail }) => <button className="btn secondary bots-attention-item" type="button" key={plan.id}
+                onClick={() => {
+                  select(plan.action.groupId ?? plan.action.botId);
+                  setSide("details");
+                  setFocusTarget(`bots-plan-${plan.id}`);
+                }}>
+                <strong>{plan.name} · {t("计划异常")}</strong><span><LocalizedErrorText source={detail} /></span>
+              </button>)}
+            </div> :
               <BotConversationDetails key={conversationId} bot={bot} group={group} bots={bots} controller={controller}
                 onOpenProject={project ? () => onOpenProject(project) : undefined} onOpenSettings={onOpenSettings}
                 onJump={jump} canRun={Boolean(project)} plansError={plansError} statusForMember={presence} />}
@@ -656,8 +788,8 @@ function BotCreateView({ templates, projects, preferredProjectId, controller, is
   const [name, setName] = useState(template ? t(template.name) : "");
   const [instructions, setInstructions] = useState(template ? t(template.description) : "");
   const [projectId, setProjectId] = useState(projects.find(item => item.id === preferredProjectId)?.id ?? projects[0]?.id ?? "");
-  const [runtime, setRuntime] = useState<BotRuntime>(isRuntimeEnabled(preferences.runtime) ? preferences.runtime
-    : preferences.runtime === "codex_chat" ? "claude_chat" : "codex_chat");
+  const [runtime, setRuntime] = useState<BotRuntime>(() => isRuntimeEnabled(preferences.runtime)
+    ? preferences.runtime : botRuntimes.find(isRuntimeEnabled) ?? preferences.runtime);
   const [cwd, setCwd] = useState("");
   const [chooseDirectory, setChooseDirectory] = useState(preferences.directory === "choose");
   const [busy, setBusy] = useState(false);
@@ -683,6 +815,7 @@ function BotCreateView({ templates, projects, preferredProjectId, controller, is
     } catch (e) { setError(String(e)); }
   }
 
+  const setup = template && botTemplateSetup[template.id];
   return <section className="bots-surface" aria-label={t(templates ? "从模板创建 Bot" : "创建空白 Bot")}>
     <div className="bots-form">
       <button className="btn secondary" type="button" onClick={onBack} disabled={busy}><ArrowLeft size={16} />{t("返回对话")}</button>
@@ -694,7 +827,12 @@ function BotCreateView({ templates, projects, preferredProjectId, controller, is
           <BotAvatar templateId={item.id} />{t(item.name)}</button>)}</div>}
         <form className="bots-form-fields" onSubmit={create}>
           {template && <><h3>{t(template.name)}</h3><p className="bots-muted">{t(template.summary)}</p>
-            <div className="bots-sample"><strong>{t("交付样例")}</strong><p>{t(template.sample)}</p></div></>}
+            <div className="bots-sample"><strong>{t("交付样例")}</strong><p>{t(template.sample)}</p></div>
+            <dl className="bots-template-setup">
+              <dt>{t("首次试跑")}</dt><dd>{t(template.trial)}</dd>
+              {setup && <><dt>{t("需要的连接")}</dt><dd>{t(setup.connection)}</dd>
+                <dt>{t("可选计划")}</dt><dd>{t(setup.plan)}</dd></>}
+            </dl></>}
           <label>{t("Bot 名称")}<input value={name} maxLength={64} required onChange={event => setName(event.target.value)} /></label>
           <label>{t("职责")}<textarea rows={3} maxLength={4000} value={instructions} required onChange={event => setInstructions(event.target.value)} /></label>
           <div className="bots-form-row">
@@ -702,7 +840,7 @@ function BotCreateView({ templates, projects, preferredProjectId, controller, is
               {!projects.length && <option value="">{t("请先添加项目")}</option>}
               {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label>Agent CLI<select aria-label="Agent CLI" value={runtime} onChange={event => setRuntime(event.target.value as BotRuntime)}>
-              {(Object.keys(botRuntimeLabels) as BotRuntime[]).map(kind => <option key={kind} value={kind} disabled={!isRuntimeEnabled(kind)}>{botRuntimeLabels[kind]}</option>)}
+              {botRuntimes.map(kind => <option key={kind} value={kind} disabled={!isRuntimeEnabled(kind)}>{botRuntimeLabels[kind]}</option>)}
             </select></label>
           </div>
           <label className="bots-check"><input type="checkbox" checked={chooseDirectory} onChange={event => setChooseDirectory(event.target.checked)} />{t("选择项目内的工作目录")}</label>

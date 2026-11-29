@@ -2,6 +2,54 @@
 use super::*;
 
 impl AutomationManager {
+    pub(crate) fn record_bot_github_scan(
+        &self, watch: &Automation, now: u64, events: Result<&[String], String>,
+    ) -> Result<bool> {
+        let mut items = self.items.lock().unwrap();
+        let mut next = items.clone();
+        let Some(item) = matching_github_watch(&mut next, watch) else { return Ok(false); };
+        let scan = item.github_scan.get_or_insert_with(BotGithubScan::default);
+        scan.checked_at = now;
+        let dispatch = match events {
+            Ok(keys) => {
+                let ready = scan.initialized;
+                if !ready { scan.seen.extend(keys.iter().cloned()); }
+                scan.initialized = true;
+                scan.error = None;
+                ready
+            }
+            Err(error) => { scan.error = Some(error); false }
+        };
+        self.persist(&next)?;
+        *items = next;
+        Ok(dispatch)
+    }
+
+    pub(crate) fn begin_bot_github_event(
+        &self, watch: &Automation, key: &str, now: u64,
+    ) -> Result<Option<(String, AutomationAction)>> {
+        let mut items = self.items.lock().unwrap();
+        let mut next = items.clone();
+        let Some(item) = matching_github_watch(&mut next, watch) else { return Ok(None); };
+        let Some(scan) = item.github_scan.as_mut().filter(|scan| scan.initialized) else { return Ok(None); };
+        if scan.seen.contains(key) || item.max_runs.is_some_and(|maximum| item.run_count >= maximum)
+            || item.recent_runs.iter().any(|run| is_active_stage(run.stage.as_deref().unwrap_or("unconfirmed")))
+        {
+            return Ok(None);
+        }
+        let run = new_run(now, "github", None);
+        let result = (run.id.clone(), item.action.clone());
+        scan.seen.insert(key.into());
+        item.run_count += 1;
+        item.last_run_at = Some(now);
+        item.recent_runs.push(run);
+        trim_history(item);
+        self.persist(&next)?;
+        *items = next;
+        self.dispatching.lock().unwrap().insert(watch.id.clone());
+        Ok(Some(result))
+    }
+
     pub(super) fn report_legacy_result(
         &self,
         id: &str,
@@ -511,4 +559,11 @@ impl AutomationManager {
         *items = next;
         Ok(())
     }
+}
+
+fn matching_github_watch<'a>(items: &'a mut [Automation], watch: &Automation) -> Option<&'a mut Automation> {
+    let AutomationTrigger::BotGithub { repository, branch, event } = &watch.trigger else { return None; };
+    items.iter_mut().find(|item| item.id == watch.id && item.enabled
+        && matches!(&item.trigger, AutomationTrigger::BotGithub { repository: repo, branch: target, event: kind }
+            if repo == repository && target == branch && kind == event))
 }

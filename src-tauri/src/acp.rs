@@ -446,6 +446,31 @@ impl AcpConnection {
         Ok(connection)
     }
 
+    pub(crate) fn spawn_native_antigravity_bot(
+        cwd: &str,
+        resume_session_id: Option<&str>,
+        permission_handler: ManagedPermissionHandler,
+        process_id: Arc<AtomicU32>,
+        command_override: Option<Command>,
+    ) -> Result<Self> {
+        let mut connection = Self::spawn_for_with_cli_identity(
+            ManagedAcpKind::Antigravity,
+            cwd,
+            resume_session_id,
+            Vec::new(),
+            &["default"],
+            false,
+            true,
+            process_id,
+            None,
+            command_override,
+            None,
+        )?;
+        connection.permission_handler = Some(permission_handler);
+        connection.single_use_permissions = true;
+        Ok(connection)
+    }
+
     pub(crate) fn spawn_native_deepseek_harness(
         cwd: &str,
         resume_session_id: Option<&str>,

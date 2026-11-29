@@ -44,11 +44,13 @@ export function botReplyText(text: string): string {
 }
 export type BotPlan = Automation & {
   action: Extract<AutomationAction, { kind: "bot_conversation" }>;
-  trigger: Extract<AutomationTrigger, { kind: "bot_calendar" }>;
+  trigger: Extract<AutomationTrigger, { kind: "bot_calendar" | "bot_github" }>;
 };
+export type BotGithubSettings = Omit<Extract<AutomationTrigger, { kind: "bot_github" }>, "kind">;
 export interface BotPlanInput {
   id?: string; name: string; botId: string; groupId?: string; body: string;
   weekdays: number[]; hour: number; minute: number; offsetMinutes: number | null;
+  github?: BotGithubSettings;
 }
 export type BotConversationSettings =
   | { kind: "private"; id: string; name: string; instructions: string; notifications: BotNotifications }
@@ -72,11 +74,12 @@ export function botPresence(snapshot?: HarnessSessionSnapshot, error?: string, a
   return last?.streamStatus === "completed" || activity === "completed" ? "done" : "idle";
 }
 
-export type BotRuntime = "codex_chat" | "claude_chat";
+export type BotRuntime = "codex_chat" | "claude_chat" | "antigravity";
 
 export const botRuntimeLabels: Record<BotRuntime, string> = {
   codex_chat: "Codex CLI",
   claude_chat: "Claude Code",
+  antigravity: "Antigravity CLI",
 };
 
 export const botAvatarThemeLabels = {
@@ -145,6 +148,21 @@ const engineeringExamples = [
   { sample: "记录最小复现、已证实的根因、修复内容和回归结果。", trial: "只读查看当前项目的测试与日志入口，给出定位 Bug 所需的信息清单。" },
   { sample: "列出候选版本、用例、验证证据及通过、失败和未测结果。", trial: "只读核对当前项目的测试配置，列出一组最小回归用例和所需环境。" },
 ];
+
+export const botTemplateSetup: Record<string, { connection: string; plan: string; instruction: string; github?: BotGithubSettings["event"] }> = {
+  "software-development": { connection: "本地项目与已登录的 Agent CLI", plan: "工作日开发检查", instruction: "只读核对项目改动和测试入口，汇报阻塞及最小下一步。" },
+  "code-review": { connection: "本地项目；GitHub 触发需登录 GitHub CLI", plan: "收到 PR 审查请求时检查", instruction: "对事件指定的改动进行只读审查，给出位置、影响和缺少的测试。", github: "review_requested" },
+  "bug-fix": { connection: "本地项目与问题日志", plan: "工作日故障跟踪", instruction: "只读复核已提供的故障证据，列出最新状态和仍缺少的输入。" },
+  "software-testing": { connection: "本地项目与测试环境", plan: "工作日回归检查", instruction: "核对最近改动需要复测的路径，标记缺少证据的项。" },
+  "ci-diagnosis": { connection: "本地日志；GitHub 触发需登录 GitHub CLI", plan: "CI 失败时检查", instruction: "核对失败流水线，列出最先失败的步骤、依据和下一项可验证的检查。", github: "ci_failed" },
+  "issue-triage": { connection: "Issue 文本；读取私有仓库需 GitHub 访问权限", plan: "工作日 Issue 汇总", instruction: "汇总当前会话已提供的 Issue，按严重程度列出待确认项与回复草稿。" },
+  "release-check": { connection: "本地构建、签名与实测记录", plan: "工作日发布巡检", instruction: "只读汇总发布阻塞、缺少的证据和可选的发版说明草稿。" },
+  "development-brief": { connection: "本地 Git 提交与指定工作记录", plan: "工作日开发简报", instruction: "根据本地提交和已提供记录汇总进展、阻塞和待确认事项，列出来源。" },
+};
+
+export function botPlanOrigin(origin?: string) {
+  return origin === "manual" ? "手动运行" : origin === "github" ? "GitHub 触发" : "定时运行";
+}
 
 export const botTemplates = [
   ...collaborationMemberTemplates.map((template, index) => ({ ...template, ...engineeringExamples[index] })),

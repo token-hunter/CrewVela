@@ -163,7 +163,7 @@ impl GroupPullReview {
     }
 }
 
-fn github(args: &[&str], limit: usize, operation: &str) -> Result<Vec<u8>> {
+pub(super) fn github(args: &[&str], limit: usize, operation: &str) -> Result<Vec<u8>> {
     github_in(args, limit, operation, None)
 }
 
@@ -303,6 +303,7 @@ fn check_pr(bot: &Bot, pr: PullRequest, language: &str) -> Result<PullReview> {
         match bot.runtime {
             BotRuntime::CodexChat => crate::codex_title_summary::answer_without_tools(instructions, &prompt),
             BotRuntime::ClaudeChat => crate::title_summary::review_with_claude(instructions, &prompt, CLAUDE_REVIEW_TIMEOUT),
+            BotRuntime::Antigravity => anyhow::bail!("Antigravity CLI 暂不支持只读 PR 检查"),
         }
     });
     let (review, review_error) = match result {
@@ -335,6 +336,7 @@ pub(crate) async fn bots_check_pr(
             let store = app.state::<BotsStore>();
             let workspace = store.read()?;
             let bot = workspace.bot(&bot_id)?.clone();
+            ensure!(bot.runtime != BotRuntime::Antigravity, "Antigravity CLI 暂不支持只读 PR 检查");
             ensure!(supports_pr_check(&bot), "此 Bot 不支持检查 PR");
             active_project(&bot.project_id)?;
             if let Some(id) = &group_id {

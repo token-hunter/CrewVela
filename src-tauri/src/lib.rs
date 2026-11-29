@@ -104,7 +104,7 @@ use control::{
     ControlWorkspaceTrustBatch, ControlWorkspaceTrustReceipt, ControlWorkspaceTrustStatus,
     DeliveryRecord, OutboxMessage, PermissionModeReceipt, QueuedMessage, SessionActionQueue,
 };
-use native_acp_sessions::{HarnessSessionSnapshot, NativeAcpSessions, NativeChatFlavor, NativeClaudeSessions, NativeCodexChatSessions, NativeKimiSessions, NativeOpenCodeChatSessions};
+use native_acp_sessions::{HarnessSessionSnapshot, NativeAcpSessions, NativeAntigravityBotSessions, NativeChatFlavor, NativeClaudeSessions, NativeCodexChatSessions, NativeKimiSessions, NativeOpenCodeChatSessions};
 use native_pi_sessions::NativePiSessions;
 use native_zcode_sessions::{NativeZCodeSessions, ZCodeSnapshot};
 use git_source_control::{GitActionReceipt, GitBranchOption, GitSettings, GitStatusSnapshot};
@@ -4714,6 +4714,9 @@ async fn resume_session(
         let record = session_state
             .get(&session_id)
             .ok_or_else(|| format!("未找到会话: {session_id}"))?;
+        if NativeAntigravityBotSessions::for_session(&app, &session_id).is_some() {
+            return Err("请在 Bots 工作区继续 Antigravity Bot 会话".into());
+        }
         session_switch::ensure_can_start(&session_id).map_err(to_err)?;
         if sessions::is_standalone_zcode(&record) {
             native_zcode.start(app, &session_state, &record).map_err(to_err)?;
@@ -4861,6 +4864,9 @@ fn stop_session(
     }
     let lifecycle = session_state.lifecycle_lock(&session_id);
     let _lifecycle = lifecycle.lock().unwrap();
+    if let Some(manager) = NativeAntigravityBotSessions::for_session(&app, &session_id) {
+        return manager.stop(&session_id, &session_state, &app).map_err(to_err);
+    }
     if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_deepseek_harness(&record)) {
         return native_acp.stop(&session_id, &session_state, &app).map_err(to_err);
     }
@@ -4905,6 +4911,9 @@ fn archive_session(
     let _lifecycle = lifecycle.lock().unwrap();
     let archived = (|| -> Result<SessionRecord, String> {
     let record = detach_session_runtime(&session_id, &pty_state, &session_state, &action_queue)?;
+    if let Some(manager) = NativeAntigravityBotSessions::for_session(&app, &session_id) {
+        return manager.archive(&session_id, &session_state, &app).map_err(to_err);
+    }
     if sessions::is_standalone_zcode(&record) { native_zcode.stop(&session_id,&session_state,&app).map_err(to_err)?; return session_state.archive(&session_id).map_err(to_err); }
     if sessions::is_standalone_deepseek_harness(&record) {
         return native_acp.archive(&session_id, &session_state, &app).map_err(to_err);
@@ -4968,6 +4977,9 @@ fn archive_project_sessions(
         let lifecycle = session_state.lifecycle_lock(&session.id);
         let _lifecycle = lifecycle.lock().unwrap();
         detach_session_runtime(&session.id, &pty_state, &session_state, &action_queue)?;
+        if let Some(manager) = NativeAntigravityBotSessions::for_session(&app, &session.id) {
+            manager.stop(&session.id, &session_state, &app).map_err(to_err)?;
+        }
         if sessions::is_standalone_zcode(session) { native_zcode.stop(&session.id,&session_state,&app).map_err(to_err)?; }
         if sessions::is_standalone_claude_chat(session) { native_claude.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
         if sessions::is_standalone_kimi_chat(session) { native_kimi.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
@@ -5045,6 +5057,10 @@ fn delete_session_inner<R: tauri::Runtime>(
         worktree_management::verify_process_owner(&record).map_err(to_err)?;
     }
     let record = detach_session_runtime(&session_id, &pty_state, &session_state, &action_queue)?;
+    let native_antigravity = NativeAntigravityBotSessions::for_session(app, session_id);
+    if let Some(manager) = &native_antigravity {
+        manager.stop(session_id, session_state, app).map_err(to_err)?;
+    }
     if sessions::is_standalone_deepseek_harness(&record) {
         native_acp.stop(&session_id, &session_state, &app).map_err(to_err)?;
     }
@@ -5067,7 +5083,9 @@ fn delete_session_inner<R: tauri::Runtime>(
         }
     }
     if let Some(usage) = usage_state { usage.drop_session(session_id); }
-    let deleted = if sessions::is_standalone_deepseek_harness(&record) {
+    let deleted = if let Some(manager) = native_antigravity {
+        manager.delete_with(session_id, || session_state.delete(session_id))
+    } else if sessions::is_standalone_deepseek_harness(&record) {
         native_acp.delete_with(session_id, || session_state.delete(session_id))
     } else if sessions::is_standalone_claude_chat(&record) {
         native_claude.0.delete_with(session_id, || session_state.delete(session_id))
@@ -5451,6 +5469,7 @@ fn automation_tick(
     collaboration_bridge: State<'_, CollaborationBridge>,
 ) -> Result<(), String> {
     bots::group_chat::pump(&app);
+    bots::github_watch::pump(&app);
     session_state.ingest_events().map_err(to_err)?;
     flush_cli_messages(
         &multi_agent_store,
@@ -6488,6 +6507,9 @@ fn pty_kill_all(
     native_codex.0.stop_all(&session_state, &app).map_err(to_err)?;
     native_pi.stop_all(&session_state, &app).map_err(to_err)?;
     native_opencode.0.stop_all(&session_state, &app).map_err(to_err)?;
+    if let Some(native) = app.try_state::<NativeAntigravityBotSessions>() {
+        native.0.stop_all(&session_state, &app).map_err(to_err)?;
+    }
     action_queue.clear();
     session_state.mark_all_stopped().map_err(to_err)
 }
@@ -6601,10 +6623,14 @@ pub fn run() {
                 NativeAcpSessions::open_at_flavor(config_dir.join("opencode-chat-sessions.json"), NativeChatFlavor::OpenCodeChat)
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
             );
+            let native_antigravity = NativeAntigravityBotSessions(
+                NativeAcpSessions::open_at_flavor(config_dir.join("antigravity-bot-sessions.json"), NativeChatFlavor::AntigravityBot)
+                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
+            );
             let native_pi = native_pi_sessions::NativePiSessions::open_at(config_dir.join("pi-chat-sessions.json"))
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             for record in session_manager.list() {
-                if (sessions::is_standalone_deepseek_harness(&record) || sessions::is_standalone_zcode(&record) || sessions::is_standalone_claude_chat(&record) || sessions::is_standalone_kimi_chat(&record) || sessions::is_standalone_codex_chat(&record) || sessions::is_standalone_pi_chat(&record) || sessions::is_standalone_opencode_chat(&record))
+                if (sessions::is_standalone_deepseek_harness(&record) || sessions::is_standalone_zcode(&record) || sessions::is_standalone_claude_chat(&record) || sessions::is_standalone_kimi_chat(&record) || sessions::is_standalone_codex_chat(&record) || sessions::is_standalone_pi_chat(&record) || sessions::is_standalone_opencode_chat(&record) || native_antigravity.0.contains(&record.id))
                     && matches!(record.status, SessionStatus::Pending | SessionStatus::Running | SessionStatus::Waiting)
                 {
                     session_manager
@@ -6619,6 +6645,7 @@ pub fn run() {
             app.manage(native_kimi);
             app.manage(native_codex);
             app.manage(native_opencode);
+            app.manage(native_antigravity);
             app.manage(native_pi);
             app.manage(session_manager);
             app.manage(bots::BotsStore::new(config_dir.join("bots-workspace.json")));
@@ -6781,6 +6808,8 @@ pub fn run() {
             bots::group_chat::bots_stop_group_delivery,
             bots::pull_request::bots_check_pr,
             bots::bots_chat_snapshots,
+            bots::answer_antigravity_permission,
+            bots::cancel_antigravity_turn,
             app_help::app_data_directory,
             general_settings::general_settings_save,
             terminal_fonts::terminal_fonts_list,
@@ -7162,6 +7191,12 @@ fn shutdown_all_sessions<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     if let (Some(m), Some(sessions)) = (app.try_state::<NativeOpenCodeChatSessions>(), app.try_state::<SessionManager>()) {
         if let Err(error) = m.0.stop_all(&sessions, app) {
             let _ = app.emit(NativeChatFlavor::OpenCodeChat.error_event_name(), error.to_string());
+            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
+        }
+    }
+    if let (Some(m), Some(sessions)) = (app.try_state::<NativeAntigravityBotSessions>(), app.try_state::<SessionManager>()) {
+        if let Err(error) = m.0.stop_all(&sessions, app) {
+            let _ = app.emit(NativeChatFlavor::AntigravityBot.error_event_name(), error.to_string());
             return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
         }
     }
