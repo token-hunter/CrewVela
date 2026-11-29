@@ -4,6 +4,8 @@ import { attentionOpenMode, type AttentionKind } from "./sidebarAttention";
 import { IS_MAC, isTerminalShell, shellLabel, terminalShells } from "./platform";
 import { existingViewPanel, type AppViewMenuProps, type ViewPanel } from "./appView";
 import { BotsWorkspace } from "./components/BotsWorkspace";
+import { BotAvatarThemeContext } from "./components/BotAvatar";
+import { defaultBotAvatarTheme } from "./bots";
 import { useBotsWorkspace } from "./useBotsWorkspace";
 import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
 import { sidebarTabKind } from "./components/RightSidebarActivityBar";
@@ -2726,13 +2728,15 @@ export default function App() {
                     )}
                     {mountedRightSidebarTabs.has("bots") && (
                       <div className={`right-sidebar-panel${activeRightSidebarTab === "bots" ? " active" : ""}`}>
-                        <BotsWorkspace controller={botsController} projects={activeProjects} preferredProjectId={activeProjectId}
-                          isRuntimeEnabled={isRuntimeEnabled} onOpenSettings={() => openSettingsSection("bots")}
-                          onOpenProject={project => {
-                            const [linked] = project.collaborationProjectIds ?? [];
-                            if (linked) openCollaborationSettings(linked);
-                            else openSettingsSection("projectManagement");
-                          }} />
+                        <BotAvatarThemeContext.Provider value={botsController.workspace.preferences.avatarTheme ?? defaultBotAvatarTheme}>
+                          <BotsWorkspace controller={botsController} projects={activeProjects} preferredProjectId={activeProjectId}
+                            isRuntimeEnabled={isRuntimeEnabled} onOpenSettings={() => openSettingsSection("bots")}
+                            onOpenProject={project => {
+                              const [linked] = project.collaborationProjectIds ?? [];
+                              if (linked) openCollaborationSettings(linked);
+                              else openSettingsSection("projectManagement");
+                            }} />
+                        </BotAvatarThemeContext.Provider>
                       </div>
                     )}
                     {sidebarTerminalIds.map(id => {

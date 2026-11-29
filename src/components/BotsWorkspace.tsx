@@ -15,6 +15,8 @@ import { BotConversationDetails } from "./BotConversationDetails";
 import "../styles/bots-workspace.css";
 
 const selectionKey = "crewvela-bots-selection";
+const conversationAvatarSize = 28;
+const memberPreviewAvatarSize = 19;
 type FormView = "templates" | "blank" | "group";
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -329,7 +331,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
             </div>
           </details>
         </header>
-        <label className="bots-search"><MagnifyingGlass size={20} />
+        <label className="bots-search"><MagnifyingGlass size={16} />
           <input ref={searchBox} type="search" aria-label={t("搜索 Bot 或会话")} placeholder={t("搜索 Bot 或会话")}
             value={search} onChange={event => setSearch(event.target.value)} />
           {search ? <button type="button" className="btn btn-icon" onClick={() => { setSearch(""); searchBox.current?.focus(); }} aria-label={t("清空搜索")}><X size={15} /></button> : <kbd>Ctrl + K</kbd>}
@@ -341,7 +343,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const latest = controller.snapshots[item.id]?.history.slice(-1)[0];
               return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name}
                 onContextMenu={event => { event.preventDefault(); select(item.id); setSide("details"); }}
-                onClick={() => select(item.id)} title={stateLabel(state)}><BotAvatar templateId={botTemplateId(item)} size={44} pose={state} animate />
+                onClick={() => select(item.id)} title={stateLabel(state)}><BotAvatar templateId={botTemplateId(item)} size={conversationAvatarSize} pose={state} animate />
                 <span className="bots-roster-name"><strong>{item.name}</strong><small><BotStatus state={state} label={stateLabel(state)} />{latest?.text && <span> · {latest.text}</span>}</small></span>
                 {latest && <time dateTime={new Date(latest.createdAt).toISOString()}>{time(latest.createdAt)}</time>}</button>;
             })}
@@ -354,7 +356,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const plan = controller.plans.find(plan => plan.action.groupId === item.id && plan.enabled);
               return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name}
               onContextMenu={event => { event.preventDefault(); select(item.id); setSide("details"); }}
-              onClick={() => select(item.id)}><span className="bots-group-avatar"><Users size={23} /></span>
+              onClick={() => select(item.id)}><span className="bots-group-avatar"><Users size={16} /></span>
               <span className="bots-roster-name"><strong>{item.name}</strong><small><BotStatus state={state} label={stateLabel(state)} />{plan && <span> · {plan.name}</span>}</small></span>
               {latest > 0 && <time dateTime={new Date(latest).toISOString()}>{time(latest)}</time>}</button>;
             })}
@@ -363,8 +365,8 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       </nav>
       <div className="bots-main">
         <header className="bots-chat-header">
-          <div className="bots-chat-title">{group ? <span className="bots-group-avatar"><Users size={28} /></span>
-            : <BotAvatar templateId={botTemplateId(bot)} size={50} pose={privatePose} animate />}
+          <div className="bots-chat-title">{group ? <span className="bots-group-avatar"><Users size={16} /></span>
+            : <BotAvatar templateId={botTemplateId(bot)} size={conversationAvatarSize} pose={privatePose} animate />}
             <div><h2 aria-label={selected?.name}>{selected ? <button type="button" aria-label={t("编辑会话名称")} className="bots-title-button" onClick={() => setSide(side === "details" ? null : "details")}>{selected.name}</button> : "Bots"}</h2>
               {selected && <small>{approvals.length ? <button className="bots-attention-toggle" type="button"
                 aria-label={`${t("待我处理")} · ${approvals.length}`} aria-pressed={side === "attention"} onClick={() => setSide(side === "attention" ? null : "attention")}>{chatStatus}</button> : chatStatus}
@@ -379,9 +381,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const state = presence(member.sessionId);
               const waiting = permissionDetails(controller.snapshots[member.sessionId]?.pendingPermission);
               const label = `${item.name} · ${waiting?.title || controller.errors[member.sessionId] || stateLabel(state)}`;
-              return <span key={member.sessionId} title={label} aria-label={label}><BotAvatar templateId={botTemplateId(item)} size={35} pose={state} animate /><span data-state={state} className="bots-member-status" /></span>;
+              return <span key={member.sessionId} title={label} aria-label={label}><BotAvatar templateId={botTemplateId(item)} size={memberPreviewAvatarSize} pose={state} animate /><span data-state={state} className="bots-member-status" /></span>;
             })}</div>}
-            {selected && <button type="button" className="btn secondary" aria-pressed={side === "details"} onClick={() => setSide(side === "details" ? null : "details")}><Gear size={20} />{t("会话设置")}</button>}
+            {selected && <button type="button" className="btn secondary" aria-pressed={side === "details"} onClick={() => setSide(side === "details" ? null : "details")}><Gear size={16} />{t("会话设置")}</button>}
           </div>
         </header>
         <div className="bots-chat-content">
@@ -408,12 +410,12 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   const { review } = entry;
                   const author = bots.find(item => item.id === review.botId);
                   if (entry.kind === "pr-request") return <div key={`request-${review.id}`} id={messageId(group!.id, review.id)} tabIndex={-1}>
-                    {separator}<article className="bots-message is-mine"><span className="bots-user-avatar"><User size={23} /></span>
+                    {separator}<article className="bots-message is-mine"><span className="bots-user-avatar"><User size={21} /></span>
                       <div className="bots-message-body"><div className="bots-message-head"><strong>{t("我")}</strong>{timestamp}</div>
                         <div className="bots-message-bubble"><p className="bots-message-text">{review.request}</p></div></div></article>
                   </div>;
                   return <div key={`review-${review.id}`}>{separator}<article className="bots-message" id={messageId(group!.id, review.id, "pr")} tabIndex={-1}>
-                    <BotAvatar templateId={botTemplateId(author)} size={45} pose={review.report.reviewError ? "blocked" : "done"} />
+                    <BotAvatar templateId={botTemplateId(author)} size={conversationAvatarSize} pose={review.report.reviewError ? "blocked" : "done"} />
                     <div className="bots-message-body"><div className="bots-message-head"><strong>{author?.name ?? t("PR 审查")}</strong>
                       <BotStatus state={review.report.reviewError ? "blocked" : "done"} label={t(review.report.reviewError ? "审查未完成" : "审查完成")} />{timestamp}</div>
                       <div className="bots-message-bubble">
@@ -439,8 +441,8 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   : ["failed", "interrupted", "abandoned"].includes(message.streamStatus ?? "") ? "blocked" : "idle";
                 if (isActiveMessage && !message.text) return null;
                 return <div key={`${sessionId}:${message.id}:${message.role}`}>{separator}<article className={`bots-message${mine ? " is-mine" : ""}`} id={messageId(sessionId, message.id, message.role)} tabIndex={-1}>
-                {mine ? <span className="bots-user-avatar"><User size={23} /></span>
-                  : <BotAvatar templateId={botTemplateId(bots.find(item => item.id === botId))} size={45} pose={pose} animate={Boolean(isActiveMessage)} />}
+                {mine ? <span className="bots-user-avatar"><User size={21} /></span>
+                  : <BotAvatar templateId={botTemplateId(bots.find(item => item.id === botId))} size={conversationAvatarSize} pose={pose} animate={Boolean(isActiveMessage)} />}
                 <div className="bots-message-body"><div className="bots-message-head"><strong>{planName ? `${t(message.botMetadata?.planOrigin === "manual" ? "手动运行" : "定时运行")} · ${planName}` : replyAuthor(item)}</strong>
                   {isActiveMessage && <BotStatus state={pose} label={stateLabel(pose)} />}
                   {timestamp}
@@ -464,7 +466,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 <strong>{t("运行计划")} · {plan.name}</strong> <small>{run.detail} · {new Date(run.at).toLocaleString()}</small>
               </p>)}
               {visibleApprovals.map(target => <article className="bots-message" key={target.permission.id}>
-                <BotAvatar templateId={botTemplateId(target.bot)} size={45} pose="waiting" animate />
+                <BotAvatar templateId={botTemplateId(target.bot)} size={conversationAvatarSize} pose="waiting" animate />
                 <div className="bots-message-body"><div className="bots-message-head"><strong>{target.bot.name}</strong>
                   <BotStatus state="waiting" label={t("等你确认")} />{target.permission.at && <time>{time(target.permission.at)}</time>}</div>
                   <div className="bots-permission"><div className="bots-permission-summary"><Flask size={23} />
@@ -478,7 +480,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 </div>
               </article>)}
               {groupCheck?.busy && groupCheck.request && <article className="bots-message is-mine">
-                <span className="bots-user-avatar"><User size={23} /></span><div className="bots-message-body"><div className="bots-message-head"><strong>{t("我")}</strong>{groupCheck.requestedAt && <time>{time(groupCheck.requestedAt)}</time>}</div>
+                <span className="bots-user-avatar"><User size={21} /></span><div className="bots-message-body"><div className="bots-message-head"><strong>{t("我")}</strong>{groupCheck.requestedAt && <time>{time(groupCheck.requestedAt)}</time>}</div>
                   <div className="bots-message-bubble"><p className="bots-message-text">{groupCheck.request}</p></div></div>
               </article>}
               {[...typing.map(item => ({ botId: item.botId, sessionId: item.sessionId })), ...(group && groupCheck?.busy && groupCheck.botId ? [{ botId: groupCheck.botId, sessionId: group.id }] : [])].map(item => {
@@ -486,7 +488,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 if (!author) return null;
                 const at = controller.snapshots[item.sessionId]?.history.slice(-1)[0]?.createdAt || (group?.id === item.sessionId && groupCheck?.requestedAt);
                 return <article className="bots-message" key={item.sessionId} role="status">
-                  <BotAvatar templateId={botTemplateId(author)} size={45} pose="working" animate />
+                  <BotAvatar templateId={botTemplateId(author)} size={conversationAvatarSize} pose="working" animate />
                   <div className="bots-message-body"><div className="bots-message-head"><strong>{author.name}</strong><BotStatus state="replying" label={t("正在回复…")} />
                     {at && <time>{time(at)}</time>}
                     {item.sessionId !== group?.id && <button type="button" className="bots-reply-button" onClick={() => void cancel(item.sessionId)}>{t("停止")}</button>}</div>
@@ -510,8 +512,8 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                   onClick={() => setAttachments(previous => ({ ...previous, [conversationId]: files.filter(item => item !== path) }))}><X size={14} /></button></span>)}</div>}
               <div className="bots-input-row">
                 {group && <button type="button" className="btn secondary" aria-label={t("选择 @ 成员")} aria-expanded={Boolean(mention)}
-                  onClick={() => setMention(mention ? null : { query: "", start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length, index: 0 })}><At size={20} /><span>{t("指定 Bot")}</span></button>}
-                <button type="button" className="btn secondary bots-attach" aria-label={t("添加附件")} disabled={!project} onClick={() => void attachFiles()}><Paperclip size={22} /></button>
+                  onClick={() => setMention(mention ? null : { query: "", start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length, index: 0 })}><At size={16} /><span>{t("指定 Bot")}</span></button>}
+                <button type="button" className="btn secondary bots-attach" aria-label={t("添加附件")} disabled={!project} onClick={() => void attachFiles()}><Paperclip size={16} /></button>
                 <textarea ref={composer} rows={1} maxLength={16000} aria-label={t("消息")} placeholder={group ? t("输入消息，支持 @ 指定 Bot…") : t("给 Bot 发消息…")}
                   value={draft} onChange={event => updateDraft(event.target.value, event.target.selectionStart)}
                   onKeyDown={event => {
@@ -531,7 +533,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                       if (!turnRunning && !groupCheck?.busy) void send(draft, true);
                     }
                   }} />
-                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || turnRunning || pending !== null || !project || groupCheck?.busy}><PaperPlaneTilt size={21} /><span>{t("发送")}</span></button>
+                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || turnRunning || pending !== null || !project || groupCheck?.busy}><PaperPlaneTilt size={17} /><span>{t("发送")}</span></button>
               </div>
               {mention && <div className="bots-mention-list" role="group" aria-label={t("@ 成员")}>
                 {mentionChoices.map((item, index) => <button key={item.id} type="button" className="btn secondary" aria-pressed={mention.index === index} onClick={() => chooseMention(item)}>

@@ -57,11 +57,24 @@ enum DirectoryDefault {
     Choose,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BotAvatarTheme {
+    Enamel,
+    #[default]
+    Toolbox,
+    NightLight,
+    Pixel,
+    Glaze,
+    Embroidery,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct BotPreferences {
     runtime: BotRuntime,
     directory: DirectoryDefault,
+    avatar_theme: BotAvatarTheme,
     waiting: bool,
     failed: bool,
     completed: bool,
@@ -72,6 +85,7 @@ impl Default for BotPreferences {
         Self {
             runtime: BotRuntime::CodexChat,
             directory: DirectoryDefault::Project,
+            avatar_theme: BotAvatarTheme::default(),
             waiting: true,
             failed: true,
             completed: false,
@@ -544,9 +558,15 @@ mod tests {
         let path = temp.join("bots.json");
         let store = BotsStore::new(path.clone());
         assert_eq!(store.read().unwrap().revision, 0);
+        assert_eq!(store.read().unwrap().preferences.avatar_theme, BotAvatarTheme::Toolbox);
+        fs::write(&path, r#"{"preferences":{"completed":true}}"#).unwrap();
+        let legacy = store.read().unwrap().preferences;
+        assert_eq!(legacy.avatar_theme, BotAvatarTheme::Toolbox);
+        assert!(legacy.completed);
         store
             .update(|workspace| {
                 workspace.preferences.runtime = BotRuntime::ClaudeChat;
+                workspace.preferences.avatar_theme = BotAvatarTheme::Pixel;
                 workspace.bots.push(Bot {
                     id: "private".into(),
                     name: "发布检查".into(),
@@ -577,6 +597,7 @@ mod tests {
             })
             .unwrap();
         let reopened = BotsStore::new(path.clone());
+        assert_eq!(reopened.read().unwrap().preferences.avatar_theme, BotAvatarTheme::Pixel);
         assert!(reopened
             .update(|workspace| {
                 workspace.bots.clear();

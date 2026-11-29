@@ -43,9 +43,22 @@ export const botRuntimeLabels: Record<BotRuntime, string> = {
   claude_chat: "Claude Code",
 };
 
+export const botAvatarThemeLabels = {
+  enamel: "A · 珐琅",
+  toolbox: "B · 工具箱",
+  night_light: "C · 夜灯",
+  pixel: "F · 像素",
+  glaze: "G · 釉面",
+  embroidery: "H · 刺绣",
+} as const;
+
+export type BotAvatarTheme = keyof typeof botAvatarThemeLabels;
+export const defaultBotAvatarTheme: BotAvatarTheme = "toolbox";
+
 export interface BotPreferences {
   runtime: BotRuntime;
   directory: "project" | "choose";
+  avatarTheme: BotAvatarTheme;
   waiting: boolean;
   failed: boolean;
   completed: boolean;
@@ -86,7 +99,7 @@ export interface BotWorkspaceData {
 }
 
 export const defaultBotPreferences: BotPreferences = {
-  runtime: "codex_chat", directory: "project", waiting: true, failed: true, completed: false,
+  runtime: "codex_chat", directory: "project", avatarTheme: defaultBotAvatarTheme, waiting: true, failed: true, completed: false,
 };
 
 const engineeringExamples = [

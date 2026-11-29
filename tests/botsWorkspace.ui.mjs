@@ -152,7 +152,7 @@ try {
   await choose("从模板创建");
   const templates = sidebar.getByRole("region", { name: "从模板创建 Bot" });
   assert.equal(await templates.locator(".bots-template-list button").count(), 8);
-  assert.equal(await templates.locator(".bots-template-list .bots-avatar").count(), 8);
+  assert.equal(await templates.locator('.bots-template-list .bots-avatar[data-theme-id="toolbox"]').count(), 8);
   await templates.getByRole("button", { name: "发布检查", exact: true }).click();
   await templates.getByText("发布检查报告.md", { exact: false }).waitFor();
   await templates.getByRole("button", { name: "创建 Bot", exact: true }).click();
@@ -204,14 +204,42 @@ try {
   const settings = page.getByRole("dialog");
   await settings.getByRole("heading", { name: "Bots 设置", exact: true }).waitFor();
   assert.equal(await settings.getByRole("button", { name: "从模板创建", exact: true }).count(), 0);
+  const avatarChoices = settings.getByRole("group", { name: "头像方案", exact: true });
+  assert.deepEqual(await avatarChoices.locator("input").evaluateAll(radios => radios.map(radio => radio.value)),
+    ["enamel", "toolbox", "night_light", "pixel", "glaze", "embroidery"]);
+  assert.equal(await avatarChoices.getByRole("radio", { name: "B · 工具箱", exact: true }).isChecked(), true);
+  const previewAssets = await avatarChoices.locator(".bots-avatar-body").evaluateAll(nodes => nodes.map(node =>
+    getComputedStyle(node).backgroundImage));
+  assert.equal(previewAssets.length, 48);
+  assert.equal(new Set(previewAssets).size, 6);
+  if (process.env.CREWVELA_BOTS_CAPTURE) {
+    await settings.screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bots-avatar-default.png` });
+  }
+  const styles = await avatarChoices.locator(".bots-avatar-choice").all();
+  const motions = [];
+  for (const style of styles) {
+    await style.hover();
+    motions.push(await style.locator(".bots-avatar-body").first().evaluate(node => getComputedStyle(node).animationName));
+  }
+  assert.deepEqual(motions, ["enamel", "toolbox", "night-light", "pixel", "glaze", "embroidery"].map(name => `bot-avatar-work-${name}`));
+  const memberAvatars = panel.locator(".bots-member-strip .bots-avatar");
+  const memberSizes = await memberAvatars.evaluateAll(nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight]));
+  await avatarChoices.getByRole("radio", { name: "F · 像素", exact: true }).check();
   await settings.getByLabel("默认 Agent CLI", { exact: true }).selectOption("claude_chat");
   await settings.getByRole("switch", { name: "运行完成", exact: true }).check();
   await settings.getByRole("button", { name: "保存设置", exact: true }).click();
   await page.waitForFunction(() => window.botsTest.workspace.preferences.completed);
   assert.equal(await page.evaluate(() => window.botsTest.workspace.preferences.runtime), "claude_chat");
+  assert.equal(await page.evaluate(() => window.botsTest.workspace.preferences.avatarTheme), "pixel");
+  await memberAvatars.first().locator(".bots-avatar-body").waitFor();
+  assert.equal(await panel.locator('.bots-avatar:not([data-theme-id="pixel"])').count(), 0);
+  assert.deepEqual(await memberAvatars.evaluateAll(nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])), memberSizes);
   if (process.env.CREWVELA_BOTS_CAPTURE) {
     await settings.screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bots-settings.png` });
   }
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Bots 设置", exact: true }).click();
+  assert.equal(await avatarChoices.getByRole("radio", { name: "F · 像素", exact: true }).isChecked(), true);
   await page.keyboard.press("Escape");
   await panel.locator(".bots-inspector").getByRole("button", { name: "关闭", exact: true }).click();
 
@@ -255,18 +283,12 @@ try {
   await panel.getByRole("heading", { name: "软件测试工程师", exact: true }).waitFor();
   await panel.getByRole("textbox", { name: "消息", exact: true }).fill("核对测试记录");
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
-  const tester = panel.locator(".bots-chat-title .bots-avatar[data-template=software-testing][data-pose=done]");
+  const tester = panel.locator(".bots-chat-title .bots-avatar[data-theme-id=pixel][data-template=software-testing][data-pose=done]");
   await tester.waitFor();
-  assert.equal(await tester.locator("circle").count(), 1);
+  assert.equal(await tester.locator(".bots-avatar-mark").textContent(), "✓");
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await tester.locator(".bots-avatar-body").evaluate(svg => getComputedStyle(svg).animationName), "none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const testerDoneAvatar = await tester.evaluate(svg => {
-    const clone = svg.cloneNode(true);
-    clone.setAttribute("width", "24");
-    clone.setAttribute("height", "24");
-    return clone.outerHTML;
-  });
   await panel.getByRole("button", { name: "发版验收群", exact: true }).click();
 
   const resizeMessage = "布局验证：在侧栏模式、拉宽工作面板、最大化和全屏之间切换，检查同一条消息能否重新换行，同时保留字号、头像和发送按钮的大小。";
@@ -289,18 +311,55 @@ try {
       lines: range.getClientRects().length,
       fonts: [font(".bots-roster header > strong"), font(".bots-roster-group > small"), font(".bots-chat-title h2"),
         font(".bots-message-text"), font(".bots-message-head time"), font(".bots-toolbar > button"), font(".bots-input-row textarea")],
+      chatScale: {
+        message: font(".bots-message-text"),
+        reply: font(".bots-markdown"),
+        author: font(".bots-message-head > strong"),
+        input: font(".bots-input-row textarea"),
+        replyAvatar: size(".bots-message > .bots-avatar"),
+        userAvatar: size(".bots-user-avatar"),
+        userIcon: size(".bots-user-avatar svg"),
+        memberAvatar: size(".bots-member-strip .bots-avatar"),
+        attachIcon: size(".bots-attach svg"),
+        sendIcon: size(".bots-input-row button[type=submit] svg"),
+      },
       sizes: Object.fromEntries([
         ["new", ".bots-create-menu > summary"], ["rosterBot", ".bots-roster-group button > .bots-avatar"],
         ["rosterGroup", ".bots-roster-group button > .bots-group-avatar"], ["title", ".bots-chat-title > .bots-group-avatar"],
-        ["member", ".bots-member-strip .bots-avatar"], ["sender", ".bots-user-avatar"], ["reply", ".bots-message > svg"],
+        ["member", ".bots-member-strip .bots-avatar"], ["sender", ".bots-user-avatar"], ["reply", ".bots-message > .bots-avatar"],
         ["settings", ".bots-toolbar > button"], ["mention", ".bots-input-row button[aria-expanded]"],
         ["attach", ".bots-input-row .bots-attach"], ["send", ".bots-input-row button[type=submit]"],
       ].map(([name, selector]) => [name, size(selector)])),
     };
   }, resizeMessage);
   const wideLayout = await measureLayout();
+  const teamPage = await browser.newPage({ viewport: { width: wideLayout.width, height: 930 } });
+  await teamPage.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html`);
+  await teamPage.locator(".conversation-message.agent").first().waitFor();
+  const teamScale = await teamPage.locator(".collaboration-conversation").evaluate(element => {
+    const font = selector => getComputedStyle(element.querySelector(selector)).fontSize;
+    const size = selector => {
+      const { width, height } = element.querySelector(selector).getBoundingClientRect();
+      return [Math.round(width), Math.round(height)];
+    };
+    return {
+      message: font(".conversation-message.user .conversation-message-body"),
+      reply: font(".conversation-message.agent .conversation-message-body"),
+      author: font(".conversation-message.agent header strong"),
+      input: font(".conversation-composer textarea"),
+      replyAvatar: size(".conversation-message.agent .conversation-avatar"),
+      userAvatar: size(".conversation-user-avatar"),
+      userIcon: size(".conversation-user-avatar svg"),
+      memberAvatar: size(".conversation-member-preview img"),
+      attachIcon: size(".conversation-composer-tools-trigger svg"),
+      sendIcon: size(".conversation-send svg"),
+    };
+  });
+  assert.deepEqual(wideLayout.chatScale, teamScale);
+  await teamPage.close();
   function checkFixedSizes(view, actual) {
     assert.deepEqual(actual.fonts, wideLayout.fonts, `${view} changes font sizes`);
+    assert.deepEqual(actual.chatScale, wideLayout.chatScale, `${view} changes chat scale`);
     assert.deepEqual(actual.sizes, wideLayout.sizes, `${view} changes avatar or button sizes`);
   }
 
@@ -359,32 +418,7 @@ try {
   assert.equal(widths.width, widths.content);
   if (process.env.CREWVELA_BOTS_CAPTURE) {
     await templates.screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bots-narrow.png` });
-    const avatars = await templates.locator(".bots-template-list button").evaluateAll(buttons =>
-      buttons.map(button => ({ name: button.textContent.trim(), svg: button.querySelector("svg").outerHTML,
-        id: button.querySelector("svg").dataset.template })));
-    const testingAvatar = avatars.find(avatar => avatar.id === "software-testing");
-    testingAvatar.svg = testerDoneAvatar;
-    const overview = await browser.newPage({ viewport: { width: 1080, height: 720 }, deviceScaleFactor: 2 });
-    await overview.setContent(`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>CrewVela Bots</title>
-      <style>
-        *{box-sizing:border-box}body{margin:0;background:#17181b;color:#f3f1ed;font:15px/1.5 "Microsoft YaHei UI",sans-serif}
-        main{padding:36px 42px 42px}.eyebrow{font-size:13px;color:#b8b7bf}h1{font-size:33px;margin:6px 0 22px}
-        .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:11px}article{background:#202125;border:1px solid #34343b;
-        border-radius:13px;text-align:center;display:grid;justify-items:center;padding:13px 10px 12px}
-        .hero svg{width:96px;height:96px;display:block}h2{font-size:14px;margin:4px 0 9px}
-        .scales{display:flex;align-items:center;gap:8px;padding:2px 8px;border-radius:6px;background:#17181b}
-        .scales svg{display:block}.scales .light{background:#eeeae2;border-radius:5px}
-      </style><main><div class="eyebrow">CrewVela / Bots</div><h1>内置 Bot 头像</h1><div class="cards"></div></main></html>`);
-    await overview.locator(".cards").evaluate((host, cards) => {
-      for (const { name, svg } of cards) {
-        const card = document.createElement("article");
-        card.innerHTML = `<div class="hero">${svg}</div><h2></h2><div class="scales">${svg}<span class="light">${svg}</span></div>`;
-        card.querySelector("h2").textContent = name;
-        host.appendChild(card);
-      }
-    }, avatars);
-    await overview.locator("main").screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bot-avatars.png` });
-    await overview.close();
+    await templates.locator(".bots-template-list").screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bot-avatars.png` });
   }
 
   await templates.getByRole("button", { name: "返回对话", exact: true }).click();
@@ -560,7 +594,7 @@ try {
     await panel.screenshot({ path: `${process.env.CREWVELA_BOTS_CAPTURE}/bots-reference-light.png`, animations: "disabled" });
   }
   assert.deepEqual(errors, []);
-  console.log("Bots 工作区通过：入口、模板、会话改名、搜索、群聊 @、引用定位、附件、审批、计划回流、群聊 PR 卡片和修复任务、窄屏、侧栏拖拽／最大化／全屏尺寸一致");
+  console.log("Bots 工作区通过：六套头像及动效、默认 B、选择保存和重开、群聊与审批回归、窄屏和全屏尺寸一致");
 } finally {
   await browser.close();
 }
