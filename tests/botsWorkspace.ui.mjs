@@ -356,6 +356,9 @@ try {
     };
   });
   assert.deepEqual(wideLayout.chatScale, teamScale);
+  const botsSendIcon = await panel.locator(".bots-input-row button[type=submit] svg").innerHTML();
+  const teamSendIcon = await teamPage.locator(".conversation-send svg").innerHTML();
+  assert.equal(botsSendIcon, teamSendIcon, "Bots and Multi-Agent render the same send icon");
   await teamPage.close();
   function checkFixedSizes(view, actual) {
     assert.deepEqual(actual.fonts, wideLayout.fonts, `${view} changes font sizes`);

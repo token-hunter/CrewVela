@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, At, File, Flask, Gear, MagnifyingGlass, Paperclip, PaperPlaneTilt, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
+import { ArrowElbowDownLeft, ArrowLeft, At, File, Flask, Gear, MagnifyingGlass, Paperclip, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { botPresence, botPresenceLabels, botRuntimeLabels, botTemplateId, botTemplates, groupPullRequest, resolveGroupBot, type Bot, type BotGroup, type BotPresence, type BotReply, type BotRuntime, type BotTemplate } from "../bots";
@@ -533,7 +533,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                       if (!turnRunning && !groupCheck?.busy) void send(draft, true);
                     }
                   }} />
-                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || turnRunning || pending !== null || !project || groupCheck?.busy}><PaperPlaneTilt size={17} /><span>{t("发送")}</span></button>
+                <button type="submit" className="btn bots-primary" aria-label={t("发送消息")} disabled={(!draft.trim() && !files.length) || turnRunning || pending !== null || !project || groupCheck?.busy}><ArrowElbowDownLeft size={17} aria-hidden="true" /><span>{t("发送")}</span></button>
               </div>
               {mention && <div className="bots-mention-list" role="group" aria-label={t("@ 成员")}>
                 {mentionChoices.map((item, index) => <button key={item.id} type="button" className="btn secondary" aria-pressed={mention.index === index} onClick={() => chooseMention(item)}>
