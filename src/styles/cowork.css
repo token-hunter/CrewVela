@@ -125,12 +125,15 @@ body {
 .unified-sidebar .unified-sidebar-nav > button {
   min-height: 32px;
   padding: 0 8px;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  column-gap: 10px;
   border-radius: 8px;
   color: var(--text);
   font-weight: 400;
 }
 
 .unified-sidebar .unified-sidebar-nav > button > svg {
+  justify-self: center;
   color: var(--text-dim);
 }
 
@@ -185,6 +188,10 @@ body {
   color: var(--text);
   font: 400 14px/1.4 var(--display-font);
   text-align: left;
+}
+
+.unified-sidebar :is(.sidebar-new-session-button, .sidebar-search-trigger, .session-filter-trigger, .unified-sidebar-nav > button) {
+  padding-inline-start: 2px;
 }
 
 .unified-sidebar .session-filter-trigger-icon {

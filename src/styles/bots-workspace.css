@@ -91,7 +91,7 @@
 .bots-member-strip { display: flex; overflow-x: auto; gap: 7px; max-width: 174px; }
 .bots-member-strip > span { position: relative; display: grid; }
 .bots-member-status { position: absolute; right: 0; bottom: 0; width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--bots-panel); }
-.bots-toolbar { align-items: center; justify-content: flex-end; gap: 42px; flex-wrap: wrap; }
+.bots-toolbar { align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
 .bots-layout .bots-toolbar .btn { gap: 9px; min-height: 42px; padding-inline: 15px; }
 .bots-attention-list { display: grid; gap: 8px; padding-block: 12px; }
 .bots-chat-content { position: relative; flex: 1; }
@@ -554,7 +554,6 @@
 
 @container (max-width: 1020px) {
   .bots-roster { flex-basis: clamp(180px, 22%, 220px); }
-  .bots-toolbar { gap: 7px; }
   .bots-toolbar .bots-member-strip { max-width: 126px; }
   .bots-roster header { padding: 12px; }
   .bots-roster-list { padding: 7px; }

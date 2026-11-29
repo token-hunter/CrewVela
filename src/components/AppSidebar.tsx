@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import type { ComponentProps, ReactNode } from "react";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { CubeIcon } from "@phosphor-icons/react/dist/csr/Cube";
 import { FolderPlusIcon } from "@phosphor-icons/react/dist/csr/FolderPlus";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
@@ -57,7 +58,7 @@ import {
 } from "../sidebarShortcuts";
 
 // 与设置页导航保持一致的图标/字重复现；key 即 sidebarShortcuts 的 option id。
-const SIDEBAR_SHORTCUT_ICONS: Record<string, () => ReactNode> = {
+const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   generalSettings: () => <GearSixIcon size={17} />,
   git: () => <GitBranchIcon size={17} />,
   worktrees: () => <GitBranchIcon size={17} />,
@@ -65,6 +66,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<string, () => ReactNode> = {
   appearance: () => <PaletteIcon size={17} />,
   companionship: () => <HeartIcon size={17} />,
   collaboration: () => <UsersIcon size={17} />,
+  bots: () => <ChatCircleDotsIcon size={17} />,
   projectManagement: () => <ProjectManagementIcon size={17} />,
   sharedMemory: () => <SharedMemoryIcon size={17} />,
   automation: () => <AutomationIcon size={17} />,
@@ -324,11 +326,7 @@ export function AppSidebar(props: Props) {
                 key={option.id}
                 onClick={() => props.onOpenSection(option.id)}
               >
-                {renderIcon ? (
-                  renderIcon()
-                ) : (
-                  <GearSixIcon size={17} />
-                )}
+                {renderIcon()}
                 <span>{t(option.label)}</span>
               </button>
             );
