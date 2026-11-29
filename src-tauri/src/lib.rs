@@ -6806,6 +6806,8 @@ pub fn run() {
             bots::group_chat::bots_send_group,
             bots::group_chat::bots_retry_group_delivery,
             bots::group_chat::bots_stop_group_delivery,
+            bots::group_chat::bots_reconcile_group_delivery,
+            bots::group_chat::bots_stop_group_relay,
             bots::pull_request::bots_check_pr,
             bots::bots_chat_snapshots,
             bots::answer_antigravity_permission,

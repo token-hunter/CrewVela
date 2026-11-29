@@ -168,7 +168,11 @@ export function useBotsWorkspace(preview: boolean) {
     },
     savePreferences: async (preferences: BotPreferences) => { await mutate("bots_save_preferences", { preferences }); },
     sendGroup: async (input: BotGroupMessageInput) => { await mutate("bots_send_group", { input }); },
-    retryGroupDelivery: async (messageId: string, turnId: string) => { await mutate("bots_retry_group_delivery", { messageId, turnId }); },
+    retryGroupDelivery: async (messageId: string, turnId: string, confirmedUnknown = false) => {
+      await mutate("bots_retry_group_delivery", { messageId, turnId, confirmedUnknown });
+    },
+    reconcileGroupDelivery: (messageId: string, turnId: string) => mutate("bots_reconcile_group_delivery", { messageId, turnId }),
+    stopGroupRelay: async (rootMessageId: string) => { await mutate("bots_stop_group_relay", { rootMessageId }); },
     stopGroupDelivery: async (messageId: string, turnId: string) => { await mutate("bots_stop_group_delivery", { messageId, turnId }); },
     send: async (input: { botId: string; groupId?: string; message: string; replyTo?: BotReply; attachments?: string[] }) => {
       const snapshot = await invoke<HarnessSessionSnapshot>("bots_send", { input });

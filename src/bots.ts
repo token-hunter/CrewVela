@@ -13,6 +13,7 @@ export interface BotGroupDelivery {
   stage: "queued" | "starting" | "running" | "completed" | "failed" | "stopped" | "unconfirmed";
   detail?: string | null;
   relayNotice?: string | null;
+  stageStartedAt?: number;
 }
 export interface BotGroupMessage {
   id: string;
@@ -22,7 +23,8 @@ export interface BotGroupMessage {
   replyTo?: BotReply | null;
   attachments: string[];
   deliveries: BotGroupDelivery[];
-  relay?: { senderBotId: string; purpose: "question" | "handoff" };
+  relay?: { senderBotId: string; rootMessageId: string; purpose: "question" | "handoff" };
+  relayStopped?: boolean;
 }
 export interface BotGroupMessageInput {
   id: string;
@@ -54,7 +56,8 @@ export interface BotPlanInput {
 }
 export type BotConversationSettings =
   | { kind: "private"; id: string; name: string; instructions: string; notifications: BotNotifications }
-  | { kind: "group"; id: string; name: string; botIds: string[]; defaultBotId: string; notifications: BotNotifications };
+  | { kind: "group"; id: string; name: string; botIds: string[]; defaultBotId: string; notifications: BotNotifications }
+  | { kind: "rename"; id: string; title: string; group: boolean };
 
 export const botPresenceLabels: Record<BotPresence, string> = {
   idle: "待命", thinking: "思考中", working: "执行中", replying: "正在回复", waiting: "等你确认", blocked: "受阻", done: "已完成",
@@ -117,6 +120,7 @@ export interface Bot extends Omit<BotDraft, "cwd"> {
   id: string;
   cwd: string;
   notifications?: BotNotifications;
+  privateChatTitle?: string | null;
 }
 
 export interface BotGroup {

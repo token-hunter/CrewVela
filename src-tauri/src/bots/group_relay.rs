@@ -129,7 +129,7 @@ pub(super) fn enqueue(
                 && delivery.session_id == sender_session_id
                 && matches!(
                     delivery.stage,
-                    DeliveryStage::Starting | DeliveryStage::Running | DeliveryStage::Completed
+                    DeliveryStage::Starting | DeliveryStage::Running | DeliveryStage::Completed | DeliveryStage::Unconfirmed
                 )
         })?;
         Some((message, receipt))
@@ -159,6 +159,11 @@ pub(super) fn enqueue(
         || (source_id.clone(), 1),
         |relay| (relay.root_message_id.clone(), relay.depth.saturating_add(1)),
     );
+    if workspace.group_messages.iter().any(|root| {
+        root.id == root_id && root.group_id == group_id && root.relay_stopped
+    }) {
+        return false;
+    }
     let recipient = workspace.group(group_id).ok().and_then(|group| {
         group
             .members
@@ -195,6 +200,7 @@ pub(super) fn enqueue(
         .bot(&sender)
         .map_or("Bot", |bot| bot.name.as_str())
         .to_owned();
+    let now = crate::automation::now_millis();
     let delivery = Delivery {
         bot_id: recipient.bot_id.clone(),
         session_id: recipient.session_id.clone(),
@@ -202,6 +208,7 @@ pub(super) fn enqueue(
         stage: DeliveryStage::Queued,
         detail: None,
         relay_notice: None,
+        stage_started_at: Some(now),
     };
     let id = Uuid::new_v4().to_string();
     let text = action.message.trim().to_owned();
@@ -215,7 +222,7 @@ pub(super) fn enqueue(
     workspace.group_messages.push(GroupMessage {
         id,
         group_id: group_id.into(),
-        created_at: crate::automation::now_millis(),
+        created_at: now,
         text,
         reply_to: Some(BotReply {
             session_id: sender_session_id.into(),
@@ -231,6 +238,7 @@ pub(super) fn enqueue(
             depth,
             purpose: action.purpose,
         }),
+        relay_stopped: false,
     });
     true
 }

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowLeft, At, Bell, File, Flask, Gear, MagnifyingGlass, Paperclip, PencilSimple, Plus, Quotes, Robot, Stack, User, Users, X } from "@phosphor-icons/react";
@@ -14,10 +15,12 @@ import { BotAvatar, botConversationAvatarSize } from "./BotAvatar";
 import { BotGroupPrCard, BotPrCheck } from "./BotPrCheck";
 import { BotConversationDetails } from "./BotConversationDetails";
 import { ConversationMessageCopy } from "./ConversationMessageCopy";
+import { Modal } from "./ui/Modal";
 import "../styles/bots-workspace.css";
 
 const selectionKey = "crewvela-bots-selection";
 const memberPreviewAvatarSize = 19;
+const relayWaitThreshold = 2 * 60 * 1000;
 const botRuntimes = Object.keys(botRuntimeLabels) as BotRuntime[];
 type FormView = "templates" | "blank" | "group";
 interface MessageEdit {
@@ -72,6 +75,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [replies, setReplies] = useState<Record<string, BotReply | undefined>>({});
   const [mention, setMention] = useState<{ query: string; start: number; end: number; index: number } | null>(null);
   const [plansError, setPlansError] = useState("");
+  const [attentionNow, setAttentionNow] = useState(Date.now);
+  const [checkedDelivery, setCheckedDelivery] = useState<string | null>(null);
+  const [relayAction, setRelayAction] = useState(false);
   const workspaceDomId = useId();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; message: string; editId?: string } | null>(null);
@@ -79,6 +85,13 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const [openPermission, setOpenPermission] = useState("");
   const [focusTarget, setFocusTarget] = useState("");
   const [expandedTrial, setExpandedTrial] = useState<string | null>(null);
+  const [conversationMenu, setConversationMenu] = useState<{ conversation: Bot | BotGroup; anchor: HTMLButtonElement; x: number; y: number } | null>(null);
+  const [rename, setRename] = useState<{ conversation: Bot | BotGroup; value: string } | null>(null);
+  const [renameError, setRenameError] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const conversationMenuRef = useRef<HTMLDivElement>(null);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const renameInFlight = useRef(false);
   const sending = useRef(false);
   const sendAttempts = useRef(new Map<string, { id: string; key: string }>());
   const end = useRef<HTMLDivElement>(null);
@@ -90,6 +103,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const conversationId = selected?.id ?? "";
   const group = selected && "members" in selected ? selected : null;
   const bot = selected && "runtime" in selected ? selected : null;
+  const conversationTitle = bot ? bot.privateChatTitle || bot.name : group?.name;
   const project = projects.find(item => item.id === selected?.projectId);
   const groupBots = group?.members.flatMap(item => {
     const member = bots.find(candidate => candidate.id === item.botId);
@@ -101,6 +115,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
   const files = attachments[conversationId] ?? [];
   const groupMessages = group ? (controller.workspace.groupMessages ?? []).filter(item => item.groupId === group.id) : [];
   const canonicalMessages = new Map(groupMessages.map(item => [item.id, item]));
+  const stoppableRounds = new Set(groupMessages.filter(item => item.deliveries.some(
+    delivery => delivery.stage === "queued" || delivery.stage === "starting" || delivery.stage === "running",
+  )).map(item => item.relay?.rootMessageId ?? item.id));
   const messages: { botId: string; sessionId: string; message: HarnessChatMessage }[] = [
     ...relatedSessions.flatMap(({ botId, sessionId }) => (controller.snapshots[sessionId]?.history ?? [])
       .filter(message => !(group && message.role === "user" && message.botMetadata?.groupMessageId))
@@ -146,7 +163,20 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
       || (run && ["failed", "skipped", "unconfirmed"].includes(run.stage ?? "") ? run.detail : undefined);
     return detail ? [{ plan, detail }] : [];
   });
-  const attentionCount = approvals.length + questions.length + planIssues.length;
+  const relayIssues = (controller.workspace.groupMessages ?? []).flatMap(message => {
+    if (!message.relay) return [];
+    const group = groups.find(item => item.id === message.groupId);
+    if (!group) return [];
+    return message.deliveries.flatMap(delivery => {
+      const since = delivery.stageStartedAt ?? message.createdAt;
+      const label = delivery.stage === "failed" ? "接力失败"
+        : delivery.stage === "unconfirmed" ? "接力结果未确认"
+        : (delivery.stage === "queued" || delivery.stage === "starting") && attentionNow - since >= relayWaitThreshold
+          ? "接力等待超过 2 分钟" : null;
+      return label ? [{ group, message, delivery, label, since }] : [];
+    });
+  }).sort((left, right) => right.since - left.since);
+  const attentionCount = approvals.length + questions.length + planIssues.length + relayIssues.length;
   const visibleApprovals = approvals.filter(target => (target.group?.id ?? target.bot.id) === conversationId);
   const visibleError = error?.id === conversationId && !error.editId ? error.message : relatedSessions.map(item => controller.errors[item.sessionId]).find(Boolean);
   const turnRunning = relatedSessions.some(item => controller.snapshots[item.sessionId]?.busy);
@@ -219,8 +249,11 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
 
   useEffect(() => {
     let alive = true;
-    const refresh = () => void controller.refreshPlans().then(() => { if (alive) setPlansError(""); })
-      .catch(error => { if (alive) setPlansError(String(error)); });
+    const refresh = () => {
+      setAttentionNow(Date.now());
+      void controller.refreshPlans().then(() => { if (alive) setPlansError(""); })
+        .catch(error => { if (alive) setPlansError(String(error)); });
+    };
     refresh();
     const timer = setInterval(refresh, 3000);
     return () => { alive = false; clearInterval(timer); };
@@ -247,6 +280,59 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     window.addEventListener("keydown", focusSearch, true);
     return () => window.removeEventListener("keydown", focusSearch, true);
   }, []);
+
+  useEffect(() => {
+    if (!conversationMenu) return;
+    conversationMenuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && conversationMenuRef.current?.contains(event.target)) return;
+      setConversationMenu(null);
+    };
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [conversationMenu]);
+
+  function openConversationMenu(event: MouseEvent<HTMLButtonElement>, conversation: Bot | BotGroup) {
+    event.preventDefault();
+    const anchor = event.currentTarget;
+    const bounds = anchor.getBoundingClientRect();
+    setConversationMenu({
+      conversation, anchor,
+      x: Math.max(8, Math.min(event.clientX || bounds.left, window.innerWidth - 212)),
+      y: Math.max(8, Math.min(event.clientY || bounds.bottom, window.innerHeight - 88)),
+    });
+  }
+
+  function openRename(conversation: Bot | BotGroup) {
+    setRenameError("");
+    setRename({ conversation, value: "members" in conversation ? conversation.name : conversation.privateChatTitle ?? "" });
+  }
+
+  async function saveRename(event: FormEvent) {
+    event.preventDefault();
+    if (!rename || renameInFlight.current) return;
+    const group = "members" in rename.conversation;
+    const title = rename.value.trim();
+    if (group && !title) return;
+    renameInFlight.current = true;
+    setRenaming(true);
+    setRenameError("");
+    try {
+      await controller.updateConversation({ kind: "rename", id: rename.conversation.id, title, group });
+      setRename(null);
+    } catch (error) {
+      setRenameError(String(error));
+    } finally {
+      renameInFlight.current = false;
+      setRenaming(false);
+    }
+  }
   useEffect(() => {
     if (!form && focusNewConversation.current) {
       focusNewConversation.current = false;
@@ -267,6 +353,7 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     setExpandedTrial(null);
     setMention(null);
     setOpenPermission("");
+    setCheckedDelivery(null);
     try { localStorage.setItem(selectionKey, id); } catch { /* session selection still works */ }
   }
 
@@ -274,6 +361,18 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
     const node = document.getElementById(messageId(sessionId, id, role));
     if (node) { node.scrollIntoView({ block: "center" }); node.focus({ preventScroll: true }); }
     else setError({ id: conversationId, message: "原消息尚不可用" });
+  }
+
+  async function runRelayAction(action: () => Promise<void>) {
+    setRelayAction(true);
+    setError(null);
+    try {
+      await action();
+    } catch (error) {
+      setError({ id: conversationId, message: String(error) });
+    } finally {
+      setRelayAction(false);
+    }
   }
 
   function quote(item: typeof messages[number]) {
@@ -487,13 +586,14 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
         </label>
         <div className="bots-roster-list">
           <div className="bots-roster-group"><small>{t("私聊")}</small>
-            {bots.filter(item => matches(item.name, controller.snapshots[item.id]?.history.slice(-1)[0]?.text)).map(item => {
+            {bots.filter(item => matches(item.privateChatTitle ?? undefined, item.name, controller.snapshots[item.id]?.history.slice(-1)[0]?.text)).map(item => {
               const state = presence(item.id, true);
               const latest = controller.snapshots[item.id]?.history.slice(-1)[0];
-              return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name}
-                onContextMenu={event => { event.preventDefault(); select(item.id); setSide("details"); }}
+              const title = item.privateChatTitle || item.name;
+              return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={title} aria-haspopup="menu"
+                onContextMenu={event => openConversationMenu(event, item)}
                 onClick={() => select(item.id)} title={stateLabel(state)}><BotAvatar templateId={botTemplateId(item)} size={botConversationAvatarSize} pose={state} animate />
-                <span className="bots-roster-name"><strong>{item.name}</strong><small><BotStatus state={state} label={stateLabel(state)} />{latest?.text && <span> · {latest.text}</span>}</small></span>
+                <span className="bots-roster-name"><strong>{title}</strong><small><BotStatus state={state} label={stateLabel(state)} />{latest?.text && <span> · {latest.text}</span>}</small></span>
                 {latest && <time dateTime={new Date(latest.createdAt).toISOString()}>{time(latest.createdAt)}</time>}</button>;
             })}
           </div>
@@ -503,8 +603,8 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
               const latest = Math.max(0, ...(item.pullReviews ?? []).map(review => review.completedAt),
                 ...item.members.map(member => controller.snapshots[member.sessionId]?.history.slice(-1)[0]?.createdAt ?? 0));
               const plan = controller.plans.find(plan => plan.action.groupId === item.id && plan.enabled);
-              return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name}
-              onContextMenu={event => { event.preventDefault(); select(item.id); setSide("details"); }}
+              return <button type="button" key={item.id} aria-current={item.id === conversationId} aria-label={item.name} aria-haspopup="menu"
+              onContextMenu={event => openConversationMenu(event, item)}
               onClick={() => select(item.id)}><span className="bots-group-avatar"><Users size={16} /></span>
               <span className="bots-roster-name"><strong>{item.name}</strong><small><BotStatus state={state} label={stateLabel(state)} />{plan && <span> · {plan.name}</span>}</small></span>
               {latest > 0 && <time dateTime={new Date(latest).toISOString()}>{time(latest)}</time>}</button>;
@@ -516,9 +616,9 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
         <header className="bots-chat-header">
           <div className="bots-chat-title">{group ? <span className="bots-group-avatar"><Users size={16} /></span>
             : <BotAvatar templateId={botTemplateId(bot)} size={botConversationAvatarSize} pose={privatePose} animate />}
-            <div><h2 aria-label={selected?.name}>{selected ? <button type="button" aria-label={t("编辑会话名称")} className="bots-title-button" onClick={() => setSide(side === "details" ? null : "details")}>{selected.name}</button> : "Bots"}</h2>
+            <div><h2 aria-label={conversationTitle}>{selected ? <button type="button" aria-label={t("编辑会话名称")} className="bots-title-button" onClick={() => openRename(selected)}>{conversationTitle}</button> : "Bots"}</h2>
               {selected && <small>{chatStatus}
-                {bot && <> · {botRuntimeLabels[bot.runtime]} · {project?.name ?? t("项目不可用")}</>}
+                {bot && <> · {conversationTitle !== bot.name && <>{bot.name} · </>}{botRuntimeLabels[bot.runtime]} · {project?.name ?? t("项目不可用")}</>}
                 {group && <> · {conversationPlans.find(plan => plan.enabled)?.name ?? project?.name ?? t("项目不可用")}</>}</small>}
             </div>
           </div>
@@ -589,6 +689,8 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 const { item } = entry;
                 const { botId, sessionId, message } = item;
                 const delivery = message.role === "user" && sessionId === group?.id ? canonicalMessages.get(message.id) : undefined;
+                const rootId = delivery?.relay?.rootMessageId ?? delivery?.id;
+                const roundStopped = !!(rootId && canonicalMessages.get(rootId)?.relayStopped);
                 const source = message.botMetadata?.replyTo;
                 const quoted = source && quotePreview(source);
                 const planName = message.botMetadata?.planName;
@@ -637,12 +739,35 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                     <span>{name} · {t(waiting ? "等你确认" : replyStarted ? "正在执行" : deliveryLabels[recipient.stage])}</span>
                     {["queued", "starting", "running"].includes(recipient.stage) && <button type="button"
                       onClick={() => void controller.stopGroupDelivery(delivery.id, recipient.turnId).catch(e => setError({ id: conversationId, message: String(e) }))}>{t("停止投递")}</button>}
-                    {(recipient.stage === "failed" || recipient.stage === "stopped") && groupBots.some(item => item.id === recipient.botId) && <button type="button"
-                      onClick={() => void controller.retryGroupDelivery(delivery.id, recipient.turnId).catch(e => setError({ id: conversationId, message: String(e) }))}>{t("重试投递")}</button>}
+                    {!roundStopped && (recipient.stage === "failed" || recipient.stage === "stopped") && groupBots.some(item => item.id === recipient.botId) && <button type="button" disabled={relayAction}
+                      onClick={() => void runRelayAction(() => controller.retryGroupDelivery(delivery.id, recipient.turnId))}>{t("重试投递")}</button>}
+                    {recipient.stage === "unconfirmed" && <button type="button" disabled={relayAction}
+                      onClick={() => void runRelayAction(async () => {
+                        setCheckedDelivery(null);
+                        const next = await controller.reconcileGroupDelivery(delivery.id, recipient.turnId);
+                        const stillUnknown = next.groupMessages?.find(item => item.id === delivery.id)?.deliveries.some(
+                          item => item.turnId === recipient.turnId && item.stage === "unconfirmed",
+                        );
+                        if (stillUnknown) setCheckedDelivery(recipient.turnId);
+                      })}>{t("核对原会话")}</button>}
+                    {recipient.stage === "unconfirmed" && checkedDelivery === recipient.turnId && <>
+                      {!roundStopped && groupBots.some(item => item.id === recipient.botId) && <button type="button" disabled={relayAction}
+                        onClick={() => void runRelayAction(async () => {
+                          await controller.retryGroupDelivery(delivery.id, recipient.turnId, true);
+                          setCheckedDelivery(null);
+                        })}>{t("仍要重试")}</button>}
+                      <small role="status">{t("原会话没有可确认的结果。若原投递已经执行，重试可能重复执行。")}</small>
+                    </>}
                     {recipient.detail && <small><LocalizedErrorText source={recipient.detail} /></small>}
                     {recipient.relayNotice && <small><LocalizedErrorText source={recipient.relayNotice} /></small>}
                   </div>;
-                })}</div>}
+                })}
+                  {rootId && !roundStopped && stoppableRounds.has(rootId) && <div className="bots-delivery">
+                    <button type="button" disabled={relayAction} title={t("取消本轮尚未启动的派发")}
+                      onClick={() => void runRelayAction(() => controller.stopGroupRelay(rootId))}>{t("停止本轮接力")}</button>
+                  </div>}
+                  {delivery.relayStopped && <div className="bots-delivery">{t("本轮接力已停止")}</div>}
+                </div>}
                 </div>
               </article></div>; })}
               {planNotices.map(({ plan, run }) => <p key={`${plan.id}:${run.id ?? run.at}`} className="bots-plan-notice">
@@ -768,12 +893,71 @@ export function BotsWorkspace({ controller, projects, preferredProjectId, isRunt
                 }}>
                 <strong>{plan.name} · {t("计划异常")}</strong><span><LocalizedErrorText source={detail} /></span>
               </button>)}
+              {relayIssues.map(({ group, message, delivery, label }) => <button className="btn secondary bots-attention-item" type="button" key={delivery.turnId}
+                onClick={() => {
+                  select(group.id);
+                  setSide(null);
+                  setFocusTarget(messageId(group.id, message.id));
+                }}>
+                <strong>{bots.find(item => item.id === delivery.botId)?.name ?? t("历史成员")} · {t(label)}</strong>
+                <span>{group.name} · {message.text.slice(0, 100)}</span>
+                {delivery.detail && <span><LocalizedErrorText source={delivery.detail} /></span>}
+              </button>)}
             </div> :
               <BotConversationDetails key={conversationId} bot={bot} group={group} bots={bots} controller={controller}
                 onOpenProject={project ? () => onOpenProject(project) : undefined} onOpenSettings={onOpenSettings}
                 onJump={jump} canRun={Boolean(project)} plansError={plansError} statusForMember={presence} />}
           </aside>}
     </div>
+    {conversationMenu && createPortal(
+      <div ref={conversationMenuRef} role="menu" aria-label={t("会话操作")} className="session-action-menu"
+        style={{ left: conversationMenu.x, top: conversationMenu.y }} onKeyDown={event => {
+          if (event.key === "Escape" || event.key === "Tab") {
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); }
+            conversationMenu.anchor.focus({ preventScroll: true });
+            setConversationMenu(null);
+          } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+            const items = Array.from(event.currentTarget.querySelectorAll("button"));
+            const active = items.findIndex(item => item === document.activeElement);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+              : (active + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length;
+            items[next]?.focus();
+          }
+        }}>
+        <button type="button" role="menuitem" tabIndex={-1} className="session-action-menu-item" onClick={() => {
+          conversationMenu.anchor.focus({ preventScroll: true });
+          setConversationMenu(null);
+          openRename(conversationMenu.conversation);
+        }}><PencilSimple size={15} aria-hidden="true" /><span>{t("重命名")}</span></button>
+        <button type="button" role="menuitem" tabIndex={-1} className="session-action-menu-item" onClick={() => {
+          setConversationMenu(null);
+          select(conversationMenu.conversation.id);
+          setSide("details");
+        }}><Gear size={15} aria-hidden="true" /><span>{t("会话设置")}</span></button>
+      </div>, document.body,
+    )}
+    {rename && createPortal(
+      <Modal className="bots-rename-dialog" ariaLabel={t("重命名会话")} initialFocusRef={renameInput}
+        onClose={() => { if (!renameInFlight.current) setRename(null); }}>
+        <h2>{t("重命名会话")}</h2>
+        <form onSubmit={event => void saveRename(event)}>
+          <label>{t("members" in rename.conversation ? "群聊名称" : "私聊标题")}
+            <input ref={renameInput} value={rename.value} autoComplete="off" maxLength={64} readOnly={renaming}
+              required={"members" in rename.conversation}
+              placeholder={"members" in rename.conversation ? undefined : rename.conversation.name}
+              onFocus={event => event.currentTarget.select()}
+              onChange={event => setRename({ ...rename, value: event.target.value })} />
+          </label>
+          {!("members" in rename.conversation) && <small>{t("留空时显示 Bot 名称。")}</small>}
+          {renameError && <p className="bots-error" role="alert"><LocalizedErrorText source={renameError} /></p>}
+          <div className="bots-rename-actions">
+            <button type="button" className="btn secondary" disabled={renaming} onClick={() => setRename(null)}>{t("取消")}</button>
+            <button type="submit" className="btn primary" disabled={renaming || ("members" in rename.conversation && !rename.value.trim())}>{t("保存")}</button>
+          </div>
+        </form>
+      </Modal>, document.body,
+    )}
   </section>;
 }
 

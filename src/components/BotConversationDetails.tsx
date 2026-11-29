@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bell, CalendarBlank, DotsThree, Pause, PencilSimple, Play, Plus, X } from "@phosphor-icons/react";
 import { BotAvatar, botConversationAvatarSize } from "./BotAvatar";
 import { LocalizedErrorText } from "./LocalizedErrorText";
@@ -27,6 +27,7 @@ export function BotConversationDetails({ bot, group, bots, controller, onOpenPro
   const t = useTranslation();
   const selected = bot ?? group;
   const [name, setName] = useState(selected?.name ?? "");
+  const savedName = useRef(selected?.name);
   const [instructions, setInstructions] = useState(bot?.instructions ?? "");
   const [memberIds, setMembers] = useState(group?.members.map(item => item.botId) ?? []);
   const [defaultId, setDefaultId] = useState(group?.defaultBotId ?? memberIds[0] ?? "");
@@ -41,6 +42,12 @@ export function BotConversationDetails({ bot, group, bots, controller, onOpenPro
   const dirty = selected && (name !== selected.name || notifications !== (selected.notifications ?? "inherit")
     || (bot ? instructions !== bot.instructions : activeDefault !== (group?.defaultBotId ?? group?.members[0]?.botId)
       || memberIds.join(",") !== group?.members.map(member => member.botId).join(",")));
+
+  useEffect(() => {
+    const previous = savedName.current;
+    savedName.current = selected?.name;
+    setName(draft => draft === previous ? selected?.name ?? "" : draft);
+  }, [selected?.name]);
 
   async function save(event: FormEvent) {
     event.preventDefault();

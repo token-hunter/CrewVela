@@ -39,6 +39,8 @@ pub(super) struct Delivery {
     pub(super) detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) relay_notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stage_started_at: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,6 +55,20 @@ pub(super) struct GroupMessage {
     pub(super) deliveries: Vec<Delivery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) relay: Option<super::group_relay::Relay>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) relay_stopped: bool,
+}
+
+impl GroupMessage {
+    pub(super) fn root_id(&self) -> &str {
+        self.relay.as_ref().map_or(&self.id, |relay| &relay.root_message_id)
+    }
+}
+
+fn round_stopped(workspace: &BotWorkspace, message: &GroupMessage) -> bool {
+    workspace.group_messages.iter().any(|root| {
+        root.id == message.root_id() && root.group_id == message.group_id && root.relay_stopped
+    })
 }
 
 #[derive(Deserialize)]
@@ -101,6 +117,7 @@ pub(super) fn enqueue(workspace: &mut BotWorkspace, mut input: SendGroupMessage)
         !input.bot_ids.is_empty() && input.bot_ids.len() <= group.members.len(),
         "请选择有效的群聊 Bot"
     );
+    let now = crate::automation::now_millis();
     let deliveries = input
         .bot_ids
         .into_iter()
@@ -117,6 +134,7 @@ pub(super) fn enqueue(workspace: &mut BotWorkspace, mut input: SendGroupMessage)
                 stage: DeliveryStage::Queued,
                 detail: None,
                 relay_notice: None,
+                stage_started_at: Some(now),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -134,10 +152,11 @@ pub(super) fn enqueue(workspace: &mut BotWorkspace, mut input: SendGroupMessage)
         group_id: input.group_id,
         text,
         reply_to: input.reply_to,
-        created_at: crate::automation::now_millis(),
+        created_at: now,
         attachments: input.attachments,
         deliveries,
         relay: None,
+        relay_stopped: false,
     });
     Ok(true)
 }
@@ -210,6 +229,9 @@ fn transition<R: Runtime>(
     };
     let mut changed = false;
     let next = store.update_if(|workspace| {
+        let stopped = stage == DeliveryStage::Queued
+            && locate(workspace, message_id, turn_id)
+                .is_some_and(|(message, _)| round_stopped(workspace, message));
         let Some(delivery) = workspace
             .group_messages
             .iter_mut()
@@ -226,8 +248,9 @@ fn transition<R: Runtime>(
         if !expected.contains(&delivery.stage) {
             return Ok(false);
         }
-        delivery.stage = stage;
-        delivery.detail = detail;
+        delivery.stage = if stopped { DeliveryStage::Stopped } else { stage };
+        delivery.detail = if stopped { Some("本轮接力已停止".into()) } else { detail };
+        delivery.stage_started_at = Some(crate::automation::now_millis());
         changed = true;
         Ok(true)
     })?;
@@ -322,59 +345,8 @@ fn dispatch<R: Runtime>(app: &AppHandle<R>, message_id: &str, turn_id: &str) -> 
         return Ok(());
     };
     if delivery.stage != DeliveryStage::Queued {
-        if matches!(
-            delivery.stage,
-            DeliveryStage::Starting | DeliveryStage::Running
-        ) {
-            let cli = workspace.bot(&delivery.bot_id)?.runtime.manager(app);
-            let snapshot = cli
-                .contains(&delivery.session_id)
-                .then(|| cli.snapshot(&delivery.session_id))
-                .transpose()?;
-            if snapshot.as_ref().is_some_and(|snapshot| snapshot.busy) {
-                return Ok(());
-            }
-            let stage = match snapshot
-                .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .history
-                        .iter()
-                        .find(|item| item.id == turn_id && item.role == "assistant")
-                })
-                .map(|item| item.stream_status.as_str())
-            {
-                Some("completed") => DeliveryStage::Completed,
-                Some("failed") => DeliveryStage::Failed,
-                _ => DeliveryStage::Unconfirmed,
-            };
-            if stage == DeliveryStage::Completed {
-                if let Some(snapshot) = &snapshot {
-                    if let (Some(cursor), Some(reply)) = (
-                        snapshot
-                            .history
-                            .iter()
-                            .find(|item| item.id == turn_id && item.role == "user")
-                            .and_then(|item| item.bot_metadata.as_ref())
-                            .and_then(|metadata| metadata.group_context.as_ref()),
-                        snapshot
-                            .history
-                            .iter()
-                            .find(|item| item.id == turn_id && item.role == "assistant"),
-                    ) {
-                        super::group_context::completed(
-                            app,
-                            cursor,
-                            &delivery.session_id,
-                            turn_id,
-                            &reply.text,
-                        );
-                    }
-                }
-            }
-            let detail = (stage == DeliveryStage::Unconfirmed)
-                .then(|| "上次投递结果未确认，请先核对原会话".into());
-            transition(app, message_id, turn_id, &[delivery.stage], stage, detail)?;
+        if matches!(delivery.stage, DeliveryStage::Starting | DeliveryStage::Running) {
+            reconcile_delivery(app, &workspace, message, delivery)?;
         }
         return Ok(());
     }
@@ -433,14 +405,134 @@ fn dispatch<R: Runtime>(app: &AppHandle<R>, message_id: &str, turn_id: &str) -> 
     Ok(())
 }
 
+fn reconcile_delivery<R: Runtime>(
+    app: &AppHandle<R>,
+    workspace: &BotWorkspace,
+    message: &GroupMessage,
+    delivery: &Delivery,
+) -> Result<Option<DeliveryStage>> {
+    let runtime = workspace.bot(&delivery.bot_id)?.runtime.manager(app);
+    let snapshot = runtime.contains(&delivery.session_id)
+        .then(|| runtime.snapshot(&delivery.session_id))
+        .transpose()?;
+    if snapshot.as_ref().is_some_and(|snapshot| snapshot.busy) {
+        return Ok(None);
+    }
+    let history = snapshot.as_ref().map_or(&[][..], |snapshot| snapshot.history.as_slice());
+    let reply = history.iter().find(|item| item.id == delivery.turn_id && item.role == "assistant");
+    let metadata = history.iter().find(|item| item.id == delivery.turn_id && item.role == "user")
+        .and_then(|item| item.bot_metadata.as_ref())
+        .filter(|metadata| metadata.group_message_id.as_deref() == Some(message.id.as_str()));
+    let stage = match metadata.and_then(|metadata| metadata.group_delivery_outcome) {
+        Some(SessionStatus::Completed) => DeliveryStage::Completed,
+        Some(SessionStatus::Error) => DeliveryStage::Failed,
+        Some(SessionStatus::Stopped) => DeliveryStage::Stopped,
+        _ => match reply.map(|item| item.stream_status.as_str()) {
+            Some("completed") => DeliveryStage::Completed,
+            Some("failed") => DeliveryStage::Failed,
+            _ => DeliveryStage::Unconfirmed,
+        },
+    };
+    if stage == DeliveryStage::Completed {
+        if let Some(cursor) = metadata.and_then(|metadata| metadata.group_context.as_ref())
+        {
+            super::group_context::completed(app, cursor, &delivery.session_id, &delivery.turn_id, reply.map_or("", |reply| reply.text.as_str()));
+        }
+    }
+    if stage != delivery.stage {
+        let detail = match stage {
+            DeliveryStage::Unconfirmed => Some("上次投递结果未确认，请先核对原会话".into()),
+            DeliveryStage::Failed => delivery.detail.clone(),
+            _ => None,
+        };
+        transition(app, &message.id, &delivery.turn_id, &[delivery.stage], stage, detail)?;
+    }
+    Ok(Some(stage))
+}
+
+fn stop_round(workspace: &mut BotWorkspace, root_message_id: &str) -> Result<bool> {
+    let root = workspace.group_messages.iter_mut()
+        .find(|message| message.id == root_message_id && message.relay.is_none())
+        .context("找不到本轮接力的原始消息")?;
+    if root.relay_stopped {
+        return Ok(false);
+    }
+    let group_id = root.group_id.clone();
+    root.relay_stopped = true;
+    let now = crate::automation::now_millis();
+    for message in &mut workspace.group_messages {
+        if message.group_id == group_id && message.root_id() == root_message_id {
+            for delivery in &mut message.deliveries {
+                if delivery.stage == DeliveryStage::Queued {
+                    delivery.stage = DeliveryStage::Stopped;
+                    delivery.detail = Some("本轮接力已停止".into());
+                    delivery.stage_started_at = Some(now);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 #[tauri::command]
-pub(crate) async fn bots_retry_group_delivery(
+pub(crate) async fn bots_stop_group_relay(
+    app: AppHandle,
+    root_message_id: String,
+) -> Result<BotWorkspace, String> {
+    crate::blocking_command(move || {
+        let next = app.state::<BotsStore>()
+            .update_if(|workspace| stop_round(workspace, &root_message_id))
+            .map_err(crate::to_err)?;
+        notify(&app, next.revision);
+        Ok(next)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn bots_reconcile_group_delivery(
     app: AppHandle,
     message_id: String,
     turn_id: String,
 ) -> Result<BotWorkspace, String> {
     crate::blocking_command(move || {
         let store = app.state::<BotsStore>();
+        let workspace = store.read().map_err(crate::to_err)?;
+        let (message, delivery) = locate(&workspace, &message_id, &turn_id)
+            .context("找不到该投递").map_err(crate::to_err)?;
+        if delivery.stage == DeliveryStage::Unconfirmed {
+            let sessions = app.state::<SessionManager>();
+            let lock = sessions.lifecycle_lock(&delivery.session_id);
+            let _guard = lock.lock().map_err(|_| "Bot 会话锁已损坏".to_string())?;
+            if reconcile_delivery(&app, &workspace, message, delivery).map_err(crate::to_err)?.is_none() {
+                return Err("原会话正在运行，请等它结束后再核对。".into());
+            }
+        }
+        store.read().map_err(crate::to_err)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn bots_retry_group_delivery(
+    app: AppHandle,
+    message_id: String,
+    turn_id: String,
+    confirmed_unknown: Option<bool>,
+) -> Result<BotWorkspace, String> {
+    crate::blocking_command(move || {
+        let store = app.state::<BotsStore>();
+        let before = store.read().map_err(crate::to_err)?;
+        let (message, delivery) = locate(&before, &message_id, &turn_id)
+            .context("找不到该投递").map_err(crate::to_err)?;
+        let sessions = app.state::<SessionManager>();
+        let lock = sessions.lifecycle_lock(&delivery.session_id);
+        let _guard = lock.lock().map_err(|_| "Bot 会话锁已损坏".to_string())?;
+        if delivery.stage == DeliveryStage::Unconfirmed && confirmed_unknown == Some(true) {
+            match reconcile_delivery(&app, &before, message, delivery).map_err(crate::to_err)? {
+                Some(DeliveryStage::Completed) => return store.read().map_err(crate::to_err),
+                None => return Err("原会话正在运行，请等它结束后再核对。".into()),
+                _ => {}
+            }
+        }
         let next = store
             .update_if(|workspace| {
                 let (message, delivery) =
@@ -449,9 +541,10 @@ pub(crate) async fn bots_retry_group_delivery(
                     matches!(
                         delivery.stage,
                         DeliveryStage::Failed | DeliveryStage::Stopped
-                    ),
+                    ) || (delivery.stage == DeliveryStage::Unconfirmed && confirmed_unknown == Some(true)),
                     "该投递暂不能重试"
                 );
+                ensure!(!round_stopped(workspace, message), "本轮接力已停止");
                 let group = workspace.group(&message.group_id)?;
                 ensure!(
                     group
@@ -474,9 +567,12 @@ pub(crate) async fn bots_retry_group_delivery(
                 delivery.turn_id = Uuid::new_v4().to_string();
                 delivery.stage = DeliveryStage::Queued;
                 delivery.detail = None;
+                delivery.relay_notice = None;
+                delivery.stage_started_at = Some(crate::automation::now_millis());
                 Ok(true)
             })
             .map_err(crate::to_err)?;
+        drop(_guard);
         notify(&app, next.revision);
         pump(&app);
         Ok(next)
@@ -645,10 +741,65 @@ mod tests {
         assert_eq!(claude.snapshot(&ids[0]).unwrap().history.iter().filter(|item| item.role == "user").count(), 1);
         assert!(!codex.contains(&ids[2]));
         assert!(app.state::<SessionManager>().get(&ids[2]).is_none());
+        let unknown = store.update_if(|workspace| {
+            workspace.group_messages[1].deliveries[0].stage = DeliveryStage::Unconfirmed;
+            Ok(true)
+        }).unwrap();
+        let message = &unknown.group_messages[1];
+        assert_eq!(
+            reconcile_delivery(app.handle(), &unknown, message, &message.deliveries[0]).unwrap(),
+            Some(DeliveryStage::Completed)
+        );
+        assert_eq!(store.read().unwrap().group_messages[1].deliveries[0].stage, DeliveryStage::Completed);
         for id in &ids[..2] {
             claude.stop(id, &app.state::<SessionManager>(), app.handle()).unwrap();
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bot_group_stop_round_cancels_only_its_queued_deliveries_and_blocks_followups_after_reload() {
+        let app = tauri::test::mock_app();
+        let directory = std::env::temp_dir().join(format!("crewvela-relay-stop-{}", Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        app.manage(BotsStore::new(directory.join("bots.json")));
+        let store = app.state::<BotsStore>();
+        let root = Uuid::new_v4().to_string();
+        let child = Uuid::new_v4().to_string();
+        let other_root = Uuid::new_v4().to_string();
+        store.update(|state| {
+            *state = workspace();
+            enqueue(state, request(&root, &["one", "two", "three"]))?;
+            enqueue(state, request(&child, &["two"]))?;
+            enqueue(state, request(&other_root, &["one"]))?;
+            state.group_messages[0].deliveries[0].stage = DeliveryStage::Running;
+            state.group_messages[0].deliveries[2].stage = DeliveryStage::Starting;
+            state.group_messages[1].relay = Some(serde_json::from_value(json!({
+                "senderBotId":"one","rootMessageId":root,"sourceMessageId":root,"depth":1,"purpose":"question"
+            }))?);
+            assert!(stop_round(state, &root)?);
+            assert!(!stop_round(state, &root)?);
+            Ok(())
+        }).unwrap();
+        let reopened = store.read().unwrap();
+        assert!(reopened.group_messages[0].relay_stopped);
+        let stages = |index: usize| reopened.group_messages[index].deliveries.iter().map(|item| item.stage).collect::<Vec<_>>();
+        assert_eq!(stages(0), [DeliveryStage::Running, DeliveryStage::Stopped, DeliveryStage::Starting]);
+        assert_eq!(stages(1), [DeliveryStage::Stopped]);
+        assert_eq!(stages(2), [DeliveryStage::Queued]);
+
+        let in_start = &reopened.group_messages[0].deliveries[2].turn_id;
+        assert!(transition(app.handle(), &root, in_start, &[DeliveryStage::Starting], DeliveryStage::Queued, None).unwrap());
+        let mut stopped = store.read().unwrap();
+        assert_eq!(stopped.group_messages[0].deliveries[2].stage, DeliveryStage::Stopped);
+        let turn = stopped.group_messages[0].deliveries[0].turn_id.clone();
+        let action = json!({"turnId":turn,"targetBotId":"two","message":"核对一下","purpose":"question"});
+        assert!(!super::super::group_relay::enqueue(
+            &mut stopped, "group", "session-one", &turn,
+            &format!("<crewvela-bot-action>{action}</crewvela-bot-action>")
+        ));
+        assert_eq!(stopped.group_messages.len(), 3);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

@@ -69,12 +69,33 @@ try {
         refreshDeliveries();
         return structuredClone(workspace);
       }
+      if (command === "bots_reconcile_group_delivery") {
+        window.botsTest.reconciledTurn = args.turnId;
+        return structuredClone(workspace);
+      }
+      if (command === "bots_stop_group_relay") {
+        const root = workspace.groupMessages.find(item => item.id === args.rootMessageId);
+        root.relayStopped = true;
+        for (const message of workspace.groupMessages.filter(item => item.groupId === root.groupId && (item.relay?.rootMessageId ?? item.id) === root.id)) {
+          for (const delivery of message.deliveries) {
+            if (delivery.stage === "queued") {
+              delivery.stage = "stopped";
+              delivery.detail = "本轮接力已停止";
+            }
+          }
+        }
+        refreshDeliveries();
+        return structuredClone(workspace);
+      }
       if (command === "bots_retry_group_delivery" || command === "bots_stop_group_delivery") {
         const message = workspace.groupMessages.find(item => item.id === args.messageId);
         const delivery = message.deliveries.find(item => item.turnId === args.turnId);
         if (command === "bots_retry_group_delivery") {
+          if (delivery.stage === "unconfirmed" && !args.confirmedUnknown) throw "该投递暂不能重试";
           delivery.stage = "queued";
           delivery.turnId = crypto.randomUUID();
+          delivery.stageStartedAt = Date.now();
+          delivery.detail = null;
           await runDelivery(message, delivery);
         } else delivery.stage = "stopped";
         refreshDeliveries();
@@ -83,6 +104,13 @@ try {
       if (command === "bots_plans") return structuredClone(plans);
       if (command === "bots_update_conversation") {
         const input = args.input;
+        if (input.kind === "rename") {
+          const chat = (input.group ? workspace.groups : workspace.bots).find(item => item.id === input.id);
+          if (input.group) chat.name = input.title.trim();
+          else chat.privateChatTitle = input.title.trim() || null;
+          workspace.revision++;
+          return structuredClone(workspace);
+        }
         const conversation = (input.kind === "group" ? workspace.groups : workspace.bots).find(item => item.id === input.id);
         conversation.name = input.name;
         conversation.notifications = input.notifications;
@@ -597,7 +625,12 @@ try {
   await sidebar.getByRole("button", { name: "最大化工作面板", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 930 });
   const roster = panel.getByRole("navigation", { name: "Bots 会话" });
-  await roster.getByRole("button", { name: "发布检查", exact: true }).click({ button: "right" });
+  const conversationMenu = page.getByRole("menu", { name: "会话操作", exact: true });
+  const openConversationAction = async (title, action) => {
+    await roster.getByRole("button", { name: title, exact: true }).click({ button: "right" });
+    await conversationMenu.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+  await openConversationAction("发布检查", "会话设置");
   const details = panel.getByRole("complementary", { name: "会话设置", exact: true });
   const fontSize = locator => locator.evaluate(element => getComputedStyle(element).fontSize);
   const iconSize = locator => locator.evaluate(element => [element.getBoundingClientRect().width, element.getBoundingClientRect().height]);
@@ -641,7 +674,41 @@ try {
   await privatePlan.getByRole("button", { name: "恢复" }).click();
   await privatePlan.getByText("下次运行", { exact: false }).waitFor();
 
-  await roster.getByRole("button", { name: "发版验收群", exact: true }).click({ button: "right" });
+  const renameDialog = page.getByRole("dialog", { name: "重命名会话", exact: true });
+  const privateTitle = renameDialog.getByLabel("私聊标题", { exact: true });
+  await openConversationAction("发布检查员", "重命名");
+  assert.equal(await privateTitle.inputValue(), "");
+  assert.equal(await privateTitle.getAttribute("placeholder"), "发布检查员");
+  await privateTitle.fill("本周发布复盘");
+  await renameDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await roster.getByRole("button", { name: "本周发布复盘", exact: true }).waitFor();
+  await panel.getByRole("heading", { name: "本周发布复盘", exact: true }).waitFor();
+  assert.equal(await details.getByLabel("Bot 名称", { exact: true }).inputValue(), "发布检查员");
+  const searchChats = panel.getByRole("searchbox", { name: "搜索 Bot 或会话", exact: true });
+  await searchChats.fill("本周发布复盘");
+  assert.equal(await roster.getByRole("button", { name: "本周发布复盘", exact: true }).count(), 1);
+  await searchChats.fill("");
+
+  await openConversationAction("发版验收群", "重命名");
+  await renameDialog.getByLabel("群聊名称", { exact: true }).fill("群聊改名校验");
+  await renameDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await roster.getByRole("button", { name: "群聊改名校验", exact: true }).waitFor();
+  assert.equal(await panel.getByRole("heading", { name: "本周发布复盘", exact: true }).count(), 1);
+  await openConversationAction("群聊改名校验", "会话设置");
+  assert.equal(await details.getByLabel("群聊名称").inputValue(), "群聊改名校验");
+  const checkMention = panel.getByRole("textbox", { name: "消息", exact: true });
+  await checkMention.fill("@发布检查");
+  await panel.getByRole("group", { name: "@ 成员", exact: true }).getByRole("button", { name: "发布检查员", exact: true }).waitFor();
+  await checkMention.fill("@本周发布复盘");
+  await panel.getByText("没有匹配的群成员", { exact: true }).waitFor();
+  await checkMention.fill("");
+  await roster.getByRole("button", { name: "本周发布复盘", exact: true }).click();
+  await panel.getByRole("button", { name: "编辑会话名称", exact: true }).click();
+  assert.equal(await privateTitle.inputValue(), "本周发布复盘");
+  await privateTitle.fill("");
+  await renameDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await panel.getByRole("heading", { name: "发布检查员", exact: true }).waitFor();
+  await openConversationAction("群聊改名校验", "会话设置");
   await details.getByLabel("群聊名称").fill("发布协作群");
   await details.getByRole("button", { name: "添加", exact: true }).click();
   await details.getByRole("button", { name: "PR 审查", exact: true }).click();
@@ -775,7 +842,7 @@ try {
   await roster.getByRole("button", { name: "PR 审查", exact: true }).click();
   assert.equal(await groupReport.count(), 0);
 
-  await roster.getByRole("button", { name: "发布检查员", exact: true }).click({ button: "right" });
+  await openConversationAction("发布检查员", "会话设置");
   await details.getByLabel("Bot 名称").fill("审查员 发布");
   await details.getByRole("button", { name: "保存会话设置" }).click();
   await roster.getByRole("button", { name: "发布协作群", exact: true }).click();
@@ -829,7 +896,7 @@ try {
     });
     await sidebar.getByRole("tab", { name: "开始", exact: true }).click();
     await sidebar.getByRole("tab", { name: "Bots", exact: true }).click();
-    await roster.getByRole("button", { name: "发布协作", exact: true }).click({ button: "right" });
+    await openConversationAction("发布协作", "会话设置");
     await details.getByText("每个工作日", { exact: false }).first().waitFor();
     await details.locator(".bots-plan-heading strong").getByText("发布检查", { exact: true }).waitFor();
     await panel.getByRole("button", { name: "查看请求", exact: true }).waitFor();
@@ -869,7 +936,7 @@ try {
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   await panel.getByText("私聊核对结果", { exact: true }).waitFor();
 
-  await roster.getByRole("button", { name: selectedGroup, exact: true }).click({ button: "right" });
+  await openConversationAction(selectedGroup, "会话设置");
   await details.getByRole("button", { name: "添加", exact: true }).click();
   await details.getByRole("button", { name: "反重力复核", exact: true }).click();
   await details.getByRole("button", { name: "保存会话设置", exact: true }).click();
@@ -1015,6 +1082,57 @@ try {
   assert.equal(await relay.getByRole("button", { name: "编辑消息", exact: true }).count(), 0);
   await panel.getByText("请同事接手。", { exact: true }).first().waitFor();
   assert.equal(await panel.getByText(/内部派发数据/).count(), 0);
+
+  const alertNames = await page.evaluate(() => {
+    const { workspace } = window.botsTest;
+    const group = workspace.groups[0];
+    const [sender, recipient] = group.members;
+    const now = Date.now();
+    const delivery = (member, turnId, stage, stageStartedAt) => ({ ...member, turnId, stage, stageStartedAt });
+    workspace.groupMessages.push({ id: "test-alert-root", groupId: group.id, text: "接力异常的原始请求", createdAt: now,
+      attachments: [], deliveries: [delivery(sender, "test-root-running", "running", now)] });
+    for (const [key, label, stage, since] of [
+      ["failed", "异常接力失败", "failed", now],
+      ["unknown", "异常接力未确认", "unconfirmed", now],
+      ["waiting", "异常接力排队较久", "queued", now - 125_000],
+      ["fresh", "新加入的接力", "queued", now],
+    ]) {
+      workspace.groupMessages.push({ id: `test-alert-${key}`, groupId: group.id, text: label, createdAt: now,
+        attachments: [], relay: { senderBotId: sender.botId, rootMessageId: "test-alert-root", purpose: "question" },
+        deliveries: [delivery(recipient, `test-turn-${key}`, stage, since)] });
+    }
+    window.appSessionMock.emit("bots-group-deliveries-changed", ++workspace.revision);
+    return workspace.bots.find(bot => bot.id === sender.botId).name;
+  });
+  await roster.getByRole("button", { name: alertNames, exact: true }).click();
+  const attentionButton = panel.getByRole("button", { name: /待我处理 · [1-9]/ });
+  await attentionButton.click();
+  const attention = panel.getByRole("complementary", { name: "待我处理", exact: true });
+  await attention.getByRole("button", { name: /接力等待超过 2 分钟.*异常接力排队较久/ }).waitFor();
+  assert.equal(await attention.getByText(/新加入的接力/).count(), 0);
+  await attention.getByRole("button", { name: /接力失败.*异常接力失败/ }).click();
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /异常接力失败/);
+  const issueRow = label => panel.locator(".bots-message").filter({ hasText: label });
+  await issueRow("异常接力失败").getByRole("button", { name: "重试投递", exact: true }).click();
+  await issueRow("异常接力失败").getByRole("button", { name: "重试投递", exact: true }).waitFor({ state: "detached" });
+
+  await attentionButton.click();
+  await attention.getByRole("button", { name: /接力结果未确认.*异常接力未确认/ }).click();
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /异常接力未确认/);
+  const unknown = issueRow("异常接力未确认");
+  assert.equal(await unknown.getByRole("button", { name: "仍要重试", exact: true }).count(), 0);
+  await unknown.getByRole("button", { name: "核对原会话", exact: true }).click();
+  await unknown.getByText(/重试可能重复执行/).waitFor();
+  assert.equal(await page.evaluate(() => window.botsTest.reconciledTurn), "test-turn-unknown");
+  await unknown.getByRole("button", { name: "仍要重试", exact: true }).click();
+  await unknown.getByRole("button", { name: "仍要重试", exact: true }).waitFor({ state: "detached" });
+
+  await attentionButton.click();
+  await attention.getByRole("button", { name: /接力等待超过 2 分钟.*异常接力排队较久/ }).click();
+  await issueRow("异常接力排队较久").getByRole("button", { name: "停止本轮接力", exact: true }).click();
+  await issueRow("接力异常的原始请求").getByText("本轮接力已停止", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => ["root", "waiting", "fresh"].map(key =>
+    window.botsTest.workspace.groupMessages.find(item => item.id === `test-alert-${key}`).deliveries[0].stage)), ["running", "stopped", "stopped"]);
 
   assert.deepEqual(errors, []);
   console.log("Bots 工作区通过：头像和布局、Antigravity 默认值、私聊隔离、群聊点名与接力、审批、停止与计划回投");

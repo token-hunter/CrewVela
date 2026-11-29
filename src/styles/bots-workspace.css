@@ -72,6 +72,12 @@
 .bots-group-avatar { background: color-mix(in srgb, var(--bots-primary) 24%, var(--bots-input)); color: var(--accent-strong); }
 .bots-user-avatar { background: var(--bots-card); color: var(--bots-text); }
 .bots-title-button { color: inherit; background: transparent; border: 0; padding: 0; text-align: left; font: inherit; cursor: pointer; }
+.bots-rename-dialog { width: min(420px, 100%); padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-elev); color: var(--text); }
+.bots-rename-dialog h2 { margin: 0 0 16px; font-size: var(--text-2xl); }
+.bots-rename-dialog form, .bots-rename-dialog label { display: grid; gap: 8px; }
+.bots-rename-dialog input { width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+.bots-rename-dialog small { color: var(--text-dim); }
+.bots-rename-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .bots-title-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .bots-roster-name { min-width: 0; display: grid; justify-items: start; gap: 2px; }
 .bots-roster-name > strong, .bots-detail-member strong { font-size: 12.5px; }

@@ -9,7 +9,7 @@ use crate::{
     native_acp_sessions::{
         HarnessSessionSnapshot, NativeAcpSessions, NativeAntigravityBotSessions, NativeClaudeSessions, NativeCodexChatSessions,
     },
-    sessions::{NewRuntimeSession, SessionManager},
+    sessions::{NewRuntimeSession, SessionManager, SessionStatus},
 };
 
 pub(crate) mod pull_request;
@@ -107,6 +107,8 @@ impl Default for BotPreferences {
 struct Bot {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_chat_title: Option<String>,
     instructions: String,
     runtime: BotRuntime,
     project_id: String,
@@ -296,6 +298,8 @@ pub struct BotMessageMetadata {
     plan_origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) group_message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group_delivery_outcome: Option<SessionStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) group_context: Option<group_context::Cursor>,
 }
@@ -305,6 +309,7 @@ pub struct BotMessageMetadata {
 pub(crate) enum ConversationSettings {
     Private { id: String, name: String, instructions: String, notifications: BotNotifications },
     Group { id: String, name: String, bot_ids: Vec<String>, default_bot_id: String, notifications: BotNotifications },
+    Rename { id: String, title: String, group: bool },
 }
 
 fn conversation_name(value: &str, field: &str) -> Result<String> {
@@ -315,6 +320,18 @@ fn conversation_name(value: &str, field: &str) -> Result<String> {
 
 fn update_conversation(workspace: &mut BotWorkspace, input: ConversationSettings) -> Result<()> {
     match input {
+        ConversationSettings::Rename { id, title, group } => {
+            if group {
+                let name = conversation_name(&title, "群聊名称")?;
+                let group = workspace.groups.iter_mut().find(|group| group.id == id).context("未找到 Bots 群聊")?;
+                group.name = name;
+            } else {
+                let title = title.trim();
+                let custom = if title.is_empty() { None } else { Some(conversation_name(title, "私聊标题")?) };
+                let bot = workspace.bots.iter_mut().find(|bot| bot.id == id).context("未找到 Bot")?;
+                bot.private_chat_title = custom;
+            }
+        }
         ConversationSettings::Private { id, name, instructions, notifications } => {
             let project_id = &workspace.bot(&id)?.project_id;
             let name = conversation_name(&name, "Bot 名称")?;
@@ -435,6 +452,7 @@ pub(crate) fn bots_create(
             workspace.bots.push(Bot {
                 id: Uuid::new_v4().to_string(),
                 name,
+                private_chat_title: None,
                 instructions,
                 runtime: input.runtime,
                 project_id: input.project_id,
@@ -508,6 +526,14 @@ mod tests {
             "groups":[{"id":"group","projectId":"project","name":"old",
                 "members":[{"botId":"a","sessionId":"session-a"},{"botId":"b","sessionId":"session-b"}]}]
         })).unwrap();
+        assert_eq!(workspace.bot("a").unwrap().private_chat_title, None);
+        update_conversation(&mut workspace, serde_json::from_value(serde_json::json!({
+            "kind":"rename", "id":"a", "title":"  发布复盘  ", "group":false
+        })).unwrap()).unwrap();
+        assert_eq!(workspace.bot("a").unwrap().name, "a");
+        assert_eq!(workspace.group("group").unwrap().members[0].bot_id, "a");
+        let restored: BotWorkspace = serde_json::from_slice(&serde_json::to_vec(&workspace).unwrap()).unwrap();
+        assert_eq!(restored.bot("a").unwrap().private_chat_title.as_deref(), Some("发布复盘"));
         assert!(update_conversation(&mut workspace, ConversationSettings::Private {
             id: "a".into(), name: "b".into(), instructions: "new duties".into(), notifications: BotNotifications::Muted,
         }).is_err());
@@ -515,6 +541,14 @@ mod tests {
             id: "a".into(), name: "new bot".into(), instructions: "new duties".into(), notifications: BotNotifications::Muted,
         }).unwrap();
         assert_eq!(workspace.bot("a").unwrap().name, "new bot");
+        assert_eq!(workspace.bot("a").unwrap().private_chat_title.as_deref(), Some("发布复盘"));
+        assert!(update_conversation(&mut workspace, ConversationSettings::Rename {
+            id: "a".into(), title: "两行\n标题".into(), group: false,
+        }).is_err());
+        update_conversation(&mut workspace, ConversationSettings::Rename {
+            id: "a".into(), title: " ".into(), group: false,
+        }).unwrap();
+        assert_eq!(workspace.bot("a").unwrap().private_chat_title, None);
         let change = |ids: [&str; 2], default: &str| ConversationSettings::Group {
             id: "group".into(), name: "new group".into(), bot_ids: ids.map(str::to_owned).to_vec(),
             default_bot_id: default.into(), notifications: BotNotifications::Important,
@@ -526,6 +560,16 @@ mod tests {
         update_conversation(&mut workspace, change(["a", "b"], "b")).unwrap();
         let group = workspace.group("group").unwrap();
         assert_eq!(group.name, "new group");
+        assert_eq!(group.default_bot_id.as_deref(), Some("b"));
+        assert_eq!(group.members[1].session_id, "session-b");
+        assert!(update_conversation(&mut workspace, ConversationSettings::Rename {
+            id: "group".into(), title: " ".into(), group: true,
+        }).is_err());
+        update_conversation(&mut workspace, ConversationSettings::Rename {
+            id: "group".into(), title: "改名后的群".into(), group: true,
+        }).unwrap();
+        let group = workspace.group("group").unwrap();
+        assert_eq!(group.name, "改名后的群");
         assert_eq!(group.default_bot_id.as_deref(), Some("b"));
         assert_eq!(group.members[1].session_id, "session-b");
     }
@@ -549,6 +593,7 @@ mod tests {
                 workspace.bots.push(Bot {
                     id: "private".into(),
                     name: "发布检查".into(),
+                    private_chat_title: None,
                     instructions: "检查发版".into(),
                     runtime: BotRuntime::ClaudeChat,
                     project_id: "project".into(),
@@ -748,6 +793,7 @@ fn send_with_delivery<R: tauri::Runtime>(
         plan_name: scheduled.as_ref().map(|source| source.name.clone()),
         plan_origin: scheduled.as_ref().map(|source| source.origin.clone()),
         group_message_id: delivery.map(|(message_id, _)| message_id.to_owned()),
+        group_delivery_outcome: None,
         group_context: context.map(|(_, cursor)| cursor),
     });
     cli.send_bot_message_with_origin(app.clone(), &sessions, session_id, &message, &prompt, metadata, turn_id, &input.attachments)?;

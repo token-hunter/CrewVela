@@ -1456,6 +1456,9 @@ impl NativeAcpSessions {
                             }
                         };
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, recorded_outcome);
+                        if group_message_id.is_some() {
+                            manager.persist_group_delivery_outcome(&session_id, &turn_id, recorded_outcome);
+                        }
                         if let Some(cursor) = group_context.as_ref().filter(|_| recorded_outcome == SessionStatus::Completed) {
                             crate::bots::group_context::completed(&app_for_worker, cursor, &session_id, &turn_id, &text);
                         }
@@ -1488,6 +1491,7 @@ impl NativeAcpSessions {
                         live_for_worker.connected.store(false, Ordering::Release);
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Stopped);
                         if let Some(message_id) = &group_message_id {
+                            manager.persist_group_delivery_outcome(&session_id, &turn_id, SessionStatus::Stopped);
                             crate::bots::group_chat::finish(&app_for_worker, message_id, &turn_id, SessionStatus::Stopped, None);
                         }
                         live_for_worker.busy.store(false, Ordering::Release);
@@ -1507,6 +1511,7 @@ impl NativeAcpSessions {
                     Err(error) => {
                         sessions_for_worker.settle_native_automation_turn(&session_id, &turn_id, SessionStatus::Error);
                         if let Some(message_id) = &group_message_id {
+                            manager.persist_group_delivery_outcome(&session_id, &turn_id, SessionStatus::Error);
                             crate::bots::group_chat::finish(&app_for_worker, message_id, &turn_id, SessionStatus::Error, Some(error.to_string()));
                         }
                         if let Ok(mut slot) = live_for_worker.connection.lock() {
@@ -1958,6 +1963,20 @@ impl NativeAcpSessions {
             }
             Ok(())
         })
+    }
+
+    fn persist_group_delivery_outcome(&self, session_id: &str, turn_id: &str, outcome: SessionStatus) {
+        let saved = self.mutate_store(|store| {
+            let receipt = store.sessions.get_mut(session_id)
+                .and_then(|session| session.history.iter_mut().rev().find(|message| message.id == turn_id && message.role == "user"))
+                .and_then(|message| message.bot_metadata.as_mut())
+                .context("找不到对应的群聊轮次")?;
+            receipt.group_delivery_outcome = Some(outcome);
+            Ok(())
+        });
+        if let Err(error) = saved {
+            eprintln!("[crewvela] 保存原会话的群聊投递结果失败：{error:#}");
+        }
     }
 
     fn record_turn_changes(&self, session_id: &str, turn_id: &str, changes: crate::chat_turn_changes::TurnChanges) -> Result<()> {
