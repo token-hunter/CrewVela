@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::acp::{execute_managed_acp, ManagedAcpKind, ManagedAcpMode, ManagedAcpOutcome, UnverifiedStop};
+use crate::acp::{execute_collaboration_acp, CollaborationAcpOptions, ManagedAcpKind, ManagedAcpMode, ManagedAcpOutcome, UnverifiedStop};
 use crate::pty::PtyManager;
 use crate::codex_storage::CodexStorage;
-use crate::sessions::{NewAgentSession, SessionManager, SessionRecord, SessionStatus};
+use crate::sessions::{NewAgentSession, SessionManager, SessionStatus};
 use super::store::delegation::{is_design_task, DesignCheckpoint};
 use super::managed_delivery::ManagedUse;
 
@@ -29,20 +29,13 @@ use super::{
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const STALE_PROMPT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-const MANAGED_CODEX_TASK_POINTER: &str = "Do task: env CV_TASK";
-const VISIBLE_RUNTIME_INTERRUPT_TIMEOUT: Duration = Duration::from_secs(3);
 const SUPERVISOR_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const STREAM_CAPTURE_PREFIX_BYTES: usize = 256 * 1024;
 const STREAM_CAPTURE_TAIL_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const STREAM_CANCEL_TIMEOUT: Duration = Duration::from_millis(500);
 const RUNTIME_EVENT_MAX_BYTES: usize = 1024 * 1024;
-const NATIVE_PROMPT_RENDER_TIMEOUT: Duration = Duration::from_secs(2);
-const NATIVE_PROMPT_POLL_INTERVAL: Duration = Duration::from_millis(20);
-const NATIVE_PROMPT_POST_RENDER_DELAY: Duration = Duration::from_millis(80);
 
-mod codex_paste;
-mod managed_startup;
 mod managed_events;
 use managed_events::managed_command_reply;
 mod managed_cli;
@@ -173,6 +166,11 @@ impl RuntimeRequest {
             || (self.agent.runtime_kind == AgentRuntimeKind::Pi && !self.managed_planner()))
     }
 
+    fn formal_worktree(&self) -> bool {
+        !self.managed && self.task.workspace_mode == WorkspaceMode::Worktree
+            && self.task.id.starts_with("conversation-task-")
+    }
+
     fn managed_codex_review(&self) -> bool {
         self.managed && self.task.workspace_mode == WorkspaceMode::ReadOnly
             && self.agent.runtime_kind == AgentRuntimeKind::Codex
@@ -192,64 +190,20 @@ impl RuntimeRequest {
     }
 }
 
+fn formal_claude_read_only(task: &MultiAgentTask, kind: AgentRuntimeKind, managed: bool) -> bool {
+    !managed && kind == AgentRuntimeKind::ClaudeCode && task.workspace_mode == WorkspaceMode::ReadOnly
+        && task.id.starts_with("conversation-task-")
+}
+
 pub struct RuntimeResult {
     pub summary: String,
     pub session_locator: serde_json::Value,
 }
 
-type TerminalEnvironment = Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>;
-
 #[derive(Clone)]
 pub struct AgentTerminalHost {
     pty: PtyManager,
     sessions: SessionManager,
-    environment_ready: Arc<Mutex<HashMap<String, TerminalEnvironment>>>,
-    native_runtimes: Arc<Mutex<HashMap<String, NativeRuntimeBinding>>>,
-}
-
-#[derive(Debug, Clone)]
-struct NativeRuntimeBinding {
-    kind: AgentRuntimeKind,
-    model: Option<String>,
-    cwd: PathBuf,
-    pty_id: u32,
-    environment: TerminalEnvironment,
-    program: std::ffi::OsString,
-    arguments: Vec<std::ffi::OsString>,
-}
-
-impl NativeRuntimeBinding {
-    fn matches_command(&self, command: &Command) -> bool {
-        self.program == command.get_program()
-            && self.arguments.iter().map(|value| value.as_os_str()).eq(command.get_args())
-            && self.environment.iter().map(|(key, value)| (key.as_os_str(), value.as_deref())).eq(command.get_envs())
-    }
-
-    fn matches_profile(
-        &self,
-        kind: AgentRuntimeKind,
-        cwd: &std::path::Path,
-        model: Option<&str>,
-    ) -> bool {
-        self.kind == kind && self.cwd == cwd && self.model.as_deref() == model
-    }
-}
-
-// Retain receipt/processing evidence but never revive a finished or cancelled task input.
-struct PiTaskDeliveryGuard {
-    sessions: SessionManager,
-    session_id: String,
-    message_id: String,
-}
-impl Drop for PiTaskDeliveryGuard {
-    fn drop(&mut self) {
-        if let Err(error) = self
-            .sessions
-            .retire_runtime_task_delivery(&self.session_id, &self.message_id)
-        {
-            eprintln!("[CrewVela] 标记 Pi 任务收件结束失败: {error:#}");
-        }
-    }
 }
 
 impl AgentTerminalHost {
@@ -257,8 +211,6 @@ impl AgentTerminalHost {
         Self {
             pty,
             sessions,
-            environment_ready: Arc::new(Mutex::new(HashMap::new())),
-            native_runtimes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -299,1179 +251,10 @@ impl AgentTerminalHost {
         Ok(())
     }
 
-    fn ensure_session(
-        &self,
-        request: &RuntimeRequest,
-        command: &Command,
-    ) -> Result<(SessionRecord, u32)> {
-        let mut session = self.sessions.create_agent(NewAgentSession {
-            avatar_id: request.agent.avatar_id.clone(),
-            project_id: request.project.id.clone(),
-            agent_id: request.agent.id.clone(),
-            runtime_kind: request.agent.runtime_kind.as_str().to_string(),
-            agent_name: request.agent.name.clone(),
-            cwd: request.cwd.display().to_string(),
-        })?;
-        let protect_interactive = request.managed || request.agent.runtime_kind == AgentRuntimeKind::Codex;
-        let lifecycle = protect_interactive.then(|| self.sessions.lifecycle_lock(&session.id));
-        let _guard = lifecycle.as_ref().map(|lock| lock.lock().unwrap());
-        if protect_interactive {
-            self.sessions.ingest_events()?;
-            session = self.sessions.get(&session.id).context("原成员终端已不存在")?;
-            if !session.runtime_command_host && session.pty_id.is_some_and(|id| self.pty.is_running(id))
-                && !self.sessions.is_ready_for_prompt(&session.id) {
-                return Err(PermanentRunError("原生终端正在工作，已保留当前会话并停止托管派发".into()).into());
-            }
-        }
-        self.sessions.set_runtime_command_host(&session.id, true)?;
-        let environment = command.get_envs().map(|(key, value)| (key.to_os_string(), value.map(|value| value.to_os_string()))).collect();
-        let pty_id = self.ensure_environment_terminal(&session, &request.cwd, environment)?;
-        // Preserve the visibility of a terminal the user already opened if its PTY is reused.
-        let background_chat_host = session.background_chat_host || session.pty_id != Some(pty_id);
-        session = self.sessions.attach_runtime_in(&session.id, pty_id, None, background_chat_host)?;
-        request.store.link_agent_app_session(
-            &request.project.id,
-            &request.agent.id,
-            &session.id,
-        )?;
-        self.sessions
-            .mark_agent_activity(&session.id, SessionStatus::Running, None)?;
-        Ok((session, pty_id))
-    }
-
-    fn ensure_environment_terminal(&self, session: &SessionRecord, cwd: &std::path::Path, environment: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>) -> Result<u32> {
-        let environment_matches = self.environment_ready.lock().unwrap().get(&session.id) == Some(&environment);
-        if let Some(id) = session.pty_id.filter(|id| environment_matches && self.pty.is_running(*id)) { return Ok(id); }
-        if let Some(id) = session.pty_id {
-            self.pty.kill(id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-        }
-        let id = self.pty.open_agent_terminal(Some(&cwd.display().to_string()), &session.id, environment.clone())?;
-        self.environment_ready.lock().unwrap().insert(session.id.clone(), environment);
-        Ok(id)
-    }
-
-    fn ensure_native_session(
-        &self,
-        kind: AgentRuntimeKind,
-        request: &RuntimeRequest,
-        command: &Command,
-        auto_confirm_workspace_trust: bool,
-    ) -> Result<(SessionRecord, u32, bool)> {
-        let mut session = self.sessions.create_agent(NewAgentSession {
-            avatar_id: request.agent.avatar_id.clone(),
-            project_id: request.project.id.clone(),
-            agent_id: request.agent.id.clone(),
-            runtime_kind: request.agent.runtime_kind.as_str().to_string(),
-            agent_name: request.agent.name.clone(),
-            cwd: request.cwd.display().to_string(),
-        })?;
-        let environment: TerminalEnvironment = command.get_envs().map(|(key, value)| (key.to_os_string(), value.map(|value| value.to_os_string()))).collect();
-        let protect_interactive = request.managed_native() || kind == AgentRuntimeKind::Codex;
-        let lifecycle = protect_interactive.then(|| self.sessions.lifecycle_lock(&session.id));
-        let _lifecycle_guard = lifecycle.as_ref().map(|lock| lock.lock().unwrap());
-        if protect_interactive {
-            self.sessions.ingest_events()?;
-            session = self.sessions.get(&session.id).context("原成员终端已不可用")?;
-            if session.archived_at.is_some() || session.retired_agent_runtime {
-                return Err(PermanentRunError("原成员终端已归档或退役，托管任务已停止".into()).into());
-            }
-            if session.pty_id.is_some_and(|id| self.pty.is_running(id)) && !session.runtime_command_host
-                && !self.sessions.is_ready_for_prompt(&session.id) {
-                return Err(PermanentRunError("成员原生终端正在运行或等待人工输入，已保留当前会话并停止托管派发".into()).into());
-            }
-        }
-        let reusable = self
-            .native_runtimes
-            .lock()
-            .unwrap()
-            .get(&session.id)
-            .is_some_and(|binding| {
-                binding.matches_profile(kind, &request.cwd, None)
-                    && binding.matches_command(command)
-                    && binding.pty_id == session.pty_id.unwrap_or_default()
-                    && self.pty.is_running(binding.pty_id)
-            });
-        // 用户可直接在原生终端输入，未必有 ma_run；模型变更不能打断这种工作。
-        let model_changed_while_busy = self
-            .native_runtimes
-            .lock()
-            .unwrap()
-            .get(&session.id)
-            .is_some_and(|binding| {
-                (binding.model != request.agent.model || !binding.matches_command(command))
-                    && session.pty_id == Some(binding.pty_id)
-                    && self.pty.is_running(binding.pty_id)
-                    && !self.sessions.is_ready_for_prompt(&session.id)
-            });
-        if model_changed_while_busy {
-            return Err(anyhow!(
-                "成员终端正在工作，新的模型或环境配置需等待终端空闲后再启动；原会话已保留"
-            ));
-        }
-        let (pty_id, started) = if reusable {
-            self.sessions.set_runtime_command_host(&session.id, false)?;
-            (session.pty_id.context("原生 Agent 会话缺少 PTY")?, false)
-        } else {
-            let _starting = self.sessions.begin_runtime_start(&session.id)?;
-            if let Some(id) = session.pty_id {
-                self.pty.kill(id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-            }
-            if kind == AgentRuntimeKind::Codex {
-                let native_id = locator_string(request.resume_locator.as_ref(), &["threadId", "thread_id", "sessionId"]);
-                self.sessions.bind_codex_thread(&session.id, request.codex_storage, native_id, &request.cwd)?;
-            }
-            self.environment_ready.lock().unwrap().remove(&session.id);
-            self.native_runtimes.lock().unwrap().remove(&session.id);
-            let mut native_command = Command::new(command.get_program());
-            native_command.args(command.get_args());
-            for (key, value) in command.get_envs() {
-                if let Some(value) = value {
-                    native_command.env(key, value);
-                } else {
-                    native_command.env_remove(key);
-                }
-            }
-            if let Some(cwd) = command.get_current_dir() {
-                native_command.current_dir(cwd);
-            }
-            if kind == AgentRuntimeKind::Pi {
-                self.sessions
-                    .configure_pi_readiness(&mut native_command, &session.id)?;
-            }
-            // Managed startup handles menus after checking the rendered selection.
-            let id = self.pty.open_agent_program(
-                &native_command,
-                &session.id,
-                auto_confirm_workspace_trust && !request.managed_native(),
-            )?;
-            let bind_workspace = request.managed_native() || std::path::Path::new(&session.cwd) != request.cwd;
-            session = match self.sessions.attach_runtime_in(&session.id, id, bind_workspace.then_some(request.cwd.as_path()), true) {
-                Ok(session) => session,
-                Err(error) => {
-                    self.pty.kill(id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-                    return Err(error);
-                }
-            };
-            self.native_runtimes.lock().unwrap().insert(
-                session.id.clone(),
-                NativeRuntimeBinding {
-                    kind,
-                    model: request.agent.model.clone(),
-                    cwd: request.cwd.clone(),
-                    pty_id: id,
-                    environment,
-                    program: command.get_program().to_os_string(),
-                    arguments: command.get_args().map(|value| value.to_os_string()).collect(),
-                },
-            );
-            (id, true)
-        };
-        request.store.link_agent_app_session(
-            &request.project.id,
-            &request.agent.id,
-            &session.id,
-        )?;
-        Ok((session, pty_id, started))
-    }
-
-    fn execute_native(
-        &self,
-        kind: AgentRuntimeKind,
-        command: &Command,
-        prompt: &str,
-        request: &RuntimeRequest,
-        cancelled: &AtomicBool,
-        auto_confirm_workspace_trust: bool,
-        expected_id: Option<&str>,
-    ) -> Result<RuntimeResult> {
-        let (session, pty_id, started) = self.ensure_native_session(kind, request, command, auto_confirm_workspace_trust)?;
-        let result = self.execute_native_turn(kind, command, prompt, request, cancelled, auto_confirm_workspace_trust,
-            expected_id, session.clone(), pty_id, started);
-        if request.managed_native() && result.as_ref().is_err_and(|error| error.downcast_ref::<UnverifiedStop>().is_none()) {
-            // A hook, DB or read error can happen between explicit stop paths.
-            // Only this run has this exact configuration and bridge credentials.
-            let lifecycle = self.sessions.lifecycle_lock(&session.id);
-            let _guard = lifecycle.lock().unwrap();
-            let ours = self.native_runtimes.lock().unwrap().get(&session.id)
-                .filter(|binding| binding.matches_command(command)).map(|binding| binding.pty_id);
-            if let Some(pty_id) = ours {
-                if self.sessions.get(&session.id).is_some_and(|record| record.pty_id == Some(pty_id)) {
-                    self.stop_native_runtime(&session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                }
-            }
-        }
-        result
-    }
-
-    fn execute_native_turn(
-        &self, kind: AgentRuntimeKind, command: &Command, prompt: &str, request: &RuntimeRequest, cancelled: &AtomicBool,
-        auto_confirm_workspace_trust: bool, expected_id: Option<&str>, mut session: SessionRecord, mut pty_id: u32, mut started: bool,
-    ) -> Result<RuntimeResult> {
-        if let Err(error) = self.wait_until_native_ready(
-            kind,
-            &session,
-            pty_id,
-            cancelled,
-            started,
-            request,
-        ) {
-            if !missing_pty_session_error(&error) {
-                return Err(error);
-            }
-            self.native_runtimes.lock().unwrap().remove(&session.id);
-            let reopened =
-                self.ensure_native_session(kind, request, command, auto_confirm_workspace_trust)?;
-            session = reopened.0;
-            pty_id = reopened.1;
-            started = reopened.2;
-            if let Err(error) = self.wait_until_native_ready(
-                kind,
-                &session,
-                pty_id,
-                cancelled,
-                started,
-                request,
-            ) {
-                if !request.managed_native() { self.stop_native_runtime(&session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?; }
-                return Err(error);
-            }
-        }
-
-        self.sessions.ingest_events()?;
-        let baseline_revision = self.sessions.agent_turn_revision(&session.id);
-        request.store.bind_pty_execution(&request.run_id, pty_id)?;
-        let managed_codex = kind == AgentRuntimeKind::Codex && request.managed_native();
-        // ConPTY delivers CR and LF as separate newlines to Codex's composer.
-        // Use the same canonical prompt for the paste, its count and the hook.
-        let normalized = (managed_codex && prompt.contains('\r')).then(|| prompt.replace("\r\n", "\n").replace('\r', "\n"));
-        let prompt = normalized.as_deref().unwrap_or(prompt);
-        let (mut cursor, mut codex_confirmation) = if managed_codex {
-            let (cursor, baseline, size) = self.pty.transcript_frame_since(pty_id, 0)?;
-            (cursor, Some(codex_paste::Confirmation::begin(size, &baseline, prompt)?))
-        } else {
-            (self.pty.transcript_cursor(pty_id)?, None)
-        };
-        self.sessions.register_agent_prompt(&session.id, prompt);
-        self.sessions
-            .mark_agent_activity(&session.id, SessionStatus::Running, None)?;
-        let pi_delivery = (kind == AgentRuntimeKind::Pi).then(|| PiTaskDeliveryGuard {
-            sessions: self.sessions.clone(),
-            session_id: session.id.clone(),
-            message_id: format!("task-{}", uuid::Uuid::new_v4()),
-        });
-        let send_result = if let Some(delivery) = pi_delivery.as_ref() {
-            if request.managed_native() {
-                let mut identity = managed_pi::confirmed(request, &self.sessions, &session, command, expected_id)?;
-                identity["messageId"] = delivery.message_id.clone().into();
-                request.checkpoint_managed_turn("dispatched", identity)?;
-            }
-            self.sessions
-                .queue_runtime_delivery(&session.id, &delivery.message_id, prompt)
-                .and_then(|queued| {
-                    if queued {
-                        Ok(())
-                    } else {
-                        Err(anyhow!("Pi 原生会话收件桥未就绪，任务未提交"))
-                    }
-                })
-        } else {
-            let paste = codex_confirmation.as_ref().map_or_else(
-                || utf8_bracketed_paste(prompt), codex_paste::Confirmation::bracketed_paste);
-            submit_native_prompt(
-                &paste,
-                |bytes| self.pty.write(pty_id, bytes),
-                || self.wait_until_native_prompt_rendered(pty_id, cursor, prompt, cancelled, request.managed_native(), codex_confirmation.as_mut()),
-                || {
-                    if cancelled.load(Ordering::Acquire) {
-                        Err(anyhow!("Agent 任务已取消"))
-                    } else if request.managed_native() {
-                        if kind == AgentRuntimeKind::Codex {
-                            self.sessions.ingest_events()?;
-                            if self.sessions.agent_turn_revision(&session.id) != baseline_revision
-                                || self.sessions.get(&session.id).is_some_and(|record| record.status == SessionStatus::Waiting) {
-                                return Err(PermanentRunError("Codex 在粘贴期间出现其他轮次或人工请求，托管任务未提交".into()).into());
-                            }
-                        }
-                        let identity = if kind == AgentRuntimeKind::ClaudeCode {
-                            Some(confirmed_native_identity(request, &self.sessions, &session.id, pty_id, expected_id)?)
-                        } else { None };
-                        request.store.checkpoint_native_dispatch(&request.run_id, pty_id, identity.as_deref().map(|id| ("sessionId", id)))?;
-                        request.checkpoint_managed_turn("dispatched", serde_json::json!({}))
-                    } else {
-                        Ok(())
-                    }
-                },
-            )
-        };
-        if let Err(error) = send_result {
-            self.sessions.clear_agent_prompt(&session.id);
-            self.stop_native_runtime(
-                &session,
-                pty_id,
-                request.store.handoff_in_progress(&request.project.id)?,
-            )?;
-            return Err(error).context("向原生 Agent 会话发送任务失败");
-        }
-
-        let started_at = Instant::now();
-        let mut capture = RuntimeStreamCapture::default();
-        let mut codex_completion_fallback = CodexNativeCompletionFallback::default();
-        let mut late_restricted_open = managed_startup::Confirmation::default();
-        let mut late_restricted_choice = None;
-        let mut restricted_opened_at = None;
-        let mut pi_accepted = false;
-        let mut waiting_for_claude_input = false;
-        loop {
-            if cancelled.load(Ordering::Acquire) {
-                self.stop_native_runtime(
-                    &session,
-                    pty_id,
-                    request.store.handoff_in_progress(&request.project.id)?,
-                )?;
-                return Err(anyhow!("Agent 任务已取消"));
-            }
-            self.sessions.ingest_events()?;
-            if let Some(delivery) = pi_delivery.as_ref() {
-                if request.managed_native() && !pi_accepted && self.sessions.runtime_message_accepted(&session.id, &delivery.message_id) {
-                    request.checkpoint_managed_turn("accepted", serde_json::json!({"messageId":delivery.message_id}))?;
-                    pi_accepted = true;
-                }
-                if let Some(error) = self
-                    .sessions
-                    .runtime_delivery_error(&session.id, &delivery.message_id)
-                {
-                    return Err(anyhow!(error));
-                }
-            }
-            let (next_cursor, bytes) = self.pty.transcript_since(pty_id, cursor)?;
-            cursor = next_cursor;
-            let transcript_changed = !bytes.is_empty();
-            if !bytes.is_empty() {
-                capture.append(&bytes);
-            }
-            if managed_codex && transcript_changed {
-                // The TUI can redraw the folder-access menu after the first
-                // composer submission. Opening restricted preserves the
-                // pending turn and never changes saved trust.
-                let (_, frame, size) = self.pty.transcript_frame_since(pty_id, 0)?;
-                late_restricted_choice = managed_startup::choice(size, &String::from_utf8_lossy(&frame))
-                    .filter(|choice| *choice == managed_startup::Choice::CodexRestricted);
-            }
-            if managed_codex {
-                let now = Instant::now();
-                if let Some(input) = late_restricted_open.input(late_restricted_choice, now) {
-                    self.pty.write(pty_id, input)?;
-                    restricted_opened_at = Some(now);
-                    request.store.append_run_log(&request.run_id, "system", "Codex 在接收任务后以受限方式继续打开工作树，未重发任务。")?;
-                } else if late_restricted_choice.is_some() && restricted_opened_at.is_some_and(|since| since.elapsed() >= Duration::from_secs(5)) {
-                    self.sessions.clear_agent_prompt(&session.id);
-                    self.stop_native_runtime(&session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                    return Err(PermanentRunError("Codex 未离开受限打开页面，已保留工作树与任务记录".into()).into());
-                }
-            }
-            if request.managed_native() {
-                let current = self.sessions.get(&session.id);
-                let input = managed_native_input(kind, current.as_ref(), pty_id, transcript_changed, &capture);
-                match input {
-                    ManagedNativeInput::Wait => {
-                        if !waiting_for_claude_input {
-                            request.store.append_run_log(&request.run_id, "system",
-                                "Claude Code 等待人工确认。请在待处理中心或成员原终端查看请求；处理后原轮次会继续。")?;
-                        }
-                        // Keep the same PTY and prompt binding. Existing approval actions own user input.
-                        waiting_for_claude_input = true;
-                    }
-                    ManagedNativeInput::Continue => waiting_for_claude_input = false,
-                    ManagedNativeInput::Stop => {
-                        self.sessions.clear_agent_prompt(&session.id);
-                        self.stop_native_runtime(&session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                        return Err(PermanentRunError("原生 CLI 需要人工授权或输入，托管任务已停止；请检查原生终端的审批配置".into()).into());
-                    }
-                }
-            }
-            if let Some(hook_summary) =
-                self.sessions
-                    .agent_turn_summary_after(&session.id, baseline_revision, prompt)
-                    .filter(|_| !(request.managed_native() && kind == AgentRuntimeKind::Pi) || pi_accepted)
-            {
-                if request.managed_native() {
-                    let identity = if kind == AgentRuntimeKind::Pi {
-                        managed_pi::confirmed(request, &self.sessions, &session, command, expected_id)?
-                    } else {
-                        let id = confirmed_native_identity(request, &self.sessions, &session.id, pty_id, expected_id)?;
-                        let key = if kind == AgentRuntimeKind::Codex { "threadId" } else { "sessionId" };
-                        request.store.checkpoint_native_dispatch(&request.run_id, pty_id, Some((key, &id)))?;
-                        let mut identity = serde_json::json!({});
-                        identity[key] = id.into();
-                        request.checkpoint_managed_turn("accepted", identity.clone())?;
-                        identity
-                    };
-                    anyhow::ensure!(!hook_summary.trim().is_empty(), "原生 CLI 已结束本轮，但未返回任务结果");
-                    request.checkpoint_managed_turn("completed", identity)?;
-                    let mut locator = request.store.latest_session_locator(&request.task.id)?.context("缺少托管工作树定位")?;
-                    locator["ptyId"] = pty_id.into();
-                    let summary = hook_summary.replace(&request.collaboration.token, "[REDACTED]");
-                    return Ok(RuntimeResult { summary, session_locator: locator });
-                }
-                if kind == AgentRuntimeKind::Pi && hook_summary.trim().is_empty() {
-                    return Err(anyhow!(self
-                        .sessions
-                        .get(&session.id)
-                        .and_then(|current| current.last_error)
-                        .unwrap_or_else(|| "Pi 本轮未返回可用结果".to_string())));
-                }
-                let summary = if hook_summary.trim().is_empty() {
-                    terminal_output_summary(&capture.output())
-                } else {
-                    hook_summary
-                };
-                if summary.trim().is_empty() {
-                    return Err(anyhow!("{} 未返回可用结果", request.agent.name));
-                }
-                let current = self.sessions.get(&session.id).unwrap_or(session.clone());
-                let mut locator = serde_json::json!({
-                    "ptyId": pty_id,
-                    "cwd": request.cwd,
-                    "adapter": kind,
-                });
-                if let Some(object) = locator.as_object_mut() {
-                    object.insert(
-                        if kind == AgentRuntimeKind::Codex {
-                            "threadId".to_string()
-                        } else {
-                            "sessionId".to_string()
-                        },
-                        serde_json::Value::String(current.claude_session_id),
-                    );
-                }
-                return Ok(RuntimeResult {
-                    summary,
-                    session_locator: locator,
-                });
-            }
-            if kind == AgentRuntimeKind::Codex {
-                let transcript = capture.output();
-                if codex_completion_fallback.observe(
-                    &transcript,
-                    transcript_changed,
-                    Instant::now(),
-                ) {
-                    if let Some(error) = codex_protocol_failure(&transcript)
-                        .or_else(|| codex_known_runtime_failure(&transcript))
-                    {
-                        self.sessions.clear_agent_prompt(&session.id);
-                        return Err(anyhow!("{} 执行失败：{error}", request.agent.name));
-                    }
-                    if request.managed_native() {
-                        self.sessions.clear_agent_prompt(&session.id);
-                        self.stop_native_runtime(&session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                        return Err(PermanentRunError("Codex 已返回输入框，但未收到原任务的原生回执，托管已停止".into()).into());
-                    }
-                    let summary = terminal_output_summary(&transcript);
-                    if summary.trim().is_empty() {
-                        return Err(anyhow!("{} 未返回可用结果", request.agent.name));
-                    }
-                    self.sessions
-                        .complete_agent_turn_fallback(&session.id, prompt, &summary)?;
-                    let current = self.sessions.get(&session.id).unwrap_or(session.clone());
-                    let mut locator = serde_json::json!({
-                        "ptyId": pty_id,
-                        "cwd": request.cwd,
-                        "adapter": kind,
-                    });
-                    if let Some(object) = locator.as_object_mut() {
-                        object.insert(
-                            "threadId".to_string(),
-                            serde_json::Value::String(current.claude_session_id),
-                        );
-                    }
-                    if !self.pty.is_running(pty_id) { self.stop_native_runtime(&session, pty_id, false)?; }
-                    return Ok(RuntimeResult {
-                        summary,
-                        session_locator: locator,
-                    });
-                }
-            }
-            if !self.pty.is_running(pty_id) {
-                self.stop_native_runtime(&session, pty_id, false)?;
-                return Err(anyhow!("{} 原生会话意外退出", request.agent.name));
-            }
-            if started_at.elapsed() >= RUN_TIMEOUT {
-                self.stop_native_runtime(
-                    &session,
-                    pty_id,
-                    request.store.handoff_in_progress(&request.project.id)?,
-                )?;
-                if waiting_for_claude_input {
-                    return Err(PermanentRunError("Claude Code 等待人工确认超时，已保留本轮记录".into()).into());
-                }
-                return Err(anyhow!("{} 执行超时", request.agent.name));
-            }
-            std::thread::sleep(Duration::from_millis(80));
-        }
-    }
-
-    fn wait_until_native_ready(
-        &self,
-        kind: AgentRuntimeKind,
-        session: &SessionRecord,
-        pty_id: u32,
-        cancelled: &AtomicBool,
-        freshly_started: bool,
-        request: &RuntimeRequest,
-    ) -> Result<()> {
-        let started = Instant::now();
-        let mut cursor = 0;
-        let mut startup_capture = RuntimeStreamCapture::default();
-        let mut codex_update_skipped = false;
-        let mut managed_codex_startup = codex_paste::Startup::default();
-        let mut workspace_confirmation = managed_startup::Confirmation::default();
-        let mut hook_confirmation = managed_startup::Confirmation::default();
-        let mut startup_choice = None;
-        let mut claude_composer_visible = false;
-        let managed_startup = request.managed_native() && freshly_started;
-        if managed_startup {
-            let (workspace, _) = verify_delivery_worktree(&request.project, &request.cwd)?;
-            let expected = crate::providers::config_dir()?.join("worktrees")
-                .join(&request.project.id).join(&request.task.id).canonicalize()?;
-            anyhow::ensure!(workspace.parent() == Some(expected.as_path()), "原生托管仅能确认本任务的独立工作树");
-        }
-        loop {
-            if cancelled.load(Ordering::Acquire) {
-                self.stop_native_runtime(session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                return Err(anyhow!("Agent 任务已取消"));
-            }
-            self.sessions.ingest_events()?;
-            if managed_startup {
-                let (next, bytes, size) = self.pty.transcript_frame_since(pty_id, cursor)?;
-                cursor = next;
-                if !bytes.is_empty() {
-                    startup_capture.append(&bytes);
-                    let transcript = startup_capture.output();
-                    if kind == AgentRuntimeKind::Codex {
-                        managed_codex_startup.observe(size, &transcript, Instant::now())?;
-                    } else if kind == AgentRuntimeKind::ClaudeCode {
-                        claude_composer_visible = managed_startup::claude_composer(size, transcript.as_bytes(), None);
-                    }
-                    startup_choice = managed_startup::choice(size, &transcript).filter(|choice| match (kind, *choice) {
-                        (AgentRuntimeKind::ClaudeCode, managed_startup::Choice::ClaudeExit | managed_startup::Choice::ClaudeTrust)
-                            | (AgentRuntimeKind::Codex, managed_startup::Choice::CodexRestricted) => true,
-                        (AgentRuntimeKind::Codex, managed_startup::Choice::CodexSkipUntrustedHooks) => !request.codex_storage.is_personal(),
-                        _ => false,
-                    });
-                }
-                let now = Instant::now();
-                let hook_choice = startup_choice.filter(|choice| *choice == managed_startup::Choice::CodexSkipUntrustedHooks);
-                if let Some(escape) = hook_confirmation.input(hook_choice, now) {
-                    self.pty.write(pty_id, escape)?;
-                    request.store.append_run_log(&request.run_id, "system", "Codex 跳过未信任的新增或变更 Hook，继续启动本次托管终端。")?;
-                }
-                if let Some(input) = workspace_confirmation.input(startup_choice.filter(|choice| *choice != managed_startup::Choice::CodexSkipUntrustedHooks), now) {
-                    self.pty.write(pty_id, input)?;
-                    if input == b"\r" {
-                        let detail = if kind == AgentRuntimeKind::Codex {
-                            "Codex 以受限方式打开本次托管工作树，未保存仓库信任。"
-                        } else {
-                            "Claude Code 已确认本次托管任务的独立工作树。"
-                        };
-                        request.store.append_run_log(&request.run_id, "system", detail)?;
-                    }
-                }
-            } else if kind == AgentRuntimeKind::Codex && freshly_started {
-                let (next_cursor, bytes) = self.pty.transcript_since(pty_id, cursor)?;
-                cursor = next_cursor;
-                startup_capture.append(&bytes);
-            }
-            if freshly_started && kind == AgentRuntimeKind::Codex && !request.codex_storage.is_personal()
-                && CodexStorage::needs_login(&strip_terminal_control_sequences(&startup_capture.output())) {
-                self.stop_native_runtime(session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                return Err(PermanentRunError(format!("Codex 专用目录尚未登录。{}", request.codex_storage.login_help()?)).into());
-            }
-            if kind == AgentRuntimeKind::Codex
-                && freshly_started
-                && !codex_update_skipped
-                && codex_native_update_prompt(&startup_capture.output())
-                && (!request.managed_native() || {
-                    let (_, bytes, size) = self.pty.transcript_frame_since(pty_id, 0)?;
-                    codex_paste::update_menu_is_selected(size, &bytes)?
-                })
-            {
-                self.pty.write(pty_id, b"\x1b[B\r")?;
-                codex_update_skipped = true;
-            }
-            let ready = match kind {
-                AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Pi => {
-                    self.sessions.is_ready_for_prompt(&session.id)
-                        && (!managed_startup || kind != AgentRuntimeKind::ClaudeCode || claude_composer_visible)
-                }
-                AgentRuntimeKind::Codex if freshly_started && request.managed_native() => managed_codex_startup.ready(Instant::now()),
-                AgentRuntimeKind::Codex => {
-                    self.sessions.is_ready_for_prompt(&session.id)
-                        || (freshly_started && codex_native_prompt_ready(&startup_capture.output()))
-                }
-                _ => true,
-            };
-            if ready {
-                return Ok(());
-            }
-            if !self.pty.is_running(pty_id) {
-                let details = if request.managed_native() { managed_startup_detail(&startup_capture.output()) } else { String::new() };
-                self.stop_native_runtime(session, pty_id, false)?;
-                return Err(anyhow!("{} 原生会话启动失败{details}", session.title));
-            }
-            if started.elapsed() >= Duration::from_secs(45) {
-                if request.managed_native() {
-                    let error = if kind == AgentRuntimeKind::Codex && freshly_started {
-                        managed_codex_startup.timeout(&session.title)
-                    } else if startup_choice.is_some() {
-                        PermanentRunError(format!("{} 工作树信任菜单未完成确认，托管任务未提交", session.title)).into()
-                    } else {
-                        let details = managed_startup_detail(&startup_capture.output());
-                        PermanentRunError(format!("{} 原生会话未就绪，已停止托管；请检查 CLI 的登录、工作区信任和审批设置{details}", session.title)).into()
-                    };
-                    self.stop_native_runtime(session, pty_id, request.store.handoff_in_progress(&request.project.id)?)?;
-                    return Err(error);
-                }
-                return Err(anyhow!(
-                    "{} 原生会话尚未就绪，请在可视终端中处理登录或权限提示",
-                    session.title
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(80));
-        }
-    }
-
-    fn wait_until_native_prompt_rendered(
-        &self,
-        pty_id: u32,
-        mut cursor: u64,
-        prompt: &str,
-        cancelled: &AtomicBool,
-        require_paste: bool,
-        mut codex_confirmation: Option<&mut codex_paste::Confirmation<'_>>,
-    ) -> Result<()> {
-        let started = Instant::now();
-        let mut capture = RuntimeStreamCapture::default();
-        let managed_claude = require_paste && codex_confirmation.is_none();
-        let mut claude_echo_since = None;
-        loop {
-            if cancelled.load(Ordering::Acquire) {
-                return Err(anyhow!("Agent 任务已取消"));
-            }
-            if managed_claude {
-                let (_, frame, size) = self.pty.transcript_frame_since(pty_id, 0)?;
-                if managed_approval_dialog(&String::from_utf8_lossy(&frame)) {
-                    return Err(PermanentRunError("原生终端显示审批面板，已停止提交托管任务".into()).into());
-                }
-                if managed_startup::claude_composer(size, &frame, Some(prompt)) {
-                    let now = Instant::now();
-                    let since = *claude_echo_since.get_or_insert(now);
-                    if now.duration_since(since) >= NATIVE_PROMPT_POST_RENDER_DELAY {
-                        anyhow::ensure!(self.pty.is_running(pty_id), "原生 Agent 会话在提交 Prompt 前已退出");
-                        return Ok(());
-                    }
-                } else {
-                    claude_echo_since = None;
-                }
-                anyhow::ensure!(self.pty.is_running(pty_id), "原生 Agent 会话在提交 Prompt 前已退出");
-                anyhow::ensure!(started.elapsed() < NATIVE_PROMPT_RENDER_TIMEOUT, "Claude Code 输入框未显示完整的托管任务指令，任务未提交");
-                std::thread::sleep(NATIVE_PROMPT_POLL_INTERVAL);
-                continue;
-            }
-            let (next_cursor, bytes, size) = if codex_confirmation.is_some() {
-                let (next, bytes, size) = self.pty.transcript_frame_since(pty_id, cursor)?;
-                (next, bytes, Some(size))
-            } else {
-                let (next, bytes) = self.pty.transcript_since(pty_id, cursor)?;
-                (next, bytes, None)
-            };
-            cursor = next_cursor;
-            if let (Some(confirmation), Some(size)) = (codex_confirmation.as_deref_mut(), size) {
-                if confirmation.observe(size, &bytes, Instant::now())? {
-                    anyhow::ensure!(self.pty.is_running(pty_id), "原生 Agent 会话在提交 Prompt 前已退出");
-                    return Ok(());
-                }
-            } else if !bytes.is_empty() {
-                capture.append(&bytes);
-                let screen = capture.output();
-                if require_paste && managed_approval_dialog(&screen) {
-                    return Err(PermanentRunError("原生终端显示审批面板，已停止提交托管任务".into()).into());
-                }
-                if native_prompt_paste_rendered(prompt, &screen) {
-                    std::thread::sleep(NATIVE_PROMPT_POST_RENDER_DELAY);
-                    return Ok(());
-                }
-            }
-            if !self.pty.is_running(pty_id) {
-                return Err(anyhow!("原生 Agent 会话在提交 Prompt 前已退出"));
-            }
-            if started.elapsed() >= NATIVE_PROMPT_RENDER_TIMEOUT {
-                if let Some(confirmation) = codex_confirmation.as_deref() {
-                    bail!("原生输入框未确认收到托管任务，提交已停止（{}）", confirmation.wait_reason());
-                }
-                if require_paste { bail!("原生输入框未确认收到托管任务，提交已停止"); }
-                return Ok(());
-            }
-            std::thread::sleep(NATIVE_PROMPT_POLL_INTERVAL);
-        }
-    }
-
-    fn stop_native_runtime(
-        &self,
-        session: &SessionRecord,
-        pty_id: u32,
-        strict: bool,
-    ) -> Result<()> {
-        let stopped = if strict {
-            self.pty.stop_for_handoff(pty_id)
-        } else {
-            let _ = self.pty.write(pty_id, &[3]);
-            std::thread::sleep(Duration::from_millis(150));
-            self.pty.kill(pty_id)
-        };
-        self.finish_native_stop(session, stopped)
-    }
-
-    fn finish_native_stop(&self, session: &SessionRecord, stopped: Result<()>) -> Result<()> {
-        stopped.map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-        self.native_runtimes.lock().unwrap().remove(&session.id);
-        self.sessions.mark_stopped(&session.id)?;
-        Ok(())
-    }
-
-    fn execute(
-        &self,
-        kind: AgentRuntimeKind,
-        command: &Command,
-        stdin_payload: Option<&str>,
-        request: &RuntimeRequest,
-        cancelled: &AtomicBool,
-    ) -> Result<VisibleRuntimeOutput> {
-        let (session, pty_id) = self.ensure_session(request, command)?;
-        request.store.bind_pty_execution(&request.run_id, pty_id)?;
-        let marker = format!("__CREWVELA_RUN_DONE_{}__:", request.run_id.replace('-', "_"));
-        let runtime_files =
-            VisibleRuntimeFiles::create(kind, &request.run_id, command, stdin_payload, &marker)?;
-
-        let mut cursor = self.pty.transcript_cursor(pty_id)?;
-        let launch = if cfg!(windows) { format!(
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File {}\r",
-            powershell_quote(&runtime_files.script_path.display().to_string())
-        ) } else { format!("set +m; /bin/bash {}\r", posix_quote(&runtime_files.script_path.display().to_string())) };
-        if request.managed { request.checkpoint_managed_turn("dispatched", serde_json::json!({}))?; }
-        self.pty.write(pty_id, launch.as_bytes())?;
-
-        let started = Instant::now();
-        let mut capture = RuntimeStreamCapture::default();
-        let mut marker_window = VecDeque::new();
-        let mut activity_capture = super::conversation_activity::CapturedActivity::default();
-        let outcome = loop {
-            if cancelled.load(Ordering::Acquire) {
-                self.interrupt_visible_runtime(
-                    &session,
-                    pty_id,
-                    cursor,
-                    &marker,
-                    request.store.handoff_in_progress(&request.project.id)?,
-                )?;
-                break Err(anyhow!("Agent 任务已取消"));
-            }
-            let (next_cursor, bytes) = self.pty.transcript_since(pty_id, cursor)?;
-            cursor = next_cursor;
-            if kind == AgentRuntimeKind::Pi && super::conversation::is_conversation_task(&request.task.id) {
-                if let Err(error) = activity_capture.poll(&runtime_files.output_path, &request.store, &request.run_id) {
-                    eprintln!("[crewvela] Pi 活动捕获失败：{error:#}");
-                }
-            }
-            if !bytes.is_empty() {
-                capture.append(&bytes);
-                marker_window.extend(bytes.iter().copied());
-                let keep = marker.len().saturating_add(64);
-                if marker_window.len() > keep {
-                    marker_window.drain(..marker_window.len() - keep);
-                }
-            }
-            let marker_output = String::from_utf8_lossy(marker_window.make_contiguous());
-            if let Some(code) = marker_exit_code(&marker_output, &marker) {
-                let output = std::fs::read(&runtime_files.output_path)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .unwrap_or_else(|_| capture.output());
-                break Ok(VisibleRuntimeOutput {
-                    pty_id,
-                    output,
-                    succeeded: code == 0,
-                });
-            }
-            if let Ok(code_text) = std::fs::read_to_string(&runtime_files.exit_sentinel_path) {
-                if let Ok(code) = code_text.trim().parse::<i32>() {
-                    let output = std::fs::read(&runtime_files.output_path)
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                        .unwrap_or_else(|_| capture.output());
-                    break Ok(VisibleRuntimeOutput {
-                        pty_id,
-                        output,
-                        succeeded: code == 0,
-                    });
-                }
-            }
-            if kind == AgentRuntimeKind::Codex && !request.managed {
-                if let Ok(output) = std::fs::read_to_string(&runtime_files.output_path) {
-                    if codex_protocol_turn_completed(&output) {
-                        break Ok(VisibleRuntimeOutput {
-                            pty_id,
-                            output,
-                            succeeded: true,
-                        });
-                    }
-                }
-            }
-            if !self.pty.is_running(pty_id) {
-                self.pty.kill(pty_id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-                self.environment_ready.lock().unwrap().remove(&session.id);
-                break Err(anyhow!("{} 终端已退出，未收到完整完成凭据", request.agent.name));
-            }
-            if started.elapsed() >= RUN_TIMEOUT {
-                self.interrupt_visible_runtime(
-                    &session,
-                    pty_id,
-                    cursor,
-                    &marker,
-                    request.store.handoff_in_progress(&request.project.id)?,
-                )?;
-                break Err(anyhow!("{} 执行超时", request.agent.name));
-            }
-            std::thread::sleep(Duration::from_millis(80));
-        };
-
-        if !self.pty.is_running(pty_id) {
-            self.pty.kill(pty_id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-            self.environment_ready.lock().unwrap().remove(&session.id);
-        }
-        match &outcome {
-            Ok(_) => {
-                let _ =
-                    self.sessions
-                        .mark_agent_activity(&session.id, SessionStatus::Completed, None);
-            }
-            Err(error) => {
-                let session_status = if error.downcast_ref::<UnverifiedStop>().is_some() { SessionStatus::Error } else if cancelled.load(Ordering::Acquire)
-                    && request
-                        .store
-                        .project(&request.project.id)
-                        .is_ok_and(|project| project.status == ProjectStatus::Paused)
-                {
-                    SessionStatus::Stopped
-                } else {
-                    SessionStatus::Error
-                };
-                let _ = self.sessions.mark_agent_activity(
-                    &session.id,
-                    session_status,
-                    Some(error.to_string()),
-                );
-            }
-        }
-        super::conversation_metrics::record_cli_capture(&request.store, &request.run_id, kind, &runtime_files.output_path);
-        let output = outcome?;
-        if let Some(log) = present_runtime_log(kind, &output.output, "stdout") {
-            let _ = request
-                .store
-                .append_run_log(&request.run_id, "stdout", &log);
-        }
-        Ok(output)
-    }
-
-    fn interrupt_visible_runtime(
-        &self,
-        session: &SessionRecord,
-        pty_id: u32,
-        mut cursor: u64,
-        marker: &str,
-        strict: bool,
-    ) -> Result<()> {
-        let _ = self.pty.write(pty_id, &[3]);
-        let started = Instant::now();
-        let mut marker_window = VecDeque::new();
-        while started.elapsed() < VISIBLE_RUNTIME_INTERRUPT_TIMEOUT {
-            match self.pty.transcript_since(pty_id, cursor) {
-                Ok((next_cursor, bytes)) => {
-                    cursor = next_cursor;
-                    marker_window.extend(bytes);
-                    let keep = marker.len().saturating_add(64);
-                    if marker_window.len() > keep {
-                        marker_window.drain(..marker_window.len() - keep);
-                    }
-                    let output = String::from_utf8_lossy(marker_window.make_contiguous());
-                    if marker_exit_code(&output, marker).is_some() {
-                        return Ok(());
-                    }
-                }
-                Err(_) => break,
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-
-        if strict {
-            self.pty
-                .stop_for_handoff(pty_id)
-                .map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-        } else {
-            self.pty.kill(pty_id).map_err(|error| anyhow!(UnverifiedStop(error.to_string())))?;
-        }
-        self.environment_ready.lock().unwrap().remove(&session.id);
-        Ok(())
-    }
-}
-
-struct VisibleRuntimeOutput {
-    pty_id: u32,
-    output: String,
-    succeeded: bool,
-}
-
-struct VisibleRuntimeFiles {
-    script_path: PathBuf,
-    prompt_path: Option<PathBuf>,
-    output_path: PathBuf,
-    exit_sentinel_path: PathBuf,
-}
-
-impl VisibleRuntimeFiles {
-    fn create(
-        kind: AgentRuntimeKind,
-        run_id: &str,
-        command: &Command,
-        stdin_payload: Option<&str>,
-        marker: &str,
-    ) -> Result<Self> {
-        let runtime_dir = runtime_prompt_directory()?.join("visible");
-        std::fs::create_dir_all(&runtime_dir)?;
-        let prompt_path = stdin_payload
-            .map(|payload| {
-                let path = runtime_dir.join(format!("{run_id}.stdin.txt"));
-                std::fs::write(&path, payload.as_bytes()).map(|_| path)
-            })
-            .transpose()?;
-        let output_path = runtime_dir.join(format!("{run_id}.output.jsonl"));
-        let exit_sentinel_path = runtime_dir.join(format!("{run_id}.exitcode"));
-        let script_path = runtime_dir.join(format!("{run_id}.{}", if cfg!(windows) { "ps1" } else { "sh" }));
-        let script = if cfg!(windows) { powershell_runtime_script(
-            kind,
-            command,
-            prompt_path.as_deref(),
-            &output_path,
-            &exit_sentinel_path,
-            marker,
-        ) } else { posix_runtime_script(command, prompt_path.as_deref(), &output_path, &exit_sentinel_path, marker) };
-        let mut encoded = if cfg!(windows) { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
-        encoded.extend_from_slice(script.as_bytes());
-        if let Err(error) = std::fs::write(&script_path, encoded) {
-            if let Some(path) = &prompt_path {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(error).with_context(|| {
-                format!("写入可视 Agent 启动脚本失败：{}", script_path.display())
-            });
-        }
-        Ok(Self {
-            script_path,
-            prompt_path,
-            output_path,
-            exit_sentinel_path,
-        })
-    }
-}
-
-impl Drop for VisibleRuntimeFiles {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.script_path);
-        if let Some(path) = &self.prompt_path {
-            let _ = std::fs::remove_file(path);
-        }
-        let _ = std::fs::remove_file(&self.output_path);
-        let _ = std::fs::remove_file(&self.exit_sentinel_path);
-    }
 }
 
 fn powershell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
-}
-
-fn windows_native_argument(value: &str) -> String {
-    // Windows PowerShell 5.1 serializes native argv itself. Preserve embedded
-    // JSON quotes, empty arguments and trailing backslashes using CRT quoting.
-    let mut result = String::from("\"");
-    let mut slashes = 0;
-    for ch in value.chars() {
-        if ch == '\\' { slashes += 1; continue; }
-        result.push_str(&"\\".repeat(if ch == '"' { slashes * 2 + 1 } else { slashes }));
-        result.push(ch);
-        slashes = 0;
-    }
-    result.push_str(&"\\".repeat(slashes * 2));
-    result.push('"');
-    result
-}
-
-fn posix_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
-
-fn posix_runtime_script(command: &Command, prompt_path: Option<&std::path::Path>, output_path: &std::path::Path, exit_sentinel_path: &std::path::Path, marker: &str) -> String {
-    let mut script = String::from("#!/bin/bash\nset -o pipefail\n");
-    script.push_str(&format!("cc_finish() {{ cc_status=$?; printf '%s' \"$cc_status\" > {}; printf '\\n%s%s\\n' {} \"$cc_status\"; }}\ntrap cc_finish EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\n", posix_quote(&exit_sentinel_path.to_string_lossy()), posix_quote(marker)));
-    if let Some(cwd) = command.get_current_dir() {
-        script.push_str(&format!("cd -- {} || exit 1\n", posix_quote(&cwd.to_string_lossy())));
-    }
-    script.push_str(&posix_quote(&command.get_program().to_string_lossy()));
-    for argument in command.get_args() { script.push(' '); script.push_str(&posix_quote(&argument.to_string_lossy())); }
-    if let Some(path) = prompt_path { script.push_str(&format!(" < {}", posix_quote(&path.to_string_lossy()))); }
-    // Bound tee's output file with the kernel's RLIMIT_FSIZE. Bash uses 1024
-    // byte blocks here (POSIX-mode shells can use 512, which is stricter).
-    // Limit only the collector, never files written by the Agent itself.
-    script.push_str(&format!(" 2>&1 | (ulimit -f 5120 || exit 74; exec tee {})\ncc_codes=(\"${{PIPESTATUS[@]}}\")\ncc_status=${{cc_codes[0]}}\nif [ \"${{cc_codes[1]}}\" -ne 0 ]; then printf '%s\\n' 'Agent 输出收集失败或超过 5 MiB 上限，结果不完整' >&2; cc_status=74; fi\nexit \"$cc_status\"\n", posix_quote(&output_path.to_string_lossy())));
-    script
-}
-
-fn powershell_runtime_script(
-    kind: AgentRuntimeKind,
-    command: &Command,
-    prompt_path: Option<&std::path::Path>,
-    output_path: &std::path::Path,
-    exit_sentinel_path: &std::path::Path,
-    marker: &str,
-) -> String {
-    let mut lines = vec![
-        "$ErrorActionPreference = 'Continue'".to_string(),
-        "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)".to_string(),
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)".to_string(),
-        "$crewvelaRawEncoding = [System.Text.UTF8Encoding]::new($false)".to_string(),
-        format!(
-            "$crewvelaRawOutput = {}",
-            powershell_quote(&output_path.display().to_string())
-        ),
-        "$crewvelaRawTrimAt = 5242880".to_string(),
-        "$crewvelaRawPrefixBytes = 262144".to_string(),
-        "$crewvelaRawTailBytes = 4194304".to_string(),
-        "$crewvelaRawLinePrefixChars = 65536".to_string(),
-        "$crewvelaRawLineTailChars = 1048576".to_string(),
-        "[System.IO.File]::WriteAllText($crewvelaRawOutput, '', $crewvelaRawEncoding)".to_string(),
-    ];
-    if let Some(cwd) = command.get_current_dir() {
-        lines.push(format!(
-            "Set-Location -LiteralPath {}",
-            powershell_quote(&cwd.display().to_string())
-        ));
-    }
-    let executable = powershell_quote(&command.get_program().to_string_lossy());
-    let arguments = command
-        .get_args()
-        .map(|argument| if kind==AgentRuntimeKind::ZCodeCli { powershell_quote(&windows_native_argument(&argument.to_string_lossy())) } else { powershell_quote(&argument.to_string_lossy()) })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let invocation = match prompt_path {
-        Some(path) => format!(
-            "Get-Content -Raw -Encoding UTF8 -LiteralPath {} | & {executable} {arguments}",
-            powershell_quote(&path.display().to_string())
-        ),
-        None => format!("& {executable} {arguments}"),
-    };
-    lines.extend(powershell_protocol_presenter(kind));
-    lines.push(format!("{invocation} 2>&1 | ForEach-Object {{"));
-    lines.push("  $crewvelaLine = $_.ToString()".into());
-    lines.push("  $crewvelaPersistedLine = if ($crewvelaLine.Length -gt ($crewvelaRawLinePrefixChars + $crewvelaRawLineTailChars)) { $crewvelaLine.Substring(0, $crewvelaRawLinePrefixChars) + $crewvelaLine.Substring($crewvelaLine.Length - $crewvelaRawLineTailChars) } else { $crewvelaLine }".into());
-    lines.push("  [System.IO.File]::AppendAllText($crewvelaRawOutput, $crewvelaPersistedLine + [Environment]::NewLine, $crewvelaRawEncoding)".into());
-    lines.push(
-        "  if ((Get-Item -LiteralPath $crewvelaRawOutput).Length -gt $crewvelaRawTrimAt) {".into(),
-    );
-    lines.push("    $crewvelaRawBytes = [System.IO.File]::ReadAllBytes($crewvelaRawOutput)".into());
-    lines.push(
-        "    $crewvelaBounded = New-Object byte[] ($crewvelaRawPrefixBytes + $crewvelaRawTailBytes)"
-            .into(),
-    );
-    lines.push(
-        "    [Array]::Copy($crewvelaRawBytes, 0, $crewvelaBounded, 0, $crewvelaRawPrefixBytes)".into(),
-    );
-    lines.push("    [Array]::Copy($crewvelaRawBytes, $crewvelaRawBytes.Length - $crewvelaRawTailBytes, $crewvelaBounded, $crewvelaRawPrefixBytes, $crewvelaRawTailBytes)".into());
-    lines.push("    [System.IO.File]::WriteAllBytes($crewvelaRawOutput, $crewvelaBounded)".into());
-    lines.push("  }".into());
-    lines.push("  Write-CrewVelaProtocolEvent $crewvelaLine".into());
-    lines.push("}".into());
-    lines.push("$crewvelaInvocationSucceeded = $?".into());
-    lines.push("$crewvelaExitCode = if ($null -eq $LASTEXITCODE) { if ($crewvelaInvocationSucceeded) { 0 } else { 1 } } else { $LASTEXITCODE }".into());
-    // 退出码落盘作为哨兵：转录文本里的完成标记可能因终端换行/回滚丢失，
-    // 哨兵文件是独立于转录通道的收尾保证。
-    lines.push(format!(
-        "[System.IO.File]::WriteAllText({}, \"$crewvelaExitCode\", $crewvelaRawEncoding)",
-        powershell_quote(&exit_sentinel_path.display().to_string())
-    ));
-    lines.push(format!(
-        "[Console]::Out.WriteLine({} + $crewvelaExitCode)",
-        powershell_quote(marker)
-    ));
-    lines.join("\r\n")
-}
-
-fn powershell_protocol_presenter(kind: AgentRuntimeKind) -> Vec<String> {
-    let label = match kind {
-        AgentRuntimeKind::ClaudeCode => "Claude Code",
-        AgentRuntimeKind::Codex => "Codex",
-        AgentRuntimeKind::KimiCode => "Kimi Code",
-        AgentRuntimeKind::MiniMaxCode | AgentRuntimeKind::Unsupported => "已停用的 CLI",
-        AgentRuntimeKind::Pi => "Pi",
-        AgentRuntimeKind::OhMyPi => "Oh My Pi（已移除）",
-        AgentRuntimeKind::OpenCode => "OpenCode",
-        AgentRuntimeKind::DeepSeekHarness => "DeepSeek Harness",
-        AgentRuntimeKind::ClaudeChat => "Claude Code Chat",
-        AgentRuntimeKind::KimiChat => "Kimi Code Chat",
-        AgentRuntimeKind::PiChat => "Pi Chat",
-        AgentRuntimeKind::CodexChat => "Codex Chat",
-        AgentRuntimeKind::OpenCodeChat => "OpenCode Chat",
-        AgentRuntimeKind::ZCode => "ZCode Desktop",
-        AgentRuntimeKind::ZCodeCli => "ZCode CLI",
-        AgentRuntimeKind::Antigravity => "Antigravity CLI",
-    };
-    vec![
-        "$crewvelaThinkingShown = $false".into(),
-        "function Write-CrewVelaProtocolEvent([string]$line) {".into(),
-        "  try { $event = $line | ConvertFrom-Json -ErrorAction Stop } catch { Write-Host $line; return }".into(),
-        "  $type = [string]$event.type".into(),
-        "  $subtype = [string]$event.subtype".into(),
-        format!("  $runtimeLabel = {}", powershell_quote(label)),
-        "  if ($type -eq 'delta' -and $event.content) { Write-Host -NoNewline ([string]$event.content); return }".into(),
-        "  if ($type -eq 'exec.result') { if ($event.status -eq 'succeeded') { Write-Host ''; Write-Host ('✓ ' + $runtimeLabel + ' 本轮执行完成') } else { Write-Host ('✗ ' + $runtimeLabel + ' 执行失败') }; return }".into(),
-        "  if ($type -eq 'message' -and [string]$event.message.role -eq 'assistant') { return }".into(),
-        "  if ($type -eq 'system' -and $subtype -eq 'init') { Write-Host ('◆ ' + $runtimeLabel + ' 已启动' + $(if ($event.model) { ' · ' + $event.model } else { '' })); return }".into(),
-        "  if ($type -eq 'system' -and $subtype -eq 'thinking_tokens') { if (-not $script:crewvelaThinkingShown) { Write-Host ('… ' + $runtimeLabel + ' 正在思考'); $script:crewvelaThinkingShown = $true }; return }".into(),
-        "  if ($type -eq 'system') { return }".into(),
-        "  if (($type -eq 'item.started' -or $type -eq 'item.completed') -and ([string]$event.item.type -match 'reasoning|thinking|analysis')) { return }".into(),
-        "  if (($type -eq 'item.started' -or $type -eq 'item.completed') -and $event.item.content) { foreach ($content in @($event.item.content)) { if ($content.text) { Write-Host $content.text } elseif ($content.message) { Write-Host $content.message } }; return }".into(),
-        "  if ($type -eq 'message_end' -and [string]$event.message.role -eq 'assistant') { foreach ($content in @($event.message.content)) { if ($content.text) { Write-Host $content.text } }; return }".into(),
-        "  if ($type -eq 'message_start') { return }".into(),
-        "  if ($type -eq 'tool_execution_start') { $toolName = if ($event.toolName) { $event.toolName } elseif ($event.name) { $event.name } else { '工具' }; Write-Host ('→ 调用 ' + $toolName); return }".into(),
-        "  if ($type -eq 'tool_execution_end') { return }".into(),
-        "  if ($type -eq 'agent_end') { Write-Host ('✓ ' + $runtimeLabel + ' 本轮执行完成'); return }".into(),
-        "  if ($type -eq 'text' -and $event.text) { Write-Host $event.text; return }".into(),
-        "  if ($event.part.text) { Write-Host $event.part.text; return }".into(),
-        "  if ($type -eq 'turn.started') { Write-Host ('… ' + $runtimeLabel + ' 正在执行任务'); return }".into(),
-        "  if ($type -eq 'turn.completed') { Write-Host ('✓ ' + $runtimeLabel + ' 本轮执行完成'); return }".into(),
-        "  if ($type -eq 'turn.failed' -or $type -eq 'error') { $message = if ($event.error.message) { $event.error.message } elseif ($event.message) { $event.message } else { '未返回错误详情' }; Write-Host ('✗ 执行失败：' + $message); return }".into(),
-        "  if ($type -eq 'assistant') { foreach ($item in @($event.message.content)) { if ($item.type -eq 'text' -and $item.text) { Write-Host $item.text } elseif ($item.type -eq 'tool_use') { Write-Host ('→ 调用 ' + $item.name) } }; return }".into(),
-        "  if ($type -eq 'item.started' -or $type -eq 'item.completed') { $item = $event.item; if ($item.type -eq 'reasoning') { return }; if ($item.text) { Write-Host $item.text } elseif ($item.message) { Write-Host $item.message } elseif ($item.command) { Write-Host ('→ ' + $item.command) }; return }".into(),
-        "  if ($type -eq 'result') { if ($event.result) { Write-Host ('✓ ' + $event.result) } elseif ($event.is_error) { Write-Host '✗ Agent 返回失败结果' }; return }".into(),
-        "  if ($event.message -is [string] -and $event.message) { Write-Host $event.message; return }".into(),
-        "}".into(),
-    ]
-}
-
-fn marker_exit_code(output: &str, marker: &str) -> Option<i32> {
-    let tail = output.rsplit_once(marker)?.1;
-    let digits = tail
-        .trim_start()
-        .chars()
-        .take_while(|character| character.is_ascii_digit() || *character == '-')
-        .collect::<String>();
-    (!digits.is_empty()).then(|| digits.parse().ok()).flatten()
 }
 
 fn project_runtime_leases(
@@ -2197,6 +980,7 @@ pub(super) fn execute_run(
         }
     };
     let managed = managed_target.is_some() || managed_planner;
+    let semantic_review = CollaborationGovernance::new(store.clone()).is_watchdog_task(&task.id)?;
     if let Err(error) = if managed || (discussion && agent.runtime_kind == AgentRuntimeKind::Pi) { Ok(()) } else { validate_readonly_runtime(task.workspace_mode, agent.runtime_kind) } {
         store.fail_run_permanently(&run_id, &error.to_string(), None)?;
         return Err(error);
@@ -2209,7 +993,7 @@ pub(super) fn execute_run(
     });
     let _ = store.append_run_log(&run_id, "system", &format!("准备执行任务：{}", task.title));
     let message_turn = task.id.starts_with("cli-message-");
-    let resume_locator = if message_turn || (managed && task.workspace_mode == WorkspaceMode::ReadOnly) {
+    let resume_locator = if message_turn || semantic_review || (managed && task.workspace_mode == WorkspaceMode::ReadOnly) {
         // Planning and review always start from the current request and delivered snapshot.
         None
     } else if agent.runtime_kind == AgentRuntimeKind::Codex {
@@ -2347,13 +1131,15 @@ pub(super) fn execute_run(
     if message_turn && task.workspace_mode == WorkspaceMode::SharedWrite {
         let _ = store.append_run_log(&run_id, "system", "使用独立可写消息工作区并保留成员原权限；此 Runtime 不提供强制只读边界，禁止修改业务文件");
     }
-    let bridge_lease = if managed {
+    let bridge_lease = if managed || semantic_review {
         let files = match agent.runtime_kind {
             AgentRuntimeKind::Pi if !managed_planner => Some(agent.runtime_kind),
             AgentRuntimeKind::KimiCode | AgentRuntimeKind::OpenCode if managed_native => Some(agent.runtime_kind),
             _ => None,
         };
         collaboration_bridge.register_managed_run(&project.id, &task.id, &run_id, &agent.id, &cwd, files)
+    } else if formal_claude_read_only(&task, agent.runtime_kind, managed) {
+        collaboration_bridge.register_read_only_run(&project.id, &task.id, &run_id, &agent.id, &cwd)
     } else { collaboration_bridge.register_run(&project.id, &task.id, &run_id, &agent.id, &cwd) };
     let collaboration = bridge_lease.access();
     let _ = store.append_runtime_event(super::AppendRuntimeEventInput {
@@ -2438,7 +1224,11 @@ pub(super) fn execute_run(
     };
     let adapter = adapter_for(agent.runtime_kind);
     debug_assert_eq!(adapter.kind(), agent.runtime_kind);
-    let outcome = adapter.execute(&request, cancelled).and_then(|mut result| {
+    let outcome = if semantic_review {
+        execute_semantic_review(&request, cancelled)
+    } else {
+        adapter.execute(&request, cancelled)
+    }.and_then(|mut result| {
         if let Some(inputs) = &managed_input_artifacts {
             result.session_locator["managedInputArtifacts"] = inputs.clone();
         }
@@ -3573,14 +2363,16 @@ const MEMBER_MCP_GUIDANCE: &str = "\n需要单独联系成员时，用 cc_messag
 const MEMBER_CLI_GUIDANCE: &str = "\n成员通信可在 send --to 中显式指定 --purpose status（只入收件箱）、question（定向提问）或 handoff（明确交接）。交接通过 --todo、--accept、--artifact 附上待办、验收条件与已有产物 ID，每种参数可重复。可用 thread --message <消息ID> --offset <字符位置> 回读本话题的公开引用。";
 const MEMBER_RECEIPT_GUIDANCE: &str = "\nCrewVela 根据本机回执在原消息下显示成员通信状态，技术详情可在活动里查看。正文不要复述工具名、消息 ID、参数、原始 stage 或测试载荷。只有已成功的通信且没有需要告知用户的正文时，直接返回 <crewvela-turn>{\"action\":\"silent\"}</crewvela-turn>，不附文字。用户明确询问结果时，用简短自然语言说明实际状态。失败、需要用户确认或有实质答复时照常说明；排队不代表对方已收到。";
 
-fn execute_preferred_acp(
+fn execute_background_acp(
     kind: ManagedAcpKind,
     locator_keys: &[&str],
     request: &RuntimeRequest,
     cancelled: &AtomicBool,
-) -> Result<Option<RuntimeResult>> {
-    if request.managed_native() { return Ok(None); }
+) -> Result<RuntimeResult> {
     let discussion = super::conversation::is_conversation_task(&request.task.id);
+    let formal_codex = kind == ManagedAcpKind::Codex && request.formal_worktree();
+    let formal_claude = kind == ManagedAcpKind::ClaudeCode && request.formal_worktree();
+    let task_scoped = request.managed_native() || formal_claude || formal_codex;
     let research_policy = if discussion {
         let policy = request.store.conversation_task_policy(&request.task.id, &request.agent.id)?;
         if policy.uses_native_capabilities() { None } else { Some(policy) }
@@ -3589,10 +2381,6 @@ fn execute_preferred_acp(
     let member_mcp = native_discussion && !request.managed && kind != ManagedAcpKind::Antigravity;
     if research_policy.is_some() && kind != ManagedAcpKind::ClaudeCode {
         bail!("{} 暂不能强制执行完整群聊工具白名单与读取边界；请使用已适配的 Claude 或 Pi。未启动模型，也未降级为 YOLO；明确授权的工程任务仍可使用此 Runtime", request.agent.runtime_kind.as_str());
-    }
-    if !matches!(kind, ManagedAcpKind::DeepSeekHarness | ManagedAcpKind::Antigravity)
-        && (request.launch.mode().is_some() || request_requires_session_cli(request)?) {
-        return Ok(None);
     }
     let mut topic_binding = None;
     let mut topic_continuation = None;
@@ -3661,7 +2449,23 @@ fn execute_preferred_acp(
     } else {
         locator_string(request.resume_locator.as_ref(), locator_keys).map(str::to_owned)
     };
-    let mode = if kind == ManagedAcpKind::Antigravity { ManagedAcpMode::Default }
+    let mode = if kind == ManagedAcpKind::ClaudeCode && !discussion && request.task.workspace_mode != WorkspaceMode::ReadOnly {
+        match (request.launch.mode(), request.agent.permission_profile) {
+            (Some("yolo"), _) | (None, PermissionProfile::Yolo) => ManagedAcpMode::FullAccess,
+            (Some("accept_edits"), _) => ManagedAcpMode::ClaudeAcceptEdits,
+            (Some("auto"), _) | (None, PermissionProfile::Auto) => ManagedAcpMode::ClaudeAuto,
+            _ => ManagedAcpMode::Default,
+        }
+    } else if kind == ManagedAcpKind::Codex && !discussion && request.task.workspace_mode != WorkspaceMode::ReadOnly {
+        match request.launch.mode() {
+            Some("yolo") => ManagedAcpMode::FullAccess,
+            Some("workspace") => ManagedAcpMode::CodexWorkspace,
+            Some("auto") => ManagedAcpMode::Default,
+            Some("cli_default") if !task_scoped => ManagedAcpMode::Inherit,
+            None if request.agent.permission_profile == PermissionProfile::Yolo => ManagedAcpMode::FullAccess,
+            _ => ManagedAcpMode::CodexWorkspace,
+        }
+    } else if kind == ManagedAcpKind::Antigravity { ManagedAcpMode::Default }
     else if native_discussion && request.agent.permission_profile == PermissionProfile::Default { ManagedAcpMode::Inherit } else { managed_acp_mode(
         request.task.workspace_mode, request.agent.permission_profile,
     ) };
@@ -3674,6 +2478,9 @@ fn execute_preferred_acp(
         ManagedAcpMode::ReadOnly => "只读",
         ManagedAcpMode::Inherit => "原生 CLI 配置，逐项确认",
         ManagedAcpMode::Default => "协作 Default（适配器协商）",
+        ManagedAcpMode::CodexWorkspace => "工作区可写 · 原话题审批",
+        ManagedAcpMode::ClaudeAcceptEdits => "Claude Accept Edits · 其他工具在原话题审批",
+        ManagedAcpMode::ClaudeAuto => "Claude Auto（以 SDK 提供的模式为准）",
         ManagedAcpMode::Auto => "协作 Auto（适配器协商）",
         ManagedAcpMode::FullAccess => "协作 YOLO（适配器协商）",
     } };
@@ -3711,18 +2518,19 @@ fn execute_preferred_acp(
     publish_activity(SessionStatus::Running, None)?;
     request.log_launch(mode_label, "ACP")?;
     let permission_handler: Option<crate::acp::ManagedPermissionHandler> =
-        if (kind == ManagedAcpKind::DeepSeekHarness || native_discussion) && matches!(mode, ManagedAcpMode::Default | ManagedAcpMode::Inherit) {
+        if !request.managed && matches!(mode, ManagedAcpMode::Default | ManagedAcpMode::Inherit | ManagedAcpMode::CodexWorkspace | ManagedAcpMode::ClaudeAcceptEdits | ManagedAcpMode::ClaudeAuto) {
             let store = request.store.clone();
             let project_id = request.project.id.clone();
             let task_id = request.task.id.clone();
             let run_id = request.run_id.clone();
             Some(Box::new(move |value, cancellation| {
                 let title = runtime_permission_title(&value);
+                let edits_file = matches!(value.pointer("/params/toolCall/kind").and_then(serde_json::Value::as_str), Some("edit" | "delete"));
                 let approval = store.request_approval(super::RequestApprovalInput {
                     project_id: project_id.clone(),
                     task_id: Some(task_id.clone()),
                     run_id: Some(run_id.clone()),
-                    approval_type: "runtime_permission".into(),
+                    approval_type: if task_scoped && edits_file { "runtime_file_permission" } else { "runtime_permission" }.into(),
                     summary: format!(
                         "{} {title}\n{}",
                         format!("{kind:?}"),
@@ -3733,44 +2541,7 @@ fn execute_preferred_acp(
                         )
                     ),
                 })?;
-                let start = Instant::now();
-                let mut heartbeat = Instant::now();
-                let outcome = loop {
-                    if cancellation.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                        break Err(anyhow!("ACP Agent 任务已取消"));
-                    }
-                    if start.elapsed() > Duration::from_secs(30 * 60) {
-                        break Err(anyhow!("CLI 权限审批等待超时"));
-                    }
-                    let snapshot = match store.snapshot(&project_id) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => break Err(error),
-                    };
-                    match snapshot
-                        .approvals
-                        .iter()
-                        .find(|item| item.id == approval.id)
-                        .map(|item| item.status.as_str())
-                    {
-                        Some("approved") => break Ok(true),
-                        Some("pending") => {}
-                        _ => break Ok(false),
-                    }
-                    if heartbeat.elapsed() > Duration::from_secs(30) {
-                        if let Err(error) = store.heartbeat_run(HeartbeatRunInput {
-                            run_id: run_id.clone(),
-                            lease_seconds: 120,
-                        }) {
-                            break Err(error);
-                        }
-                        heartbeat = Instant::now();
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                };
-                if !matches!(outcome, Ok(true)) {
-                    store.cancel_runtime_approval(&approval.id)?;
-                }
-                outcome
+                wait_for_run_approval(&store, &run_id, &approval.id, cancellation)
             }))
         } else {
             None
@@ -3780,7 +2551,7 @@ fn execute_preferred_acp(
     let event_store = request.store.clone();
     let event_run = request.run_id.clone();
     let mut receipt_saved = false;
-    let update_handler: Option<Box<dyn FnMut(&serde_json::Value) + Send>> = if discussion { Some(Box::new(move |update| {
+    let update_handler: Option<Box<dyn FnMut(&serde_json::Value) + Send>> = if discussion || task_scoped { Some(Box::new(move |update| {
         if update["sessionUpdate"] == "user_message_chunk" && !receipt_saved {
             match event_store.append_runtime_event(super::AppendRuntimeEventInput {
                 run_id: event_run.clone(), event_type: "conversation_prompt_received".into(), payload: serde_json::json!({}),
@@ -3824,9 +2595,28 @@ fn execute_preferred_acp(
           let run = request.run_id.clone();
           let cwd = request.cwd.clone();
           let storage = request.codex_storage;
+          let after_prompt = formal_codex.then(|| {
+              let store = store.clone();
+              let run = run.clone();
+              let mut handled = std::collections::HashSet::new();
+              Box::new(move |cancelled: &AtomicBool| {
+                  let approvals: Vec<_> = store.file_approvals_for_run(&run)?.into_iter()
+                      .filter(|id| handled.insert(id.clone())).collect();
+                  if approvals.is_empty() { return Ok(None); }
+                  for id in &approvals {
+                      anyhow::ensure!(wait_for_run_approval(&store, &run, id, Some(cancelled))?,
+                          "文件审批已失效，正式分工没有继续写入");
+                  }
+                  Ok(Some(format!(
+                      "CrewVela 原话题已批准当前任务的文件审批（{}）。在同一个工作树继续原任务，只执行已批准的文件操作，完成后回报结果。若已经执行过，不要重复写入。",
+                      approvals.join(", ")
+                  )))
+              }) as Box<dyn FnMut(&AtomicBool) -> Result<Option<String>> + Send>
+          });
           crate::acp::ManagedCodexThread {
               storage,
               opened: Box::new(move |id| store.bind_codex_thread(&run, id, storage, &cwd).map(|_| ())),
+              after_prompt,
           }
       });
       let mut prompt = render_task_prompt(request);
@@ -3834,7 +2624,19 @@ fn execute_preferred_acp(
           prompt.push_str(MEMBER_MCP_GUIDANCE);
           if request.store.is_plain_chat_turn(&request.task.id)? { prompt.push_str(MEMBER_RECEIPT_GUIDANCE); }
       }
-      execute_managed_acp(
+      let before_prompt = request.managed_native().then(|| {
+          let store = request.store.clone();
+          let run = request.run_id.clone();
+          let cwd = request.cwd.clone();
+          let runtime = request.agent.runtime_kind;
+          Box::new(move |id: &str| {
+              let key = if kind == ManagedAcpKind::Codex { "threadId" } else { "sessionId" };
+              let mut proof = serde_json::json!({"engine": runtime});
+              proof[key] = id.into();
+              store.checkpoint_managed_turn(&run, "dispatched", proof, runtime, &cwd)
+          }) as crate::acp::BeforeAcpPrompt
+      });
+      execute_collaboration_acp(
         kind,
         &session.id,
         &request.cwd.display().to_string(),
@@ -3844,13 +2646,18 @@ fn execute_preferred_acp(
         &request.collaboration.token,
         mode,
         cancelled,
-        None,
+        request.agent.model.as_deref(),
         permission_handler,
         update_handler,
         if kind == ManagedAcpKind::Antigravity { None } else { scoped_design_tool(request)? },
         &images,
         codex,
         conversation_config,
+        CollaborationAcpOptions {
+            before_prompt,
+            exact_resume: task_scoped,
+            task_scoped_tools: task_scoped,
+        },
     ) };
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -3872,8 +2679,10 @@ fn execute_preferred_acp(
     };
     match outcome {
         ManagedAcpOutcome::Completed(result) => {
-            if request.managed_planner() {
-                let identity = serde_json::json!({"sessionId":result.session_id,"agentVersion":result.agent_version});
+            if request.managed_planner() || request.managed_native() {
+                let key = if kind == ManagedAcpKind::Codex { "threadId" } else { "sessionId" };
+                let mut identity = serde_json::json!({"agentVersion":result.agent_version});
+                identity[key] = result.session_id.clone().into();
                 request.checkpoint_managed_turn("accepted", identity.clone())?;
                 request.checkpoint_managed_turn("completed", identity)?;
             }
@@ -3886,11 +2695,12 @@ fn execute_preferred_acp(
                     request.agent.name, result.agent_version
                 ),
             );
-            Ok(Some(RuntimeResult {
+            Ok(RuntimeResult {
                 summary: result.text,
-                session_locator: if request.managed_planner() { request.store.latest_session_locator(&request.task.id)?.context("缺少托管规划回执")? }
+                session_locator: if request.managed_planner() || request.managed_native() { request.store.latest_session_locator(&request.task.id)?.context("缺少托管 ACP 回执")? }
                     else { serde_json::json!({
                     "adapter": "acp",
+                    "transport": "acp",
                     "protocol": "acp-v1",
                     "runtimeKind": request.agent.runtime_kind,
                     "cwd": request.cwd,
@@ -3901,32 +2711,11 @@ fn execute_preferred_acp(
                     "permissionProfile": request.agent.permission_profile,
                     "topicBinding": topic_binding,
                 }) },
-            }))
+            })
         }
         ManagedAcpOutcome::Unavailable(reason) => {
-            if kind == ManagedAcpKind::Codex && resume_session_id.is_some() {
-                bail!("无法恢复原 Codex 会话，未创建替代会话：{reason}");
-            }
-            if discussion {
-                if kind == ManagedAcpKind::Antigravity { let _ = publish_activity(SessionStatus::Error, Some(reason.clone())); }
-                return Err(anyhow!("群聊 ACP 未就绪，未更换权限或切换供应商：{reason}"));
-            }
-            if kind == ManagedAcpKind::DeepSeekHarness {
-                request.terminal_host.sessions.mark_agent_activity(
-                    &session.id,
-                    SessionStatus::Error,
-                    Some(reason.clone()),
-                )?;
-                return Err(anyhow!("DeepSeek Harness ACP 启动失败：{reason}"));
-            }
-            request.store.clear_acp_execution(&request.run_id)?;
-            publish_activity(SessionStatus::Pending, None)?;
-            let _ = request.store.append_run_log(
-                &request.run_id,
-                "system",
-                &format!("ACP 不可用，回退 PTY：{reason}"),
-            );
-            Ok(None)
+            publish_activity(SessionStatus::Error, Some(reason.clone()))?;
+            Err(anyhow!("{} 后台协议未就绪：{reason}", request.agent.name))
         }
     }
 }
@@ -3936,13 +2725,12 @@ impl AgentRuntimeAdapter for DeepSeekHarnessAdapter {
         AgentRuntimeKind::DeepSeekHarness
     }
     fn execute(&self, request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
-        execute_preferred_acp(
+        execute_background_acp(
             ManagedAcpKind::DeepSeekHarness,
             &["sessionId"],
             request,
             cancelled,
-        )?
-        .context("DeepSeek Harness 必须使用 ACP 执行，不能降级为 PTY")
+        )
     }
 }
 
@@ -4282,6 +3070,31 @@ fn validate_deepseek_resume(
     Ok(())
 }
 
+fn wait_for_run_approval(
+    store: &MultiAgentStore, run_id: &str, approval_id: &str, cancelled: Option<&AtomicBool>,
+) -> Result<bool> {
+    let started = Instant::now();
+    let mut heartbeat = started;
+    let result = (|| loop {
+        anyhow::ensure!(!cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)), "任务已取消");
+        anyhow::ensure!(started.elapsed() < Duration::from_secs(30 * 60), "等待本轮审批超时");
+        match store.run_approval_status(run_id, approval_id)?.as_deref() {
+            Some("approved") => break Ok(true),
+            Some("pending") => {}
+            _ => break Ok(false),
+        }
+        if heartbeat.elapsed() >= Duration::from_secs(20) {
+            store.heartbeat_run(HeartbeatRunInput { run_id: run_id.to_owned(), lease_seconds: 120 })?;
+            heartbeat = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    })();
+    if !matches!(result, Ok(true)) {
+        store.cancel_runtime_approval(approval_id)?;
+    }
+    result
+}
+
 fn runtime_permission_title(value: &serde_json::Value) -> String {
     let call = &value["params"]["toolCall"];
     let tool = call.pointer("/_meta/claudeCode/toolName").and_then(serde_json::Value::as_str);
@@ -4537,174 +3350,34 @@ fn configure_codex_unattended_tools(command: &mut Command) {
     }
 }
 
-fn configure_codex_restricted_workspace(command: &mut Command, cwd: &std::path::Path) -> Result<()> {
-    let mut paths = [external_command_path(cwd), external_command_path(&cwd.canonicalize()?)];
-    paths.sort();
-    let mut keys = paths.iter().map(|path| serde_json::to_string(&path.to_string_lossy()))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    keys.dedup();
-    let scoped = keys.into_iter().map(|key| format!(r#"{key} = {{ trust_level = "untrusted" }}"#))
-        .collect::<Vec<_>>().join(", ");
-    command.arg("-c").arg(format!("projects={{{scoped}}}"));
-    Ok(())
-}
-
-fn configure_claude_interactive(
-    command: &mut Command,
-    permission_mode: &str,
-    skip_permissions: bool,
-    settings_json: &str,
-) {
-    command.args(["--permission-mode", permission_mode]);
-    if skip_permissions {
-        command.arg("--dangerously-skip-permissions");
-    }
-    command.arg("--settings").arg(settings_json);
-}
-
 impl AgentRuntimeAdapter for ClaudeAdapter {
     fn kind(&self) -> AgentRuntimeKind {
         AgentRuntimeKind::ClaudeCode
     }
     fn execute(&self, request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
-        if request.managed_planner() {
-            return execute_preferred_acp(ManagedAcpKind::ClaudeCode, &["sessionId"], request, cancelled)?
-                .context("Claude Code 托管只读规划未获 ACP 回执");
+        if formal_claude_read_only(&request.task, self.kind(), request.managed) {
+            let mut command = runtime_command(self.kind())?;
+            let _config = configure_background_claude_read_only(&mut command, request, true, false)?;
+            request.log_launch("工作树只读工具 · 后台 JSON 协议", "Claude Code 正式分工")?;
+            return execute_hidden_command(self.kind(), command, Some(render_task_prompt(request)), request, cancelled);
         }
-        // Each managed run gets fresh bridge credentials, confined to its own
-        // configuration file. Both the native TUI and the read-only host use it.
-        let managed_mcp = if request.managed {
-            let config = claude_agent_mcp_config(
-                &serde_json::Map::new(),
-                &format!("{}/mcp", request.collaboration.endpoint),
-                &request.collaboration.token,
-            );
-            Some(RuntimePromptFile::create_mcp_config(
-                &runtime_prompt_directory()?, &request.run_id, &config,
-            )?)
-        } else { None };
-        if let Some(config_file) = managed_mcp.as_ref().filter(|_| !request.managed_native()) {
-            let mut command = Command::new(resolve_runtime(self.kind())?);
-            command.arg("--mcp-config").arg(external_command_path(&config_file.path));
-            command.args(["--print", "--output-format", "json", "--strict-mcp-config"]);
-            command.args(["--tools", "Read,Grep,Glob", "--allowedTools", "mcp__crewvela__cc_task_read,mcp__crewvela__cc_review_submit",
-                "--permission-mode", "dontAsk"]);
-            request.log_launch("dontAsk · 只读工具", "Claude Code 托管审查")?;
+        if request.managed_planner() {
+            return execute_background_acp(ManagedAcpKind::ClaudeCode, &["sessionId"], request, cancelled);
+        }
+        if request.managed && !request.managed_native() {
+            let mut command = runtime_command(self.kind())?;
+            let _config = configure_background_claude_read_only(&mut command, request, false, false)?;
+            request.log_launch("只读工具 · 后台 JSON 协议", "Claude Code 托管审查")?;
             return execute_command(self.kind(), command, Some(render_task_prompt(request)), request, cancelled);
         }
-        if let Some(result) = execute_preferred_acp(
-            ManagedAcpKind::ClaudeCode,
-            &["sessionId", "session_id"],
-            request,
-            cancelled,
-        )? {
-            return Ok(result);
+        if request.task.workspace_mode == WorkspaceMode::ReadOnly && !super::conversation::is_conversation_task(&request.task.id) {
+            let mut command = runtime_command(self.kind())?;
+            let member_cli = request.task.id.starts_with("cli-message-") || request_requires_session_cli(request)?;
+            let _config = configure_background_claude_read_only(&mut command, request, false, member_cli)?;
+            request.log_launch("只读工具 · 后台 JSON 协议", "Claude Code")?;
+            return execute_hidden_command(self.kind(), command, Some(render_task_prompt(request)), request, cancelled);
         }
-        let mut command = runtime_command(self.kind())?;
-        if let Some(config_file) = managed_mcp.as_ref() {
-            if let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR") { command.env("CLAUDE_CONFIG_DIR", home); }
-            command.arg("--mcp-config").arg(external_command_path(&config_file.path)).arg("--strict-mcp-config");
-        } else {
-            configure_collaboration_mcp(&mut command, request)?;
-            if let Some(tool) = scoped_design_tool(request)? {
-                command.arg("--allowedTools").arg(format!("mcp__crewvela__{tool}"));
-            }
-        }
-        let native = native_conversation(request)?;
-        let (permission_mode, skip_permissions) = if request.task.id.starts_with("cli-message-") && !native {
-            ("dontAsk", false)
-        } else {
-            claude_permission_settings(
-                request.task.workspace_mode,
-                request.agent.permission_profile,
-            )
-        };
-        if request.task.id.starts_with("cli-message-")
-            || (request.task.workspace_mode == WorkspaceMode::ReadOnly
-                && request_requires_session_cli(request)?)
-        {
-            let cli = std::env::current_exe()?.display().to_string();
-            let bash_cli = cli.replace('\\', "/");
-            command.arg("--allowedTools").arg(format!("Bash({cli} sessions),Bash({cli} send:*),Bash({bash_cli} sessions),Bash({bash_cli} send:*)"))
-                .arg("--disallowedTools").arg("Write,Edit,NotebookEdit");
-        }
-        let resume_id = locator_string(
-            request.resume_locator.as_ref(),
-            &["sessionId", "session_id"],
-        );
-        let full_prompt = render_task_prompt(request);
-        let managed_prompt = if request.managed_native() {
-            let (file, brief) = managed_claude_prompt_file(
-                &mut command, &runtime_prompt_directory()?, &request.run_id, &full_prompt,
-            )?;
-            request.store.append_run_log(&request.run_id, "system", "Claude Code 将从本次运行的临时文件读取完整任务与审查记录。")?;
-            Some((file, brief))
-        } else { None };
-        let new_id = (request.managed_native() && resume_id.is_none()).then(|| uuid::Uuid::new_v4().to_string());
-        if let Some(session_id) = resume_id {
-            command.arg("--resume").arg(session_id);
-        } else {
-            if let Some(id) = &new_id { command.arg("--session-id").arg(id); }
-            command
-                .arg("--name")
-                .arg(format!("CrewVela · {}", request.task.title));
-        }
-        let app_session = request
-            .terminal_host
-            .sessions
-            .create_agent(NewAgentSession {
-                avatar_id: request.agent.avatar_id.clone(),
-                project_id: request.project.id.clone(),
-                agent_id: request.agent.id.clone(),
-                runtime_kind: request.agent.runtime_kind.as_str().to_string(),
-                agent_name: request.agent.name.clone(),
-                cwd: request.cwd.display().to_string(),
-            })?;
-        let hook_command = request
-            .terminal_host
-            .sessions
-            .hook_command(&app_session.id)?;
-        let environment = command
-            .get_envs()
-            .filter_map(|(key, value)| {
-                value.map(|value| {
-                    (
-                        key.to_string_lossy().into_owned(),
-                        value.to_string_lossy().into_owned(),
-                    )
-                })
-            })
-            .collect::<HashMap<_, _>>();
-        let settings_json = crate::pty::build_settings_json(&environment, &hook_command);
-        let _managed_settings;
-        if request.managed_native() {
-            _managed_settings = RuntimePromptFile::create_config(
-                &runtime_prompt_directory()?, &request.run_id, "settings", settings_json.as_bytes(),
-            )?;
-            command.arg("--settings").arg(external_command_path(&_managed_settings.path));
-            request.launch.configure(self.kind(), &mut command)?;
-            request.log_saved_launch("Claude Code 原生交互终端 · 托管工作树")?;
-        } else if request.launch.mode().is_some() {
-            request.launch.configure(self.kind(), &mut command)?;
-            command.arg("--settings").arg(&settings_json);
-            request.log_saved_launch("Claude Code CLI")?;
-        } else if native && request.agent.permission_profile == PermissionProfile::Default {
-            command.arg("--settings").arg(&settings_json);
-            request.log_launch("原生 CLI 配置", "Claude Code CLI")?;
-        } else {
-            configure_claude_interactive(&mut command, permission_mode, skip_permissions, &settings_json);
-            request.log_launch(permission_mode, "Claude Code CLI")?;
-        }
-        command.current_dir(external_command_path(&request.cwd));
-        request.terminal_host.execute_native(
-            self.kind(),
-            &command,
-            managed_prompt.as_ref().map_or(full_prompt.as_str(), |(_, brief)| brief.as_str()),
-            request,
-            cancelled,
-            request.launch.mode().map_or(skip_permissions, |mode| mode == "yolo"),
-            resume_id.or(new_id.as_deref()),
-        )
+        execute_background_acp(ManagedAcpKind::ClaudeCode, &["sessionId", "session_id"], request, cancelled)
     }
 }
 
@@ -4719,92 +3392,15 @@ impl AgentRuntimeAdapter for CodexAdapter {
             request.codex_storage.verify_device_policy(&executable, &request.cwd)?;
         }
         if request.managed_planner() { return managed_events::codex_planner(request, cancelled); }
-        if request.managed && !request.managed_native() {
+        if request.task.workspace_mode == WorkspaceMode::ReadOnly && !super::conversation::is_conversation_task(&request.task.id) {
             let mut command = runtime_command(self.kind())?;
-            configure_codex_base(&mut command, request, "Codex 托管")?;
+            configure_codex_base(&mut command, request, "Codex exec · 后台 JSON")?;
             command.args(["exec", "--json"]);
             append_codex_images(&mut command, request)?;
             command.arg("-");
             return execute_command(self.kind(), command, Some(render_task_prompt(request)), request, cancelled);
         }
-        if let Some(result) = execute_preferred_acp(
-            ManagedAcpKind::Codex,
-            &["sessionId", "threadId", "thread_id"],
-            request,
-            cancelled,
-        )? {
-            return Ok(result);
-        }
-        let mut command = runtime_command(self.kind())?;
-        configure_codex_base(&mut command, request,
-            if request.managed_native() { "Codex 原生交互终端 · 托管工作树" } else { "Codex TUI" })?;
-        if request.managed_native() {
-            if !request.codex_storage.is_personal() {
-                // A release notice can arrive after workspace trust but before
-                // the composer. An unattended run must never drive the updater.
-                command.arg("-c").arg("check_for_update_on_startup=false");
-            }
-            configure_codex_restricted_workspace(&mut command, &request.cwd)?;
-        }
-        command.arg("--no-alt-screen");
-        if !request.managed { command.arg("--dangerously-bypass-hook-trust"); }
-        let prompt = render_task_prompt(request);
-        let prompt_file = request.managed_native().then(|| -> Result<_> {
-            let file = managed_codex_prompt_file(&mut command, &runtime_prompt_directory()?, &request.run_id, &prompt)?;
-            request.store.append_run_log(&request.run_id, "system", "Codex 将从本次运行的临时文件读取完整任务与交付记录。")?;
-            Ok(file)
-        }).transpose()?;
-        let native_prompt = if prompt_file.is_some() { MANAGED_CODEX_TASK_POINTER } else { &prompt };
-        let app_session = request
-            .terminal_host
-            .sessions
-            .create_agent(NewAgentSession {
-                avatar_id: request.agent.avatar_id.clone(),
-                project_id: request.project.id.clone(),
-                agent_id: request.agent.id.clone(),
-                runtime_kind: request.agent.runtime_kind.as_str().to_string(),
-                agent_name: request.agent.name.clone(),
-                cwd: request.cwd.display().to_string(),
-            })?;
-        let notify = request
-            .terminal_host
-            .sessions
-            .agent_turn_hook_command(&app_session.id)?;
-        command
-            .arg("-c")
-            .arg(format!("notify={}", serde_json::to_string(&notify)?));
-        let thread_id = locator_string(request.resume_locator.as_ref(), &["threadId", "thread_id", "sessionId"]);
-        if let Some(thread_id) = thread_id {
-            command.arg("resume").arg(thread_id);
-        }
-        append_codex_images(&mut command, request)?;
-        command.current_dir(external_command_path(&request.cwd));
-        match request.terminal_host.execute_native(
-            self.kind(),
-            &command,
-            native_prompt,
-            request,
-            cancelled,
-            !request.managed && request.launch.mode().map_or(request.agent.permission_profile == PermissionProfile::Yolo, |mode| mode == "yolo"),
-            thread_id,
-        ) {
-            Ok(result) => Ok(result),
-            Err(error) if !request.managed && codex_native_startup_failure(&error) => {
-                let _ = request.store.append_run_log(
-                    &request.run_id,
-                    "system",
-                    &format!("Codex 原生 TUI 未就绪，切换到可视化 exec 协议继续执行：{error}"),
-                );
-                let mut fallback = runtime_command(self.kind())?;
-                configure_codex_base(&mut fallback, request, "Codex exec")?;
-                fallback.args(["exec", "--json"]);
-                if let Some(id) = thread_id { fallback.arg("resume").arg(id); }
-                append_codex_images(&mut fallback, request)?;
-                fallback.arg("-");
-                execute_command(self.kind(), fallback, Some(prompt), request, cancelled)
-            }
-            Err(error) => Err(error),
-        }
+        execute_background_acp(ManagedAcpKind::Codex, &["sessionId", "threadId", "thread_id"], request, cancelled)
     }
 }
 
@@ -4826,8 +3422,7 @@ impl AgentRuntimeAdapter for KimiCodeAdapter {
     fn execute(&self, request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
         if request.managed { return managed_cli::execute(request, cancelled); }
         if native_conversation(request)? {
-            return execute_preferred_acp(ManagedAcpKind::Kimi, &["sessionId", "session_id"], request, cancelled)?
-                .context("Kimi 群聊原生 ACP 未就绪");
+            return execute_background_acp(ManagedAcpKind::Kimi, &["sessionId", "session_id"], request, cancelled);
         }
         let _mcp_config = if native_conversation(request)? { None } else { Some(KimiMcpConfigGuard::install(request)?) };
         let mut command = runtime_command(self.kind())?;
@@ -5041,37 +3636,12 @@ impl AgentRuntimeAdapter for PiAdapter {
         configure_collaboration_mcp(&mut command, request)?;
         request.launch.configure(self.kind(), &mut command)?;
         command.arg("--session").arg(&session);
-        command.current_dir(external_command_path(&request.cwd));
-        request.log_launch("CLI 默认", "Pi CLI")?;
-        let mut result = request.terminal_host.execute_native(
-            self.kind(),
-            &command,
-            &render_task_prompt(request),
-            request,
-            cancelled,
-            false,
-            None,
-        )?;
-        let app_session = request
-            .terminal_host
-            .sessions
-            .create_agent(NewAgentSession {
-                avatar_id: request.agent.avatar_id.clone(),
-                project_id: request.project.id.clone(),
-                agent_id: request.agent.id.clone(),
-                runtime_kind: self.kind().as_str().to_string(),
-                agent_name: request.agent.name.clone(),
-                cwd: request.cwd.display().to_string(),
-            })?;
-        let mut resume = Command::new("pi");
-        request
-            .terminal_host
-            .sessions
-            .configure_runtime_resume(&mut resume, &app_session)?;
-        let actual_session = resume.get_args().nth(1).context("Pi 未报告原生会话文件")?;
-        if let Some(object) = result.session_locator.as_object_mut() {
-            object.insert("sessionPath".to_string(), serde_json::json!(actual_session));
-        }
+        command.args(["--print", "--mode", "json"]);
+        request.log_launch("CLI 默认", "Pi 后台 JSON")?;
+        let mut result = execute_command(self.kind(), command, Some(render_task_prompt(request)), request, cancelled)?;
+        let id = managed_pi::session_identity(&session, &request.cwd)?;
+        result.session_locator["sessionId"] = id.into();
+        result.session_locator["sessionPath"] = serde_json::json!(session);
         Ok(result)
     }
 }
@@ -5083,8 +3653,7 @@ impl AgentRuntimeAdapter for AntigravityAdapter {
         if !native_conversation(request)? || request.managed {
             bail!("Antigravity CLI 目前仅支持团队普通对话");
         }
-        execute_preferred_acp(ManagedAcpKind::Antigravity, &["sessionId"], request, cancelled)?
-            .context("Antigravity CLI 群聊 ACP 未就绪")
+        execute_background_acp(ManagedAcpKind::Antigravity, &["sessionId"], request, cancelled)
     }
 }
 
@@ -5095,8 +3664,7 @@ impl AgentRuntimeAdapter for OpenCodeAdapter {
     fn execute(&self, request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
         if request.managed { return managed_cli::execute(request, cancelled); }
         if native_conversation(request)? {
-            return execute_preferred_acp(ManagedAcpKind::OpenCode, &["sessionId", "sessionID"], request, cancelled)?
-                .context("OpenCode 群聊原生 ACP 未就绪");
+            return execute_background_acp(ManagedAcpKind::OpenCode, &["sessionId", "sessionID"], request, cancelled);
         }
         let mut command = runtime_command(self.kind())?;
         command.args(["run", "--format", "json"]);
@@ -5140,104 +3708,6 @@ impl AgentRuntimeAdapter for OpenCodeAdapter {
 
 struct RuntimePromptFile {
     path: PathBuf,
-}
-
-fn managed_codex_prompt_file(
-    command: &mut Command, directory: &std::path::Path, run_id: &str, prompt: &str,
-) -> Result<RuntimePromptFile> {
-    // Keep the full handoff in a private file. The input must fit unwrapped
-    // even in a narrow terminal sharing the workspace with other Agents.
-    let file = RuntimePromptFile::create_private(directory, &format!("{run_id}.codex.md"), prompt.as_bytes())
-        .context("无法保存完整的 Codex 托管任务说明")?;
-    let path = external_command_path(&file.path);
-    let path = path.to_str().context("Codex 托管任务说明路径无法转换为 UTF-8")?;
-    let path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_owned() };
-    crate::pty::configure_codex_tool_env(command, "CV_TASK", &path)?;
-    Ok(file)
-}
-
-fn managed_claude_prompt_file(
-    command: &mut Command, directory: &std::path::Path, run_id: &str, prompt: &str,
-) -> Result<(RuntimePromptFile, String)> {
-    let id = uuid::Uuid::parse_str(run_id).context("托管任务缺少有效的运行标识")?.simple().to_string();
-    let variable = format!("CV_{}", &id[..5]);
-    let file = RuntimePromptFile::create_private(directory, &format!("{run_id}.claude.md"), prompt.as_bytes())
-        .context("无法保存完整的 Claude Code 托管任务")?;
-    let path = external_command_path(&file.path);
-    // A resumed model can mistake the short variable name for a task ID and
-    // reload the original task. Give this process the exact Read path, including
-    // on rework, without pasting the full task into the terminal.
-    command.arg("--append-system-prompt").arg(format!(
-        "For the current CrewVela turn, when you receive Read ${variable}, first use the Read tool on this exact file: {}. It is the current task, including any rework instructions. The token is an environment-variable reference. Read the new file even when resuming an existing conversation.",
-        path.display()
-    ));
-    command.env(&variable, path);
-    // Different runs have different literal echoes, even in the same session.
-    Ok((file, format!("Read ${variable}")))
-}
-
-fn confirmed_native_identity(
-    request: &RuntimeRequest, sessions: &SessionManager, app_session: &str, pty_id: u32, expected: Option<&str>,
-) -> Result<String> {
-    let current = sessions.get(app_session).context("托管成员终端已不存在")?;
-    anyhow::ensure!(current.pty_id == Some(pty_id) && !current.runtime_command_host
-        && current.multi_agent_project_id.as_deref() == Some(&request.project.id)
-        && current.multi_agent_agent_id.as_deref() == Some(&request.agent.id)
-        && current.agent_runtime_kind.as_deref() == Some(request.agent.runtime_kind.as_str())
-        && std::path::Path::new(&current.cwd) == request.cwd
-        && uuid::Uuid::parse_str(&current.claude_session_id).is_ok()
-        && expected.is_none_or(|id| current.claude_session_id == id),
-        "无法核实本次托管工作树的原生会话身份");
-    Ok(current.claude_session_id)
-}
-
-fn managed_startup_detail(raw: &str) -> String {
-    let plain = strip_terminal_control_sequences(raw).to_ascii_lowercase();
-    for diagnostic in ["registered core launch requires an installed app", "windows sandbox failed",
-        "sign in to continue", "not logged in", "authentication required", "do you trust the contents of this directory"] {
-        if plain.contains(diagnostic) { return format!("（{diagnostic}）"); }
-    }
-    String::new()
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ManagedNativeInput {
-    Continue,
-    Wait,
-    Stop,
-}
-
-fn managed_native_input(
-    runtime: AgentRuntimeKind,
-    session: Option<&SessionRecord>,
-    pty_id: u32,
-    transcript_changed: bool,
-    capture: &RuntimeStreamCapture,
-) -> ManagedNativeInput {
-    let waiting = session.is_some_and(|session|
-        session.pty_id == Some(pty_id) && session.status == SessionStatus::Waiting);
-    if runtime == AgentRuntimeKind::ClaudeCode && waiting {
-        ManagedNativeInput::Wait
-    } else if waiting || (transcript_changed && managed_approval_dialog(&capture.output())) {
-        ManagedNativeInput::Stop
-    } else {
-        ManagedNativeInput::Continue
-    }
-}
-
-fn managed_approval_dialog(raw: &str) -> bool {
-    let frame = strip_terminal_control_sequences(runtime_prompt_frame(raw)).to_ascii_lowercase();
-    let words = frame.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.contains("allow codex to use ") && words.contains("app:")
-        && words.contains("allow for this session") && words.contains("enter to submit")
-    {
-        return true;
-    }
-    // A command preview or the general "Esc to interrupt" busy footer is not a
-    // permission request. Require the CLI question and its actionable choices.
-    ["would you like to run the following command", "would you like to apply the following",
-        "would you like to allow"].iter().any(|question| frame.contains(question))
-        && frame.contains("1. yes, proceed") && (frame.contains("2. no,") || frame.contains("3. no,"))
 }
 
 impl RuntimePromptFile {
@@ -5363,38 +3833,14 @@ fn require_isolated_auto_approval(request: &RuntimeRequest, runtime: &str) -> Re
 
 fn execute_command(
     kind: AgentRuntimeKind,
-    mut command: Command,
+    command: Command,
     stdin_payload: Option<String>,
     request: &RuntimeRequest,
     cancelled: &AtomicBool,
 ) -> Result<RuntimeResult> {
-    command.current_dir(external_command_path(&request.cwd));
-    let visible = request.terminal_host.execute(
-        kind,
-        &command,
-        stdin_payload.as_deref(),
-        request,
-        cancelled,
-    )?;
-    let stdout = if request.managed {
-        visible.output.replace(&request.collaboration.token, "[REDACTED]")
-    } else {
-        visible.output
-    };
-    if kind == AgentRuntimeKind::Codex {
-        if let Some(error) =
-            codex_protocol_failure(&stdout).or_else(|| codex_known_runtime_failure(&stdout))
-        {
-            return Err(anyhow!("{} 执行失败：{error}", request.agent.name));
-        }
-    }
-    if !visible.succeeded {
-        return Err(anyhow!(
-            "{} 执行失败：{}",
-            request.agent.name,
-            runtime_failure_message(kind, &stdout, "")
-        ));
-    }
+    if request.managed { request.checkpoint_managed_turn("dispatched", serde_json::json!({}))?; }
+    let output = run_collaboration_command(kind, command, stdin_payload, request, cancelled)?;
+    let stdout = output.stdout;
     let native_zcode = kind == AgentRuntimeKind::ZCodeCli && (request.launch.mode() == Some("guarded") || native_conversation(request)?);
     let (summary, identifier) = if request.managed {
         let (text, key, id) = managed_command_reply(kind, &stdout)?;
@@ -5415,7 +3861,8 @@ fn execute_command(
     let mut session_locator = if request.managed {
         request.store.latest_session_locator(&request.task.id)?.context("缺少本轮原生回执")?
     } else { serde_json::json!({
-        "ptyId": visible.pty_id,
+        "pid": output.pid,
+        "transport": "pipe",
         "cwd": request.cwd,
         "adapter": kind,
     }) };
@@ -5430,14 +3877,95 @@ fn execute_command(
     })
 }
 
-#[allow(dead_code)]
+fn configure_background_claude_read_only(
+    command: &mut Command, request: &RuntimeRequest, scoped_workspace: bool, member_cli: bool,
+) -> Result<RuntimePromptFile> {
+    let mcp_url = format!("{}/mcp", request.collaboration.endpoint);
+    let config = claude_agent_mcp_config(&serde_json::Map::new(), &mcp_url, &request.collaboration.token);
+    let file = RuntimePromptFile::create_mcp_config(&runtime_prompt_directory()?, &request.run_id, &config)?;
+    command.arg("--mcp-config").arg(external_command_path(&file.path));
+    let mut tools = super::bridge::READ_ONLY_TASK_TOOLS.iter().map(|name| format!("mcp__crewvela__{name}")).collect::<Vec<_>>();
+    if scoped_workspace {
+        command.args(["--settings", r#"{"disableAllHooks":true}"#]);
+        tools.extend(super::conversation::research::tools(&super::conversation::research::workspace_policy())
+            .iter().filter_map(|tool| tool["name"].as_str().map(|name| format!("mcp__crewvela__{name}"))));
+    }
+    let native_tools = if scoped_workspace { "" } else if member_cli {
+        crate::messaging::configure_member_cli(
+            command, &request.collaboration.endpoint, &request.collaboration.token, &request.run_id,
+        );
+        let cli = std::env::current_exe()?.display().to_string();
+        let bash_cli = cli.replace('\\', "/");
+        tools.extend([format!("Bash({cli} sessions)"), format!("Bash({cli} send:*)"),
+            format!("Bash({bash_cli} sessions)"), format!("Bash({bash_cli} send:*)")]);
+        "Read,Grep,Glob,Bash"
+    } else { "Read,Grep,Glob" };
+    command.args(["--print", "--output-format", "json", "--strict-mcp-config",
+        "--permission-mode", "dontAsk", "--tools", native_tools, "--allowedTools", &tools.join(",")]);
+    Ok(file)
+}
+
+fn execute_semantic_review(request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
+    let kind = request.agent.runtime_kind;
+    anyhow::ensure!(request.task.workspace_mode == WorkspaceMode::ReadOnly && request.agent.role == AgentRole::Reviewer,
+        "项目语义复核需要只读工作区及审查成员");
+    let mut command = runtime_command(kind)?;
+    let mcp_url = format!("{}/mcp", request.collaboration.endpoint);
+    let _claude_config;
+    match kind {
+        AgentRuntimeKind::Codex => {
+            request.codex_storage.prepare()?;
+            if !request.codex_storage.is_personal() {
+                let executable = super::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)?;
+                request.codex_storage.verify_device_policy(&executable, &request.cwd)?;
+            }
+            request.codex_storage.configure(&mut command, false)?;
+            configure_codex_unattended_tools(&mut command);
+            configure_codex_collaboration_mcp(&mut command, &mcp_url, &request.collaboration.token, true)?;
+            command.args(["--sandbox", "read-only", "--ask-for-approval", "never", "exec", "--json", "-"]);
+            request.log_launch("只读 · 后台 JSON 协议", "Codex exec")?;
+        }
+        AgentRuntimeKind::ClaudeCode => {
+            _claude_config = configure_background_claude_read_only(&mut command, request, false, false)?;
+            request.log_launch("只读工具 · 后台 JSON 协议", "Claude Code")?;
+        }
+        _ => bail!("{} 暂不支持后台只读语义复核", kind.as_str()),
+    }
+    let evidence = super::governance::semantic_delivery_evidence(
+        &request.store, &request.task.project_id, &request.task.id,
+    )?;
+    let mut prompt = format!("{}\n\n验收标准：{}", request.task.description, request.task.acceptance_criteria);
+    if !evidence.is_empty() {
+        prompt.push_str("\n\nCrewVela 的正式分工记录（每行对应一次交付运行，时间为 Unix 毫秒）：\n");
+        prompt.push_str(&evidence.join("\n"));
+        prompt.push_str("\n请逐项核对正式交付，并在结论中引用提交、已记录的审批 ID 和原话题回执 ID。审批只属于记录中的 runId；同一任务重试后保留同一 Git 提交时，可用原运行的审批和回执核对该提交的处理过程。交付时间只证明交付登记的顺序，不能代替首次写入时间。若历史执行缺少可独立核对的工具轨迹，请注明具体限制；证据缺失本身不能证明发生过违规操作，也不应仅因此要求重做已批准、提交内容可核验的交付。若发现实质性未达标，仍应提交 changes_requested 并说明证据。");
+    }
+    prompt.push_str("\n请在只读范围内核对证据，通过 CrewVela MCP 的 cc_review_submit 提交结构化结论，再用中文报告结果。");
+    execute_hidden_command(kind, command, Some(prompt), request, cancelled)
+}
+
 fn execute_hidden_command(
+    kind: AgentRuntimeKind,
+    command: Command,
+    stdin_payload: Option<String>,
+    request: &RuntimeRequest,
+    cancelled: &AtomicBool,
+) -> Result<RuntimeResult> {
+    let output = run_collaboration_command(kind, command, stdin_payload, request, cancelled)?;
+    let (summary, key, id) = managed_command_reply(kind, &output.stdout)
+        .context("后台审查未收到可核实的原生完成回执")?;
+    let mut session_locator = serde_json::json!({"pid": output.pid, "cwd": request.cwd, "adapter": kind, "transport": "pipe", "backgroundProtocol": "json"});
+    session_locator[key] = id.into();
+    Ok(RuntimeResult { summary, session_locator })
+}
+
+fn run_collaboration_command(
     kind: AgentRuntimeKind,
     mut command: Command,
     stdin_payload: Option<String>,
     request: &RuntimeRequest,
     cancelled: &AtomicBool,
-) -> Result<RuntimeResult> {
+) -> Result<PipedCommandOutput> {
     command
         .current_dir(external_command_path(&request.cwd))
         .stdin(if stdin_payload.is_some() {
@@ -5452,42 +3980,31 @@ fn execute_hidden_command(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let output = run_piped_command(command, stdin_payload, cancelled, RUN_TIMEOUT, &request.agent.name, |stdout, stderr| (
+    request.store.mark_piped_execution(&request.run_id)?;
+    let mut output = run_piped_command(command, stdin_payload, cancelled, RUN_TIMEOUT, &request.agent.name, |stdout, stderr| (
         spawn_runtime_stream_reader(stdout, request.store.clone(), request.run_id.clone(), "stdout", kind),
         spawn_runtime_stream_reader(stderr, request.store.clone(), request.run_id.clone(), "stderr", kind),
     ))?;
-    let pid = output.pid;
-    let succeeded = output.status.success();
-    let stdout = output.stdout; let stderr = output.stderr;
+    let stdout = &output.stdout;
+    let stderr = &output.stderr;
     if kind == AgentRuntimeKind::Codex {
-        if let Some(error) = codex_protocol_failure(&stdout)
-            .or_else(|| codex_known_runtime_failure(&stdout))
-            .or_else(|| codex_known_runtime_failure(&stderr))
+        if let Some(error) = codex_protocol_failure(stdout)
+            .or_else(|| codex_known_runtime_failure(stdout))
+            .or_else(|| codex_known_runtime_failure(stderr))
         {
             return Err(anyhow!("{} 执行失败：{error}", request.agent.name));
         }
     }
-    if !succeeded {
+    if !output.status.success() {
         return Err(anyhow!(
             "{} 执行失败：{}",
             request.agent.name,
-            runtime_failure_message(kind, &stdout, &stderr)
+            runtime_failure_message(kind, stdout, stderr)
         ));
     }
-    let summary = normalize_output(kind, &stdout);
-    if summary.trim().is_empty() {
-        return Err(anyhow!("{} 未返回可用结果", request.agent.name));
-    }
-    let mut session_locator = serde_json::json!({"pid": pid, "cwd": request.cwd, "adapter": kind});
-    if let Some((key, value)) = extract_session_identifier(&stdout) {
-        if let Some(object) = session_locator.as_object_mut() {
-            object.insert(key, serde_json::Value::String(value));
-        }
-    }
-    Ok(RuntimeResult {
-        summary,
-        session_locator,
-    })
+    super::conversation_metrics::record_cli_usage(&request.store, &request.run_id, kind, stdout);
+    output.stdout = output.stdout.replace(&request.collaboration.token, "[REDACTED]");
+    Ok(output)
 }
 
 #[derive(Default)]
@@ -5939,21 +4456,6 @@ fn codex_protocol_turn_completed(raw: &str) -> bool {
     }) && codex_protocol_failure(raw).is_none()
 }
 
-fn missing_pty_session_error(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.to_string().contains("无此会话:"))
-}
-
-fn codex_native_startup_failure(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        let message = cause.to_string();
-        message.contains("原生会话尚未就绪")
-            || message.contains("原生会话启动失败")
-            || message.contains("无此会话:")
-    })
-}
-
 fn find_string_containing(value: &serde_json::Value, markers: &[&str]) -> Option<String> {
     match value {
         serde_json::Value::String(text) => markers
@@ -6190,6 +4692,8 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
     let collaboration = if request.managed && request.agent.role == AgentRole::Reviewer {
         format!("{}\n使用当前运行配置的 CrewVela MCP。先调用 cc_task_read，核对前置任务、宿主验收回执、交付提交和文件范围。完成只读审查后，调用 cc_review_submit，将被审任务的 ID 填入 targetTaskId。",
             super::managed_delivery::ManagedAcceptance::prompt(&request.managed_acceptance))
+    } else if formal_claude_read_only(&request.task, request.agent.runtime_kind, request.managed) {
+        "通过本轮配置的 CrewVela MCP 执行只读任务。用 cc_research_list、cc_research_read、cc_research_search 检查本轮独立工作树，文件路径相对工作树（例如 README.md），用 cc_task_read 查看任务和依赖。请在结果中写明实际查到的证据。".to_owned()
     } else if request.managed_native() {
         "通过当前终端已配置的 crewvela MCP 读取任务与前置交付；工具权限仅在本次任务运行期间有效。".to_owned()
     } else { format!(
@@ -6440,37 +4944,6 @@ fn codex_native_turn_returned_to_composer(raw: &str) -> bool {
         .take(2)
         .count()
         >= 2
-}
-
-fn utf8_bracketed_paste(prompt: &str) -> Vec<u8> {
-    let mut paste = b"\x1b[200~".to_vec();
-    paste.extend_from_slice(prompt.as_bytes());
-    paste.extend_from_slice(b"\x1b[201~");
-    paste
-}
-
-fn submit_native_prompt(
-    paste: &[u8],
-    mut write: impl FnMut(&[u8]) -> Result<()>,
-    mut wait_until_rendered: impl FnMut() -> Result<()>,
-    mut ensure_not_cancelled: impl FnMut() -> Result<()>,
-) -> Result<()> {
-    write(paste)?;
-    wait_until_rendered()?;
-    ensure_not_cancelled()?;
-    write(b"\r")
-}
-
-fn native_prompt_paste_rendered(prompt: &str, raw: &str) -> bool {
-    let plain = strip_terminal_control_sequences(raw);
-    if plain.to_ascii_lowercase().contains("[pasted text #") {
-        return true;
-    }
-    let Some(first_line) = prompt.lines().map(str::trim).find(|line| !line.is_empty()) else {
-        return false;
-    };
-    let probe = first_line.chars().take(32).collect::<String>();
-    !probe.is_empty() && plain.contains(&probe)
 }
 
 pub(crate) fn interactive_runtime_prompt_ready(kind: AgentRuntimeKind, raw: &str) -> bool {
@@ -6995,6 +5468,8 @@ fn workspace_content_hash(cwd: &std::path::Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn managed_codex_disables_desktop_tools_for_the_current_process() {
         let mut command = std::process::Command::new("codex");
@@ -7011,37 +5486,6 @@ mod tests {
         assert_eq!(command.get_envs().collect::<Vec<_>>(), vec![(std::ffi::OsStr::new("CODEX_WINDOWS_REGISTERED_CORE"), None)]);
         #[cfg(not(windows))]
         assert!(command.get_envs().next().is_none());
-    }
-
-    #[test]
-    fn managed_codex_detects_a_wrapped_desktop_permission_dialog() {
-        let dialog = "Field 1/1\nAllow Codex to use Google\nChrome?\nApp: Google Chrome\n1. Allow\n2. Allow for this\n   session\n3. Always allow\noption 1/4 | enter to submit |\nesc to cancel";
-        assert!(super::managed_approval_dialog(dialog));
-        assert!(!super::managed_approval_dialog("The manual asks: Allow Codex to use Google Chrome?"));
-    }
-
-    #[test]
-    fn managed_codex_large_prompt_keeps_the_complete_task_outside_the_pty() {
-        use super::{managed_codex_prompt_file, MANAGED_CODEX_TASK_POINTER};
-        use std::process::Command;
-
-        let directory = std::env::temp_dir().join(format!("CrewVela 托管任务 {}", uuid::Uuid::new_v4()));
-        let mut command = Command::new("codex");
-        let full = format!("完整的验收与交付记录\n{}\n最后的联调验收指令", "前端审查记录\n".repeat(9000));
-        let file = managed_codex_prompt_file(&mut command, &directory, "long", &full).unwrap();
-        let path = file.path.clone();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), full);
-        assert!(MANAGED_CODEX_TASK_POINTER.is_ascii() && !MANAGED_CODEX_TASK_POINTER.contains('\n') && MANAGED_CODEX_TASK_POINTER.len() <= 21);
-        assert!(MANAGED_CODEX_TASK_POINTER.contains("CV_TASK"));
-        let value = command.get_envs().find(|(key, _)| *key == "CV_TASK").unwrap().1.unwrap();
-        assert_eq!(std::path::Path::new(value).canonicalize().unwrap(), path.canonicalize().unwrap());
-        let configured = format!("shell_environment_policy.set.CV_TASK={}", serde_json::to_string(value.to_str().unwrap()).unwrap());
-        assert!(command.get_args().any(|arg| arg == configured.as_str()));
-        assert!(managed_codex_prompt_file(&mut command, &directory, "long", &full).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), full);
-        drop(file);
-        assert!(!path.exists());
-        std::fs::remove_dir(directory).unwrap();
     }
 
     #[test]
@@ -7163,62 +5607,6 @@ mod tests {
         assert!(super::native_zcode_cli_output("not a reply").is_err());
     }
 
-
-    #[cfg(unix)]
-    #[test]
-    fn posix_visible_script_rejects_capture_failure_and_bounds_output() {
-        let root = std::env::temp_dir().join(format!("visible-bounded-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        for (name, payload) in [("disk-failure", "printf hello"), ("budget", "head -c 6291456 /dev/zero")] {
-            let output = if name == "disk-failure" { root.clone() } else { root.join("bounded-output") };
-            let sentinel = root.join(format!("{name}.exit"));
-            let script = root.join(format!("{name}.sh"));
-            let mut command = Command::new("/bin/bash");
-            command.args(["-c", payload]);
-            std::fs::write(&script, posix_runtime_script(&command, None, &output, &sentinel, "DONE:")).unwrap();
-            let result = Command::new("/bin/bash").arg(script).stdout(Stdio::null()).stderr(Stdio::piped()).output().unwrap();
-            assert_eq!(result.status.code(), Some(74), "{}", String::from_utf8_lossy(&result.stderr));
-            assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "74");
-            if name == "budget" { assert!(std::fs::metadata(output).unwrap().len() <= 5 * 1024 * 1024); }
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn posix_visible_script_preserves_arguments_stdin_and_failure_status() {
-        let root = std::env::temp_dir().join(format!("visible ' unicode-中文-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let input = root.join("input ' file");
-        std::fs::write(&input, "payload 中文\n").unwrap();
-        for code in [0, 7] {
-            let output = root.join(format!("output-{code}"));
-            let sentinel = root.join(format!("exit-{code}"));
-            let script = root.join(format!("run-{code}.sh"));
-            let mut command = Command::new("/bin/bash");
-            command.current_dir(&root).args(["-c", "printf '%s\\n' \"$1\"; cat; exit \"$2\"", "fixture", "literal ' $HOME `whoami` 中文", &code.to_string()]);
-            std::fs::write(&script, posix_runtime_script(&command, Some(&input), &output, &sentinel, "DONE:")).unwrap();
-            let result = Command::new("/bin/bash").arg(&script).output().unwrap();
-            assert_eq!(result.status.code(), Some(code));
-            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), code.to_string());
-            assert_eq!(std::fs::read_to_string(&output).unwrap(), "literal ' $HOME `whoami` 中文\npayload 中文\n");
-            assert!(String::from_utf8_lossy(&result.stdout).contains(&format!("DONE:{code}")));
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-    use super::*;
-
-    #[test]
-    fn piped_command_drains_large_outputs_before_large_prompt_input() {
-        let mut command = hidden_command("node");
-        command.args(["-e", "(async()=>{const write=(s,v)=>new Promise((ok,fail)=>s.write(v,e=>e?fail(e):ok()));await write(process.stdout,'o'.repeat(2*1024*1024));await write(process.stderr,'e'.repeat(2*1024*1024));let n=0;process.stdin.on('data',b=>n+=b.length);process.stdin.on('end',()=>console.log('INPUT_BYTES='+n));process.stdin.resume()})().catch(e=>{console.error(e);process.exit(1)})"]);
-        let input = "输入".repeat(400_000); let expected = input.len();
-        let output = run_piped_command(command, Some(input), &AtomicBool::new(false), Duration::from_secs(10), "测试Agent", |stdout, stderr| (spawn_passive_stream_reader(stdout), spawn_passive_stream_reader(stderr))).unwrap();
-        assert!(output.status.success());
-        assert!(output.stdout.contains(&format!("INPUT_BYTES={expected}")));
-        assert!(output.stdout.starts_with('o')); assert!(output.stderr.starts_with('e'));
-        assert!(output.stderr.len() >= 2 * 1024 * 1024);
-    }
 
     #[test]
     fn piped_command_cancel_and_deadline_cover_a_blocked_stdin_writer() {
@@ -7381,117 +5769,6 @@ mod tests {
     }
 
 
-    #[cfg(windows)]
-    #[test]
-    fn reused_visible_host_receives_each_runs_environment_and_removals() {
-        let root = std::env::temp_dir().join(format!("visible-env-{}", uuid::Uuid::new_v4()));
-        let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
-        let mut session = sessions.create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "codex".into(), cwd: root.display().to_string(), project_id: None }).unwrap();
-        sessions.set_runtime_command_host(&session.id, true).unwrap();
-        let host = AgentTerminalHost::new(PtyManager::new(), sessions.clone());
-        let echo = root.join("echo-env.cjs");
-        std::fs::write(&echo, "console.log('ENV_RESULT='+process.env.CREWVELA_AGENT_TOKEN+'|'+(process.env.CREWVELA_TEST_PROVIDER??'<missing>'))").unwrap();
-        let mut previous = None;
-        for (index, token) in ["first-token", "second-token"].into_iter().enumerate() {
-            let environment = vec![("CREWVELA_AGENT_TOKEN".into(), Some(token.into())), ("CREWVELA_TEST_PROVIDER".into(), if index == 0 { Some("old-provider".into()) } else { None })];
-            let id = host.ensure_environment_terminal(&session, &root, environment.clone()).unwrap();
-            if let Some(old) = previous { assert_ne!(id, old); assert!(!host.pty.is_running(old)); }
-            session = sessions.attach_runtime(&session.id, id).unwrap();
-            assert_eq!(host.ensure_environment_terminal(&session, &root, environment).unwrap(), id);
-            let cursor = host.pty.transcript_cursor(id).unwrap();
-            host.pty.write(id, format!("node {}\r", powershell_quote(&echo.display().to_string())).as_bytes()).unwrap();
-            let expected = format!("ENV_RESULT={token}|{}", if index == 0 { "old-provider" } else { "<missing>" });
-            let started = Instant::now(); let mut capture = RuntimeStreamCapture::default();
-            loop {
-                let (_, bytes) = host.pty.transcript_since(id, cursor).unwrap();
-                capture.append(&bytes);
-                if capture.output().contains(&expected) { break; }
-                assert!(started.elapsed() < Duration::from_secs(15), "child environment was not refreshed: {}", capture.output());
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            previous = Some(id);
-        }
-        host.pty.kill(previous.unwrap()).unwrap();
-        drop(host);
-        drop(sessions);
-        // ConPTY's system host can release its working-directory handle after
-        // the owned Job is already empty. Keep cleanup bounded and fail on any
-        // other filesystem error rather than discarding cleanup failures.
-        let cleanup_deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            match std::fs::remove_dir_all(&root) {
-                Ok(()) => break,
-                Err(error) if error.raw_os_error() == Some(32) && Instant::now() < cleanup_deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("cannot clean {}: {error}", root.display()),
-            }
-        }
-    }
-
-    #[test]
-    fn native_runtime_reuse_requires_current_environment_and_permission_arguments() {
-        let mut command = Command::new("fixture");
-        command.args(["--permission", "read-only"]).env("CREWVELA_AGENT_TOKEN", "current");
-        let binding = NativeRuntimeBinding { kind: AgentRuntimeKind::Codex, cwd: PathBuf::new(), model: None, pty_id: 0, environment: command.get_envs().map(|(key,value)| (key.to_os_string(), value.map(|value| value.to_os_string()))).collect(), program: command.get_program().to_os_string(), arguments: command.get_args().map(|value| value.to_os_string()).collect() };
-        assert!(binding.matches_command(&command));
-        command.env("CREWVELA_AGENT_TOKEN", "renewed");
-        assert!(!binding.matches_command(&command));
-        command.env("CREWVELA_AGENT_TOKEN", "current").env_remove("PROVIDER_TOKEN");
-        assert!(!binding.matches_command(&command));
-        let mut privileged = Command::new("fixture");
-        privileged.args(["--permission", "full-access"]).env("CREWVELA_AGENT_TOKEN", "current");
-        assert!(!binding.matches_command(&privileged));
-    }
-
-    #[test]
-    fn managed_claude_waits_for_input_on_its_original_terminal() {
-        let root = std::env::temp_dir().join(format!("managed-claude-input-{}", uuid::Uuid::new_v4()));
-        let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
-        let session = sessions.create_runtime(crate::sessions::NewRuntimeSession {
-            runtime_kind: "claude_code".into(),
-            cwd: root.display().to_string(),
-            project_id: None,
-        }).unwrap();
-        sessions.attach_runtime(&session.id, 77).unwrap();
-        sessions.apply_hook_value(&serde_json::json!({
-            "session_id": session.claude_session_id,
-            crate::brand::APP_SESSION: session.id,
-            "hook_event_name": "Notification",
-            "notification_type": "permission_prompt",
-            "message": "fixture tool approval"
-        })).unwrap();
-        let waiting = sessions.get(&session.id).unwrap();
-        assert_eq!(waiting.status, SessionStatus::Waiting);
-        let capture = RuntimeStreamCapture::default();
-        assert_eq!(managed_native_input(AgentRuntimeKind::ClaudeCode, Some(&waiting), 77, false, &capture), ManagedNativeInput::Wait);
-        assert_eq!(managed_native_input(AgentRuntimeKind::ClaudeCode, Some(&waiting), 78, false, &capture), ManagedNativeInput::Continue);
-        assert_eq!(managed_native_input(AgentRuntimeKind::Codex, Some(&waiting), 77, false, &capture), ManagedNativeInput::Stop);
-        sessions.mark_terminal_submission(77).unwrap();
-        let running = sessions.get(&session.id).unwrap();
-        assert_eq!(running.pty_id, Some(77));
-        assert_eq!(managed_native_input(AgentRuntimeKind::ClaudeCode, Some(&running), 77, false, &capture), ManagedNativeInput::Continue);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn failed_stop_keeps_native_binding_and_running_session() {
-        let root = std::env::temp_dir().join(format!("native-stop-failure-{}", uuid::Uuid::new_v4()));
-        let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
-        let session = sessions.create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "codex".into(), cwd: root.display().to_string(), project_id: None }).unwrap();
-        sessions.attach_runtime(&session.id, 123).unwrap();
-        let host = AgentTerminalHost::new(PtyManager::new(), sessions.clone());
-        host.native_runtimes.lock().unwrap().insert(session.id.clone(), NativeRuntimeBinding { kind: AgentRuntimeKind::Codex, model: None, cwd: root.clone(), pty_id: 123, environment: Vec::new(), program: "fixture".into(), arguments: Vec::new() });
-        let error = host.finish_native_stop(&session, Err(anyhow!("fixture process kill denied"))).unwrap_err();
-        assert!(error.downcast_ref::<UnverifiedStop>().is_some());
-        assert!(host.native_runtimes.lock().unwrap().contains_key(&session.id));
-        assert_eq!(sessions.get(&session.id).unwrap().pty_id, Some(123));
-        assert_ne!(sessions.get(&session.id).unwrap().status, SessionStatus::Stopped);
-        host.finish_native_stop(&session, Ok(())).unwrap();
-        assert!(!host.native_runtimes.lock().unwrap().contains_key(&session.id));
-        assert_eq!(sessions.get(&session.id).unwrap().status, SessionStatus::Stopped);
-        std::fs::remove_dir_all(root).unwrap();
-    }
 
 
     #[test]
@@ -7717,33 +5994,6 @@ mod tests {
         .contains("sensitive"));
     }
 
-    #[test]
-    fn native_model_change_requires_a_new_binding_without_reusing_old_model() {
-        let binding = NativeRuntimeBinding {
-            kind: AgentRuntimeKind::Pi,
-            model: Some("old-model".into()),
-            cwd: PathBuf::from("project"),
-            environment: Vec::new(),
-            program: "fixture".into(),
-            arguments: Vec::new(),
-            pty_id: 3,
-        };
-        assert!(binding.matches_profile(
-            AgentRuntimeKind::Pi,
-            std::path::Path::new("project"),
-            Some("old-model")
-        ));
-        assert!(!binding.matches_profile(
-            AgentRuntimeKind::Pi,
-            std::path::Path::new("project"),
-            Some("new-model")
-        ));
-        assert!(!binding.matches_profile(
-            AgentRuntimeKind::Pi,
-            std::path::Path::new("project"),
-            None
-        ));
-    }
 
     #[test]
     fn interactive_prompt_detection_requires_the_idle_prompt() {
@@ -7922,183 +6172,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn managed_claude_mcp_config_survives_powershell_and_npm_cmd_shim() {
-        let root = std::env::temp_dir().join(format!("crewvela mcp {}", uuid::Uuid::new_v4()));
-        let config = claude_agent_mcp_config(&serde_json::Map::new(), "http://127.0.0.1:1/mcp", "fixture-token");
-        let file = RuntimePromptFile::create_mcp_config(&root, "run", &config).unwrap();
-        let probe = root.join("probe.cjs");
-        std::fs::write(&probe, r#"
-const [flag, configPath, ...args] = process.argv.slice(2);
-if (flag !== "--mcp-config" || args.join(" ") !== "--print --strict-mcp-config") process.exit(2);
-console.log(JSON.stringify(JSON.parse(require("node:fs").readFileSync(configPath, "utf8"))));
-"#).unwrap();
-        let shim = root.join("claude.cmd");
-        let node = which::which("node").unwrap();
-        std::fs::write(&shim, format!("@\"{}\" \"{}\" %*\r\n", node.display(), probe.display())).unwrap();
-        let mut command = Command::new(shim);
-        command.arg("--mcp-config").arg(&file.path).args(["--print", "--strict-mcp-config"]);
-        let output = root.join("output.jsonl");
-        let script = root.join("launch.ps1");
-        let exit = root.join("exit.txt");
-        let script_text = powershell_runtime_script(AgentRuntimeKind::ClaudeCode, &command, None, &output, &exit, "__MCP_DONE__:");
-        assert!(!script_text.contains("fixture-token"));
-        std::fs::write(&script, format!("\u{feff}{script_text}")).unwrap();
-        let result = Command::new("powershell.exe").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script).output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        let raw = std::fs::read_to_string(&output).unwrap();
-        assert_eq!(std::fs::read_to_string(&exit).unwrap().trim(), "0", "{raw}");
-        let actual: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
-        assert_eq!(actual, config);
-        let path = file.path.clone();
-        drop(file);
-        assert!(!path.exists());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn zcode_powershell_launch_preserves_json_quotes_and_full_native_arguments() {
-        let root=std::env::temp_dir().join(format!("crewvela argv {}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&root).unwrap();
-        let args=vec!["{\"action\":\"done\",\"nextAgentId\":null}".to_string(),"two words".into(),"".into(),"C:\\with spaces\\".into(),"中文\n第二行 '$HOME' ` & %PATH%".into(),"a\\\"b".into()];
-        let mut command=Command::new(which::which("node").unwrap());command.args(["-e","process.stdout.write(JSON.stringify(process.argv.slice(1)))"]).args(&args);
-        let output=root.join("output.jsonl");let exit=root.join("exit.txt");let script=root.join("launch.ps1");
-        std::fs::write(&script,format!("\u{feff}{}",powershell_runtime_script(AgentRuntimeKind::ZCodeCli,&command,None,&output,&exit,"__ARGV_DONE__"))).unwrap();
-        let result=Command::new("powershell.exe").args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(&script).output().unwrap();
-        assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
-        let actual:Vec<String>=serde_json::from_str(std::fs::read_to_string(&output).unwrap().trim()).unwrap();
-        assert_eq!(actual,args,"the CLI must receive the original JSON and user prompt without quote loss");
-    }
-
-    #[test]
-    fn visible_runtime_script_runs_agent_inside_persistent_terminal() {
-        let mut command = Command::new("codex.cmd");
-        command
-            .current_dir(r"F:\project\demo")
-            .env("OPENAI_API_KEY", "token'quoted")
-            .args(["exec", "--json", "-"]);
-        let prompt = PathBuf::from(r"F:\tmp\prompt file.md");
-        let output = PathBuf::from(r"F:\tmp\runtime output.jsonl");
-        let exit_sentinel = PathBuf::from(r"F:\tmp\runtime exit.txt");
-        let script = powershell_runtime_script(
-            AgentRuntimeKind::Codex,
-            &command,
-            Some(prompt.as_path()),
-            output.as_path(),
-            exit_sentinel.as_path(),
-            "__CREWVELA_RUN_DONE_test__:",
-        );
-
-        assert!(script.contains("Set-Location -LiteralPath 'F:\\project\\demo'"));
-        assert!(!script.contains("OPENAI_API_KEY"));
-        assert!(!script.contains("token''quoted"));
-        assert!(script.contains("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)"));
-        assert!(script
-            .contains("Get-Content -Raw -Encoding UTF8 -LiteralPath 'F:\\tmp\\prompt file.md'"));
-        assert!(script.contains("F:\\tmp\\runtime output.jsonl"));
-        assert!(script.contains("$crewvelaRawTrimAt = 5242880"));
-        assert!(script.contains("$crewvelaRawLineTailChars = 1048576"));
-        assert!(script.contains("Write-CrewVelaProtocolEvent"));
-        assert!(script.contains("& 'codex.cmd' 'exec' '--json' '-'"));
-        assert!(script.contains("__CREWVELA_RUN_DONE_test__:"));
-        assert!(script.contains("WriteAllText"));
-        assert!(script.contains("runtime exit.txt"));
-        assert!(powershell_runtime_script(
-            AgentRuntimeKind::ClaudeCode,
-            &Command::new("工具.cmd"),
-            None,
-            output.as_path(),
-            exit_sentinel.as_path(),
-            "done"
-        )
-        .contains("工具.cmd"));
-    }
-
-    #[test]
-    fn visible_runtime_marker_reports_exit_code() {
-        assert_eq!(
-            marker_exit_code(
-                "output\r\n__CREWVELA_RUN_DONE_run__:0\r\nPS>",
-                "__CREWVELA_RUN_DONE_run__:"
-            ),
-            Some(0)
-        );
-        assert_eq!(
-            marker_exit_code(
-                "__CREWVELA_RUN_DONE_run__:17\r\n",
-                "__CREWVELA_RUN_DONE_run__:"
-            ),
-            Some(17)
-        );
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn visible_runtime_keeps_raw_json_for_the_executor_but_shows_readable_progress() {
-        let root =
-            std::env::temp_dir().join(format!("crewvela-visible-runtime-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let mock_runtime = root.join("mock-runtime.ps1");
-        let raw_output = root.join("raw-output.jsonl");
-        let exit_sentinel = root.join("runtime.exitcode");
-        let wrapper = root.join("wrapper.ps1");
-        std::fs::write(
-            &mock_runtime,
-            r#"Write-Output '{"type":"system","subtype":"init","model":"test-model"}'
-Write-Output '{"type":"system","subtype":"thinking_tokens","estimated_tokens":12}'
-Write-Output '{"type":"assistant","message":{"content":[{"type":"text","text":"已创建 index.html"}]}}'
-Write-Output '{"type":"item.completed","item":{"type":"agent_message","content":[{"type":"output_text","text":"codex-review-passed"}]}}'
-Write-Output '{"type":"item.completed","item":{"type":"reasoning","content":[{"type":"output_text","text":"hidden-reasoning"}]}}'
-Write-Output '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"pi-message"}]}}'
-Write-Output '{"type":"text","text":"opencode-text"}'
-Write-Output '{"type":"text","part":{"text":"opencode-part"}}'
-Write-Output '{"type":"result","result":"任务完成"}'
-exit 0
-"#,
-        )
-        .unwrap();
-        let mut command = Command::new("powershell.exe");
-        command
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&mock_runtime);
-        let script = powershell_runtime_script(
-            AgentRuntimeKind::ClaudeCode,
-            &command,
-            None,
-            &raw_output,
-            &exit_sentinel,
-            "__CREWVELA_RUN_DONE_test__:",
-        );
-        let mut encoded = vec![0xEF, 0xBB, 0xBF];
-        encoded.extend_from_slice(script.as_bytes());
-        std::fs::write(&wrapper, encoded).unwrap();
-
-        let result = Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&wrapper)
-            .output()
-            .unwrap();
-        let display = String::from_utf8_lossy(&result.stdout);
-        let raw = std::fs::read_to_string(&raw_output).unwrap();
-
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(display.contains("Claude Code"));
-        assert!(display.contains("index.html"));
-        assert!(display.contains("codex-review-passed"));
-        assert!(display.contains("pi-message"));
-        assert!(display.contains("opencode-text"));
-        assert!(display.contains("opencode-part"));
-        assert!(!display.contains("hidden-reasoning"));
-        assert!(!display.contains("thinking_tokens"));
-        assert!(raw.contains("thinking_tokens"));
-        assert!(raw.contains(r#""type":"result""#));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     #[test]
     fn readonly_codex_cli_writable_scope_excludes_business_root() {
         let root = std::env::temp_dir().join("crewvela-cli-permissions");
@@ -8174,28 +6247,6 @@ exit 0
             extract_session_identifier(raw),
             Some(("session_id".to_string(), "session-kimi-123".to_string()))
         );
-    }
-
-    #[test]
-    fn claude_collaboration_uses_native_interactive_mode() {
-        let mut command = Command::new("claude");
-        configure_claude_interactive(&mut command, "auto", false, "{}");
-        let arguments = command
-            .get_args()
-            .map(|value| value.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert!(!arguments.iter().any(|argument| argument == "--effort"));
-        assert!(!arguments.iter().any(|argument| argument == "-p"));
-        assert!(!arguments
-            .iter()
-            .any(|argument| argument == "--output-format"));
-        assert!(arguments
-            .windows(2)
-            .any(|pair| pair == ["--permission-mode", "auto"]));
-        assert!(arguments
-            .windows(2)
-            .any(|pair| pair == ["--settings", "{}"]));
     }
 
     #[test]
@@ -9156,19 +7207,6 @@ exit 0
     }
 
     #[test]
-    fn missing_pty_session_error_is_retryable() {
-        let error = anyhow!("读取启动输出失败").context("无此会话: 2");
-        assert!(missing_pty_session_error(&error));
-        assert!(!missing_pty_session_error(&anyhow!("Codex 登录失败")));
-        assert!(codex_native_startup_failure(&anyhow!(
-            "Codex 原生会话尚未就绪，请处理提示"
-        )));
-        assert!(!codex_native_startup_failure(&anyhow!(
-            "Codex 执行任务失败"
-        )));
-    }
-
-    #[test]
     fn codex_completion_fallback_requires_a_second_stable_composer() {
         let started = Instant::now();
         let initial = ">_ OpenAI Codex (v0.146.0)\nmodel: gpt-5.6-sol /model to change\n› 编写测试";
@@ -9256,78 +7294,6 @@ exit 0
     }
 
     #[test]
-    fn native_agent_prompt_is_pasted_before_enter_is_sent_separately() {
-        #[derive(Debug, PartialEq, Eq)]
-        enum InputEvent {
-            Write(Vec<u8>),
-            WaitUntilRendered,
-        }
-
-        let events = std::cell::RefCell::new(Vec::new());
-        submit_native_prompt(
-            &utf8_bracketed_paste("检查当前项目"),
-            |bytes| {
-                events.borrow_mut().push(InputEvent::Write(bytes.to_vec()));
-                Ok(())
-            },
-            || {
-                events.borrow_mut().push(InputEvent::WaitUntilRendered);
-                Ok(())
-            },
-            || Ok(()),
-        )
-        .unwrap();
-        assert_eq!(
-            events.into_inner(),
-            vec![
-                InputEvent::Write("\x1b[200~检查当前项目\x1b[201~".as_bytes().to_vec()),
-                InputEvent::WaitUntilRendered,
-                InputEvent::Write(b"\r".to_vec()),
-            ]
-        );
-    }
-
-    #[test]
-    fn native_agent_prompt_is_not_submitted_after_cancellation() {
-        let writes = std::cell::RefCell::new(Vec::new());
-        let error = submit_native_prompt(
-            &utf8_bracketed_paste("检查当前项目"),
-            |bytes| {
-                writes.borrow_mut().push(bytes.to_vec());
-                Ok(())
-            },
-            || Ok(()),
-            || Err(anyhow!("Agent 任务已取消")),
-        )
-        .unwrap_err();
-        assert_eq!(error.to_string(), "Agent 任务已取消");
-        assert_eq!(
-            writes.into_inner(),
-            vec!["\x1b[200~检查当前项目\x1b[201~".as_bytes().to_vec()]
-        );
-    }
-
-    #[test]
-    fn claude_multiline_paste_render_is_detected_before_submit() {
-        assert!(!native_prompt_paste_rendered(
-            "创建 hello.txt\n内容为 AUTO_ENTER_OK",
-            "Claude Code v2.1.220\nauto mode on"
-        ));
-        assert!(native_prompt_paste_rendered(
-            "创建 hello.txt\n内容为 AUTO_ENTER_OK",
-            "\u{1b}[2K❯ [Pasted text #1 +2 lines]\u{1b}[0m"
-        ));
-        assert!(native_prompt_paste_rendered(
-            "检查当前项目",
-            "\u{1b}[2K❯ 检查当前项目\u{1b}[0m"
-        ));
-        assert!(!native_prompt_paste_rendered(
-            "检查当前项目",
-            "\u{1b}[2K❯ 检查当前\u{1b}[0m"
-        ));
-    }
-
-    #[test]
     fn codex_nested_item_warning_is_not_a_turn_failure() {
         let stdout = r#"{"type":"item.completed","item":{"type":"error","message":"Skill descriptions were shortened"}}
 {"type":"turn.completed"}"#;
@@ -9360,7 +7326,7 @@ exit 0
     }
 
     #[test]
-    fn session_cli_tasks_keep_the_pty_fallback() {
+    fn session_cli_tasks_keep_their_workspace_policy() {
         let task = MultiAgentTask {
             id: "task".into(),
             project_id: "project".into(),

@@ -103,18 +103,24 @@ try {
     const bounds = selector => node.querySelector(selector).getBoundingClientRect();
     const centerY = rect => rect.top + rect.height / 2;
     const target = bounds(".conversation-target"), tools = bounds(".conversation-composer-tools-trigger");
+    const mode = bounds(".conversation-composer-mode");
     const layout = bounds(".conversation-composer-actions"), send = bounds(".conversation-send");
     return {
-      toolsY: centerY(tools), targetY: centerY(target), sendY: centerY(send), inset: tools.left - layout.left, right: layout.right - send.right,
+      toolsY: centerY(tools), modeY: centerY(mode), targetY: centerY(target), sendY: centerY(send),
+      inset: tools.left - layout.left, modeGap: mode.left - tools.right, right: layout.right - send.right,
     };
   });
   let actions = await toolbar();
+  closeTo(actions.inset, 0, "tools anchor to the left edge");
+  assert.ok(actions.modeGap > 0, "tools precede the mode selector");
+  closeTo(actions.toolsY, actions.targetY, "wide composer keeps the tools beside the participant selector");
   closeTo(actions.targetY, actions.sendY, "wide composer keeps one toolbar row");
   // Narrow the form while the panel and the window both remain wide.
   await drag("e", 340 - (await box()).width, 0);
   actions = await toolbar();
   await contained();
-  closeTo(actions.toolsY, actions.targetY, "tools and participant selector stay on one row");
+  closeTo(actions.toolsY, actions.modeY, "tools and the mode selector stay on one row");
+  assert.ok(actions.modeGap > 0, "compact toolbar keeps tools before the mode selector");
   closeTo(actions.targetY, actions.sendY, "compact toolbar keeps send on the same row");
   closeTo(actions.inset, 0, "tools anchor to the left edge");
   closeTo(actions.right, 0, "send anchors to the right edge");
@@ -130,9 +136,7 @@ try {
   const anchor = await tools.boundingBox();
   closeTo(menuBounds.x, anchor.x, "tools menu aligns with its trigger");
   assert.ok(menuBounds.y + menuBounds.height < anchor.y, "tools menu opens upward");
-  assert.equal(await menu.getByRole("menuitem").count(), 4);
-  assert.equal(await menu.getByRole("menuitem", { name: "生成分工", exact: true }).isDisabled(), true);
-  assert.equal(await menu.getByRole("menuitem", { name: "全自动托管", exact: true }).isDisabled(), true);
+  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["添加附件", "模型与推理"]);
   assert.equal(await attachment.evaluate(el => el === document.activeElement), true);
   await formats.waitFor();
   await page.keyboard.press("ArrowDown");
@@ -159,7 +163,7 @@ try {
   const filters = await page.evaluate(() => window.conversationMock.calls.find(call => call.command === "plugin:dialog|open").args.options.filters);
   assert.deepEqual(filters.slice(1).map(filter => filter.name), ["图片", "视频", "文档"]);
   await tools.click();
-  await form.getByRole("button", { name: /^分工与托管 · 已选 \d+ 位$/ }).click();
+  await form.getByRole("button", { name: /^成员 · 已选 \d+ 位$/ }).click();
   await menu.waitFor({ state: "hidden" });
   await form.locator(".conversation-recipient-menu").waitFor();
   assert.deepEqual(errors, []);

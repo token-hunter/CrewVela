@@ -4,6 +4,57 @@ use crate::multi_agent::{AgentTerminalHost, CollaborationBridge, MultiAgentSuper
 use crate::{pty::PtyManager, sessions::SessionManager};
 use std::{path::Path, process::Command};
 
+#[test]
+#[ignore = "one real model call per selected Runtime; requires locally installed and authenticated backends"]
+fn real_background_runtime_returns_to_original_topic_without_pty() -> Result<()> {
+    ensure!(std::env::var("CREWVELA_RUN_REAL_BACKGROUND_RUNTIME").as_deref() == Ok("1"),
+        "explicit acceptance opt-in required");
+    let selected = std::env::var("CREWVELA_BACKGROUND_RUNTIME").context("select a Runtime")?;
+    let kind: AgentRuntimeKind = serde_json::from_value(json!(selected))?;
+    ensure!(kind.is_collaboration_cli(), "select a collaboration Runtime");
+    let fixture = Fixture::at(std::env::temp_dir().join(format!("cv-background-{}-{}", selected, &id()[..8])));
+    let agent = fixture.store.create_agent(CreateAgentInput {
+        avatar_id: None, project_id: fixture.project.clone(), name: "Background Probe".into(),
+        runtime_kind: kind, role: AgentRole::Reviewer,
+        description: "Follow the user message. Reply with the marker, without calling tools.".into(),
+        persona: Default::default(), persona_custom: String::new(), model: None,
+        permission_profile: PermissionProfile::Default, max_concurrency: 1,
+    })?;
+    let pty = PtyManager::new();
+    let sessions = SessionManager::open_at(fixture.root.join("sessions.json"), fixture.root.join("events"))?;
+    let executor = ExistingRunExecutor {
+        host: AgentTerminalHost::new(pty.clone(), sessions.clone()),
+        bridge: CollaborationBridge::start(fixture.store.clone())?,
+    };
+    let marker = format!("CV_BACKGROUND_OK_{}", &id()[..8]);
+    let mut input = fixture.input();
+    input.native_capabilities = true;
+    input.participant_agent_ids = vec![agent.id.clone()];
+    input.body = format!("This is an isolated runtime check. Reply with only {marker}. Do not call tools.");
+    input.max_duration_seconds = 90;
+    let (round, _) = fixture.store.begin_conversation(input)?;
+    eprintln!("BACKGROUND_RUNTIME_ROOT={}", fixture.root.display());
+    run_discussion(&fixture.store, &round.id, &Arc::new(AtomicBool::new(false)), &executor)?;
+    let chat = fixture.store.conversation_snapshot(&fixture.project)?;
+    let snapshot = fixture.store.snapshot(&fixture.project)?;
+    let run = snapshot.runs.iter().find(|run| run.agent_id == agent.id).context("Runtime did not receive a run")?;
+    let locator = run.session_locator.as_ref().context("missing run locator")?;
+    ensure!(sessions.list().iter().all(|record| record.pty_id.is_none()) && locator.get("ptyId").is_none(),
+        "{selected} allocated a PTY");
+    let reply = chat.messages.iter().find(|message| {
+        message.run_id.as_deref() == Some(&run.id) && message.conversation_id == round.conversation_id
+            && message.agent_id.as_deref() == Some(&agent.id)
+            && message.sender_type == "agent" && message.status == "completed"
+            && message.body.trim() == marker
+    });
+    eprintln!("BACKGROUND_RUNTIME={selected} status={:?} transport={} pty=none exact_reply={}",
+        run.status, locator["transport"], reply.is_some());
+    ensure!(reply.is_some(), "missing exact reply in original topic: {:?}; run error: {:?}",
+        chat.rounds.last().and_then(|round| round.stop_reason.as_ref()), run.error);
+    ensure!(matches!(locator["transport"].as_str(), Some("acp" | "pipe")), "missing background transport proof");
+    Ok(())
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").current_dir(root).args(args).output()?;
     ensure!(output.status.success(), "isolated Git command failed ({})", output.status);

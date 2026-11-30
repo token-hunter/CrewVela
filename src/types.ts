@@ -1185,6 +1185,7 @@ export interface ConversationMigrationPreview {
   createdAt: number;
 }
 export interface ConversationSnapshot {
+  planExecutionBlockers?: string[];
   workItems?: import("./collaborationWorkQueue").ConversationWorkRecord[];
   steerableRuns?: Record<string, string>;
   memberModelSummaries?: Record<string, ConversationMemberModelSummary>;

@@ -52,7 +52,10 @@ struct RunScope {
     agent_id: String,
     cwd: PathBuf,
     managed_files: Option<AgentRuntimeKind>,
+    read_only_workspace: bool,
 }
+
+pub(super) const READ_ONLY_TASK_TOOLS: &[&str] = &["cc_task_read", "cc_review_submit", "cc_artifact_inspect"];
 
 pub struct RunBridgeLease {
     token: String,
@@ -132,16 +135,21 @@ impl CollaborationBridge {
         agent_id: &str,
         cwd: &Path,
     ) -> RunBridgeLease {
-        self.register(project_id, task_id, run_id, agent_id, cwd, false, None)
+        self.register(project_id, task_id, run_id, agent_id, cwd, false, None, false)
     }
 
     pub(super) fn register_managed_run(&self, project: &str, task: &str, run: &str,
         agent: &str, cwd: &Path, managed_files: Option<AgentRuntimeKind>) -> RunBridgeLease {
-        self.register(project, task, run, agent, cwd, true, managed_files)
+        self.register(project, task, run, agent, cwd, true, managed_files, false)
+    }
+
+    pub(super) fn register_read_only_run(&self, project: &str, task: &str, run: &str,
+        agent: &str, cwd: &Path) -> RunBridgeLease {
+        self.register(project, task, run, agent, cwd, true, None, true)
     }
 
     fn register(&self, project_id: &str, task_id: &str, run_id: &str, agent_id: &str,
-        cwd: &Path, fresh: bool, managed_files: Option<AgentRuntimeKind>) -> RunBridgeLease {
+        cwd: &Path, fresh: bool, managed_files: Option<AgentRuntimeKind>, read_only_workspace: bool) -> RunBridgeLease {
         let agent_key = format!("{project_id}:{agent_id}");
         let token = if fresh || super::conversation::is_conversation_task(task_id) || is_design_task(task_id) {
             // Research capabilities must never be inherited by an older or later run.
@@ -162,6 +170,7 @@ impl CollaborationBridge {
                 agent_id: agent_id.to_string(),
                 cwd: cwd.to_path_buf(),
                 managed_files,
+                read_only_workspace,
             },
         );
         RunBridgeLease {
@@ -282,7 +291,7 @@ fn handle_connection(
         write_json_response(&mut stream, 403, response_error("任务访问令牌无效或已过期"))?;
         return Ok(());
     };
-    if scope.managed_files.is_some() && request.path != "/mcp" {
+    if (scope.managed_files.is_some() || scope.read_only_workspace) && request.path != "/mcp" {
         write_json_response(&mut stream, 403, response_error("当前托管工具令牌仅允许已授权的工作树文件操作"))?;
         return Ok(());
     }
@@ -469,15 +478,19 @@ fn dispatch(
         CollaborationCommand::ApprovalRequest {
             approval_type,
             summary,
-        } => Ok(serde_json::to_value(store.request_approval(
-            RequestApprovalInput {
-                project_id: scope.project_id.clone(),
-                task_id: Some(scope.task_id.clone()),
-                run_id: Some(scope.run_id.clone()),
-                approval_type,
-                summary,
-            },
-        )?)?),
+        } => {
+            anyhow::ensure!(!matches!(approval_type.trim(), "runtime_startup" | "runtime_file_permission"),
+                "原生审批只能由运行时发起");
+            Ok(serde_json::to_value(store.request_approval(
+                RequestApprovalInput {
+                    project_id: scope.project_id.clone(),
+                    task_id: Some(scope.task_id.clone()),
+                    run_id: Some(scope.run_id.clone()),
+                    approval_type,
+                    summary,
+                },
+            )?)?)
+        }
         CollaborationCommand::ApprovalRead { approval_id } => {
             let snapshot = store.snapshot(&scope.project_id)?;
             let approval = snapshot
@@ -580,7 +593,12 @@ fn handle_mcp_request(
         }),
         "notifications/initialized" | "ping" => serde_json::json!({}),
         "tools/list" => {
-            if let Some(kind) = scope.managed_files {
+            if scope.read_only_workspace {
+                let mut tools = super::conversation::research::tools(&super::conversation::research::workspace_policy());
+                tools.extend(collaboration_tools().into_iter().filter(|tool|
+                    tool["name"].as_str().is_some_and(|name| READ_ONLY_TASK_TOOLS.contains(&name))));
+                serde_json::json!({"tools":tools})
+            } else if let Some(kind) = scope.managed_files {
                 let mut tools = super::conversation::research::tools(&super::conversation::research::workspace_policy());
                 if !store.managed_write_paths(&scope.task_id)?.is_empty() {
                     let [read, write] = super::executor::managed_edits::file_tool_names(kind)?;
@@ -627,7 +645,18 @@ fn handle_mcp_request(
                 .unwrap_or_else(|| serde_json::json!({}));
             let legacy_conversation = super::conversation::is_conversation_task(&scope.task_id)
                 && !store.conversation_task_policy(&scope.task_id, &scope.agent_id)?.uses_native_capabilities();
-            let outcome = if let Some(kind) = scope.managed_files {
+            let outcome = if scope.read_only_workspace {
+                if READ_ONLY_TASK_TOOLS.contains(&name) {
+                    let policy = super::conversation::research::workspace_policy_for_run(
+                        &store.connection.lock().unwrap(), &scope.run_id, &scope.agent_id, &scope.cwd,
+                    );
+                    policy
+                        .and_then(|_| collaboration_command_from_tool(name, &arguments))
+                        .and_then(|command| dispatch(store, scope, command))
+                } else {
+                    super::conversation::research::workspace_call(store, &scope.run_id, &scope.agent_id, &scope.cwd, name, &arguments)
+                }
+            } else if let Some(kind) = scope.managed_files {
                 let [read, write] = super::executor::managed_edits::file_tool_names(kind)?;
                 if name == read || name == write {
                     super::executor::managed_edits::file_operation(store, &scope.run_id, &scope.agent_id, kind, &scope.cwd, name == write, &arguments)
@@ -1086,6 +1115,50 @@ mod tests {
     }
 
     #[test]
+    fn formal_read_only_workspace_reads_files_without_write_or_outside_access() {
+        use crate::multi_agent::{RunStatus, UpdateRunInput};
+        use serde_json::json;
+
+        let root = std::env::temp_dir().join(format!("crewvela-formal-read-{}", uuid::Uuid::new_v4()));
+        let checkout = root.join("worktree");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(checkout.join("README.md"), "FORMAL-READ-OK").unwrap();
+        std::fs::write(root.join("outside.txt"), "outside").unwrap();
+        let store = MultiAgentStore::open_at(root.join("control.db")).unwrap();
+        let project = store.create_project(CreateProjectInput {
+            name: "formal review".into(), goal: "check README".into(),
+            root_path: checkout.display().to_string(), default_branch: "main".into(),
+        }).unwrap();
+        store.set_project_status(&project.id, crate::multi_agent::ProjectStatus::Active).unwrap();
+        let agent = store.create_agent(serde_json::from_value(json!({
+            "projectId":project.id,"name":"Claude","runtimeKind":"claude_code","role":"worker"
+        })).unwrap()).unwrap();
+        let task = store.create_task(serde_json::from_value(json!({
+            "projectId":project.id,"title":"Read README","assigneeAgentId":agent.id,"workspaceMode":"read_only"
+        })).unwrap()).unwrap();
+        let run = store.claim_task(ClaimTaskInput {
+            task_id: task.id.clone(), agent_id: agent.id.clone(), lease_seconds: 60,
+        }).unwrap();
+        store.update_run(UpdateRunInput { run_id: run.id.clone(), status: RunStatus::Running,
+            output_summary: None, error: None, session_locator: Some(json!({"cwd":checkout})) }).unwrap();
+        let scope = RunScope {
+            project_id: project.id, task_id: task.id, run_id: run.id, agent_id: agent.id, cwd: checkout,
+            managed_files: None, read_only_workspace: true,
+        };
+        let tool = |name, arguments| {
+            let input = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+            handle_mcp_request(&store, &scope, &serde_json::to_vec(&input).unwrap()).unwrap()["result"].clone()
+        };
+        assert_eq!(tool("cc_research_read", json!({"path":"README.md"}))["structuredContent"]["text"], "FORMAL-READ-OK");
+        assert_eq!(tool("cc_research_read", json!({"path":"../outside.txt"}))["isError"], true);
+        assert_eq!(tool("cc_workspace_write_file", json!({"path":"README.md","text":"changed"}))["isError"], true);
+        assert_eq!(tool("cc_memory_put", json!({}))["isError"], true);
+        assert_eq!(tool("cc_task_read", json!({}))["isError"], false);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn scoped_commands_can_message_and_record_unverified_memory() {
         let root = std::env::temp_dir().join(format!("crewvela-bridge-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1145,6 +1218,7 @@ mod tests {
             agent_id: agent.id.clone(),
             cwd: root.clone(),
             managed_files: None,
+            read_only_workspace: false,
         };
 
         let tools = handle_mcp_request(
@@ -1283,7 +1357,7 @@ mod tests {
             }).unwrap();
             scopes.insert(format!("token-{name}"), RunScope {
                 project_id: project.id.clone(), task_id: task.id, run_id: run.id,
-                agent_id: agent.id.clone(), cwd: root.clone(), managed_files: None,
+                agent_id: agent.id.clone(), cwd: root.clone(), managed_files: None, read_only_workspace: false,
             });
             agents.push(agent);
         }

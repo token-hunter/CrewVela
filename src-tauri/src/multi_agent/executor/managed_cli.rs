@@ -803,13 +803,22 @@ fn protocol_turn(
     let (policy, mode) = if profile.file_access.is_some() { (FILE_POLICY, "scoped-files") } else { (TEXT_POLICY, "text-only") };
     let mut servers = Vec::new();
     if let Some(access) = &profile.file_access {
-        let expected = if kind == ManagedAcpKind::Kimi { "2.6.3" } else { "1.19.3" };
+        let verified_versions: &[&str] = if kind == ManagedAcpKind::Kimi {
+            &["2.6.3", "2.8.1"]
+        } else {
+            &["1.19.3"]
+        };
         let mut version = runtime_command(profile.kind)?;
         profile.configure_command(&mut version);
         version.arg("--version");
         let native = crate::title_summary::run_cli_with_timeout(version, None, Duration::from_secs(10), 4096, "托管文件工具版本核对")?;
-        ensure!(native.status.success() && String::from_utf8_lossy(&native.stdout).trim() == expected,
-            "{} 的托管文件工具仅验证了 {expected}，未投递任务", profile.kind.as_str());
+        let version = String::from_utf8_lossy(&native.stdout);
+        ensure!(
+            native.status.success() && verified_versions.contains(&version.trim()),
+            "{} 的托管文件工具仅验证了 {}，未投递任务",
+            profile.kind.as_str(),
+            verified_versions.join("、")
+        );
         servers.push(crate::acp::managed_mcp_server(&format!("{}/mcp", access.endpoint), &access.token));
     }
     if let (Some(previous), Some(locator)) = (previous, resume) {

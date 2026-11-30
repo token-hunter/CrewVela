@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 
 #[test]
-#[ignore = "requires installed Kimi Code 2.6.3 and Node; isolated loopback model"]
+#[ignore = "requires Kimi Code 2.6.3 or 2.8.1 and Node; isolated loopback model"]
 fn installed_kimi_acp_confines_file_tools_and_resumes_delivery() -> Result<()> {
     if !super::managed_native::isolated_cli_contract(
         "installed_kimi_acp_confines_file_tools_and_resumes_delivery",

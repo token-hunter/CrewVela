@@ -202,6 +202,7 @@ pub struct ConversationSnapshot {
     member_receipts: HashMap<String, Vec<member_receipts::MemberReceipt>>,
     pub rounds: Vec<ConversationRound>,
     pub execution_plans: Vec<ConversationExecutionPlan>,
+    pub plan_execution_blockers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub retained_execution_plans: Vec<ConversationExecutionPlan>,
     pub supported_discussion_runtimes: Vec<AgentRuntimeKind>,
@@ -838,6 +839,51 @@ fn same_request(raw: &str, input: &ConversationSendInput) -> bool {
     serde_json::from_str::<ConversationSendInput>(raw).is_ok_and(|previous| previous == *input)
 }
 
+const PLAN_BLOCKED: &str = "暂不能开始新分工";
+
+fn plan_execution_blockers(connection: &Connection, project_id: &str, managed: bool) -> Result<Vec<String>> {
+    // Managed delivery can move the project branch and takes over its scheduler.
+    let managed_running: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ma_conversation_plans WHERE project_id=?1
+             AND json_extract(data_json,'$.managed.status')='running')",
+        [project_id], |row| row.get(0),
+    )?;
+    if managed_running { return Ok(vec!["「全自动托管」正在执行".into()]); }
+    let mut statement = connection.prepare(
+        "WITH RECURSIVE stopped(id) AS (
+            SELECT id FROM ma_tasks WHERE project_id=?1 AND status IN ('failed','cancelled')
+            UNION
+            SELECT t.id FROM stopped JOIN ma_task_dependencies d ON d.depends_on_task_id=stopped.id
+            JOIN ma_tasks t ON t.id=d.task_id WHERE t.project_id=?1 AND t.status='blocked'
+         ), active AS (
+            SELECT task_id, MAX(CASE WHEN json_extract(session_locator_json,'$.stopUnverified')=1
+                THEN 1 ELSE 0 END) AS unverified
+            FROM ma_runs WHERE project_id=?1 AND (
+                status IN ('queued','starting','running','waiting_input','waiting_approval')
+                OR json_extract(session_locator_json,'$.stopUnverified')=1)
+            GROUP BY task_id
+         )
+         SELECT t.title, CASE
+             WHEN a.unverified=1 THEN '未确认停止'
+             WHEN t.status IN ('waiting_approval','in_review') THEN '等待处理'
+             WHEN t.status='running' THEN '正在执行'
+             ELSE '等待执行' END
+         FROM ma_tasks t LEFT JOIN active a ON a.task_id=t.id
+          WHERE t.project_id=?1
+            AND (?2 OR t.workspace_mode = 'shared_write' OR a.unverified = 1)
+            AND (a.task_id IS NOT NULL
+             OR (t.id NOT LIKE 'cli-message-%' AND t.status NOT IN ('done','cancelled')
+                 AND t.id NOT IN (SELECT id FROM stopped)))
+         ORDER BY CASE WHEN a.task_id IS NULL THEN 1 ELSE 0 END, t.stage, t.id",
+    )?;
+    let blockers = statement.query_map(params![project_id, managed], |row| {
+        let title: String = row.get(0)?;
+        let state: String = row.get(1)?;
+        Ok(format!("「{title}」{state}"))
+    })?.collect::<rusqlite::Result<_>>()?;
+    Ok(blockers)
+}
+
 fn snapshot_with(connection: &Connection, project_id: &str) -> Result<ConversationSnapshot> {
     let conversation = conversation_with(connection, project_id)?;
     sync_project_messages(connection, project_id)?;
@@ -861,6 +907,7 @@ fn snapshot_with(connection: &Connection, project_id: &str) -> Result<Conversati
         work_items: super::work_queue::records(connection, project_id)?,
         rounds,
         execution_plans: rows(connection,"SELECT p.data_json FROM ma_conversation_plans p JOIN ma_conversation_rounds r ON r.id=p.round_id JOIN ma_conversations c ON c.project_id=r.project_id WHERE p.project_id=?1 AND json_extract(r.data_json,'$.conversationId')=c.id ORDER BY p.rowid",project_id)?,
+        plan_execution_blockers: plan_execution_blockers(connection, project_id, false)?,
         retained_execution_plans: rows(connection,
             "SELECT p.data_json FROM ma_conversation_plans p JOIN ma_conversation_rounds r ON r.id=p.round_id
              JOIN ma_conversation_history h ON h.project_id=p.project_id AND h.id=json_extract(r.data_json,'$.conversationId')
@@ -3412,29 +3459,9 @@ impl MultiAgentStore {
         if let Some(managed) = &plan.managed {
             managed.target.check_before_start(&root)?;
         }
-        let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM ma_runs WHERE project_id=?1
-            AND (status IN ('queued','starting','running','waiting_input','waiting_approval')
-                 OR json_extract(session_locator_json,'$.stopUnverified')=1))",[&input.project_id],|r|r.get(0))?;
-        if active {
-            bail!("项目仍有活动执行或未确认停止的执行，请先处理后再开始新分工");
-        }
-        // Failed/cancelled dependencies and their blocked descendants cannot run
-        // until explicitly recovered. They do not stop an independent plan.
-        let pending: u32 = tx.query_row(
-            "WITH RECURSIVE stopped(id) AS (
-                SELECT id FROM ma_tasks WHERE project_id=?1 AND status IN ('failed','cancelled')
-                UNION
-                SELECT task.id FROM stopped
-                JOIN ma_task_dependencies dep ON dep.depends_on_task_id=stopped.id
-                JOIN ma_tasks task ON task.id=dep.task_id
-                WHERE task.project_id=?1 AND task.status='blocked'
-             )
-             SELECT COUNT(*) FROM ma_tasks WHERE project_id=?1 AND id NOT LIKE 'cli-message-%'
-               AND status NOT IN ('done','cancelled') AND id NOT IN (SELECT id FROM stopped)",
-            [&input.project_id], |row| row.get(0),
-        )?;
-        if pending > 0 {
-            bail!("项目还有 {pending} 项待执行或待处理的工程任务，请先处理后再开始新分工");
+        let blockers = plan_execution_blockers(&tx, &input.project_id, managed_launch)?;
+        if !blockers.is_empty() {
+            bail!("{PLAN_BLOCKED}。仍有 {} 项任务待处理。{}。", blockers.len(), blockers.join("；"));
         }
         let ids = plan
             .tasks

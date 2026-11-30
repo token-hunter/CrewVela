@@ -98,6 +98,9 @@ try {
   await planning.locator('.team-plan-contract summary').click();
   await planning.getByText('npm test', { exact: true }).waitFor();
   await planning.getByRole('button', { name: '确认并开始执行', exact: true }).evaluate(button => { button.click(); button.click(); });
+  await planning.getByText('分工执行中', { exact: true }).waitFor();
+  assert.equal(await planning.getByRole('tab',{name:'团队聊天',exact:true}).getAttribute('aria-selected'),'true');
+  await planning.getByRole('tab',{name:'任务执行',exact:true}).click();
   await planning.getByRole('region', { name: '工程任务', exact: true }).waitFor();
   assert.equal(await planning.getByRole('tab',{name:'任务执行',exact:true}).getAttribute('aria-selected'),'true');
   assert.equal((await calls(planning, 'ma_conversation_execute_plan')).length, 1);

@@ -18,6 +18,91 @@ pub(super) fn isolated_cli_contract(test: &str) -> Result<bool> {
 }
 
 #[test]
+#[ignore = "requires local logged-in Claude Code and Codex; writes one disposable file per provider"]
+fn real_formal_writes_use_acp_and_return_to_the_original_topic() -> Result<()> {
+    ensure!(std::env::var("CREWVELA_RUN_REAL_CHAT").as_deref() == Ok("1"), "explicit opt-in required");
+    for (kind, mode, expected) in [
+        (AgentRuntimeKind::ClaudeCode, "manual", "CLAUDE-ACP-OK\n"),
+        (AgentRuntimeKind::Codex, "workspace", "CODEX-ACP-OK\n"),
+    ] {
+        let fixture = Fixture::at(std::env::temp_dir().join(format!("cv-write-acp-{}", &id()[..8])));
+        fixture.git();
+        let store = &fixture.store;
+        let member_id = &fixture.agents[0];
+        store.connection.lock().unwrap().execute(
+            "UPDATE ma_agents SET runtime_kind=?2 WHERE id=?1",
+            [member_id.as_str(), kind.as_str()],
+        )?;
+        let mut input = fixture.input();
+        input.mode = "execution_plan".into();
+        input.body = "生成一项仅写入 acp-sample.txt 的正式分工".into();
+        let mut draft = fixture.draft();
+        let planned = &mut draft.tasks[0];
+        planned.description = format!("仅用文件编辑工具新建相对路径 acp-sample.txt，精确写入 {expected:?}。完成后回复文件名和标记。不执行命令、搜索或访问网络，不写其他文件。");
+        planned.acceptance_criteria = "文件只含指定一行和一个换行".into();
+        planned.verification_command = None;
+        planned.write_paths = vec!["acp-sample.txt".into()];
+        let chat = fixture.run_input(input, &ScriptedReplies::new(vec![json!({"summary":draft.summary,"tasks":draft.tasks}).to_string()]));
+        let plan = chat.execution_plans.first().context("缺少正式分工")?;
+        let tasks = store.apply_conversation_plan(&ConversationExecutePlanInput {
+            project_id: fixture.project.clone(),
+            plan_id: plan.id.clone(),
+            client_request_id: format!("acp-{}", plan.id),
+        })?;
+        let project = store.project(&fixture.project)?;
+        let mut task = store.snapshot(&project.id)?.tasks.into_iter().find(|task| task.id == tasks[0]).unwrap();
+        task.max_attempts = 1;
+        let agent = store.agent_profile(member_id)?;
+        let run = store.claim_task(ClaimTaskInput { task_id: task.id.clone(), agent_id: member_id.clone(), lease_seconds: 120 })?;
+        let session_manager = SessionManager::open_at(fixture.root.join("sessions.json"), fixture.root.join("events"))?;
+        let terminal_host = AgentTerminalHost::new(crate::pty::PtyManager::new(), session_manager.clone());
+        let bridge = CollaborationBridge::start(store.clone())?;
+        let cancelled = AtomicBool::new(false);
+        let done = AtomicBool::new(false);
+        let outcome = std::thread::scope(|scope| {
+            let run_id = run.id.clone();
+            scope.spawn(|| {
+                let started = Instant::now();
+                let governance = crate::multi_agent::CollaborationGovernance::new(store.clone());
+                while !done.load(Ordering::Acquire) {
+                    if started.elapsed() > Duration::from_secs(90) {
+                        cancelled.store(true, Ordering::Release);
+                        break;
+                    }
+                    let Ok(snapshot) = store.snapshot(&fixture.project) else { break };
+                    for item in snapshot.approvals.iter().filter(|item| item.status == "pending" && item.run_id.as_deref() == Some(&run.id)) {
+                        let Ok(interventions) = governance.list_interventions() else { continue };
+                        if let Some(intervention) = interventions.into_iter().find(|candidate| candidate.metadata["approvalId"] == item.id) {
+                            let action = if item.approval_type == "runtime_file_permission" && item.summary.contains("acp-sample.txt") {
+                                "approve"
+                            } else { "reject" };
+                            let _ = governance.resolve(serde_json::from_value(json!({"interventionId":intervention.id,"action":action})).unwrap());
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            });
+            let result = crate::runtime_preferences::with_launch_default_for_test(kind.as_str(), mode, || {
+                execute_run(store, project, task, agent, run_id, &cancelled, terminal_host, bridge)
+            });
+            done.store(true, Ordering::Release);
+            result
+        });
+        outcome.with_context(|| format!("{kind:?} isolated fixture {}", fixture.root.display()))?;
+        let locator = store.latest_session_locator(&tasks[0])?.context("缺少执行回执")?;
+        ensure!(locator["transport"] == "acp" && locator.get("ptyId").is_none());
+        ensure!(session_manager.list().iter().all(|session| session.pty_id.is_none()));
+        let cwd = Path::new(locator["cwd"].as_str().context("缺少工作树路径")?);
+        ensure!(std::fs::read(cwd.join("acp-sample.txt"))? == expected.as_bytes());
+        let updated = store.conversation_snapshot(&fixture.project)?;
+        ensure!(updated.messages.iter().any(|message| message.run_id.as_deref() == Some(&run.id)
+            && message.conversation_id == chat.conversation.id), "原话题未收到真实写入回执");
+        eprintln!("{kind:?}: real file verified, transport=acp, pty=none, original_topic=true");
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires installed Codex CLI and Node; local loopback provider"]
 fn installed_codex_planner_retains_provider_and_offers_no_tools() -> Result<()> {
     if !isolated_cli_contract("installed_codex_planner_retains_provider_and_offers_no_tools")? { return Ok(()); }
@@ -77,8 +162,7 @@ http.createServer(async(req,res)=>{
     Ok(())
 }
 
-// Exercise production adapters and OS PTYs without using a model, credentials
-// or a live application. A subprocess owns the test profile and fake PATH.
+// Exercise production collaboration routing with a JSON-RPC subprocess and an isolated test profile.
 #[test]
 fn managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_failures() {
     const ENV: &str = "CREWVELA_MANAGED_NATIVE_TEST_DIR";
@@ -92,9 +176,10 @@ fn managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_fa
         }
         run_member(root, AgentRuntimeKind::ClaudeCode, RetryCase::Complete);
         run_member(root, AgentRuntimeKind::Codex, RetryCase::Complete);
-        run_member(root, AgentRuntimeKind::ClaudeCode, RetryCase::UserBusy);
+        run_member(root, AgentRuntimeKind::ClaudeCode, RetryCase::UnknownStop);
         run_member(root, AgentRuntimeKind::Codex, RetryCase::PriorCommitOutsideScope);
-        run_member(root, AgentRuntimeKind::Codex, RetryCase::ApprovalBeforeSubmit);
+        run_member(root, AgentRuntimeKind::ClaudeCode, RetryCase::FormalApproval);
+        run_member(root, AgentRuntimeKind::Codex, RetryCase::FormalApproval);
         return;
     }
     let root = std::env::temp_dir().join(format!("cvn-{}", &uuid::Uuid::new_v4().to_string()[..8]));
@@ -103,6 +188,8 @@ fn managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_fa
     std::fs::write(root.join("fixture"), b"managed-native-test").unwrap();
     let script = bin.join("fixture.cjs");
     std::fs::write(&script, FIXTURE_CLI).unwrap();
+    let acp = root.join("fixture-acp.cjs");
+    std::fs::write(&acp, FIXTURE_ACP).unwrap();
     let node = which::which("node").unwrap();
     for (name, kind) in [("claude", "claude_code"), ("codex", "codex")] {
         #[cfg(windows)]
@@ -118,6 +205,7 @@ fn managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_fa
     let outcome = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "multi_agent::conversation::tests::managed_native::managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_failures", "--nocapture"])
         .env(ENV, &root).env("PATH", path).env("CODEX_HOME", root.join("personal"))
+        .env("CREWVELA_TEST_MANAGED_ACP_ADAPTER", acp)
         .env("CODEX_SQLITE_HOME", root.join("personal-index"))
         .env("CODEX_WINDOWS_REGISTERED_CORE", "1")
         .env("CLAUDE_CONFIG_DIR", root.join("claude-home")).output().unwrap();
@@ -128,10 +216,17 @@ fn managed_native_adapters_resume_the_exact_turn_after_acceptance_and_startup_fa
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum RetryCase { Complete, UserBusy, PriorCommitOutsideScope, ApprovalBeforeSubmit }
+enum RetryCase { Complete, UnknownStop, PriorCommitOutsideScope, FormalApproval }
 
 fn run_member(root: &Path, kind: AgentRuntimeKind, case: RetryCase) {
-    let (fixture, input, plan_json) = managed_plan_fixture();
+    let (fixture, mut input, plan_json) = managed_plan_fixture();
+    let formal = case == RetryCase::FormalApproval;
+    let plan_json = if formal {
+        input.managed = false;
+        let mut draft = fixture.draft();
+        draft.tasks[0].verification_command = Some("node --test src/owned/check.test.js".into());
+        json!({"summary":draft.summary,"tasks":draft.tasks}).to_string()
+    } else { plan_json };
     let store = &fixture.store;
     let worker_id = &fixture.agents[0];
     store.connection.lock().unwrap().execute("UPDATE ma_agents SET runtime_kind=?2 WHERE id=?1", [worker_id.as_str(), kind.as_str()]).unwrap();
@@ -139,7 +234,7 @@ fn run_member(root: &Path, kind: AgentRuntimeKind, case: RetryCase) {
     let plan = &chat.execution_plans[0];
     let ids = store.apply_conversation_plan_in(&ConversationExecutePlanInput {
         project_id: fixture.project.clone(), plan_id: plan.id.clone(), client_request_id: format!("managed-{}", plan.id),
-    }, true).unwrap();
+    }, !formal).unwrap();
     let task_id = &ids[0];
     store.connection.lock().unwrap().execute("UPDATE ma_tasks SET max_attempts=3,retry_backoff_seconds=0 WHERE id=?1", [task_id]).unwrap();
     if kind == AgentRuntimeKind::Codex {
@@ -157,197 +252,183 @@ fn run_member(root: &Path, kind: AgentRuntimeKind, case: RetryCase) {
     let bridge = CollaborationBridge::start(store.clone()).unwrap();
     let mut first = None;
     let key = if kind == AgentRuntimeKind::Codex { "threadId" } else { "sessionId" };
-    for stage in ["first", "startup-failure", "finish"] {
+    let stages: &[&str] = if formal { &["finish"] } else { &["first", "startup-failure", "finish"] };
+    for &stage in stages {
         let runtime_stage = match (case, stage) {
             (RetryCase::PriorCommitOutsideScope, "first") => "first-outside",
-            (RetryCase::ApprovalBeforeSubmit, "finish") => "approval",
+            (RetryCase::UnknownStop, "first") => "unknown-stop",
+            (RetryCase::FormalApproval, "finish") => "formal-approval",
             _ => stage,
         };
         std::fs::write(root.join("stage"), runtime_stage).unwrap();
         let task = store.snapshot(&project.id).unwrap().tasks.into_iter().find(|task| &task.id == task_id).unwrap();
         let run = store.claim_task(ClaimTaskInput { task_id: task.id.clone(), agent_id: worker_id.clone(), lease_seconds: 120 }).unwrap();
-        let outcome = execute_run(store, project.clone(), task, agent.clone(), run.id, &AtomicBool::new(false), host.clone(), bridge.clone());
+        let approve = formal;
+        let run_id = run.id;
+        let cancel = AtomicBool::new(false);
+        let outcome = std::thread::scope(|scope| {
+            let done = Arc::new(AtomicBool::new(false));
+            let finished = done.clone();
+            let project_id = project.id.clone();
+            let approval_run = run_id.clone();
+            if approve {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    while !finished.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(15) {
+                        let snapshot = store.snapshot(&project_id).unwrap();
+                        if let Some(approval) = snapshot.approvals.iter().find(|approval| {
+                            approval.run_id.as_deref() == Some(&approval_run)
+                                && approval.approval_type == "runtime_file_permission"
+                                && approval.status == "pending"
+                        }) {
+                            let governance = crate::multi_agent::CollaborationGovernance::new(store.clone());
+                            let intervention = governance.list_interventions().unwrap().into_iter()
+                                .find(|item| item.metadata["approvalId"] == approval.id).unwrap();
+                            governance.resolve(serde_json::from_value(json!({
+                                "interventionId":intervention.id,"action":"approve",
+                            })).unwrap()).unwrap();
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
+            let finished = done.clone();
+            let cancellation = &cancel;
+            // The fixture cannot strand a test in a thirty-minute approval timeout.
+            scope.spawn(move || {
+                let started = Instant::now();
+                while !finished.load(Ordering::Acquire) {
+                    if started.elapsed() > Duration::from_secs(20) {
+                        cancellation.store(true, Ordering::Release);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let result = execute_run(store, project.clone(), task, agent.clone(), run_id, &cancel,
+                host.clone(), bridge.clone());
+            done.store(true, Ordering::Release);
+            result
+        });
         let locator = store.latest_session_locator(task_id).unwrap().unwrap_or_else(|| panic!("missing {kind:?} {stage} locator: {outcome:?}"));
+        assert_eq!(locator["transport"], "acp");
+        assert!(locator.get("ptyId").is_none());
+        assert!(sessions.get(&app_session.id).unwrap().pty_id.is_none());
+        if formal {
+            outcome.unwrap();
+            let approvals = store.snapshot(&project.id).unwrap().approvals;
+            assert_eq!(approvals.iter().filter(|a| a.approval_type == "runtime_file_permission" && a.status == "approved").count(), 1);
+            let cwd = Path::new(locator["cwd"].as_str().unwrap());
+            assert!(cwd.join("src/owned/check.test.js").is_file());
+            continue;
+        }
         if stage == "first" {
             let error = format!("{:#}", outcome.unwrap_err());
-            assert!(error.contains("验收测试文件不存在"), "{kind:?}: {error}");
             assert!(uuid::Uuid::parse_str(locator[key].as_str().unwrap()).is_ok());
+            if case == RetryCase::UnknownStop {
+                assert!(error.contains("已保留现场并停止重复派发"), "{kind:?}: {error}");
+                assert_eq!(locator["managedTurn"], "dispatched");
+                break;
+            }
+            assert!(error.contains("验收测试文件不存在"), "{kind:?}: {error}");
             assert_eq!(locator["managedLaunchMode"], "auto");
-            assert_eq!(std::path::PathBuf::from(locator["cwd"].as_str().unwrap()).canonicalize().unwrap(),
-                Path::new(&sessions.get(&app_session.id).unwrap().cwd).canonicalize().unwrap());
-            if case == RetryCase::UserBusy { sessions.register_agent_prompt(&app_session.id, "用户在当前终端处理其他事情"); }
             first = Some(locator);
         } else {
             let original = first.as_ref().unwrap();
             for field in [key, "cwd", "managedBaseline", "managedLaunchMode"] { assert_eq!(locator[field], original[field], "{field}"); }
-            if case == RetryCase::UserBusy {
-                assert!(outcome.unwrap_err().to_string().contains("保留当前会话"));
-                let original_pty = original["ptyId"].as_u64().unwrap() as u32;
-                assert!(pty.is_running(original_pty));
-                pty.kill(original_pty).unwrap();
-                break;
-            }
-            if stage == "startup-failure" { assert!(outcome.unwrap_err().to_string().contains("原生会话启动失败")); }
-            else if case == RetryCase::ApprovalBeforeSubmit {
-                assert!(format!("{:#}", outcome.unwrap_err()).contains("审批面板"));
-                assert!(!root.join("unexpected-approval").exists());
-                let run = store.snapshot(&project.id).unwrap().runs.into_iter().find(|run| run.task_id == *task_id && run.attempt == 3).unwrap();
-                assert!(run.error.unwrap().contains("审批面板"));
-            }
-            else {
+            if stage == "startup-failure" {
+                assert!(outcome.unwrap_err().to_string().contains("后台协议未就绪"));
+            } else {
                 if case == RetryCase::PriorCommitOutsideScope {
                     let error = outcome.unwrap_err().to_string();
                     assert!(error.contains("超出用户确认目录范围") && error.contains("outside.txt"), "{error}");
                 } else { outcome.unwrap(); }
-                let history: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("resume.json")).unwrap()).unwrap();
+                let history: Value = serde_json::from_slice(&std::fs::read(root.join("resume.json")).unwrap()).unwrap();
                 assert_eq!(history["resumed"], original[key]);
                 let cwd = Path::new(history["cwd"].as_str().unwrap()).canonicalize().unwrap();
                 assert_eq!(cwd, Path::new(original["cwd"].as_str().unwrap()).canonicalize().unwrap());
-                pty.kill(locator["ptyId"].as_u64().unwrap() as u32).unwrap();
+                assert_eq!(locator["managedTurn"], "completed");
             }
         }
     }
 }
 
 const FIXTURE_CLI: &str = r#"
-const fs = require('node:fs'), path = require('node:path'), { randomUUID } = require('node:crypto');
-const [kind, ...args] = process.argv.slice(2), codex = kind === 'codex';
+const [kind, ...args] = process.argv.slice(2);
 if (args.includes('--version')) { console.log(kind + ' fixture 1.0'); process.exit(0); }
-if (codex && args.includes('app-server')) {
-  require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+if (kind === 'codex' && args.includes('app-server')) {
+  require('node:readline').createInterface({input: process.stdin}).on('line', line => {
     const req = JSON.parse(line);
     if (req.id) console.log(JSON.stringify({id:req.id,result:req.method==='configRequirements/read'?{requirements:null}:{}}));
   });
-  return;
-}
-const root = process.env.CREWVELA_MANAGED_NATIVE_TEST_DIR, stage = fs.readFileSync(path.join(root, 'stage'), 'utf8');
-const after = key => args.includes(key) ? args[args.indexOf(key) + 1] : undefined;
-if (!process.stdin.isTTY || args.includes('exec') || args.includes('--print')) throw Error('expected native TUI');
-const resumed = after(codex ? 'resume' : '--resume'), id = resumed || after('--session-id') || randomUUID();
-let events;
-if (codex) {
-  if (!args.includes('--approve-for-me') || args.includes('--dangerously-bypass-hook-trust')) throw Error('wrong Codex permissions');
-  if (!args.includes('check_for_update_on_startup=false')) throw Error('unattended Codex TUI did not disable its update menu');
-  if (process.platform === 'win32' && process.env.CODEX_WINDOWS_REGISTERED_CORE === '1') throw Error('standalone Codex inherited registered Core');
-  const notify = JSON.parse(args.find(v => v.startsWith('notify=')).slice(7));
-  if (notify[3] !== process.env.CREWVELA_SESSION_ID) throw Error('incorrect app session');
-  events = notify[2];
-  const sessions = path.join(root, 'app profile', 'config', 'codex-home', 'sessions');
-  if (path.resolve(process.env.CODEX_HOME) !== path.dirname(sessions)) throw Error('PTY changed the isolated CODEX_HOME');
-  if (path.resolve(process.env.CODEX_SQLITE_HOME) !== path.dirname(sessions) || !args.includes('sqlite_home=' + path.dirname(sessions))) throw Error('PTY did not pin isolated sqlite_home');
-  fs.mkdirSync(sessions, {recursive:true});
-  fs.writeFileSync(path.join(sessions, 'rollout-' + id + '.jsonl'),
-    JSON.stringify({type:'session_meta', payload:{id, source:'cli', cwd:process.cwd()}}) + '\n');
 } else {
-  if (after('--permission-mode') !== 'auto' || !args.includes('--strict-mcp-config')) throw Error('wrong Claude permissions');
-  const mcp = JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers;
-  if (Object.keys(mcp).join() !== 'crewvela' || !mcp.crewvela.headers.Authorization.startsWith('Bearer ')) throw Error('unexpected scoped MCP');
-  const settings = JSON.parse(fs.readFileSync(after('--settings'), 'utf8'));
-  events = settings.hooks.SessionStart[0].hooks[0].command.match(/--session-hook "([^"]+)"/)[1];
+  throw Error('collaboration must never launch the interactive CLI');
 }
-if (!stage.startsWith('first') && !resumed) throw Error('fresh session on retry');
-if (stage === 'startup-failure') { console.error('fixture startup failure'); process.exit(3); }
-if (resumed) fs.writeFileSync(path.join(root, 'resume.json'), JSON.stringify({resumed, cwd:process.cwd()}));
-function event(name, extra={}) {
-  const to = path.join(events, randomUUID() + '.json');
-  fs.writeFileSync(to + '.tmp', JSON.stringify({session_id:id, hook_event_name:name, _crewvela_app_session_id:process.env.CREWVELA_SESSION_ID, ...extra}));
-  fs.renameSync(to + '.tmp', to);
-}
-process.stdin.setRawMode(true);
-process.stdin.setEncoding('utf8');
-setTimeout(() => process.exit(7), 30_000).unref();
-const ready = () => {
-  process.stdout.write('\x1b[2J\x1b[H');
-  if (codex) process.stdout.write('OpenAI Codex (v0.169.0)\r\n\r\n› \x1b[2mAsk Codex to do anything\x1b[22m\r\n  ? for shortcuts\x1b[3;3H\x1b]7501;state=idle:app=codex\x07');
-  else {
-    process.stdout.write('Claude Code\r\n\r\n>\u00a0Try a command\x1b[3;3H');
-    event('SessionStart');
-  }
-};
-const paintClaudeTrust = (selected) => process.stdout.write('\x1b[2J\x1b[HAccessing workspace:\r\n' +
-  (selected ? '  No, exit\r\n> Yes, I trust this folder' : '> No, exit\r\n  Yes, I trust this folder') +
-  '\r\nEnter to confirm · Esc to cancel');
-let startup = stage.startsWith('first'), selected = codex;
-if (!startup) ready();
-else if (codex) {
-  if (!args.some(arg => arg.startsWith('projects={') && /trust_level\s*=\s*"?untrusted"?/.test(arg))) throw Error('missing per-process restricted workspace');
-  process.stdout.write('Folder access\r\nConfig, hooks, and exec policies from untrusted folders stay disabled.\r\n' +
-    'Opening will not change saved trust.\r\n› 1. Open restricted\r\n  2. Back to Agent Command Center\r\nenter continue · esc back');
-} else paintClaudeTrust(false);
-let buffer = '', prompt = '', codexRepainted = false, lateMenuShown = false;
-process.stdin.on('data', chunk => {
-  if (chunk.includes('\x03')) process.exit(0);
-  buffer += chunk;
-  if (startup) {
-    if (!selected && buffer === '\x1b[B') {
-      selected = true;
-      buffer = '';
-      paintClaudeTrust(true);
-    } else if (/[\r\n]/.test(buffer)) {
-      if (!selected || !/^\r?\n?$/.test(buffer)) throw Error('submitted the startup menu without the expected selection');
-      startup = false;
-      buffer = '';
-      ready();
-    }
-    return;
-  }
-  const start = buffer.indexOf('\x1b[200~'), end = buffer.indexOf('\x1b[201~');
-  if (start >= 0 && end >= start) {
-    prompt = buffer.slice(start + 6, end).replace(/\r\n?/g, '\n');
-    buffer = buffer.slice(end + 6);
-    if (codex) {
-      const pointer = 'Do task: env CV_TASK';
-      if (prompt !== pointer) throw Error('expected only the task file pointer in the composer');
-      const taskFile = process.env.CV_TASK;
-      const envKey = 'shell_environment_policy.set.CV_TASK=';
-      const configured = args.find(arg => arg.startsWith(envKey))?.slice(envKey.length);
-      if (configured !== JSON.stringify(taskFile) && configured !== taskFile) throw Error('task file not forwarded to Codex tools');
-      const brief = fs.readFileSync(taskFile, 'utf8');
-      if (!brief.includes('收到的原字符必须是 →°×🐍')) throw Error('managed Codex task file lost Unicode characters');
-      const repaint = () => {
-        process.stdout.write('\x1b[3;3H' + pointer + '\x1b[K');
-        codexRepainted = true;
-      };
-      if (stage === 'approval') {
-        repaint();
-        setTimeout(() => process.stdout.write('\x1b[H\x1b[2JWould you like to run the following command?\r\n1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)'), 25);
-      } else {
-        process.stdout.write('\x1b]7501;state=working:app=codex\x07');
-        setTimeout(() => process.stdout.write('\x1b]7501;state=idle:app=codex\x07'), 35);
-        setTimeout(repaint, 90);
-      }
-    } else {
-      const variable = /^Read \$(CV_[0-9a-f]{5})$/.exec(prompt)?.[1];
-      if (!variable) throw Error('expected a run-specific Claude task instruction');
-      const taskFile = process.env[variable];
-      if (!after('--append-system-prompt')?.includes(taskFile)) throw Error('no executable task-file instruction for the current run');
-      const brief = fs.readFileSync(taskFile, 'utf8');
-      if (!brief.includes('当前任务：') || !brief.includes('本轮为全自动托管')) throw Error('Claude prompt lost the full task');
-      process.stdout.write('\x1b[3;3H' + prompt + '\x1b[K');
-    }
-  }
-  if (!prompt || !/[\r\n]/.test(buffer)) return;
-  if (codex && !codexRepainted) throw Error('Enter before idle and a fresh composer echo');
-  if (codex && stage === 'finish' && !lateMenuShown) {
-    lateMenuShown = true;
-    buffer = '';
-    process.stdout.write('\x1b[2J\x1b[HFolder access\r\nConfig, hooks, and exec policies from untrusted folders stay disabled.\r\n' +
-      'Opening will not change saved trust.\r\n› 1. Open restricted\r\n  2. Back to Agent Command Center\r\nenter continue · esc back');
-    return;
-  }
-  if (lateMenuShown && !/^\r?\n?$/.test(buffer)) throw Error('replayed task during folder-access continuation');
-  if (stage === 'approval') fs.writeFileSync(path.join(root, 'unexpected-approval'), 'unexpected Enter');
+"#;
+
+const FIXTURE_ACP: &str = r#"
+const fs = require('node:fs'), path = require('node:path'), { randomUUID } = require('node:crypto');
+const codex = process.argv[2] === 'Codex';
+const root = process.env.CREWVELA_MANAGED_NATIVE_TEST_DIR;
+const stage = fs.readFileSync(path.join(root, 'stage'), 'utf8');
+if (process.stdin.isTTY || process.stdout.isTTY) throw Error('ACP must use pipes');
+if (stage === 'startup-failure') process.exit(3);
+const mode = codex ? 'agent' : 'default';
+let sessionId, pendingPrompt, promptCount = 0;
+const send = (value) => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));
+const result = (id, payload) => send({id, result:payload});
+const finish = (id) => {
   if (stage === 'first-outside') {
     fs.writeFileSync('outside.txt', 'outside assigned paths');
-    const git = (...argv) => require('node:child_process').execFileSync('git', argv);
+    const git = (...args) => require('node:child_process').execFileSync('git', args);
     git('add', 'outside.txt');
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-m', 'fixture outside scope');
   }
-  if (stage === 'finish') {
-    fs.mkdirSync('src/owned',{recursive:true});
+  if (['finish', 'formal-approval'].includes(stage)) {
+    fs.mkdirSync('src/owned', {recursive:true});
     fs.writeFileSync('src/owned/check.test.js', "require('node:test')('managed fixture', () => {})");
   }
-  event(codex ? 'AgentTurnComplete' : 'Stop', {input_prompt:prompt, last_assistant_message:'fixture done'});
-  prompt = ''; buffer = '';
+  send({method:'session/update', params:{sessionId, update:{
+    sessionUpdate:'agent_message_chunk', content:{type:'text',text:'fixture done'},
+  }}});
+  result(id, {stopReason: stage === 'unknown-stop' ? 'max_tokens' : 'end_turn'});
+};
+require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
+  const request = JSON.parse(line);
+  if (request.id === 'permission-1') {
+    if (request.result?.outcome?.optionId !== 'allow') throw Error('expected one-time approval');
+    finish(pendingPrompt);
+    return;
+  }
+  if (request.method === 'initialize') {
+    result(request.id, {protocolVersion:1, agentCapabilities:{loadSession:true,mcpCapabilities:{http:true}},
+      agentInfo:{name:'local-acp-fixture',version:'1.0'}});
+  } else if (['session/new','session/load'].includes(request.method)) {
+    const resumed = request.params.sessionId;
+    if (!['first','first-outside','unknown-stop','formal-approval'].includes(stage) && !resumed) throw Error('fresh session on retry');
+    const names = request.params.mcpServers.map((server) => server.name);
+    if (names.join() !== 'crewvela') throw Error('unexpected scoped MCP configuration');
+    sessionId = resumed || randomUUID();
+    if (resumed) fs.writeFileSync(path.join(root,'resume.json'),JSON.stringify({resumed,cwd:process.cwd()}));
+    if (codex) {
+      const sessions = path.join(root,'app profile','config','codex-home','sessions');
+      if (path.resolve(process.env.CODEX_HOME) !== path.dirname(sessions)) throw Error('ACP changed CODEX_HOME');
+      fs.mkdirSync(sessions,{recursive:true});
+      fs.writeFileSync(path.join(sessions,'rollout-'+sessionId+'.jsonl'),
+        JSON.stringify({type:'session_meta',payload:{id:sessionId,source:'cli',cwd:process.cwd()}})+'\n');
+    }
+    result(request.id, {sessionId, modes:{currentModeId:mode,availableModes:[{id:mode,name:mode}]}});
+  } else if (request.method === 'session/prompt') {
+    if (++promptCount !== 1) throw Error('task was delivered twice');
+    const prompt = request.params.prompt.map((part) => part.text).join('');
+    if ((stage !== 'formal-approval' && !prompt.includes('本轮为全自动托管')) || (codex && !prompt.includes('→°×🐍'))) throw Error('missing original prompt');
+    if (stage === 'formal-approval') {
+      pendingPrompt = request.id;
+      send({id:'permission-1',method:'session/request_permission',params:{sessionId,toolCall:{
+        toolCallId:'write-1',kind:'edit',title:'Write check.test.js',rawInput:{path:'src/owned/check.test.js'},
+      },options:[{optionId:'allow',kind:'allow_once',name:'Allow once'},{optionId:'never',kind:'reject_once',name:'Reject'}]}});
+    } else finish(request.id);
+  }
 });
 "#;

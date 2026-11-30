@@ -9,7 +9,7 @@ use std::{
 };
 
 /// The loopback provider supplies predetermined tool requests. This exercises the installed
-/// Pi CLI, its real extension discovery, PTY receipt hooks and actual files without a model.
+/// Pi CLI's print-mode JSONL, extension discovery, native journal and real file operations.
 #[test]
 #[ignore = "requires installed Pi 1.5.0 and Node; local loopback provider"]
 fn installed_pi_confines_native_edits_and_resumes_its_exact_session() -> Result<()> {
@@ -182,7 +182,22 @@ pub(super) fn verify_delivery(root: &Path, kind: AgentRuntimeKind) -> Result<()>
             let users: Vec<_> = messages.iter().filter(|message| message.role == "user").collect();
             ensure!(users.len() == 1 && messages.iter().any(|message| message.role == "assistant" && !message.text.trim().is_empty()),
                 "托管原生记录未精确读出本轮用户输入和答复");
-            if kind != AgentRuntimeKind::Pi {
+            let locator = run.session_locator.as_ref().context("缺少原生轮次回执")?;
+            ensure!(
+                locator.get("ptyId").is_none() && ["sessionId", "messageId"].iter()
+                    .all(|key| locator[*key].as_str().is_some_and(|id| !id.is_empty())),
+                "原生回执缺少会话或消息 ID，或使用了终端"
+            );
+            if kind == AgentRuntimeKind::Pi {
+                ensure!(locator["transport"] == "pipe", "Pi did not use the background pipe");
+                ensure!(users[0].text.starts_with(&format!("[CrewVela message task-{}]\n", run.id)),
+                    "Pi native history selected a different run's input");
+            } else {
+                ensure!(
+                    locator["transport"] == "managed-acp"
+                        && locator["turnId"].as_str().is_some_and(|id| !id.is_empty()),
+                    "没有走后台托管 ACP，或缺少原生轮次 ID"
+                );
                 ensure!(users[0].text.contains(&run.id), "原生记录展示了其他 ACP 轮次的输入");
             }
         }
@@ -201,13 +216,7 @@ pub(super) fn verify_delivery(root: &Path, kind: AgentRuntimeKind) -> Result<()>
         .managed
         .unwrap();
     ensure!(completed.status == "completed" && completed.commit.as_deref() == Some(sha.as_str()));
-    for locator in [&last, &reviewed, &integrated] {
-        if let Some(id) = locator["ptyId"].as_u64() {
-            if pty.is_running(id as u32) {
-                pty.kill(id as u32)?;
-            }
-        }
-    }
+    ensure!(integrated["managedTurn"] == "completed" && !pty.has_open_terminals(), "后台托管交付留下终端");
     eprintln!("{kind:?} native scopes, receipts, independent review and same-session retry confirmed in {}",root.display());
     Ok(())
 }

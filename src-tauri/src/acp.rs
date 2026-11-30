@@ -82,6 +82,9 @@ pub(crate) enum ManagedAcpMode {
     Inherit,
     ReadOnly,
     Default,
+    CodexWorkspace,
+    ClaudeAcceptEdits,
+    ClaudeAuto,
     Auto,
     FullAccess,
 }
@@ -92,6 +95,10 @@ impl ManagedAcpMode {
             Self::Inherit => &[],
             Self::ReadOnly => &["read-only", "plan"],
             Self::Default => &["agent", "default"],
+            // codex-acp calls its workspace-write/user-approval preset "read-only".
+            Self::CodexWorkspace => &["read-only"],
+            Self::ClaudeAcceptEdits => &["acceptEdits"],
+            Self::ClaudeAuto => &["auto", "default"],
             Self::Auto => &[
                 "agent-full-access",
                 "bypassPermissions",
@@ -2051,15 +2058,24 @@ pub(crate) fn execute_managed_research_acp(
     });
     execute_managed_acp_inner(kind, app_session_id, cwd, None, prompt, mcp_url, token,
         ManagedAcpMode::ReadOnly, cancelled, None, Some(permissions), update_handler,
-        Some(ManagedResearchPolicy { tools_enabled }), None, images, before_prompt, None, None)
+        Some(ManagedResearchPolicy { tools_enabled }), None, images, before_prompt, None, None, false, false)
 }
 
 pub(crate) struct ManagedCodexThread {
     pub storage: crate::codex_storage::CodexStorage,
     pub opened: Box<dyn FnOnce(&str) -> Result<()> + Send>,
+    pub after_prompt: Option<Box<dyn FnMut(&AtomicBool) -> Result<Option<String>> + Send>>,
 }
 
 pub(crate) type ConversationConfigurator = Box<dyn FnOnce(&mut AcpConnection) -> Result<Option<String>> + Send>;
+pub(crate) type BeforeAcpPrompt = Box<dyn FnOnce(&str) -> Result<()> + Send>;
+
+#[derive(Default)]
+pub(crate) struct CollaborationAcpOptions {
+    pub before_prompt: Option<BeforeAcpPrompt>,
+    pub exact_resume: bool,
+    pub task_scoped_tools: bool,
+}
 
 /// Discover values with a fresh, message-free handshake. Never resume a
 /// member's live session or attach collaboration tools just to open settings.
@@ -2114,8 +2130,33 @@ pub(crate) fn execute_managed_acp(
     codex: Option<ManagedCodexThread>,
     conversation_config: Option<ConversationConfigurator>,
 ) -> Result<ManagedAcpOutcome> {
+    execute_collaboration_acp(kind, app_session_id, cwd, resume_session_id, prompt, mcp_url, token,
+        mode, cancelled, model, permission_handler, update_handler, scoped_design_tool, images,
+        codex, conversation_config, CollaborationAcpOptions::default())
+}
+
+pub(crate) fn execute_collaboration_acp(
+    kind: ManagedAcpKind,
+    app_session_id: &str,
+    cwd: &str,
+    resume_session_id: Option<&str>,
+    prompt: &str,
+    mcp_url: &str,
+    token: &str,
+    mode: ManagedAcpMode,
+    cancelled: &AtomicBool,
+    model: Option<&str>,
+    permission_handler: Option<ManagedPermissionHandler>,
+    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
+    scoped_design_tool: Option<&'static str>,
+    images: &[(PathBuf, String)],
+    codex: Option<ManagedCodexThread>,
+    conversation_config: Option<ConversationConfigurator>,
+    options: CollaborationAcpOptions,
+) -> Result<ManagedAcpOutcome> {
+    let before_prompt = options.before_prompt;
     execute_managed_acp_inner(kind, app_session_id, cwd, resume_session_id, prompt, mcp_url, token,
-        mode, cancelled, model, permission_handler, update_handler, None, scoped_design_tool, images, None, codex, conversation_config)
+        mode, cancelled, model, permission_handler, update_handler, None, scoped_design_tool, images, before_prompt, codex, conversation_config, options.exact_resume, options.task_scoped_tools)
 }
 
 fn execute_managed_acp_inner(
@@ -2137,12 +2178,14 @@ fn execute_managed_acp_inner(
     before_prompt: Option<Box<dyn FnOnce(&str) -> Result<()> + Send>>,
     codex: Option<ManagedCodexThread>,
     conversation_config: Option<ConversationConfigurator>,
+    exact_resume: bool,
+    task_scoped_tools: bool,
 ) -> Result<ManagedAcpOutcome> {
     let process_id = Arc::new(AtomicU32::new(0));
     // 保留配置中启用的 http 类型用户 server 一并交给 Agent；
     // 读取失败不阻塞：协作桥本身仍然是必需的控制面。
     let mut mcp_servers = if mcp_url.is_empty() { Vec::new() } else { vec![managed_mcp_server(mcp_url, token)] };
-    if !mcp_url.is_empty() && research.is_none() { match crate::mcp::enabled_acp_servers() {
+    if !mcp_url.is_empty() && research.is_none() && !task_scoped_tools { match crate::mcp::enabled_acp_servers() {
         Ok(user_servers) => mcp_servers.extend(user_servers.into_iter().filter(|server| {
             scoped_design_tool.is_none() || server.get("name").and_then(Value::as_str) != Some("crewvela")
         })),
@@ -2151,6 +2194,21 @@ fn execute_managed_acp_inner(
     let command = if let Some(owner) = &codex {
         let mut command = adapter_command(kind)?;
         owner.storage.configure(&mut command, true)?;
+        if task_scoped_tools {
+            command.env_remove("CODEX_WINDOWS_REGISTERED_CORE");
+            let overrides = command.get_envs().find(|(key, _)| *key == "CODEX_CONFIG")
+                .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+                .or_else(|| std::env::var("CODEX_CONFIG").ok());
+            let mut config = overrides.map_or_else(|| Ok(json!({})), |value| serde_json::from_str::<Value>(&value))?;
+            let config = config.as_object_mut().context("Codex ACP 的 CODEX_CONFIG 必须是对象")?;
+            for tool in ["computer_use", "browser_use", "browser_use_external", "in_app_browser"] {
+                config.insert(format!("features.{tool}"), Value::Bool(false));
+            }
+            for plugin in ["computer-use@openai-bundled", "unified-computer-use@openai-bundled"] {
+                config.insert(format!("plugins.'{plugin}'.enabled"), Value::Bool(false));
+            }
+            command.env("CODEX_CONFIG", serde_json::to_string(&config)?);
+        }
         Some(command)
     } else { None };
     let mut connection = match AcpConnection::spawn_for_with_cli_identity_policy(
@@ -2168,29 +2226,33 @@ fn execute_managed_acp_inner(
         } else {
             mode.candidates()
         },
-        matches!(mode, ManagedAcpMode::Auto | ManagedAcpMode::FullAccess),
+        matches!(mode, ManagedAcpMode::Auto | ManagedAcpMode::FullAccess | ManagedAcpMode::ClaudeAcceptEdits)
+            || task_scoped_tools,
         true,
         process_id,
         Some(app_session_id),
         command,
         None,
         research,
-        codex.is_some() && resume_session_id.is_some(),
+        (codex.is_some() || exact_resume) && resume_session_id.is_some(),
     ) {
         Ok(connection) => connection,
         Err(error) if error.downcast_ref::<UnverifiedStop>().is_some() => return Err(error),
         Err(error) => return Ok(ManagedAcpOutcome::Unavailable(format!("{error:#}"))),
     };
     let outcome = (|| -> Result<ManagedAcpOutcome> {
+    let mut after_prompt = None;
     if let Some(owner) = codex {
         if resume_session_id.is_some_and(|expected| expected != connection.session_id) {
             return Err(anyhow!("Codex 恢复返回了不同的原生会话 ID"));
         }
         (owner.opened)(&connection.session_id)?;
+        after_prompt = owner.after_prompt;
     }
     connection.permission_handler = permission_handler;
     connection.scoped_design_tool = scoped_design_tool;
-    connection.single_use_permissions = kind == ManagedAcpKind::Antigravity || matches!(mode,ManagedAcpMode::Inherit);
+    connection.single_use_permissions = kind == ManagedAcpKind::Antigravity || matches!(mode,ManagedAcpMode::Inherit)
+        || after_prompt.is_some() || task_scoped_tools || exact_resume;
     if let Some(handler) = update_handler { connection.set_update_handler(handler); }
     if kind == ManagedAcpKind::DeepSeekHarness {
         if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
@@ -2212,6 +2274,9 @@ fn execute_managed_acp_inner(
         None => None,
     };
     let prompt = continued_prompt.as_deref().unwrap_or(prompt);
+    if exact_resume && resume_session_id.is_some_and(|expected| expected != connection.session_id) {
+        return Err(anyhow!("ACP 恢复返回了不同的原生会话 ID"));
+    }
     let content = if connection.prompt_images_supported && !images.is_empty() {
         Some(managed_image_prompt(prompt, images)?)
     } else { None };
@@ -2220,13 +2285,22 @@ fn execute_managed_acp_inner(
         if cancelled.load(Ordering::Acquire) { return Err(anyhow!("ACP Agent 任务已取消")); }
         checkpoint(&connection.session_id)?;
     }
-    let result = if let Some(content) = content {
+    let mut result = if let Some(content) = content {
         connection.prompt_content_cancellable(content, Some(cancelled))?
     } else {
         connection.prompt_cancellable(prompt, Some(cancelled))?
     };
     if result.cancelled || cancelled.load(Ordering::Acquire) {
         return Err(anyhow!("ACP Agent 任务已取消"));
+    }
+    if let Some(after_prompt) = after_prompt.as_mut() {
+        let mut continuations = 0;
+        while let Some(next) = after_prompt(cancelled)? {
+            anyhow::ensure!(continuations < 8, "正式分工已达到本次运行的审批续接上限");
+            result = connection.prompt_cancellable(&next, Some(cancelled))?;
+            anyhow::ensure!(!result.cancelled && !cancelled.load(Ordering::Acquire), "ACP Agent 任务已取消");
+            continuations += 1;
+        }
     }
     if managed_checkpoint && result.stop_reason.as_deref() != Some("end_turn") {
         return Err(anyhow!("托管 ACP 轮次未确认正常结束（{}）", result.stop_reason.as_deref().unwrap_or("无结束回执")));
@@ -2409,6 +2483,12 @@ fn harness_windows_path(path: &str) -> String {
 }
 
 pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
+    #[cfg(test)]
+    if let Some(script) = std::env::var_os("CREWVELA_TEST_MANAGED_ACP_ADAPTER") {
+        let mut command = Command::new(which::which("node")?);
+        command.arg(script).arg(adapter.label());
+        return Ok(command);
+    }
     if adapter == ManagedAcpKind::Codex {
         return codex_adapter_command();
     }

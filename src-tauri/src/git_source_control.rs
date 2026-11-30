@@ -235,6 +235,30 @@ pub fn diff(cwd: &Path, path: Option<&str>, area: &str, base: Option<&str>) -> R
             committed_range = format!("{base}...HEAD");
             args.push(&committed_range);
         }
+        "commit" => {
+            let commit = base.ok_or_else(|| anyhow!("缺少交付提交"))?;
+            anyhow::ensure!(
+                matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "交付提交不是完整 Git 哈希"
+            );
+            anyhow::ensure!(path.is_none(), "整份交付差异不接受路径筛选");
+            let object = format!("{commit}^{{commit}}");
+            let output = run_git(&root, &[
+                "--no-replace-objects", "show", "--format=", "--patch", "--diff-merges=first-parent",
+                "--no-ext-diff", "--no-textconv", "--no-color", "--end-of-options", &object, "--",
+            ])?;
+            let mut diff = String::from_utf8_lossy(&output.stdout);
+            const PREVIEW_LIMIT: usize = 128 * 1024;
+            if diff.len() > PREVIEW_LIMIT {
+                let mut end = PREVIEW_LIMIT;
+                while !diff.is_char_boundary(end) {
+                    end -= 1;
+                }
+                diff.to_mut().truncate(end);
+                diff.to_mut().push_str("\n… 差异预览已截断\n");
+            }
+            return Ok(diff.into_owned());
+        }
         "unstaged" => {}
         "untracked" => {
             let path = path.ok_or_else(|| anyhow!("未跟踪文件 Diff 缺少路径"))?;
@@ -1067,6 +1091,22 @@ mod tests {
         let output = run_git(root, args).unwrap();
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
+    #[test]
+    fn delivery_diff_reads_the_saved_commit_after_the_worktree_moves() {
+        let repo = TestRepo::new("delivery-diff");
+        fs::write(repo.root.join("tracked.txt"), "one\ndelivered\n").unwrap();
+        let delivered = {
+            git(&repo.root, &["commit", "-am", "delivery"]);
+            git(&repo.root, &["rev-parse", "HEAD"])
+        };
+        fs::write(repo.root.join("tracked.txt"), "one\nlater\n").unwrap();
+        git(&repo.root, &["commit", "-am", "later change"]);
+        let patch = diff(&repo.root, None, "commit", Some(&delivered)).unwrap();
+        assert!(patch.contains("+delivered"));
+        assert!(!patch.contains("later"));
+        assert!(diff(&repo.root, None, "commit", Some("HEAD")).is_err());
+    }
+
     #[test]
     fn committed_diff_uses_merge_base_and_preserves_path_filter() {
         let repo = TestRepo::new("committed-diff");

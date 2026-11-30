@@ -25,26 +25,18 @@ export function conversationQuote(source: string, body: string): string {
 export function conversationRequestMode(body: string, selectedMode: ConversationMode = "discussion", mentionTokens: readonly string[] = []): ConversationMode {
   if (selectedMode === "execution_plan") return selectedMode;
   const text = conversationRoutingText(body);
-  const opening = withoutMentionTokens(text, mentionTokens).trim().replace(/^(?:@[^\s@]+\s+)+/u, "");
-  const firstRequest = opening.split(/[。！？!?；;\n，,]/u, 1)[0];
+  const request = withoutMentionTokens(text, mentionTokens).trim().replace(/^(?:@[^\s@]+\s+)+/u, "");
   // Negative instructions about execution take precedence over an imperative goal.
   const discussionOnly = /(?:^|[。！？!?；;\n，,])\s*(?:请)?(?:先|暂时)?(?:只|仅)(?:做|想)?(?:分析|讨论|评估|聊|听)|(?:不要|(?<!分)别|无需|不需要|暂不|先不|不准)\s*(?:开始|实际|直接)?\s*(?:开发|执行|动手|写(?:任何)?代码|动代码|修改(?:任何)?(?:代码|文件))|(?:^|[。！？!?；;\n，,])\s*不(?:写(?:任何)?代码|动代码|修改(?:任何)?(?:代码|文件))/u.test(text)
     || /\b(?:don't|do not|not yet|only discuss)\b/i.test(text);
   if (discussionOnly) return "discussion";
-  const directDevelopment = /^(?:(?:请|帮我|麻烦|你们|大家|团队|我想|我需要|先|直接|一起|共同|分工|协作)\s*)*(?:开发|实现|编写|构建|制作|做|修复|新增|添加|搭建).{0,40}(?:游戏|项目|功能|程序|系统|应用|工具|网站|页面|接口|脚本|代码|组件|服务|bug)/iu.test(firstRequest)
-    && !/(?:需要多久|要多久|需要什么|可行吗|吗$|(?:怎么|如何)(?:做|实现|开发)$|多少钱)/u.test(firstRequest)
-    && !/^[^。！!；;\n]*[？?]/u.test(opening);
-  const directEnglish = /^(?:please\s+|help me\s+)?(?:build|develop|implement|create|fix)\b.{0,60}\b(?:game|project|feature|app|application|bug|page|tool|site|api)\b/i.test(firstRequest)
-    && !/^[^.!;\n]*\?/u.test(opening);
-  if (directDevelopment || directEnglish) return "execution_plan";
   if (/(?:不要|(?<!分)别|无需|不需要|暂不|先不|不准|只聊|讨论|聊聊|解释|如何|怎么|分析|评估|能否|是否|告诉我|是什么意思|示例)|\b(?:don't|do not|not yet|only discuss|explain|analy[sz]e|how to)\b/iu.test(text)) return "discussion";
-  const engineering = /(?:请|帮我|麻烦|你们|大家|团队|一起|共同|各自|分别)/u.test(text)
-    && /(?:分工|协作|合作|一起|共同|你们|大家|各自|分别)/u.test(text)
-    && /(?:开发|实现|编写|构建|修复|完成).{0,30}(?:项目|功能|程序|系统|应用|页面|任务|代码|bug)/iu.test(text);
-  const teamEngineering = /\b(?:team|together|collaborate|split the work)\b/i.test(text)
-    && /\b(?:build|implement|develop|fix)\b.{0,80}\b(?:project|feature|app|application|bug|code|page)\b/i.test(text);
-  const explicitPlan = /^(?:请|帮我)?(?:生成|制定|调整|更新|重新生成)分工(?:[：:，,\s]|$)/u.test(text.trim())
-    || /(?:^|[，。；,;\n])\s*(?:请)?(?:先)?(?:给(?:我)?|生成|制定|安排)(?:一下|个|一份)?分工(?:[：:，,。！!；;\s]|$)/u.test(text.trim());
+  const engineering = /(?:分工|协作|合作|一起|共同|各自|分别|交叉审查|交叉评审)/u.test(request)
+    && /(?:开发|实现|编写|构建|修复|完成).{0,30}(?:项目|功能|程序|系统|应用|游戏|工具|页面|任务|代码|bug)/iu.test(request);
+  const teamEngineering = /\b(?:together|collaborate|split the work)\b/i.test(request)
+    && /\b(?:build|implement|develop|fix)\b.{0,80}\b(?:project|feature|app|application|bug|code|page)\b/i.test(request);
+  const explicitPlan = /^(?:请|帮我)?(?:调整|更新|重新生成)(?:正式)?分工(?:[：:，,\s]|$)/u.test(request)
+    || /(?:^|[，。；,;\n])\s*(?:请|帮我)?(?:先)?(?:给(?:我)?|生成|制定|安排)(?:一下|个|一份)?(?:正式)?分工(?:[：:，,。！!；;\s]|$)/u.test(request);
   return engineering || teamEngineering || explicitPlan ? "execution_plan" : "discussion";
 }
 function withoutMentionTokens(body: string, mentionTokens: readonly string[]): string {

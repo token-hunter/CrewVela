@@ -323,7 +323,7 @@ try {
   await agyWorkPanel.getByRole("button", { name: "Bot模式", exact: true }).click();
   const agyEditor = antigravity.getByRole("combobox", { name: "给团队发消息", exact: true });
   const agySend = antigravity.getByRole("button", { name: "发送消息", exact: true });
-  await antigravity.getByRole("button", { name: "分工与托管 · 已选 0 位", exact: true }).click();
+  await antigravity.getByRole("button", { name: "成员 · 已选 0 位", exact: true }).click();
   const planMembers = antigravity.locator(".conversation-recipient-menu");
   await planMembers.waitFor();
   assert.equal(await planMembers.getByText("Antigravity").count(), 0);

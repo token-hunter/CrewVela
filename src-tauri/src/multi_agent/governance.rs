@@ -841,6 +841,37 @@ pub(super) fn apply_watchdog_decision(
             )?;
         }
         super::ReviewVerdict::ChangesRequested => {
+            let accepted_formal_delivery = target.status == TaskStatus::Done
+                && connection.query_row(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM ma_conversation_task_scopes scope
+                        JOIN ma_approvals approval ON approval.task_id = scope.task_id
+                        JOIN ma_runs run ON run.id = approval.run_id AND run.task_id = scope.task_id
+                        WHERE scope.task_id = ?1 AND approval.project_id = ?2 AND run.project_id = ?2
+                          AND approval.approval_type = 'task_review' AND approval.status = 'approved'
+                          AND run.status = 'succeeded'
+                    )",
+                    params![target.id, target.project_id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            if accepted_formal_delivery {
+                connection.execute(
+                    "UPDATE ma_semantic_watchdogs
+                     SET status = 'needs_human', summary = ?2, reviewed_at = ?3, updated_at = ?3
+                     WHERE id = ?1",
+                    params![watchdog_id, decision.summary, now],
+                )?;
+                append_event(
+                    connection,
+                    &decision.project_id,
+                    "watchdog",
+                    &watchdog_id,
+                    "watchdog.needs_human",
+                    serde_json::json!({"targetTaskId": target.id, "summary": decision.summary}),
+                    now,
+                )?;
+                return Ok(true);
+            }
             let latest_attempt: u32 = connection.query_row(
                 "SELECT COALESCE(MAX(attempt), 0) FROM ma_runs WHERE task_id = ?1",
                 params![target.id],
@@ -871,6 +902,76 @@ pub(super) fn apply_watchdog_decision(
         }
     }
     Ok(true)
+}
+
+pub(super) fn semantic_delivery_evidence(
+    store: &MultiAgentStore,
+    project_id: &str,
+    review_task_id: &str,
+) -> Result<Vec<String>> {
+    let connection = store.connection.lock().unwrap();
+    let mut statement = connection.prepare(
+        "WITH deliveries AS (
+            SELECT task.id AS task_id, task.title, run.id AS run_id, run.attempt,
+                   run.started_at, run.finished_at, artifact.artifact_type, artifact.content_hash,
+                   artifact.created_at AS delivered_at,
+                   json_extract(round.data_json, '$.conversationId') AS topic_id,
+                   round.id AS round_id,
+                   ROW_NUMBER() OVER (PARTITION BY task.id ORDER BY run.attempt DESC,
+                                      artifact.created_at DESC, artifact.id DESC) AS rank
+            FROM ma_semantic_watchdogs watchdog
+            JOIN ma_tasks task ON task.project_id = watchdog.project_id
+            JOIN ma_conversation_task_scopes scope ON scope.task_id = task.id
+            JOIN ma_conversation_plans plan ON plan.id = scope.plan_id AND plan.project_id = task.project_id
+            JOIN ma_conversation_rounds round ON round.id = plan.round_id AND round.project_id = task.project_id
+            JOIN ma_runs run ON run.task_id = task.id AND run.project_id = task.project_id
+            JOIN ma_artifacts artifact ON artifact.run_id = run.id AND artifact.task_id = task.id
+                                      AND artifact.project_id = task.project_id
+            WHERE watchdog.project_id = ?1 AND watchdog.review_task_id = ?2 AND run.status = 'succeeded'
+        )
+        SELECT json_object(
+            'taskId', delivery.task_id, 'title', delivery.title, 'runId', delivery.run_id,
+            'attempt', delivery.attempt, 'artifactType', delivery.artifact_type,
+            'contentHash', delivery.content_hash, 'currentDelivery', delivery.rank = 1,
+            'startedAtMs', delivery.started_at, 'finishedAtMs', delivery.finished_at,
+            'deliveredAtMs', delivery.delivered_at, 'originTopicId', delivery.topic_id,
+            'originTopicReplyId', reply.id,
+            'approvals', json((
+                SELECT json_group_array(json_object('id', approval.id, 'type', approval.approval_type,
+                           'status', approval.status, 'createdAtMs', approval.created_at,
+                           'decidedAtMs', approval.decided_at))
+                FROM ma_approvals approval
+                WHERE approval.project_id = ?1 AND approval.task_id = delivery.task_id
+                  AND approval.run_id = delivery.run_id
+                  AND approval.approval_type IN ('file_edit', 'runtime_file_permission', 'task_review')
+            ))
+        )
+        FROM deliveries delivery
+        JOIN deliveries latest ON latest.task_id = delivery.task_id AND latest.rank = 1
+        LEFT JOIN ma_conversation_messages reply ON reply.id = 'execution-' || delivery.run_id
+             AND reply.project_id = ?1 AND json_extract(reply.data_json, '$.conversationId') = delivery.topic_id
+             AND json_extract(reply.data_json, '$.roundId') = delivery.round_id
+             AND json_extract(reply.data_json, '$.taskId') = delivery.task_id
+             AND json_extract(reply.data_json, '$.runId') = delivery.run_id
+             AND json_extract(reply.data_json, '$.kind') = 'reply'
+             AND json_extract(reply.data_json, '$.status') = 'completed'
+        WHERE delivery.rank = 1 OR (
+            delivery.run_id <> latest.run_id
+            AND latest.artifact_type = 'git_commit' AND delivery.artifact_type = 'git_commit'
+            AND delivery.content_hash <> '' AND delivery.content_hash = latest.content_hash
+            AND EXISTS (
+                SELECT 1 FROM ma_approvals approval
+                WHERE approval.project_id = ?1 AND approval.task_id = delivery.task_id
+                  AND approval.run_id = delivery.run_id AND approval.approval_type IN ('file_edit', 'runtime_file_permission')
+                  AND approval.status = 'approved'
+            )
+        )
+        ORDER BY delivery.task_id, delivery.rank",
+    )?;
+    let evidence = statement
+        .query_map(params![project_id, review_task_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(evidence)
 }
 
 fn choose_watchdog_target<'a>(
@@ -1263,6 +1364,115 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn watchdog_keeps_accepted_formal_delivery_and_reads_original_receipts() {
+        let fixture = Fixture::new();
+        let (project, worker) = fixture.project_and_agent(AgentRole::Worker);
+        let task = fixture.store.create_task(CreateTaskInput {
+            project_id: project.id.clone(),
+            parent_id: None,
+            stage: 1,
+            title: "写入校验文件".into(),
+            description: String::new(),
+            acceptance_criteria: "单行且先审批".into(),
+            verification_command: None,
+            assignee_agent_id: Some(worker.id.clone()),
+            reviewer_agent_id: None,
+            workspace_mode: WorkspaceMode::Worktree,
+            priority: 0,
+            required_capabilities: Vec::new(),
+            max_attempts: 3,
+            retry_backoff_seconds: 1,
+        }).unwrap();
+        {
+            let connection = fixture.store.connection.lock().unwrap();
+            connection.execute("UPDATE ma_tasks SET status='done' WHERE id=?1", [&task.id]).unwrap();
+            connection.execute(
+                "INSERT INTO ma_conversation_rounds(id,project_id,client_message_id,request_json,status,data_json,created_at)
+                 VALUES ('round',?1,'root-message','{}','completed',json_object('conversationId','topic'),1)",
+                [&project.id],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO ma_conversation_plans(id,project_id,round_id,data_json,start_state)
+                 VALUES ('plan',?1,'round','{}','started')",
+                [&project.id],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO ma_conversation_task_scopes(task_id,plan_id,write_paths_json) VALUES (?1,'plan','[]')",
+                [&task.id],
+            ).unwrap();
+            for (run, attempt, commit, topic) in [
+                ("older", 1, "different-commit", "topic"),
+                ("original", 2, "same-commit", "topic"),
+                ("retry", 3, "same-commit", "unrelated-topic"),
+            ] {
+                connection.execute(
+                    "INSERT INTO ma_runs(id,project_id,task_id,agent_id,attempt,status,lease_expires_at,last_heartbeat_at,created_at)
+                     VALUES (?1,?2,?3,?4,?5,'succeeded',10,10,10)",
+                    params![run, project.id, task.id, worker.id, attempt],
+                ).unwrap();
+                connection.execute(
+                    "INSERT INTO ma_artifacts(id,project_id,task_id,run_id,artifact_type,uri,content_hash,created_at)
+                     VALUES (?1,?2,?3,?1,'git_commit','worktree',?4,20)",
+                    params![run, project.id, task.id, commit],
+                ).unwrap();
+                connection.execute(
+                    "INSERT INTO ma_conversation_messages(id,project_id,source_key,data_json,created_at)
+                     VALUES ('execution-'||?1,?2,?1,json_object('taskId',?3,'conversationId',?4,
+                         'roundId','round','runId',?1,'kind','reply','status','completed'),20)",
+                    params![run, project.id, task.id, topic],
+                ).unwrap();
+            }
+            connection.execute(
+                "INSERT INTO ma_approvals(id,project_id,task_id,run_id,approval_type,summary,status,created_at,decided_at)
+                 VALUES ('unrelated-approval',?1,?2,'older','file_edit','','approved',11,12),
+                        ('original-file-approval',?1,?2,'original','file_edit','','approved',11,12),
+                        ('accepted-delivery',?1,?2,'retry','task_review','','approved',20,21)",
+                params![project.id, task.id],
+            ).unwrap();
+        }
+        let governance = CollaborationGovernance::new(fixture.store.clone());
+        assert_eq!(governance.evaluate_quiescence(&project.id).unwrap(), WatchdogDisposition::Scheduled);
+        let snapshot = fixture.store.snapshot(&project.id).unwrap();
+        let review = snapshot.tasks.iter().find(|candidate| candidate.id != task.id).unwrap();
+        let evidence = semantic_delivery_evidence(&fixture.store, &project.id, &review.id).unwrap();
+        let evidence: Vec<serde_json::Value> = evidence.iter().map(|record| serde_json::from_str(record).unwrap()).collect();
+        assert_eq!(evidence.len(), 2);
+        assert_eq!(evidence[0]["runId"], "retry");
+        assert!(evidence[0]["originTopicReplyId"].is_null());
+        assert_eq!(evidence[0]["approvals"][0]["id"], "accepted-delivery");
+        assert_eq!(evidence[1]["runId"], "original");
+        assert_eq!(evidence[1]["originTopicReplyId"], "execution-original");
+        assert_eq!(evidence[1]["approvals"][0]["id"], "original-file-approval");
+        assert!(semantic_delivery_evidence(&fixture.store, "other-project", &review.id).unwrap().is_empty());
+
+        let review_run = fixture.store.claim_task(ClaimTaskInput {
+            task_id: review.id.clone(),
+            agent_id: review.assignee_agent_id.clone().unwrap(),
+            lease_seconds: 60,
+        }).unwrap();
+        fixture.store.update_run(UpdateRunInput {
+            run_id: review_run.id.clone(),
+            status: RunStatus::Running,
+            output_summary: None,
+            error: None,
+            session_locator: None,
+        }).unwrap();
+        fixture.store.submit_review_decision(SubmitReviewDecisionInput {
+            review_run_id: review_run.id.clone(),
+            target_task_id: task.id.clone(),
+            verdict: ReviewVerdict::ChangesRequested,
+            summary: "发现需确认的复核问题".into(),
+        }).unwrap();
+        fixture.store.finalize_successful_run(&review_run.id, &project.root_path, "已提交复核结论", true, None, None).unwrap();
+        assert_eq!(governance.evaluate_quiescence(&project.id).unwrap(), WatchdogDisposition::WaitingForHuman);
+        let snapshot = fixture.store.snapshot(&project.id).unwrap();
+        assert_eq!(snapshot.tasks.iter().find(|candidate| candidate.id == task.id).unwrap().status, TaskStatus::Done);
+        assert_eq!(snapshot.runs.iter().filter(|run| run.task_id == task.id).count(), 3);
+        assert!(governance.list_interventions().unwrap().iter().any(|item| item.kind == InterventionKind::SemanticReview
+            && item.summary == "发现需确认的复核问题"));
     }
 
     #[test]

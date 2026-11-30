@@ -40,6 +40,25 @@ try {
  await page.screenshot({path:`${output}/approval-desktop.png`});
  await card.getByRole('button',{name:'停止本轮',exact:true}).click();
  assert.equal(await page.evaluate(()=>window.conversationMock.calls.filter(c=>c.command==='ma_conversation_control').at(-1).args.action),'cancel');
+ await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?formal-approvals=1`);
+ const startup=page.getByRole('region',{name:'CLI 启动确认'});
+ const file=page.getByRole('region',{name:'文件审批请求'});
+ await startup.getByText('C:\\fixture\\claude',{exact:true}).waitFor();
+ await startup.getByRole('button',{name:'确认并继续'}).click();
+ await startup.waitFor({state:'detached'});
+ await file.getByRole('button',{name:'允许本次操作'}).click();
+ await file.waitFor({state:'detached'});
+ const process=page.locator('.formal-plan-process');
+ assert.equal(await process.getByText('审批已通过',{exact:true}).filter({visible:true}).count(),0);
+ await process.getByText('查看过程',{exact:true}).click();
+ await process.getByText('审批已通过',{exact:true}).first().waitFor();
+ assert.equal(await process.getByText('审批已通过',{exact:true}).count(),2);
+ await process.getByText(/C:\\fixture\\claude/).waitFor();
+ assert.equal(await page.getByText('另一个话题的审批').count(),0);
+ const formalCalls=await page.evaluate(()=>window.conversationMock.calls);
+ assert.deepEqual(formalCalls.filter(c=>c.command==='ma_resolve_intervention').map(c=>c.args.input.interventionId),
+   ['gate-formal-startup','gate-formal-file']);
+ assert.equal(formalCalls.filter(c=>['fixture_open_session','ma_start_project'].includes(c.command)).length,0);
  assert.deepEqual(errors,[]);
  console.log('PASS permission UI: exact project/run/task approval, details, original session, visible failure/retry, stale request, stop and narrow layout');
 } finally {await browser.close();}

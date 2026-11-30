@@ -1625,6 +1625,54 @@ fn plan_validation_rejects_missing_scopes_traversal_cycles_and_parallel_overlap(
 }
 
 #[test]
+fn plan_approval_allows_independent_worktrees_and_background_review() {
+    let fixture = Fixture::new();
+    fixture.git();
+    let store = &fixture.store;
+    let apply = |snapshot: &ConversationSnapshot, request, assignee: &str| {
+        let mut draft = fixture.draft();
+        draft.tasks[0].assignee_agent_id = assignee.into();
+        let body = json!({"summary": draft.summary, "tasks": draft.tasks}).to_string();
+        let plan = store.save_conversation_plan(&snapshot.rounds[0].id, &snapshot.messages.last().unwrap().id, &body).unwrap();
+        store.apply_conversation_plan(&ConversationExecutePlanInput {
+            project_id: fixture.project.clone(), plan_id: plan.id, client_request_id: request,
+        }).unwrap()
+    };
+    let first = fixture.run(&Replies::default());
+    let first_tasks = apply(&first, "first-approval".into(), &fixture.agents[0]);
+    let first_run = store.claim_task(ClaimTaskInput {
+        task_id: first_tasks[0].clone(), agent_id: fixture.agents[0].clone(), lease_seconds: 120,
+    }).unwrap();
+    let reviewer = store.create_agent(serde_json::from_value(json!({
+        "projectId": fixture.project, "name": "只读复核成员", "runtimeKind": "codex", "role": "reviewer",
+    })).unwrap()).unwrap();
+    let review = store.create_task(serde_json::from_value(json!({
+        "projectId": fixture.project, "title": "项目语义复核", "workspaceMode": "read_only",
+        "assigneeAgentId": reviewer.id,
+    })).unwrap()).unwrap();
+    store.claim_task(ClaimTaskInput {
+        task_id: review.id, agent_id: reviewer.id, lease_seconds: 120,
+    }).unwrap();
+    let before_switch = store.conversation_snapshot(&fixture.project).unwrap();
+    let new_topic = store.new_conversation(clear_input(&before_switch)).unwrap();
+    let mut input = fixture.input();
+    input.client_message_id = "second-request".into();
+    input.expected_conversation_id = Some(new_topic.conversation.id);
+    input.participant_agent_ids = vec![fixture.agents[1].clone()];
+    let second = fixture.run_input(input, &Replies::default());
+    assert!(second.plan_execution_blockers.is_empty());
+    let second_tasks = apply(&second, "second-approval".into(), &fixture.agents[1]);
+    assert_ne!(first_tasks, second_tasks);
+    store.claim_task(ClaimTaskInput {
+        task_id: second_tasks[0].clone(), agent_id: fixture.agents[1].clone(), lease_seconds: 120,
+    }).unwrap();
+    let managed_blockers = plan_execution_blockers(&store.connection.lock().unwrap(), &fixture.project, true).unwrap();
+    assert!(!managed_blockers.is_empty());
+    let snapshot = store.snapshot(&fixture.project).unwrap();
+    assert_eq!(snapshot.runs.iter().find(|run| run.id == first_run.id).unwrap().status, RunStatus::Starting);
+}
+
+#[test]
 fn plan_approval_atomically_creates_scoped_existing_tasks_once() {
     let fixture = Fixture::new();
     fixture.git();
@@ -1643,7 +1691,8 @@ fn plan_approval_atomically_creates_scoped_existing_tasks_once() {
         client_request_id: "approval-1".into(),
     };
     let make_task = |title| fixture.store.create_task(serde_json::from_value(json!({
-        "projectId": fixture.project, "title": title, "assigneeAgentId": fixture.agents[0], "maxAttempts": 1,
+        "projectId": fixture.project, "title": title, "assigneeAgentId": fixture.agents[0],
+        "workspaceMode": "shared_write", "maxAttempts": 1,
     })).unwrap()).unwrap();
     let failed = make_task("旧任务");
     let dependent = make_task("依赖旧任务");
@@ -1651,15 +1700,19 @@ fn plan_approval_atomically_creates_scoped_existing_tasks_once() {
         task_id: dependent.id.clone(), depends_on_task_id: failed.id.clone(),
     }).unwrap();
     assert!(fixture.store.apply_conversation_plan(&input).unwrap_err().to_string().contains("2 项"));
+    let blockers = fixture.store.conversation_snapshot(&fixture.project).unwrap().plan_execution_blockers;
+    assert!(blockers.iter().any(|blocker| blocker.contains("「旧任务」")));
+    assert!(blockers.iter().any(|blocker| blocker.contains("「依赖旧任务」")));
     let old_run = fixture.store.claim_task(ClaimTaskInput {
         task_id: failed.id.clone(), agent_id: fixture.agents[0].clone(), lease_seconds: 120,
     }).unwrap();
     assert!(fixture.store.apply_conversation_plan(&input).is_err());
     fixture.store.fail_run_permanently(&old_run.id, "old failure", Some(json!({"stopUnverified":true}))).unwrap();
-    assert!(fixture.store.apply_conversation_plan(&input).unwrap_err().to_string().contains("未确认停止"));
+    assert!(fixture.store.apply_conversation_plan(&input).unwrap_err().to_string().contains("「旧任务」未确认停止"));
     fixture.store.connection.lock().unwrap().execute(
         "UPDATE ma_runs SET session_locator_json=NULL WHERE id=?1", [&old_run.id],
     ).unwrap();
+    assert!(fixture.store.conversation_snapshot(&fixture.project).unwrap().plan_execution_blockers.is_empty());
     let tasks = fixture.store.apply_conversation_plan(&input).unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(

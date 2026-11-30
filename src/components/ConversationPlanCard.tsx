@@ -1,23 +1,17 @@
 import { LocalizedErrorText } from "./LocalizedErrorText";
 import { useTranslation } from "../useInterfaceLanguage";
 import { useState } from "react";
-import { CaretDown, Check, Copy, GitBranch, Play, Square } from "@phosphor-icons/react";
+import { CaretDown, Check, Copy, GitBranch } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
 import { ManagedDeliveryMembers } from "./ManagedDeliveryMembers";
 import { ProjectPreviewActions } from "./ProjectPreviewActions";
-import type { ConversationExecutionPlan, MultiAgentSnapshot } from "../types";
+import { FormalConversationPlan, type FormalPlanProps } from "./FormalConversationPlan";
 
-export function ConversationPlanCard({ plan, snapshot, blocked, paused, onConfirm, onCodexLogin, onAdjust, onTasks, onTaskRecords }: {
-  plan: ConversationExecutionPlan;
-  snapshot: MultiAgentSnapshot | null;
-  blocked: boolean;
-  paused: boolean;
-  onConfirm: () => void;
-  onCodexLogin?: () => void;
-  onAdjust: () => void;
-  onTasks: () => void;
-  onTaskRecords: (taskId: string) => void;
-}) {
+export function ConversationPlanCard(props: FormalPlanProps & { paused: boolean }) {
+  return props.plan.managed ? <ManagedConversationPlan {...props} /> : <FormalConversationPlan {...props} />;
+}
+
+function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin, onTasks, onTaskRecords }: FormalPlanProps & { paused: boolean }) {
   const t = useTranslation();
   const [foldOpen, setFoldOpen] = useState(true);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
@@ -149,46 +143,5 @@ export function ConversationPlanCard({ plan, snapshot, blocked, paused, onConfir
       </div>}
     </section>;
   }
-  const pending = plan.status === "pending";
-  const acceptance = [...new Set(plan.tasks.map(task => task.acceptanceCriteria).filter(Boolean))].join("；");
-  const planHeading = pending ? "待确认分工" : plan.status === "applied" ? "分工已确认" : "分工已更新";
-  const tone = pending ? "warn" : plan.status === "applied" ? "done" : "idle";
-
-  return <section className="conversation-plan team-plan-card grok-plan-wrap" data-tone={tone} aria-label={pending ? t("待确认分工") : t("项目分工")}>
-    <div className={`grok-process-fold${foldOpen ? " is-open" : ""}`}>
-      <button type="button" className="grok-fold-trigger" aria-expanded={foldOpen} onClick={() => setFoldOpen(value => !value)}>
-        <span className="grok-fold-left">
-          <span className={`grok-status-dot is-${tone}`} aria-hidden="true" />
-          <h3 className="grok-fold-heading">{t(planHeading)}</h3>
-          <span className="grok-fold-count">{plan.tasks.length} {t("项任务")}</span>
-        </span>
-        <span className="grok-fold-toggle">
-          <span>{foldOpen ? t("收起") : t("展开")}</span>
-          <CaretDown size={13} aria-hidden="true" />
-        </span>
-      </button>
-      {foldOpen && <div className="grok-fold-body">
-        <div className="team-plan-rows">{plan.tasks.map(task => {
-          const agent = agents.find(item => item.id === task.assigneeAgentId);
-          return <div className="team-plan-row" key={task.key}>
-            <strong><Square size={16} aria-hidden="true" />{task.title}</strong>
-            <span className="team-task-agent">{agent && <AgentAvatar avatarId={agent.avatarId} runtimeKind={agent.runtimeKind} decorative />}<span>{agent?.name ?? t("历史成员")}</span></span>
-            <span className="team-plan-description" title={task.description}>{task.description}</span>
-          </div>;
-        })}</div>
-        {acceptance && <p className="team-plan-acceptance">{t("验收标准：")}{acceptance}</p>}
-        <details className="team-plan-contract grok-plan-contract"><summary>{t("查看完整分工")}</summary>{plan.tasks.map(task => <div key={task.key}>
-          <strong>{task.title}</strong><p>{task.description}</p><p>{task.workspaceMode === "worktree" ? t("独立工作树") : t("只读任务")} {t("· 写入：")}{task.writePaths.join("、") || t("无")}</p>
-          <p>{t("依赖：")}{task.dependsOn.map(key => plan.tasks.find(item => item.key === key)?.title ?? key).join("、") || t("无")}</p>
-          <p>{t("验收：")}{task.acceptanceCriteria}</p><p>{t("验收命令：")}<code>{task.verificationCommand ?? t("未指定命令")}</code></p>
-          {task.reviewerAgentId && <p>{t("审查：")}{agents.find(agent => agent.id === task.reviewerAgentId)?.name ?? t("历史成员")}</p>}
-        </div>)}</details>
-      </div>}
-    </div>
-    {plan.summary && <p className={`team-plan-summary grok-verdict is-${tone}`}>{plan.summary}</p>}
-    <div className="team-plan-actions grok-plan-actions">{pending ? <>
-      <button type="button" className="conversation-primary grok-pill-btn primary" disabled={blocked} onClick={onCodexLogin ?? onConfirm}><Play size={15} weight="fill" />{onCodexLogin ? t("登录 Codex") : t("确认并开始执行")}</button>
-      <button type="button" className="conversation-text-button team-plan-adjust grok-pill-btn" disabled={blocked} onClick={onAdjust}>{t("调整分工")}</button>
-    </> : plan.status === "applied" ? <button type="button" className="conversation-text-button grok-pill-btn" onClick={onTasks}>{t("查看任务执行")}</button> : <span>{t("请使用最新的分工计划。")}</span>}</div>
-  </section>;
+  return null;
 }

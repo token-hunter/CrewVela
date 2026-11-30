@@ -14,6 +14,7 @@ import "../../src/styles.css";
 
 const params = new URLSearchParams(location.search);
 const workQueueFixture = params.has("work-queue");
+const formalApprovals = params.has("formal-approvals");
 document.documentElement.dataset.theme = params.get("theme") === "light" ? "light" : "dark";
 document.documentElement.dataset.appearanceAccent = params.get("accent") ?? "clay";
 const dualViews = params.get("dual-views") === "1";
@@ -52,6 +53,13 @@ if (dualViews) {
 const emptyChat = (id: string): any => ({ conversation: { id: `conversation-${id}`, projectId: id, createdAt: clock }, messages: [], rounds: [], executionPlans: [], supportedDiscussionRuntimes: params.get("native") === "1" ? ["claude_code","codex","kimi_code","pi","opencode","deepseek_harness","zcode","zcode_cli"] : params.get("unsupported") === "1" ? ["claude_code", "codex"] : ["claude_code", "codex", "kimi_code", ...(params.get("header") === "1" ? ["zcode_cli"] : [])] });
 const message = (id: string, senderType: string, body: string, agentId: string | null = null, status = "completed", kind = "reply"): any => ({ id, projectId: "A", conversationId: "conversation-A", roundId: "round-1", replyToMessageId: "m1", taskId: null, runId: agentId ? `run-${agentId}` : null, agentId, senderType, kind, phase: "opinions", body, status, createdAt: clock + Number(id.slice(1) || 0) * 1000, updatedAt: clock });
 const chats: Record<string, any> = { A: emptyChat("A"), B: emptyChat("B") };
+if (params.has("managed-test")) {
+  const { rootPath: root, defaultBranch: branch } = projects[0];
+  chats.A.rounds.push({ id: "managed-existing-round", projectId: "A", conversationId: "conversation-A", userMessageId: "m1",
+    participantAgentIds: ["claude", "codex", "kimi"], mode: "execution_plan", intent: "chat", status: "running",
+    phase: "plan", maxRounds: 1, currentRound: 0, createdAt: clock, updatedAt: clock, managedTarget: { root, branch } });
+  chats.A.messages.push({ ...message("m1", "user", "开发并交付可运行的贪吃蛇游戏", null, "completed", "message"), roundId: "managed-existing-round" });
+}
 if (params.has("busy-chat")) {
   chats.A.rounds.push({id:"busy-chat-round",projectId:"A",conversationId:"conversation-A",userMessageId:"m0",
     participantAgentIds:["codex"],mode:"discussion",intent:"chat",status:"running",phase:"chat",maxRounds:1,currentRound:0,createdAt:clock,updatedAt:clock});
@@ -113,6 +121,39 @@ if(params.get("copy")==="1") {
 }
 const activityEvents: any[] = [];
 const activityApprovals: any[] = [];
+const formalArtifacts: any[] = [];
+if (formalApprovals) {
+  activityApprovals.push(
+    { id: "formal-startup", projectId: "A", taskId: "t-design", runId: "formal-claude",
+      approvalType: "runtime_startup", summary: "Claude Code 请求信任本次任务的工作树\nC:\\fixture\\claude",
+      status: "pending", createdAt: clock, decidedAt: null },
+    { id: "formal-file", projectId: "A", taskId: "t-build", runId: "formal-codex",
+      approvalType: "file_edit", summary: "Codex 请求创建 formal-codex.txt",
+      status: "pending", createdAt: clock, decidedAt: null },
+    { id: "other-topic-file", projectId: "A", taskId: "other-topic-task", runId: "other-topic-run",
+      approvalType: "file_edit", summary: "另一个话题的审批",
+      status: "pending", createdAt: clock, decidedAt: null },
+  );
+}
+if (params.has("formal-delivery")) {
+  tasks[1].status = "in_review";
+  const run = { id: "formal-delivered", projectId: "A", taskId: "t-build", agentId: "codex", attempt: 1,
+    status: "succeeded", sessionLocator: null, leaseExpiresAt: clock, lastHeartbeatAt: clock,
+    outputSummary: "已提交单行文件", error: null, createdAt: clock + 1000, startedAt: clock + 2000, finishedAt: clock + 4000 };
+  runHistory.push(run);
+  formalArtifacts.push({ id: "agent-published-not-a-commit", projectId: "A", taskId: run.taskId, runId: run.id,
+    artifactType: "git_commit", uri: "/fixture/worktree/formal.txt", contentHash: "b".repeat(64), summary: "文件摘要", createdAt: clock + 3500 });
+  formalArtifacts.push({ id: "formal-artifact", projectId: "A", taskId: run.taskId, runId: run.id, artifactType: "git_commit",
+    uri: "/fixture/worktree", contentHash: "a".repeat(40), summary: "已提交单行文件", createdAt: clock + 4000 });
+  activityEvents.push({ seq: 1, projectId: "A", taskId: run.taskId, runId: run.id, agentId: run.agentId,
+    eventType: "completed", payload: { artifactId: "formal-artifact" }, createdAt: clock + 4000 });
+  chats.A.messages.push({
+    ...message(`execution-${run.id}`, "agent", "已提交单行文件", run.agentId),
+    taskId: run.taskId, runId: run.id, createdAt: clock + 4000, updatedAt: clock + 4000,
+  });
+  activityApprovals.push({ id: "accept-formal", projectId: "A", taskId: run.taskId, runId: run.id, approvalType: "task_review",
+    summary: "确认单行文件交付", status: "pending", createdAt: clock + 4001, decidedAt: null });
+}
 if (params.has("codex-login") && !params.has("login-plan")) {
   chats.A.executionPlans = [];
   chats.A.rounds = [{ ...chats.A.rounds[0], mode: "discussion", status: params.has("login-running") ? "running" : "failed",
@@ -233,7 +274,7 @@ const mock = {
       project, activity: ({ A: "pending_approval", B: "running", C: "running", D: "delivered" } as Record<string, string>)[project.id] ?? project.status,
     })));
     if (command === "ma_list_interventions") {
-      if (workQueueFixture) return activityApprovals.filter(approval => approval.status === "pending").map(approval => ({
+      if (workQueueFixture || formalApprovals) return activityApprovals.filter(approval => approval.status === "pending").map(approval => ({
         id: `gate-${approval.id}`, projectId: approval.projectId, taskId: approval.taskId, runId: approval.runId,
         kind: "approval_required", status: "open", metadata: { approvalId: approval.id },
       }));
@@ -241,12 +282,13 @@ const mock = {
       return mock.stalePermission ? [] : [{...item,id:"foreign-project",projectId:"B"},{...item,id:"old-run",runId:"previous-run"},item];
     }
     if (command === "ma_resolve_intervention") {
-      if (workQueueFixture) {
+      if (workQueueFixture || formalApprovals) {
         const approval = activityApprovals.find(approval => `gate-${approval.id}` === args.input.interventionId && approval.status === "pending");
         if (!approval || args.input.action !== "approve") throw Error("Unknown fixture approval");
         approval.status = "approved";
+        approval.decidedAt = Date.now();
         if (!activityApprovals.some(item => item.taskId === approval.taskId && item.status === "pending"))
-          tasks.find(task => task.id === approval.taskId)!.status = "running";
+          tasks.find(task => task.id === approval.taskId)!.status = approval.approvalType === "task_review" ? "done" : "running";
         return { interventionId: args.input.interventionId, projectId: approval.projectId, resumeProject: false, message: "已批准" };
       }
       if(args.input.interventionId!=="permission-current"||args.input.action!=="approve")throw Error("Wrong permission identity");
@@ -256,7 +298,8 @@ const mock = {
       chats.A.rounds[0].status="running";chats.A.messages.find((item:any)=>item.id==="a1").status="running";
       return {interventionId:"permission-current",projectId:"A",resumeProject:false,message:"已批准本次工具操作"};
     }
-    if (command === "ma_snapshot") { const result=snapshot(args.projectId); result.defaultReplyAgentId=sessionStorage.getItem(`fixture.reply-preference.${args.projectId}`); if((params.get("activity")==="1" || workQueueFixture)&&args.projectId==="A"){result.runtimeEvents=activityEvents;result.approvals=activityApprovals;} if(resumedDelivery && args.projectId==="A")result.approvals=[resumedDelivery]; if(params.has("logs-only"))result.runLogs=[]; return structuredClone(result); }
+    if (command === "ma_snapshot") { const result=snapshot(args.projectId); result.defaultReplyAgentId=sessionStorage.getItem(`fixture.reply-preference.${args.projectId}`); if((params.get("activity")==="1" || workQueueFixture || formalApprovals)&&args.projectId==="A"){result.runtimeEvents=activityEvents;result.approvals=activityApprovals;result.artifacts=formalArtifacts;} if(resumedDelivery && args.projectId==="A")result.approvals=[resumedDelivery]; if(params.has("logs-only"))result.runLogs=[]; return structuredClone(result); }
+    if (command === "git_diff" && params.has("formal-delivery")) return "diff --git a/formal.txt b/formal.txt\n+FORMAL-OK";
     if (command === "ma_create_agent" && params.has("member-templates")) {
       const input = args.input;
       if (input.projectId !== "A") throw Error("Unexpected member project");
@@ -449,11 +492,6 @@ const mock = {
         if(user){user.status="completed";user.queuedInput=null;}else{user={...message(input.clientMessageId,"user",input.body,null,"completed","message"),clientMessageId:input.clientMessageId,createdAt:clock+50000,attachments:input.attachmentIds?.map((id: string) => stagedAttachments.get(id))};chat.messages.push(user);}
         const roundId=`round-${input.clientMessageId}`;
         chat.rounds.push({id:roundId,projectId:input.projectId,conversationId:chat.conversation.id,userMessageId:user.id,participantAgentIds:input.participantAgentIds,chatDispatch:input.chatDispatch,mode:input.mode,intent:input.intent,status:"completed",phase:input.mode==="execution_plan"?"plan":input.intent==="exchange"?"exchange":"chat",maxRounds:input.maxRounds,currentRound:0,deadlineAt:clock+600000,stopReason:null,createdAt:clock+50000,updatedAt:clock+50000});
-        if (input.managed && params.has("managed-test")) {
-          const { rootPath: root, defaultBranch: branch } = projects.find(project => project.id === input.projectId)!;
-          Object.assign(chat.rounds.at(-1), { status: "running", managedTarget: { root, branch } });
-          return structuredClone(chat);
-        }
         if (firstPlan) {
           planRetryRequests.set(roundId, structuredClone(input));
           chat.rounds.at(-1).status = "running";

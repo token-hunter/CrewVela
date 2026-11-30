@@ -270,7 +270,7 @@ export function MultiAgentWorkspace({
               onSessionsChange={onSessionsChange}
             />
           ) : (
-            <div className="ma-terminal-awaiting">{t("协作成员在后台运行。可在对话查看进度，或选择成员打开终端。")}</div>
+            <div className="ma-terminal-awaiting">{t("协作成员在后台运行。进度、审批和结果在原话题查看。")}</div>
           )}
         </div>
       </div>

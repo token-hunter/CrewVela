@@ -66,6 +66,75 @@ try {
   assert.equal(await ordinaryReply.getByText("已完成", { exact: true }).isVisible(), true);
   await proposal.getByRole("button", { name: "确认并开始执行", exact: true }).click();
   await page.waitForFunction(() => window.conversationMock.calls.filter(call => call.command === "ma_conversation_execute_plan").length === 1);
+  await page.getByText("分工执行中", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("tab", { name: "团队聊天", exact: true }).getAttribute("aria-selected"), "true");
+  await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?plan=pending`);
+  await page.evaluate(() => { window.conversationMock.chats.A.planExecutionBlockers = ["「共享目录写入」正在执行"]; });
+  const blocker = page.getByText("暂不能开始新分工。「共享目录写入」正在执行。", { exact: true });
+  await blocker.waitFor({ timeout: 4000 });
+  assert.equal(await page.getByRole("button", { name: "确认并开始执行", exact: true }).isDisabled(), true);
+  await page.evaluate(() => { window.conversationMock.chats.A.planExecutionBlockers = []; });
+  await blocker.waitFor({ state: "detached", timeout: 4000 });
+  assert.equal(await page.getByRole("button", { name: "确认并开始执行", exact: true }).isEnabled(), true);
+
+  await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?empty=1&natural=1&propose=1`);
+  const modes = page.getByRole("group", { name: "消息模式" });
+  const discussion = modes.getByRole("button", { name: "对话", exact: true });
+  const development = modes.getByRole("button", { name: "协作开发", exact: true });
+  await discussion.click();
+  await editor.fill(request);
+  await send.click();
+  await page.waitForFunction(() => window.conversationMock.calls.some(call => call.command === "ma_conversation_send"));
+  assert.equal((await commandCalls("ma_conversation_send"))[0].args.input.mode, "discussion");
+  await development.click();
+  assert.equal(await development.getAttribute("aria-pressed"), "true");
+  await editor.fill("在独立工作树写一行校验文本");
+  await page.getByRole("button", { name: "生成分工", exact: true }).click();
+  await proposal.waitFor();
+  assert.equal((await commandCalls("ma_conversation_send"))[1].args.input.mode, "execution_plan");
+  assert.equal((await commandCalls("ma_conversation_execute_plan")).length, 0);
+
+  await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?formal-approvals=1&formal-delivery=1`);
+  const work = page.getByRole("region", { name: "项目分工", exact: true });
+  await work.getByRole("list", { name: "本轮成员与进度" }).waitFor();
+  const task = work.locator('[data-work-task="t-build"]');
+  await task.getByRole("button", { name: "批准本次交付" }).waitFor();
+  assert.equal(await work.getByText("查看完整分工", { exact: true }).count(), 0);
+  assert.equal(await work.getByRole("button", { name: "查看任务执行" }).count(), 0);
+  assert.equal(await page.locator('article[data-message-id="execution-formal-delivered"]').count(), 0);
+  assert.equal(await work.locator('[data-message-id="execution-formal-delivered"]').isVisible(), false);
+  await work.getByText("查看过程", { exact: true }).click();
+  await work.getByText("查看完整分工", { exact: true }).waitFor();
+  await work.getByRole("button", { name: "查看任务执行" }).waitFor();
+  await work.locator('[data-message-id="execution-formal-delivered"]').getByText("已提交单行文件", { exact: true }).waitFor();
+  const times = await work.locator(".formal-plan-process time").evaluateAll(elements => elements.map(element => element.dateTime));
+  assert.deepEqual(times, [...times].sort());
+  await work.getByText("查看过程", { exact: true }).click();
+  await work.getByText("查看改动", { exact: true }).click();
+  await work.getByText("+FORMAL-OK").waitFor();
+  assert.deepEqual((await commandCalls("git_diff")).at(-1).args, {
+    cwd: "/fixture/worktree", path: null, area: "commit", base: "a".repeat(40),
+  });
+  await task.getByRole("button", { name: "批准本次交付" }).click();
+  await task.getByRole("button", { name: "批准本次交付" }).waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("tab", { name: "团队聊天", exact: true }).getAttribute("aria-selected"), "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await work.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+  await page.screenshot({ path: "output/playwright/conversation-formal-round-narrow.png" });
+
+  await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?empty=1&managed-test=1`);
+  await page.getByText("全自动托管 · 正在生成分工", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    const chat = window.conversationMock.chats.A;
+    const round = chat.rounds[0];
+    round.status = "completed";
+    chat.executionPlans.push({ id: "legacy-managed", projectId: "A", roundId: round.id, messageId: "legacy-plan",
+      summary: "原托管交付", tasks: [], status: "applied", taskIds: ["t-build"], createdAt: Date.now(),
+      managed: { target: round.managedTarget, status: "completed", commit: "c4cb7a9e", verificationCommand: "npm test" } });
+  });
+  const legacy = page.getByRole("region", { name: "全自动托管结果", exact: true });
+  await legacy.getByRole("heading", { name: "成品已交付", exact: true }).waitFor();
+  assert.equal((await commandCalls("ma_conversation_send")).length, 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: no streaming JSON, actionable failure, accessible raw reply, exact retry, normal JSON and explicit approval");
+  console.log("PASS: explicit modes, compact card, scoped approvals, original-topic timeline, immutable diff, narrow layout and retained managed delivery");
 } finally { await browser.close(); }

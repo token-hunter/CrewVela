@@ -1727,10 +1727,12 @@ fn resolve_direct_collaboration_sessions(
     for agent_id in target_agent_ids {
         let matches = sessions
             .iter()
-            .filter(|session| session.multi_agent_agent_id.as_deref() == Some(agent_id.as_str()))
+            .filter(|session| !session.retired_agent_runtime
+                && session.multi_agent_agent_id.as_deref() == Some(agent_id.as_str())
+                && project_id.is_none_or(|project| session.multi_agent_project_id.as_deref() == Some(project)))
             .collect::<Vec<_>>();
         if matches.is_empty() {
-            return Err(format!("Agent {agent_id} 没有可启动的 Runtime 会话"));
+            return Err(format!("Agent {agent_id} 没有可投递的成员会话"));
         }
         for session in matches {
             add_session(&mut selected, &mut seen, session);
@@ -1781,7 +1783,7 @@ fn resolve_direct_collaboration_sessions(
                 .collect()
         };
         if matches.is_empty() {
-            return Err(format!("{} 没有可启动的 Runtime 会话", runtime.as_str()));
+            return Err(format!("{} 没有可投递的后台成员或在线会话", runtime.as_str()));
         }
         for session in matches {
             add_session(&mut selected, &mut seen, session);
@@ -1796,6 +1798,10 @@ fn resolve_direct_collaboration_sessions(
 fn migrate_inactive_member_session(sessions: &SessionManager, ptys: &PtyManager, id: &str) -> Result<bool, String> {
     let lifecycle = sessions.lifecycle_lock(id);
     let _guard = lifecycle.lock().unwrap();
+    migrate_inactive_member_session_locked(sessions, ptys, id)
+}
+
+fn migrate_inactive_member_session_locked(sessions: &SessionManager, ptys: &PtyManager, id: &str) -> Result<bool, String> {
     let mut cleanup_error = None;
     // The session's migration gate checks its starting flag before invoking this
     // callback. Never inspect/kill an unbound PTY during another startup window.
@@ -1819,13 +1825,16 @@ fn prepare_direct_collaboration_sessions(
     target_agent_ids: &[String],
     target_session_ids: &[String],
     request: Option<&DirectMessageRequest>,
-) -> Result<(Vec<SessionRecord>, Vec<String>), String> {
+) -> Result<Vec<SessionRecord>, String> {
     let _lifecycle = store.agent_lifecycle_guard();
     let mut resolved_agent_ids = target_agent_ids.to_vec();
     let snapshot = project_id
         .map(|id| store.snapshot(id).map_err(to_err))
         .transpose()?;
     if let Some(snapshot) = &snapshot {
+        if target_agent_ids.iter().any(|id| !snapshot.agents.iter().any(|agent| agent.enabled && &agent.id == id)) {
+            return Err("目标成员不存在、已停用或不属于当前协作项目".into());
+        }
         for runtime in runtime_kinds {
             if snapshot.agents.iter().any(|agent| {
                 agent.enabled
@@ -1866,7 +1875,7 @@ fn prepare_direct_collaboration_sessions(
             .iter()
             .filter(|agent| agent.enabled && resolved_agent_ids.contains(&agent.id))
         {
-            let session = session_state
+            session_state
                 .create_agent(sessions::NewAgentSession {
                     avatar_id: agent.avatar_id.clone(),
                     project_id: snapshot.project.id.clone(),
@@ -1876,36 +1885,23 @@ fn prepare_direct_collaboration_sessions(
                     cwd: snapshot.project.root_path.clone(),
                 })
                 .map_err(to_err)?;
-            store
-                .link_agent_app_session(&snapshot.project.id, &agent.id, &session.id)
-                .map_err(to_err)?;
         }
     }
 
-    let cwd = snapshot
-        .as_ref()
-        .map(|snapshot| snapshot.project.root_path.clone())
-        .or_else(|| dirs::home_dir().map(|path| path.display().to_string()))
-        .unwrap_or_else(|| ".".to_string());
-    for runtime in runtime_kinds {
-        if !session_state
-            .list()
-            .iter()
-            .any(|session| session_matches_runtime(session, *runtime))
-        {
-            session_state
-                .create_runtime(NewRuntimeSession {
-                    runtime_kind: runtime.as_str().to_string(),
-                    cwd: cwd.clone(),
-                    project_id: None,
-                })
-                .map_err(to_err)?;
+    let available = session_state.list().into_iter().filter(|session| {
+        if target_session_ids.contains(&session.id) { return true; }
+        if session.retired_agent_runtime { return false; }
+        if let Some(project) = project_id {
+            return session.multi_agent_project_id.as_deref() == Some(project)
+                && snapshot.as_ref().is_some_and(|snapshot| snapshot.agents.iter().any(|agent|
+                    agent.enabled && session.multi_agent_agent_id.as_deref() == Some(agent.id.as_str())
+                    && session_matches_runtime(session, agent.runtime_kind)));
         }
-    }
-
+        session.multi_agent_agent_id.is_some() || session.pty_id.is_some_and(|id| pty_state.is_running(id))
+    }).collect::<Vec<_>>();
     let candidates = if matches!(request, Some(DirectMessageRequest::Directed { .. })) {
         resolve_directed_collaboration_sessions(
-            &session_state.list(),
+            &available,
             project_id,
             runtime_kinds,
             &resolved_agent_ids,
@@ -1913,49 +1909,25 @@ fn prepare_direct_collaboration_sessions(
         )?
     } else {
         resolve_direct_collaboration_sessions(
-            &session_state.list(),
+            &available,
             project_id,
             runtime_kinds,
             &resolved_agent_ids,
             target_session_ids,
         )?
     };
-    // Ambiguous directed requests must fail before launching either endpoint.
     let direction = resolve_direct_message_direction(request, &candidates)?;
-    let mut started_titles = Vec::new();
     let mut targets = Vec::with_capacity(candidates.len());
     for candidate in candidates.iter().filter(|candidate| {
         direction
             .is_none_or(|(sender, recipient)| candidate.id == sender || candidate.id == recipient)
     }) {
-        let was_running = candidate
-            .pty_id
-            .is_some_and(|pty_id| pty_state.is_running(pty_id));
-        let background_runtime = matches!(
-            candidate.agent_runtime_kind.as_deref(),
-            Some(
-                "kimi_code"
-                    | "pi"
-                    | "opencode"
-                    | "deepseek_harness"
-                    | "zcode"
-                    | "zcode_cli"
-            )
-        ) && candidate.multi_agent_agent_id.is_some();
-        let started = if background_runtime && !was_running {
-            migrate_inactive_member_session(session_state, pty_state, &candidate.id)?;
-            session_state
-                .get(&candidate.id)
-                .ok_or_else(|| "会话已删除".to_string())?
-        } else {
-            open_direct_collaboration_session(&candidate, pty_state, session_state, Some(store))?
-        };
-        if !was_running {
-            started_titles.push(started.title.clone());
+        if let (Some(requested), Some(actual)) = (project_id, candidate.multi_agent_project_id.as_deref()) {
+            if requested != actual { return Err("目标成员不属于当前协作项目".into()); }
         }
-        targets.push(started);
+        targets.push(open_direct_collaboration_session(candidate, pty_state, session_state, Some(store))?);
     }
-    Ok((targets, started_titles))
+    Ok(targets)
 }
 
 #[tauri::command]
@@ -1963,8 +1935,6 @@ async fn ma_send_direct_message(
     input: DirectCollaborationInput,
     app: AppHandle,
 ) -> Result<Option<DirectCollaborationReceipt>, String> {
-    // Session startup and CLI probing may block; keep the UI event loop free so
-    // the optimistic user message renders before delivery finishes.
     tauri::async_runtime::spawn_blocking(move || {
         send_direct_collaboration_message(
             input,
@@ -2121,7 +2091,7 @@ fn send_direct_collaboration_message(
     for runtime in &runtime_kinds { runtime.ensure_available().map_err(to_err)?; }
 
     session_state.ingest_events().map_err(to_err)?;
-    let (targets, started_titles) = prepare_direct_collaboration_sessions(
+    let targets = prepare_direct_collaboration_sessions(
         &store,
         &session_state,
         &pty_state,
@@ -2162,15 +2132,7 @@ fn send_direct_collaboration_message(
         .map(|session| session.title.clone())
         .collect::<Vec<_>>();
     let mut reply = format!(
-        "{}已通过统一协作通道排队发送给 {}；消息已跳过 LLM 规划器。",
-        if started_titles.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "已按会话原有权限请求启动 {}；启动与收件就绪仍需确认。",
-                started_titles.join("、")
-            )
-        },
+        "消息已排队发送给 {}。",
         target_titles
             .iter()
             .map(|title| format!("「{title}」"))
@@ -3553,6 +3515,9 @@ fn open_runtime_session_checked(
     _member_store: Option<&MultiAgentStore>,
     launch_models: Option<&multi_agent::conversation_models::Selection>,
 ) -> Result<SessionRecord, String> {
+    if record.multi_agent_project_id.is_some() || record.multi_agent_agent_id.is_some() {
+        return Err("项目成员通过协作后台执行，请在成员收件箱或项目话题中发送任务".into());
+    }
     let _admission = pty_state.admit_start().map_err(to_err)?;
     worktree_management::verify_start(record, session_state).map_err(to_err)?;
     let yolo = session_switch::check_runtime_start(&record.id, yolo, switch_id).map_err(to_err)?;
@@ -4796,11 +4761,11 @@ async fn resume_session(
         if matches!(record.agent_runtime_kind.as_deref(), Some("oh_my_pi" | "minimax_code")) {
             return Err("该 CLI 已移除，历史会话不能启动或恢复".to_string());
         }
+        if record.multi_agent_project_id.is_some() || record.multi_agent_agent_id.is_some() {
+            return prepare_member_mailbox_locked(&record, &multi_agent_store, &session_state, &pty_state);
+        }
         if record.kind == SessionKind::Terminal {
-            let is_standalone_runtime = record.agent_runtime_kind.is_some()
-                && record.multi_agent_project_id.is_none()
-                && record.multi_agent_agent_id.is_none();
-            let opened = if is_standalone_runtime {
+            let opened = if record.agent_runtime_kind.is_some() {
                 open_runtime_session(&record, &pty_state, &session_state)
             } else {
                 open_terminal_session(&record, &pty_state, &session_state)
@@ -5330,6 +5295,7 @@ fn send_session_message(
             .multi_agent_agent_id
             .clone()
             .ok_or_else(|| "目标会话没有项目成员关联".to_string())?;
+        prepare_member_mailbox_locked(&target, &multi_agent_store, &session_state, &pty_state)?;
         multi_agent_store
             .send_collaboration_message_with_id(
                 SendCollaborationMessageInput {
@@ -5656,22 +5622,6 @@ fn execute_automation_action_tracked(
                     })
                     .map_err(to_err)
             })?;
-        store
-            .link_agent_app_session(project_id, agent_id, &session.id)
-            .map_err(to_err)?;
-        if expected_runtime.is_some() {
-            let lifecycle = session_state.lifecycle_lock(&session.id);
-            let _guard = lifecycle.lock().unwrap();
-            // Inactive project members use the supervisor's adapter, model and permission profile.
-            // Never convert an already running interactive PTY into a command host.
-            session_state.migrate_inactive_runtime_command_host(&session.id, |id| pty_state.is_running(id)).map_err(to_err)?;
-            let current = session_state.get(&session.id).ok_or("目标会话已删除")?;
-            if current.runtime_command_host { return Ok(current); }
-        }
-        if session.runtime_command_host || matches!(agent.runtime_kind, AgentRuntimeKind::DeepSeekHarness | AgentRuntimeKind::ZCode) {
-            session_state.set_runtime_command_host(&session.id, true).map_err(to_err)?;
-            return session_state.get(&session.id).ok_or_else(|| "目标会话已删除".to_string());
-        }
         open_direct_collaboration_session(&session, pty_state, session_state, Some(store))
     }
 
@@ -5758,7 +5708,7 @@ fn execute_automation_action_tracked(
                     if let Err(error) = enqueue(vec![(session.id.clone(), QueuedMessage::new(prompt.clone(), None))]) { return (false, to_err(error)); }
                     (
                         true,
-                        format!("已启动项目 Agent「{}」并排队 Prompt", session.title),
+                        format!("已向项目成员「{}」的后台收件箱排队发送任务", session.title),
                     )
                 }
                 Err(error) => (false, error),
@@ -6112,38 +6062,46 @@ fn open_runtime_session(
 }
 
 fn open_direct_collaboration_session(
-    record: &SessionRecord,
+    candidate: &SessionRecord,
     pty_state: &PtyManager,
     session_state: &SessionManager,
     store: Option<&MultiAgentStore>,
 ) -> Result<SessionRecord, String> {
-    // Auto-wakeup must not cross a stop/transfer/restore with an obsolete snapshot.
-    let lifecycle = session_state.lifecycle_lock(&record.id);
+    let lifecycle = session_state.lifecycle_lock(&candidate.id);
     let _lifecycle = lifecycle.lock().unwrap();
-    let record = session_state
-        .get(&record.id)
-        .ok_or_else(|| "会话已删除".to_string())?;
+    let record = session_state.get(&candidate.id).ok_or("会话已删除")?;
     if record.retired_agent_runtime {
         return Err("该会话为 Runtime 切换前的只读历史，请选择成员当前会话".into());
     }
-    if matches!(record.agent_runtime_kind.as_deref(), Some("oh_my_pi" | "minimax_code")) {
-        return Err("该 CLI 已移除，历史会话不能启动或恢复".to_string());
+    ensure_session_message_target(&record)?;
+    if record.multi_agent_agent_id.is_some() || record.multi_agent_project_id.is_some() {
+        return prepare_member_mailbox_locked(&record, store.ok_or("缺少项目成员存储")?, session_state, pty_state);
     }
-    if record.kind == SessionKind::Claude && record.agent_runtime_kind.is_none() {
-        let provider = providers::get(&record.provider_id)
-            .map_err(to_err)?
-            .ok_or_else(|| format!("未找到 provider: {}", record.provider_id))?;
-        let key = String::new();
-        return open_session(
-            &record,
-            &provider,
-            &key,
-            false,
-            pty_state,
-            session_state,
-        );
+    if record.pty_id.is_some_and(|id| pty_state.is_running(id)) {
+        return Ok(record);
     }
-    open_runtime_session_checked(&record, pty_state, session_state, record.yolo, None, store, None)
+    Err(format!("独立会话「{}」未运行，请选择在线会话或项目成员", record.title))
+}
+
+fn prepare_member_mailbox_locked(
+    record: &SessionRecord, store: &MultiAgentStore, sessions: &SessionManager, ptys: &PtyManager,
+) -> Result<SessionRecord, String> {
+    let project_id = record.multi_agent_project_id.as_deref().ok_or("缺少会话所属项目")?;
+    let agent_id = record.multi_agent_agent_id.as_deref().ok_or("缺少会话所属成员")?;
+    let agent = store.agent_profile(agent_id).map_err(to_err)?;
+    if !agent.enabled || agent.project_id != project_id || !session_matches_runtime(record, agent.runtime_kind) {
+        return Err("目标会话与当前项目成员或 Runtime 不匹配".into());
+    }
+    if !automation_runtime::project_kind(agent.runtime_kind) {
+        return Err(format!("{} 暂不支持项目成员的后台收件箱", agent.runtime_kind.as_str()));
+    }
+    migrate_inactive_member_session_locked(sessions, ptys, &record.id)?;
+    let current = sessions.get(&record.id).ok_or("目标会话已删除")?;
+    if !current.runtime_command_host {
+        return Err("成员的原终端正在启动或运行，关闭原终端后可通过后台收件箱投递".into());
+    }
+    store.link_agent_app_session(project_id, agent_id, &current.id).map_err(to_err)?;
+    Ok(current)
 }
 
 fn persist_cli_collaboration_message_with_id(
@@ -7895,7 +7853,13 @@ mod tests {
         let queue=SessionActionQueue::new();
         let ptys=PtyManager::new();
         for kind in [AgentRuntimeKind::DeepSeekHarness, AgentRuntimeKind::ZCode, AgentRuntimeKind::Codex, AgentRuntimeKind::Pi] {
-            let agent = store.create_agent(CreateAgentInput {avatar_id:None,project_id:project.id.clone(),name:kind.as_str().into(),runtime_kind:kind,role:multi_agent::AgentRole::Worker,description:String::new(),persona:Default::default(),persona_custom:String::new(),model:None,permission_profile:multi_agent::PermissionProfile::Default,max_concurrency:1}).unwrap();
+            let seed_kind = if kind == AgentRuntimeKind::ZCode { AgentRuntimeKind::ZCodeCli } else { kind };
+            let agent = store.create_agent(CreateAgentInput {avatar_id:None,project_id:project.id.clone(),name:kind.as_str().into(),runtime_kind:seed_kind,role:multi_agent::AgentRole::Worker,description:String::new(),persona:Default::default(),persona_custom:String::new(),model:None,permission_profile:multi_agent::PermissionProfile::Default,max_concurrency:1}).unwrap();
+            if kind == AgentRuntimeKind::ZCode {
+                // Desktop is a supported legacy member but cannot be added to a new team.
+                rusqlite::Connection::open(root.join("project.db")).unwrap()
+                    .execute("UPDATE ma_agents SET runtime_kind='zcode' WHERE id=?1", [&agent.id]).unwrap();
+            }
             let action = AutomationAction::SendAgent { runtime_kind:kind, session_id:String::new(),body:"native project task".into(),project_id:Some(project.id.clone()),agent_id:Some(agent.id) };
             let mut targets=Vec::new();
             let (ok,detail) = execute_automation_action_tracked(&action,&ptys,&sessions,&queue,Some(&store),&mut targets,None);
@@ -7906,6 +7870,49 @@ mod tests {
         }
         assert!(ptys.poll_all().is_empty());
         drop(store); drop(sessions); std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_direct_delivery_and_legacy_automation_use_background_members() {
+        let (root, sessions) = lifecycle_fixture();
+        let store = MultiAgentStore::open_at(root.join("project.db")).unwrap();
+        let project = store.create_project(CreateProjectInput { name:"后台成员".into(), goal:"按成员投递".into(),
+            root_path:root.display().to_string(), default_branch:"main".into() }).unwrap();
+        let ptys = PtyManager::new();
+        let queue = SessionActionQueue::new();
+        for (kind, launch) in [(AgentRuntimeKind::ClaudeCode, true), (AgentRuntimeKind::Codex, false)] {
+            let agent = store.create_agent(CreateAgentInput { avatar_id:None, project_id:project.id.clone(), name:kind.as_str().into(),
+                runtime_kind:kind, role:multi_agent::AgentRole::Worker, description:String::new(), persona:Default::default(),
+                persona_custom:String::new(), model:None, permission_profile:multi_agent::PermissionProfile::Default, max_concurrency:1 }).unwrap();
+            let action = if launch {
+                AutomationAction::Launch { provider_id:String::new(), cwd:None, prompt:"verify".into(),
+                    project_id:Some(project.id.clone()), agent_id:Some(agent.id.clone()) }
+            } else {
+                AutomationAction::Message { session_id:String::new(), body:"verify".into(),
+                    project_id:Some(project.id.clone()), agent_id:Some(agent.id.clone()) }
+            };
+            let mut ids = Vec::new();
+            let (ok, detail) = execute_automation_action_tracked(&action, &ptys, &sessions, &queue, Some(&store), &mut ids, None);
+            assert!(ok, "{detail}");
+            let member = sessions.get(&ids[0]).unwrap();
+            assert!(member.runtime_command_host && member.pty_id.is_none());
+            assert!(open_runtime_session(&member, &ptys, &sessions).unwrap_err().contains("协作后台"));
+            assert_eq!(queue.peek_next(&member.id).unwrap().body, "verify");
+            sessions.set_runtime_command_host(&member.id, false).unwrap();
+            let direct = prepare_direct_collaboration_sessions(&store, &sessions, &ptys, Some(&project.id), &[kind], &[], &[], None).unwrap();
+            assert_eq!(direct.len(), 1);
+            assert_eq!(direct[0].id, member.id);
+            assert!(direct[0].runtime_command_host && direct[0].pty_id.is_none());
+        }
+        let before = sessions.list().len();
+        assert!(prepare_direct_collaboration_sessions(&store, &sessions, &ptys, Some(&project.id),
+            &[AgentRuntimeKind::Pi], &[], &[], None).is_err());
+        assert_eq!(sessions.list().len(), before, "unknown target created an independent CLI session");
+        let independent = sessions.create_runtime(NewRuntimeSession { runtime_kind:"pi".into(), cwd:root.display().to_string(), project_id:None }).unwrap();
+        let error = prepare_direct_collaboration_sessions(&store, &sessions, &ptys, Some(&project.id),
+            &[], &[], &[independent.id], None).unwrap_err();
+        assert!(error.contains("未运行"), "{error}");
+        assert!(!ptys.has_open_terminals());
     }
 
     #[test]

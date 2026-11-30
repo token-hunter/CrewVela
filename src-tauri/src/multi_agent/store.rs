@@ -1560,9 +1560,27 @@ impl MultiAgentStore {
 
     pub(crate) fn cancel_runtime_approval(&self, approval_id: &str) -> Result<()> {
         let connection = self.connection.lock().unwrap();
-        connection.execute("UPDATE ma_approvals SET status = 'cancelled', decided_at = ?2 WHERE id = ?1 AND approval_type = 'runtime_permission' AND status = 'pending'",
+        connection.execute("UPDATE ma_approvals SET status = 'cancelled', decided_at = ?2 WHERE id = ?1 AND approval_type IN ('runtime_permission', 'runtime_startup', 'runtime_file_permission', 'file_edit') AND status = 'pending'",
             params![approval_id, now_millis()])?;
         Ok(())
+    }
+
+    pub(super) fn run_approval_status(&self, run_id: &str, approval_id: &str) -> Result<Option<String>> {
+        let connection = self.connection.lock().unwrap();
+        Ok(connection.query_row(
+            "SELECT a.status FROM ma_approvals a JOIN ma_runs r ON r.id=a.run_id
+             WHERE a.run_id=?1 AND a.id=?2 AND r.status IN ('running','waiting_input','waiting_approval')",
+            params![run_id, approval_id], |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub(super) fn file_approvals_for_run(&self, run_id: &str) -> Result<Vec<String>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT id FROM ma_approvals WHERE run_id=?1 AND approval_type='file_edit' AND status IN ('pending','approved') ORDER BY created_at, id",
+        )?;
+        let approvals = statement.query_map([run_id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(approvals)
     }
 
     pub fn request_approval(&self, input: RequestApprovalInput) -> Result<ApprovalRecord> {
@@ -2595,12 +2613,31 @@ impl MultiAgentStore {
              FROM dependency_tasks d
              JOIN ma_artifacts a ON a.task_id = d.task_id
              JOIN ma_tasks task ON task.id = a.task_id
-             WHERE NOT ?2 OR (a.artifact_type <> 'workspace' AND (
+             LEFT JOIN ma_conversation_task_scopes formal ON formal.task_id = task.id
+             LEFT JOIN ma_artifacts delivery ON delivery.id = (
+                 SELECT saved.id
+                 FROM ma_artifacts saved
+                 JOIN ma_runs run ON run.id = saved.run_id AND run.task_id = task.id
+                                     AND run.project_id = task.project_id AND run.status = 'succeeded'
+                 WHERE formal.task_id IS NOT NULL AND task.workspace_mode = 'worktree'
+                   AND saved.project_id = task.project_id AND saved.task_id = task.id
+                   AND saved.artifact_type = 'git_commit'
+                   AND EXISTS (
+                       SELECT 1 FROM ma_events e
+                       WHERE e.project_id = task.project_id AND e.entity_id = task.id
+                         AND e.event_type = 'task.execution_completed'
+                         AND json_extract(e.payload_json, '$.artifactId') = saved.id
+                   )
+                 ORDER BY run.attempt DESC, saved.created_at DESC, saved.id
+                 LIMIT 1
+             )
+             WHERE (delivery.id IS NULL OR a.artifact_type NOT IN ('workspace', 'git_commit') OR a.id = delivery.id)
+               AND (NOT ?2 OR (a.artifact_type <> 'workspace' AND (
                  a.artifact_type <> 'git_commit' OR a.run_id = (
                      SELECT id FROM ma_runs WHERE task_id = task.id AND status = 'succeeded'
                      ORDER BY attempt DESC, created_at DESC LIMIT 1
                  )
-             ))
+             )))
              ORDER BY d.depth DESC, a.created_at, a.id",
         )?;
         let items = statement
@@ -3802,11 +3839,19 @@ impl MultiAgentStore {
 
     /// ACP 标记与交接锁在同一 SQLite 写事务内互斥，旧 PTY 不能冒充当前执行宿主。
     pub(crate) fn mark_acp_execution(&self, run_id: &str) -> Result<()> {
+        self.mark_background_execution(run_id, "acp")
+    }
+
+    pub(super) fn mark_piped_execution(&self, run_id: &str) -> Result<()> {
+        self.mark_background_execution(run_id, "pipe")
+    }
+
+    fn mark_background_execution(&self, run_id: &str, transport: &str) -> Result<()> {
         let mut connection = self.connection.lock().unwrap();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let run = get_run_with(&tx, run_id)?;
         ensure_no_handoff(&tx, &run.project_id)?;
-        tx.execute("UPDATE ma_runs SET session_locator_json = json_set(COALESCE(session_locator_json, '{}'), '$.transport', 'acp') WHERE id = ?1", [run_id])?;
+        tx.execute("UPDATE ma_runs SET session_locator_json = json_set(COALESCE(session_locator_json, '{}'), '$.transport', ?2) WHERE id = ?1", params![run_id, transport])?;
         tx.commit()?;
         Ok(())
     }
@@ -8014,6 +8059,48 @@ mod tests {
         assert!(artifacts
             .iter()
             .any(|artifact| artifact.task_id == review.id));
+    }
+
+    #[test]
+    fn formal_dependency_uses_host_commit_instead_of_an_agent_file_digest() {
+        let fixture = TestStore::new();
+        let store = fixture.store();
+        let project = fixture.project();
+        let agent = fixture.agent(&project.id, "开发");
+        let implementation = fixture.task(&project.id, &agent.id, "写入单行文件");
+        let review = fixture.task(&project.id, &agent.id, "独立审查");
+        store.add_dependency(AddDependencyInput {
+            task_id: review.id.clone(),
+            depends_on_task_id: implementation.id.clone(),
+        }).unwrap();
+        let run = store.claim_task(ClaimTaskInput {
+            task_id: implementation.id.clone(), agent_id: agent.id, lease_seconds: 60,
+        }).unwrap();
+        store.update_run(UpdateRunInput {
+            run_id: run.id.clone(), status: RunStatus::Running, output_summary: None, error: None, session_locator: None,
+        }).unwrap();
+        {
+            let connection = store.connection.lock().unwrap();
+            connection.execute(
+                "INSERT INTO ma_conversation_plans(id,project_id,round_id,data_json)
+                 VALUES ('formal-plan',?1,'formal-round','{}')", [&project.id],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO ma_conversation_task_scopes(task_id,plan_id,write_paths_json)
+                 VALUES (?1,'formal-plan','[\"formal.txt\"]')", [&implementation.id],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO ma_artifacts(id,project_id,task_id,run_id,artifact_type,uri,content_hash,created_at)
+                 VALUES ('agent-digest',?1,?2,?3,'git_commit','formal.txt',?4,1)",
+                params![project.id, implementation.id, run.id, "b".repeat(64)],
+            ).unwrap();
+        }
+        let commit = "a".repeat(40);
+        store.finalize_successful_run(&run.id, "formal-worktree", "已交付", true, Some(&commit), None).unwrap();
+        let artifacts = store.dependency_artifacts(&review.id).unwrap();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].uri, "formal-worktree");
+        assert_eq!(artifacts[0].content_hash.as_deref(), Some(commit.as_str()));
     }
 
     #[test]

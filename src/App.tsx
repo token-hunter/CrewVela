@@ -1310,15 +1310,8 @@ export default function App() {
     const session = displaySessions.find(item => item.id === id);
     if (!session) throw Error("原会话已移除或仍在加载。");
     setOriginalTranscript(null);
-    if (!isPtySession(session) || session.runtimeCommandHost) {
-      setTranscriptFor(session);
-      return;
-    }
-    setTranscriptFor(null);
-    selectTab(tabOf(session.id));
-    setMultiAgentWorkspaceProjectId(null);
-    setSelectedSessionId(session.id);
-  }, [displaySessions, selectTab, tabOf]);
+    setTranscriptFor(session);
+  }, [displaySessions]);
 
   useEffect(() => {
     if (UI_PREVIEW) return;

@@ -16,6 +16,10 @@ export function ConversationApprovalRequests(props: Props) {
   return <>{props.approvals.map(approval => <ConversationApproval key={approval.id} {...props} approval={approval} />)}</>;
 }
 
+export function showsFormalApprovalReceipt(approval: ApprovalRecord) {
+  return ["runtime_startup", "runtime_file_permission", "file_edit"].includes(approval.approvalType);
+}
+
 function ConversationApproval({ approval, disabled, onChanged, onOpen, onStop }: Props & { approval: ApprovalRecord }) {
   const t = useTranslation();
   const [busy, setBusy] = useState(false);
@@ -42,15 +46,19 @@ function ConversationApproval({ approval, disabled, onChanged, onOpen, onStop }:
   };
   const [title, ...details] = approval.summary.split("\n");
   const delivery = approval.approvalType === "task_review";
-  return <section className="conversation-approval" data-approval-id={approval.id} aria-label={t(delivery ? "交付审批请求" : "工具授权请求")}>
-    <p>{t(delivery ? "交付等待验收" : "工具需要确认")}</p>
+  const startup = approval.approvalType === "runtime_startup";
+  const file = approval.approvalType === "file_edit" || approval.approvalType === "runtime_file_permission";
+  const label = delivery ? "交付审批请求" : startup ? "CLI 启动确认" : file ? "文件审批请求" : "工具授权请求";
+  const approved = approval.status === "approved";
+  return <section className="conversation-approval" data-approval-id={approval.id} aria-label={t(label)}>
+    <p>{t(approved ? "审批已确认" : delivery ? "交付等待验收" : startup || file ? label : "工具需要确认")}</p>
     <strong>{title || t(delivery ? "请复核本次交付" : "Agent 请求执行工具")}</strong>
-    {details.length > 0 && <details><summary>{t("查看请求内容")}</summary><pre>{details.join("\n")}</pre></details>}
+    {details.length > 0 && <details open={startup && !approved || undefined}><summary>{t("查看请求内容")}</summary><pre>{details.join("\n")}</pre></details>}
     {error && <p className="conversation-approval-error" role="alert">{error}</p>}
-    <div className="conversation-approval-actions">
-      <button type="button" disabled={disabled || busy} onClick={() => void approve()}>{t(busy ? "正在批准…" : delivery ? "批准本次交付" : "允许本次操作")}</button>
+    {!approved && <div className="conversation-approval-actions">
+      <button type="button" disabled={disabled || busy} onClick={() => void approve()}>{t(busy ? "正在批准…" : delivery ? "批准本次交付" : startup ? "确认并继续" : "允许本次操作")}</button>
       {onOpen && <button type="button" disabled={busy} onClick={onOpen}>{t("查看原会话")}</button>}
       {onStop && <button type="button" disabled={disabled || busy} onClick={onStop}>{t("停止本轮")}</button>}
-    </div>
+    </div>}
   </section>;
 }
