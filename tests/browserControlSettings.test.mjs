@@ -39,15 +39,16 @@ test("validateBrowserControlSettings 校验自定义路径", () => {
   );
 });
 
-test("渠道选项覆盖 auto/chrome/custom 且互不重复", () => {
+test("渠道选项包含 Ego Lite 且互不重复", () => {
   assert.deepEqual(
     BROWSER_CHANNEL_OPTIONS.map((option) => option.id),
-    ["auto", "chrome", "custom"],
+    ["auto", "chrome", "custom", "ego_lite"],
   );
   for (const option of BROWSER_CHANNEL_OPTIONS) {
     assert.ok(option.label.length > 0);
     assert.ok(option.hint.length > 0);
   }
+  assert.equal(validateBrowserControlSettings({ ...DEFAULT_BROWSER_CONTROL_SETTINGS, browser: "ego_lite" }), null);
 });
 
 test("预览数据与覆盖说明可用（ui-preview 模式渲染依赖）", () => {

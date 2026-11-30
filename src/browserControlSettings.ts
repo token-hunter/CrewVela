@@ -1,7 +1,8 @@
 /** 浏览器控制设置：与 src-tauri/src/browser_control.rs 的
  * BrowserControlSettings/BrowserControlStatus 保持 serde camelCase 同构。 */
 
-export type BrowserChannelId = "auto" | "chrome" | "custom";
+export type BrowserChannelId = "auto" | "chrome" | "custom" | "ego_lite";
+export type EgoConnection = "unsupported" | "not_found" | "needs_check" | "unavailable" | "ready";
 
 export interface BrowserControlSettings {
   enabled: boolean;
@@ -18,6 +19,7 @@ export interface BrowserControlStatus {
   /** 内置面板接管状态（null = 未启用面板优先 / 平台不支持）。 */
   panel: string | null;
   warning: string | null;
+  egoConnection?: EgoConnection | null;
 }
 
 export const BROWSER_CHANNEL_OPTIONS: Array<{
@@ -28,7 +30,18 @@ export const BROWSER_CHANNEL_OPTIONS: Array<{
   { id: "auto", label: "自动探测", hint: "自动查找已安装的 Chrome" },
   { id: "chrome", label: "Chrome", hint: "使用系统安装的 Chrome" },
   { id: "custom", label: "自定义路径", hint: "指定浏览器可执行文件的绝对路径" },
+  { id: "ego_lite", label: "Ego Lite", hint: "通过官方 ego-browser 操作外部窗口" },
 ];
+
+export const EGO_CONNECTION_LABELS: Record<EgoConnection, string> = {
+  unsupported: "Ego Lite 当前支持 Windows 和 macOS。",
+  not_found: "未检测到 ego-browser。安装 Ego Lite 并完成首次设置后，请重启 CrewVela。",
+  needs_check: "已检测到 ego-browser，待检查连接。",
+  unavailable: "连接失败。请打开 Ego Lite，确认已完成首次设置并使用最新版本。",
+  ready: "已连接 Ego Lite。",
+};
+
+export const EGO_CONTROL_HINT = "通过 ego-browser 在 Ego Lite 外部窗口操作，首版接入 Codex CLI 和 Claude Code。";
 
 export const DEFAULT_BROWSER_CONTROL_SETTINGS: BrowserControlSettings = {
   enabled: false,

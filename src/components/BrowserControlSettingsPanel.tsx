@@ -6,6 +6,7 @@ import "../styles/browser-settings-single-column.css";
 import "../styles/settings-creative-modes.css";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { SettingsGroup, SettingSwitch, SettingsActions } from "./ui/RuntimeSettings";
 import {
   BROWSER_CHANNEL_OPTIONS,
@@ -13,10 +14,13 @@ import {
   BROWSER_CONTROL_PANEL_HINT,
   BROWSER_CONTROL_PREVIEW,
   DEFAULT_BROWSER_CONTROL_SETTINGS,
+  EGO_CONNECTION_LABELS,
+  EGO_CONTROL_HINT,
   validateBrowserControlSettings,
   type BrowserChannelId,
   type BrowserControlSettings,
   type BrowserControlStatus,
+  type EgoConnection,
 } from "../browserControlSettings";
 import type { BrowserControlSettingsStyle } from "../types";
 
@@ -39,6 +43,8 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!UI_PREVIEW);
   const [reload, setReload] = useState(0);
+  const [egoResult, setEgoResult] = useState<EgoConnection | null>(null);
+  const [probingEgo, setProbingEgo] = useState(false);
   const saveInFlight = useRef(false);
 
   useEffect(() => {
@@ -84,8 +90,38 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
   };
 
   const selectChannel = (channel: BrowserChannelId) => {
+    setEgoResult(null);
     setDraft((current) => ({ ...current, browser: channel }));
   };
+
+  const checkEgo = async () => {
+    if (probingEgo || busy) return;
+    setNotice(null);
+    setProbingEgo(true);
+    try {
+      setEgoResult(UI_PREVIEW ? "not_found" : await invoke<EgoConnection>("browser_control_ego_probe"));
+    } catch (reason) {
+      setEgoResult("unavailable");
+      setNotice(`检查 Ego Lite 连接失败：${String(reason)}`);
+    } finally {
+      setProbingEgo(false);
+    }
+  };
+
+  const useEgo = draft.browser === "ego_lite";
+  const preferPanel = !useEgo && draft.preferPanel;
+  const headless = !useEgo && draft.headless;
+  const egoConnection = egoResult ?? status?.egoConnection;
+  const egoControls = (
+    <div className="browser-ego-controls">
+      <p>{t(EGO_CONTROL_HINT)}</p>
+      <p role="status">{t(probingEgo ? "正在检查 Ego Lite 连接…" : egoConnection ? EGO_CONNECTION_LABELS[egoConnection] : "尚未检查 Ego Lite 连接。")}</p>
+      <div className="browser-ego-actions">
+        <button type="button" className="btn secondary" disabled={probingEgo || egoConnection === "unsupported"} onClick={() => void checkEgo()}>{t("检查连接")}</button>
+        <button type="button" className="btn secondary" onClick={() => void openUrl("https://lite.ego.app/").catch(reason => setNotice(String(reason)))}>{t("打开官方安装页")}</button>
+      </div>
+    </div>
+  );
 
   const shortResolvedBrowser =
     status?.resolvedBrowser?.match(/^Chrome(?=[（(\s]|$)/)?.[0] ??
@@ -96,17 +132,18 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
     const channelMeta =
       BROWSER_CHANNEL_OPTIONS.find((option) => option.id === draft.browser) ??
       BROWSER_CHANNEL_OPTIONS[0];
-    const controlsLocked = busy || !status;
+    const controlsLocked = busy || probingEgo || !status;
+    const routeConnected = draft.enabled && (!useEgo || egoConnection === "ready");
     const cordPath = !draft.enabled
       ? "M 76 88 C 92 128, 72 156, 114 152"
-      : draft.preferPanel
+      : preferPanel
         ? "M 76 88 C 118 88, 132 88, 174 88 C 218 88, 224 56, 268 56"
         : "M 76 88 C 118 88, 132 88, 174 88 C 218 88, 224 122, 268 122";
-    const activeStroke = !draft.enabled
+    const activeStroke = !routeConnected
       ? "var(--text-dim)"
-      : draft.preferPanel
+      : preferPanel
         ? "var(--accent)"
-        : draft.headless
+        : headless
           ? "#6aa6f8"
           : "var(--success)";
 
@@ -146,7 +183,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                   <circle cx="24" cy="152" r="3" fill="var(--bg-hover)" stroke="var(--border-strong)" />
                   <circle cx="326" cy="152" r="3" fill="var(--bg-hover)" stroke="var(--border-strong)" />
 
-                  {draft.enabled && draft.preferPanel && (
+                  {draft.enabled && preferPanel && (
                     <path
                       d="M 174 88 C 212 104, 226 122, 268 122"
                       fill="none"
@@ -189,11 +226,11 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                   <g>
                     <rect x="139" y="54" width="70" height="68" rx="11" fill="var(--bg-sunken)" stroke="var(--border-strong)" />
                     <circle cx="174" cy="88" r="8" fill="var(--bg-elev)" stroke="var(--warn, #e5a94c)" strokeWidth="2" />
-                    <text x="174" y="69" textAnchor="middle" fontSize="8" fontWeight="650" fill="var(--warn, #e5a94c)">Playwright</text>
-                    <text x="174" y="113" textAnchor="middle" fontSize="7.5" fill="var(--text-dim)">{t("MCP 桥")}</text>
+                    <text x="174" y="69" textAnchor="middle" fontSize="8" fontWeight="650" fill="var(--warn, #e5a94c)">{useEgo ? "ego-browser" : "Playwright"}</text>
+                    <text x="174" y="113" textAnchor="middle" fontSize="7.5" fill="var(--text-dim)">{useEgo ? "CLI" : t("MCP 桥")}</text>
                   </g>
 
-                  <g
+                  {!useEgo && <g
                     className={`bc-patch-jack${controlsLocked ? " is-disabled" : ""}`}
                     role="button"
                     tabIndex={controlsLocked ? -1 : 0}
@@ -220,7 +257,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                     <circle cx="268" cy="56" r="4.2" fill={draft.enabled && draft.preferPanel ? "var(--accent)" : "var(--border-strong)"} />
                     <text x="303" y="49" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="var(--text)">{t("内置面板")}</text>
                     <text x="303" y="63" textAnchor="middle" fontSize="7.5" fill="var(--text-dim)">{t("应用内嵌")}</text>
-                  </g>
+                  </g>}
 
                   <g
                     className={`bc-patch-jack${controlsLocked ? " is-disabled" : ""}`}
@@ -242,19 +279,19 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                       height="54"
                       rx="11"
                       fill="var(--bg-sunken)"
-                      stroke={draft.enabled && !draft.preferPanel ? (draft.headless ? "#6aa6f8" : "var(--success)") : "var(--border)"}
+                      stroke={routeConnected && !preferPanel ? activeStroke : "var(--border)"}
                     />
-                    <circle cx="268" cy="122" r="10.5" fill="var(--bg-elev)" stroke={draft.enabled && !draft.preferPanel ? (draft.headless ? "#6aa6f8" : "var(--success)") : "var(--text-dim)"} strokeWidth="2.4" />
-                    <circle cx="268" cy="122" r="4.2" fill={draft.enabled && !draft.preferPanel ? (draft.headless ? "#6aa6f8" : "var(--success)") : "var(--border-strong)"} />
+                    <circle cx="268" cy="122" r="10.5" fill="var(--bg-elev)" stroke={routeConnected && !preferPanel ? activeStroke : "var(--text-dim)"} strokeWidth="2.4" />
+                    <circle cx="268" cy="122" r="4.2" fill={routeConnected && !preferPanel ? activeStroke : "var(--border-strong)"} />
                     <text x="303" y="115" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="var(--text)">{channelMeta.label}</text>
-                    <text x="303" y="129" textAnchor="middle" fontSize="7.5" fill={draft.headless ? "#6aa6f8" : "var(--text-dim)"}>
-                      {draft.headless ? t("无头静默帽") : t("外部窗口")}
+                    <text x="303" y="129" textAnchor="middle" fontSize="7.5" fill={headless ? "#6aa6f8" : "var(--text-dim)"}>
+                      {headless ? t("无头静默帽") : t("外部窗口")}
                     </text>
                   </g>
 
                   <path d={cordPath} fill="none" stroke="rgba(0,0,0,0.3)" strokeWidth="7.5" strokeLinecap="round" transform="translate(0, 3)" />
                   <path className="bc-patch-cord" d={cordPath} fill="none" stroke={activeStroke} strokeWidth="4.4" strokeLinecap="round" />
-                  {draft.enabled && (
+                  {routeConnected && (
                     <path className="bc-patch-pulse" d={cordPath} fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.72" />
                   )}
                   {!draft.enabled && <rect x="108" y="145" width="14" height="9" rx="3" fill="var(--warn, #e5a94c)" />}
@@ -262,28 +299,29 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
 
                 <div className="bc-patch-telemetry">
                   <div className="bc-patch-chips">
-                    <span className={`bc-patch-chip${draft.enabled ? " is-live" : ""}`}>
+                    <span className={`bc-patch-chip${routeConnected ? " is-live" : ""}`}>
                       <i />
-                      {draft.enabled ? t("跳线已接通") : t("插头已拔出")}
+                      {draft.enabled ? t(useEgo ? "已选择外部渠道" : "跳线已接通") : t("插头已拔出")}
                     </span>
                     <span className="bc-patch-chip is-accent">
                       <i />
-                      {draft.preferPanel ? t("主链：内置面板") : t("主链：外部渠道")}
+                      {preferPanel ? t("主链：内置面板") : t("主链：外部渠道")}
                     </span>
-                    <span className={`bc-patch-chip${draft.headless ? " is-cool" : ""}`}>
+                    <span className={`bc-patch-chip${headless ? " is-cool" : ""}`}>
                       <i />
-                      {draft.headless ? t("外部无头静默") : t("外部可见窗口")}
+                      {headless ? t("外部无头静默") : t("外部可见窗口")}
                     </span>
                   </div>
                   <h3>
                     {!draft.enabled
                       ? t("跳线已拔出 · 浏览器链路断开")
-                      : draft.preferPanel
+                      : useEgo ? t("Ego Lite 外部窗口")
+                      : preferPanel
                         ? t("已接入内置面板（附外部自动回退线）")
                         : t("已直连外部浏览器 · {browser}", { browser: t(channelMeta.label) })}
                   </h3>
                   <p>
-                    {t("点击插孔板上的「Agent 总控口」「内置面板」或「{browser}」插孔可直接拔插换线；虚线表示内置面板不可用时的外部自动回退通道。", { browser: t(channelMeta.label) })}
+                    {useEgo ? t("使用 Ego Lite 的任务空间执行网页操作。") : t("点击插孔板上的「Agent 总控口」「内置面板」或「{browser}」插孔可直接拔插换线；虚线表示内置面板不可用时的外部自动回退通道。", { browser: t(channelMeta.label) })}
                   </p>
                 </div>
               </div>
@@ -294,7 +332,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                 <header>
                   <h3>{IS_MAC ? t("外部浏览器") : t("浏览器")}</h3>
                   <p>
-                    {IS_MAC && draft.preferPanel
+                    {IS_MAC && preferPanel
                       ? t("关闭内置面板优先后使用此配置。")
                       : t("选择外部网页自动化调用的浏览器渠道。")}
                   </p>
@@ -336,9 +374,9 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
               <section className="bc-patch-card">
                 <header>
                   <h3>{t("运行方式")}</h3>
-                  <p>{t("控制应用内嵌面板优先级与后台静默模式。")}</p>
+                  {!useEgo && <p>{t("控制应用内嵌面板优先级与后台静默模式。")}</p>}
                 </header>
-                <div className="bc-patch-switches">
+                {useEgo ? egoControls : <div className="bc-patch-switches">
                   <div className="bc-patch-switch-row">
                     <SettingSwitch
                       title={t("无头模式")}
@@ -361,7 +399,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                       onChange={(preferPanel) => setDraft({ ...draft, preferPanel })}
                     />
                   </div>
-                </div>
+                </div>}
               </section>
             </fieldset>
           </fieldset>
@@ -383,11 +421,11 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
                   <summary>{t("引擎与接入详情")}</summary>
                   <dl>
                     <div><dt>{t("浏览器")}</dt><dd>{status.resolvedBrowser ?? t("尚未解析浏览器")}</dd></div>
-                    <div><dt>{t("引擎")}</dt><dd><LocalizedErrorText source={status.engine} fallback="查看原始诊断" /></dd></div>
+                    <div><dt>{t("引擎")}</dt><dd>{status.settings.browser === "ego_lite" ? status.engine : <LocalizedErrorText source={status.engine} fallback="查看原始诊断" />}</dd></div>
                     {status.panel && <div><dt>{t("面板")}</dt><dd><LocalizedErrorText source={status.panel} fallback="查看原始诊断" /></dd></div>}
                   </dl>
-                  <p>{t(BROWSER_CONTROL_COVERAGE)}</p>
-                  {!IS_MAC && <p>{t(BROWSER_CONTROL_PANEL_HINT)}</p>}
+                  <p>{t(status.settings.browser === "ego_lite" ? EGO_CONTROL_HINT : BROWSER_CONTROL_COVERAGE)}</p>
+                  {!IS_MAC && status.settings.browser !== "ego_lite" && <p>{t(BROWSER_CONTROL_PANEL_HINT)}</p>}
                 </details>
               </>
             )}
@@ -400,6 +438,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
           loading={loading}
           busy={busy}
           dirty={dirty}
+          invalid={probingEgo}
           message={formError || notice}
           hint={t("更改后需重启会话。")}
           onSave={save}
@@ -412,7 +451,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
   return (
     <div className="runtime-settings settings-workspace browser-settings">
       <div className="workspace-browser-stack">
-        <fieldset className="workspace-section workspace-configuration" disabled={busy || !status}>
+        <fieldset className="workspace-section workspace-configuration" disabled={busy || probingEgo || !status}>
           <div className="browser-master-card">
             <SettingsGroup title={t("启用浏览器控制")}>
               <SettingSwitch title={t("允许 Agent 操作浏览器")} hint="打开网页、读取内容、点击与填写表单。" checked={draft.enabled} onChange={enabled => setDraft({ ...draft, enabled })} />
@@ -423,7 +462,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
               <SettingsGroup title={t("浏览器")} description={t("选择外部网页自动化调用的浏览器渠道。")}>
                 <div className="runtime-field browser-channel-field">
                   <div><label htmlFor="browser-control-channel">{IS_MAC ? t("外部浏览器") : t("使用的浏览器")}</label>
-                    <small id="browser-control-channel-hint">{IS_MAC && draft.preferPanel ? t("关闭内置面板优先后使用此配置。") : t(BROWSER_CHANNEL_OPTIONS.find(option => option.id === draft.browser)?.hint ?? "")}</small>
+                    <small id="browser-control-channel-hint">{IS_MAC && preferPanel ? t("关闭内置面板优先后使用此配置。") : t(BROWSER_CHANNEL_OPTIONS.find(option => option.id === draft.browser)?.hint ?? "")}</small>
                   </div>
                   <select id="browser-control-channel" aria-describedby="browser-control-channel-hint" value={draft.browser} onChange={event => selectChannel(event.target.value as BrowserChannelId)}>
                     {BROWSER_CHANNEL_OPTIONS.map(option => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
@@ -436,9 +475,11 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
               </SettingsGroup>
             </div>
             <div className="browser-option-card">
-              <SettingsGroup title={t("运行方式")} description={t("控制应用内嵌面板优先级与后台静默模式。")}>
-                <SettingSwitch title={t("无头模式")} hint="使用外部浏览器时隐藏窗口。" checked={draft.headless} onChange={headless => setDraft({ ...draft, headless })} />
-                <SettingSwitch title={t("优先内置浏览器面板")} hint={IS_MAC ? "在应用内显示网页操作；如需外部 Chrome，请关闭此项并重启会话。" : "在应用内显示操作，面板不可用时使用外部浏览器。"} checked={draft.preferPanel} onChange={preferPanel => setDraft({ ...draft, preferPanel })} />
+              <SettingsGroup title={t("运行方式")} description={useEgo ? undefined : t("控制应用内嵌面板优先级与后台静默模式。")}>
+                {useEgo ? egoControls : <>
+                  <SettingSwitch title={t("无头模式")} hint="使用外部浏览器时隐藏窗口。" checked={draft.headless} onChange={headless => setDraft({ ...draft, headless })} />
+                  <SettingSwitch title={t("优先内置浏览器面板")} hint={IS_MAC ? "在应用内显示网页操作；如需外部 Chrome，请关闭此项并重启会话。" : "在应用内显示操作，面板不可用时使用外部浏览器。"} checked={draft.preferPanel} onChange={preferPanel => setDraft({ ...draft, preferPanel })} />
+                </>}
               </SettingsGroup>
             </div>
           </fieldset>
@@ -448,16 +489,16 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
           <dl className="browser-saved-facts"><div><dt>{t("浏览器")}</dt><dd>{status.resolvedBrowser?.match(/^Chrome(?=[（(\s]|$)/)?.[0] ?? status.resolvedBrowser ?? t("尚未解析浏览器")}</dd></div></dl>
           <details className="runtime-details"><summary>{t("引擎与接入详情")}</summary>
             <dl><div><dt>{t("浏览器")}</dt><dd>{status.resolvedBrowser ?? t("尚未解析浏览器")}</dd></div>
-              <div><dt>{t("引擎")}</dt><dd><LocalizedErrorText source={status.engine} fallback="查看原始诊断" /></dd></div>
+              <div><dt>{t("引擎")}</dt><dd>{status.settings.browser === "ego_lite" ? status.engine : <LocalizedErrorText source={status.engine} fallback="查看原始诊断" />}</dd></div>
               {status.panel && <div><dt>{t("面板")}</dt><dd><LocalizedErrorText source={status.panel} fallback="查看原始诊断" /></dd></div>}</dl>
-            <p>{t(BROWSER_CONTROL_COVERAGE)}</p>
-            {!IS_MAC && <p>{t(BROWSER_CONTROL_PANEL_HINT)}</p>}
+            <p>{t(status.settings.browser === "ego_lite" ? EGO_CONTROL_HINT : BROWSER_CONTROL_COVERAGE)}</p>
+            {!IS_MAC && status.settings.browser !== "ego_lite" && <p>{t(BROWSER_CONTROL_PANEL_HINT)}</p>}
           </details>
         </SettingsGroup>}
         {status?.warning && <p className="runtime-warning" role="alert"><LocalizedErrorText source={status.warning} /></p>}
         </aside>
       </div>
-      <SettingsActions ready={!!status} loading={loading} busy={busy} dirty={dirty} message={formError || notice} hint={t("更改后需重启会话。")} onSave={save} onRetry={() => setReload(n => n + 1)} />
+      <SettingsActions ready={!!status} loading={loading} busy={busy} dirty={dirty} invalid={probingEgo} message={formError || notice} hint={t("更改后需重启会话。")} onSave={save} onRetry={() => setReload(n => n + 1)} />
     </div>
   );
 }

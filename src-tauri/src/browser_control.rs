@@ -1,5 +1,4 @@
-// 浏览器控制（内置功能）：设置开关 = 注册一个本地 stdio MCP server（官方
-// @playwright/mcp，驱动系统 Chrome 或自定义浏览器）+ 向 claude/codex/kimi 全局部署使用技能。
+// 浏览器控制通过 Playwright MCP 或 Ego Lite CLI 工作，并部署对应的使用技能。
 // MCP 条目与技能随开关联动，source_plugin "builtin@browser-control" 是反向清理锚点；
 // 注入管道复用既有路径：claude PTY（enabled_claude_map）、多智能体 ACP
 // （enabled_acp_servers）、原生聊天 ACP（enabled_native_chat_servers）、codex PTY（-c 覆盖）。
@@ -23,6 +22,8 @@ const SETTINGS_FILE: &str = "browser-control.json";
 const SKILL_DIR_NAME: &str = "browser-control-skill";
 /// 技能部署的 runtime（与 skill_center 的 adapter id 对齐）。
 const SKILL_RUNTIMES: [&str; 3] = ["claude_code", "codex", "kimi_code"];
+const EGO_SKILL_RUNTIMES: [&str; 2] = ["claude_code", "codex"];
+const EGO_ENGINE: &str = "Ego Lite CLI · ego-browser";
 
 fn default_true() -> bool {
     true
@@ -37,6 +38,7 @@ pub enum BrowserChannel {
     Auto,
     Chrome,
     Custom,
+    EgoLite,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +70,22 @@ impl Default for BrowserControlSettings {
     }
 }
 
+impl BrowserControlSettings {
+    fn uses_panel(&self) -> bool {
+        self.browser != BrowserChannel::EgoLite && self.prefer_panel
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EgoConnection {
+    Unsupported,
+    NotFound,
+    NeedsCheck,
+    Unavailable,
+    Ready,
+}
+
 /// 面板状态行：设置页与桥接脚本都关心面板 CDP 通道是否活着。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +98,7 @@ pub struct BrowserControlStatus {
     /// 内置面板接管状态（None = 未启用面板优先 / 平台不支持）。
     pub panel: Option<String>,
     pub warning: Option<String>,
+    pub ego_connection: Option<EgoConnection>,
 }
 
 // ---- 设置持久化 ----
@@ -158,6 +177,7 @@ fn resolve_browser_with_chrome_candidates(
     let missing_hint =
         "未找到可用的 Chrome，请安装 Chrome 后重试，或在浏览器控制设置里选择自定义路径";
     match settings.browser {
+        BrowserChannel::EgoLite => bail!("Ego Lite 使用 ego-browser CLI"),
         BrowserChannel::Custom => {
             let path = PathBuf::from(settings.custom_path.trim());
             if settings.custom_path.trim().is_empty() || !path.is_file() {
@@ -259,13 +279,13 @@ pub(crate) fn resolve_engine() -> Result<EngineLaunch> {
 }
 
 fn resolve_control_browser(settings: &BrowserControlSettings) -> Result<ResolvedBrowser> {
-    if cfg!(target_os = "macos") && settings.prefer_panel {
+    if cfg!(target_os = "macos") && settings.uses_panel() {
         Ok(ResolvedBrowser { engine_args: Vec::new(), label: "内置 WKWebView".into() })
     } else { resolve_browser(settings) }
 }
 
 fn resolve_control_engine(settings: &BrowserControlSettings) -> Result<EngineLaunch> {
-    if cfg!(target_os = "macos") && settings.prefer_panel {
+    if cfg!(target_os = "macos") && settings.uses_panel() {
         let node = which::which("node").context("未找到 Node.js；面板 MCP 接入需要 Node.js 22+")?.display().to_string();
         Ok(EngineLaunch { command: node.clone(), node_path: node, args: Vec::new(), label: "内置 WKWebView MCP 适配器".into(), note: None })
     } else { resolve_engine() }
@@ -342,10 +362,13 @@ pub fn refresh_installed_skill(app: &AppHandle) {
             return Ok(());
         }
         let path = config_dir.join(SKILL_DIR_NAME).join("SKILL.md");
-        let builtin = include_str!("../../skills/browser-control/SKILL.md");
-        let native_migration = cfg!(target_os = "macos") && settings.prefer_panel &&
-            native_panel_entry_drifted(&mcp::load()?, &config_dir);
-        if native_migration || std::fs::read_to_string(path).ok().as_deref() != Some(builtin) {
+        let needs_sync = if settings.browser == BrowserChannel::EgoLite {
+            has_browser_mcp(&mcp::load()?) || ego_skill_needs_sync(&app.state::<SkillCenter>(), &config_dir)?
+        } else {
+            (cfg!(target_os = "macos") && settings.uses_panel() && native_panel_entry_drifted(&mcp::load()?, &config_dir))
+                || std::fs::read_to_string(path).ok().as_deref() != Some(skill_source(settings.browser))
+        };
+        if needs_sync {
             let outcome = sync(&settings, &app.state::<SkillCenter>())?;
             for warning in outcome.warnings {
                 eprintln!("[crewvela] 浏览器控制升级：{warning}");
@@ -412,14 +435,35 @@ pub(crate) fn build_mcp_config(
 
 // ---- 技能同步 ----
 
-fn materialize_skill_at(config_dir: &Path) -> Result<PathBuf> {
+fn skill_source(browser: BrowserChannel) -> &'static str {
+    if browser == BrowserChannel::EgoLite {
+        include_str!("../resources/ego-lite-browser-control.md")
+    } else {
+        include_str!("../../skills/browser-control/SKILL.md")
+    }
+}
+
+fn materialize_skill_at(config_dir: &Path, browser: BrowserChannel) -> Result<PathBuf> {
     let dir = config_dir.join(SKILL_DIR_NAME);
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(
-        dir.join("SKILL.md"),
-        include_str!("../../skills/browser-control/SKILL.md"),
-    )?;
+    std::fs::write(dir.join("SKILL.md"), skill_source(browser))?;
     Ok(dir)
+}
+
+fn has_browser_mcp(servers: &[McpServerConfig]) -> bool {
+    servers.iter().any(|server| server.source_plugin.as_deref() == Some(BUILTIN_SOURCE_KEY))
+}
+
+fn ego_skill_needs_sync(center: &SkillCenter, config_dir: &Path) -> Result<bool> {
+    let path = config_dir.join(SKILL_DIR_NAME).join("SKILL.md");
+    if std::fs::read_to_string(path).ok().as_deref() != Some(skill_source(BrowserChannel::EgoLite)) {
+        return Ok(true);
+    }
+    let assets = center.asset_ids_by_source_ref(&skill_source_ref(config_dir))?;
+    match assets.as_slice() {
+        [asset] => Ok(center.deployment_ids_for_skill(asset)?.len() < EGO_SKILL_RUNTIMES.len()),
+        _ => Ok(true),
+    }
 }
 
 /// 清理同来源的历史版本资产（应用升级带来新 SKILL.md 时，旧资产及其部署先撤下）。
@@ -470,6 +514,9 @@ pub(crate) fn sync_at(
         if let Err(error) = undeploy_skill_everywhere(center, &skill_source_ref(config_dir)) {
             warnings.push(format!("撤下浏览器控制技能失败：{error:#}"));
         }
+        if settings.browser == BrowserChannel::EgoLite {
+            return Ok(ego_sync_outcome(warnings));
+        }
         return Ok(SyncOutcome {
             resolved_browser_label: resolve_control_browser(settings)
                 .map(|item| item.label)
@@ -481,11 +528,17 @@ pub(crate) fn sync_at(
         });
     }
 
+    if settings.browser == BrowserChannel::EgoLite {
+        mcp::remove_plugin_servers_at(mcp_file, BUILTIN_SOURCE_KEY)?;
+        deploy_browser_skill(config_dir, center, settings.browser, &mut warnings)?;
+        return Ok(ego_sync_outcome(warnings));
+    }
+
     let resolved_browser = resolve_control_browser(settings)?;
     let engine = resolve_control_engine(settings)?;
     // 面板优先（Windows）：物化桥接脚本并让 MCP 条目走它；面板端口文件由
     // browser_panel 创建面板时写入，桥接在实际工具调用前请求激活并确定模式。
-    let bridge_path = if settings.prefer_panel && cfg!(any(target_os = "windows", target_os = "macos")) {
+    let bridge_path = if settings.uses_panel() && cfg!(any(target_os = "windows", target_os = "macos")) {
         match materialize_bridge_at(config_dir) {
             Ok(path) => Some(path),
             Err(error) => {
@@ -503,8 +556,27 @@ pub(crate) fn sync_at(
     };
     let config = build_mcp_config(settings, &resolved_browser, &engine, bridge_path.as_deref());
     mcp::upsert_builtin_server_at(mcp_file, BUILTIN_SOURCE_KEY, config)?;
+    deploy_browser_skill(config_dir, center, settings.browser, &mut warnings)?;
+    if let Some(note) = &engine.note {
+        warnings.push(note.clone());
+    }
+    Ok(SyncOutcome {
+        resolved_browser_label: resolved_browser.label,
+        engine_label: engine.label,
+        warnings,
+    })
+}
 
-    let source_dir = materialize_skill_at(config_dir)?;
+fn ego_sync_outcome(warnings: Vec<String>) -> SyncOutcome {
+    SyncOutcome {
+        resolved_browser_label: "Ego Lite".into(),
+        engine_label: EGO_ENGINE.into(),
+        warnings,
+    }
+}
+
+fn deploy_browser_skill(config_dir: &Path, center: &SkillCenter, browser: BrowserChannel, warnings: &mut Vec<String>) -> Result<()> {
+    let source_dir = materialize_skill_at(config_dir, browser)?;
     let source_ref = source_dir.display().to_string();
     let imported = center
         .import(ImportSkillInput {
@@ -520,7 +592,8 @@ pub(crate) fn sync_at(
         .ok_or_else(|| anyhow!("导入浏览器控制技能失败：未识别到 SKILL.md"))?;
     let _ = center.set_trust(&asset.id, "trusted");
     retire_stale_skill_assets(center, &asset.id, &source_ref)?;
-    let deployments = SKILL_RUNTIMES
+    let runtimes: &[&str] = if browser == BrowserChannel::EgoLite { &EGO_SKILL_RUNTIMES } else { &SKILL_RUNTIMES };
+    let deployments = runtimes
         .iter()
         .map(|runtime| DeploySkillInput {
             skill_id: asset.id.clone(),
@@ -535,14 +608,7 @@ pub(crate) fn sync_at(
     if let Err(error) = center.deploy_batch(deployments) {
         warnings.push(format!("部署浏览器控制技能失败：{error:#}"));
     }
-    if let Some(note) = &engine.note {
-        warnings.push(note.clone());
-    }
-    Ok(SyncOutcome {
-        resolved_browser_label: resolved_browser.label,
-        engine_label: engine.label,
-        warnings,
-    })
+    Ok(())
 }
 
 fn skill_source_ref(config_dir: &Path) -> String {
@@ -729,7 +795,7 @@ impl PanelPageWait {
 
 /// 实际浏览器工具调用是否应打开内置面板。
 pub(crate) fn should_auto_open_panel(settings: &BrowserControlSettings) -> bool {
-    settings.enabled && settings.prefer_panel && cfg!(target_os = "windows")
+    settings.enabled && settings.uses_panel() && cfg!(target_os = "windows")
 }
 
 /// 内置面板 CDP 是否就绪（端口文件 + HTTP /json/version 探活）。
@@ -915,13 +981,75 @@ fn window_scale<R: tauri::Runtime>(app: &AppHandle<R>) -> f64 {
         .unwrap_or(1.0)
 }
 
+fn ego_connection(probe: bool) -> EgoConnection {
+    if !cfg!(any(target_os = "windows", target_os = "macos")) {
+        return EgoConnection::Unsupported;
+    }
+    let Ok(executable) = which::which("ego-browser") else {
+        return EgoConnection::NotFound;
+    };
+    if !probe {
+        return EgoConnection::NeedsCheck;
+    }
+    probe_ego_cli(&executable)
+}
+
+fn probe_ego_cli(executable: &Path) -> EgoConnection {
+    const PROBE: &str = "const spaces = await listTaskSpaces(); if (Array.isArray(spaces) === false) throw Error('Ego Lite is unavailable');";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    if run_ego_check(executable, &["skill"], deadline)
+        && run_ego_check(executable, &["nodejs", "-e", PROBE], deadline)
+    {
+        EgoConnection::Ready
+    } else {
+        EgoConnection::Unavailable
+    }
+}
+
+fn run_ego_check(executable: &Path, args: &[&str], deadline: std::time::Instant) -> bool {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let Ok(mut child) = command
+        .args(args)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    else {
+        return false;
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 /// 面板读取：设置 + 当前解析状态；若 MCP 条目与设置漂移（外部编辑配置后
 /// 手动停用/删除），以 browser-control.json 为准修复 enabled 状态。
 fn status(app: &AppHandle) -> Result<BrowserControlStatus> {
     let config_dir = crate::providers::config_dir()?;
     let settings = load_settings_at(&settings_path_at(&config_dir))?;
     let center = app.state::<SkillCenter>();
-    let panel = if settings.prefer_panel {
+    if settings.browser == BrowserChannel::EgoLite {
+        let outcome = if settings.enabled && (has_browser_mcp(&mcp::load()?) || ego_skill_needs_sync(&center, &config_dir)?) {
+            sync(&settings, &center)?
+        } else {
+            ego_sync_outcome(Vec::new())
+        };
+        return Ok(status_from(&settings, &outcome, None));
+    }
+    let panel = if settings.uses_panel() {
         summarize_panel(&config_dir)
     } else {
         None
@@ -933,7 +1061,7 @@ fn status(app: &AppHandle) -> Result<BrowserControlStatus> {
             .iter()
             .find(|server| server.source_plugin.as_deref() == Some(BUILTIN_SOURCE_KEY))
         {
-            Some(entry) => !entry.enabled || (cfg!(target_os = "macos") && settings.prefer_panel &&
+            Some(entry) => !entry.enabled || (cfg!(target_os = "macos") && settings.uses_panel() &&
                 native_panel_entry_drifted(&servers, &config_dir)),
             None => true,
         };
@@ -952,6 +1080,7 @@ fn status(app: &AppHandle) -> Result<BrowserControlStatus> {
             .unwrap_or_else(|| "未解析（缺少 Node.js 或 @playwright/mcp）".into()),
         panel,
         warning: None,
+        ego_connection: None,
     })
 }
 
@@ -966,6 +1095,7 @@ fn status_from(
         engine: outcome.engine_label.clone(),
         panel,
         warning: outcome.warnings.first().cloned(),
+        ego_connection: (settings.browser == BrowserChannel::EgoLite).then(|| ego_connection(false)),
     }
 }
 
@@ -974,7 +1104,7 @@ fn save(app: AppHandle, settings: BrowserControlSettings) -> Result<BrowserContr
         bail!("选择自定义浏览器时必须填写可执行文件路径");
     }
     let config_dir = crate::providers::config_dir()?;
-    let panel = if settings.prefer_panel {
+    let panel = if settings.uses_panel() {
         summarize_panel(&config_dir)
     } else {
         None
@@ -987,8 +1117,10 @@ fn save(app: AppHandle, settings: BrowserControlSettings) -> Result<BrowserContr
         return Ok(status_from(&settings, &outcome, panel));
     }
     // 开启前先校验浏览器与引擎可解析，失败则不落盘（保持原状态）。
-    resolve_control_browser(&settings)?;
-    resolve_control_engine(&settings)?;
+    if settings.browser != BrowserChannel::EgoLite {
+        resolve_control_browser(&settings)?;
+        resolve_control_engine(&settings)?;
+    }
     save_settings_at(&settings_path_at(&config_dir), &settings)?;
     let center = app.state::<SkillCenter>();
     let outcome = sync(&settings, &center)?;
@@ -1008,6 +1140,11 @@ pub fn browser_control_save(
     settings: BrowserControlSettings,
 ) -> Result<BrowserControlStatus, String> {
     save(app, settings).map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+pub async fn browser_control_ego_probe() -> Result<EgoConnection, String> {
+    crate::blocking_command(|| Ok(ego_connection(true))).await
 }
 
 #[cfg(test)]
@@ -1096,8 +1233,41 @@ mod tests {
         // 平台门控：Windows 上三条件齐才开；其他平台恒关。
         let expected = cfg!(target_os = "windows");
         assert_eq!(should_auto_open_panel(&base), expected);
+        assert!(!should_auto_open_panel(&BrowserControlSettings { browser: BrowserChannel::EgoLite, ..base.clone() }));
         assert!(!should_auto_open_panel(&BrowserControlSettings { prefer_panel: false, ..base.clone() }));
         assert!(!should_auto_open_panel(&BrowserControlSettings { enabled: false, ..base }));
+    }
+
+    #[test]
+    fn ego_lite_uses_its_own_skill_and_is_not_a_playwright_browser() {
+        let dir = temp_dir();
+        let ego: BrowserControlSettings = serde_json::from_str(r#"{"enabled":true,"browser":"ego_lite"}"#).unwrap();
+        assert_eq!(ego.browser, BrowserChannel::EgoLite);
+        assert!(ego.prefer_panel);
+        assert!(!ego.uses_panel());
+        assert!(resolve_browser_with_chrome_candidates(&ego, &[]).is_err());
+
+        let source = materialize_skill_at(&dir, ego.browser).unwrap().join("SKILL.md");
+        let guide = std::fs::read_to_string(&source).unwrap();
+        assert!(guide.contains("name: browser-control"));
+        assert!(guide.contains("ego-browser skill"));
+        assert!(!guide.contains("Playwright"));
+        materialize_skill_at(&dir, BrowserChannel::Auto).unwrap();
+        assert!(std::fs::read_to_string(source).unwrap().contains("@playwright/mcp"));
+        assert_eq!(probe_ego_cli(&dir.join("missing-ego-browser")), EgoConnection::Unavailable);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ego_connection_checks_both_the_guide_and_runtime() {
+        let dir = temp_dir();
+        let cli = dir.join("ego browser fixture.cmd");
+        std::fs::write(&cli, "@echo off\r\nif \"%~1\"==\"skill\" exit /b 0\r\nif \"%~1\"==\"nodejs\" if \"%~2\"==\"-e\" exit /b 0\r\nexit /b 1\r\n").unwrap();
+        assert_eq!(probe_ego_cli(&cli), EgoConnection::Ready);
+        std::fs::write(&cli, "@echo off\r\nif \"%~1\"==\"skill\" exit /b 0\r\nexit /b 1\r\n").unwrap();
+        assert_eq!(probe_ego_cli(&cli), EgoConnection::Unavailable);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1522,7 +1692,7 @@ mod tests {
         let entry = build_mcp_config(&settings(true, BrowserChannel::Auto), &browser, &engine, None);
         mcp::upsert_builtin_server_at(&mcp_file, BUILTIN_SOURCE_KEY, entry).unwrap();
 
-        let source = materialize_skill_at(&dir).unwrap();
+        let source = materialize_skill_at(&dir, BrowserChannel::Auto).unwrap();
         assert!(source.join("SKILL.md").is_file());
         let imported = center
             .import(ImportSkillInput {

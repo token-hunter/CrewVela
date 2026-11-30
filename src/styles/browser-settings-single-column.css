@@ -127,3 +127,15 @@
 @media (max-width: 460px) {
   .settings-dialog.settings-native .browser-settings .browser-channel-field { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
+.browser-settings .browser-ego-controls {
+  display: grid;
+  gap: 8px;
+}
+
+.browser-settings .browser-ego-controls p { margin: 0; }
+
+.browser-settings .browser-ego-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

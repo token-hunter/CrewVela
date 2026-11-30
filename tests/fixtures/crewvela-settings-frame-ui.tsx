@@ -37,6 +37,7 @@ if (params.get("mock") === "browser") {
   let browser = structuredClone(BROWSER_CONTROL_PREVIEW);
   let failNext = params.get("fail") === "1";
   let failRead = params.get("failRead") === "1";
+  let egoChecks = 0;
   (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
     if (command === "browser_control_get") {
       if (failRead) { failRead = false; throw Error("回归测试：读取失败"); }
@@ -45,9 +46,12 @@ if (params.get("mock") === "browser") {
     if (command === "browser_control_save") {
       await new Promise(resolve => setTimeout(resolve, 800));
       if (failNext) { failNext = false; throw Error("回归测试：写入失败"); }
-      browser = { ...browser, settings: args.settings, resolvedBrowser: args.settings.browser === "custom" ? args.settings.customPath : "Chrome（/fixture/chrome）" };
+      browser = args.settings.browser === "ego_lite"
+        ? { settings: args.settings, resolvedBrowser: "Ego Lite", engine: "Ego Lite CLI · ego-browser", panel: null, warning: null, egoConnection: "needs_check" }
+        : { ...BROWSER_CONTROL_PREVIEW, settings: args.settings, resolvedBrowser: args.settings.browser === "custom" ? args.settings.customPath : "Chrome（/fixture/chrome）" };
       return structuredClone(browser);
     }
+    if (command === "browser_control_ego_probe") return ++egoChecks === 1 ? "not_found" : "ready";
     if (command === "plugin:event|listen") return 1;
     if (command === "plugin:event|unlisten") return;
     throw Error(`此隔离页面未模拟 ${command}`);
@@ -119,7 +123,7 @@ const archive = Array.from({ length: archiveCount }, (_, index): SessionRecord =
 
 function Fixture() {
   const [open, setOpen] = useState(params.get("open") === "1");
-  const [appearance, setAppearance] = useState<AppAppearance>({ ...DEFAULT_APPEARANCE, theme, accent });
+  const [appearance, setAppearance] = useState<AppAppearance>({ ...DEFAULT_APPEARANCE, theme, accent, ...(params.get("patchbay") === "1" ? { browserControlSettingsStyle: "patchbay" } : {}) });
   useEffect(() => { document.documentElement.dataset.appearanceAccent = appearance.accent; }, [appearance.accent]);
   return <>
     <button type="button" onClick={() => setOpen(true)}>打开设置回归</button>

@@ -6791,6 +6791,7 @@ pub fn run() {
             worktree_lifecycle::worktree_lifecycle_save,
             browser_control::browser_control_get,
             browser_control::browser_control_save,
+            browser_control::browser_control_ego_probe,
             general_settings::general_settings_get,
             app_help::app_check_update,
             app_updater::app_download_update,
