@@ -28,6 +28,7 @@ export interface FormalPlanProps {
   onAdjust: () => void;
   onTasks: () => void;
   onTaskRecords: (taskId: string) => void;
+  onShowDiff?: (artifact: ArtifactRecord) => void;
 }
 
 type ProcessEntry = {
@@ -38,32 +39,55 @@ type ProcessEntry = {
   message?: ConversationMessage;
 };
 
-export function CommitDiff({ artifact }: { artifact: ArtifactRecord }) {
+export function CommitDiff({ artifact, onShowDiff }: { artifact: ArtifactRecord; onShowDiff?: (artifact: ArtifactRecord) => void }) {
+  const t = useTranslation();
+  const [open, setOpen] = useState(false);
+  return onShowDiff
+    ? <button className="conversation-text-button" type="button" onClick={() => onShowDiff(artifact)}><CaretRight size={14} />{t("查看改动")}</button>
+    : <details onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>{t("查看改动")}</summary>
+      {open && <CommitDiffContent artifact={artifact} />}
+    </details>;
+}
+
+export function CommitDiffContent({ artifact, files = false }: { artifact: ArtifactRecord; files?: boolean }) {
   const t = useTranslation();
   const { uri, contentHash } = artifact;
-  const [open, setOpen] = useState(false);
   const [diff, setDiff] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [selectedFile, setSelectedFile] = useState(0);
   useEffect(() => {
-    if (!open || diff !== null || error) return;
+    if (diff !== null || error) return;
     let current = true;
     void invoke<string>("git_diff", { cwd: uri, path: null, area: "commit", base: contentHash })
       .then(value => { if (current) setDiff(value); })
       .catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; };
-  }, [uri, contentHash, open, diff, error]);
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t("查看改动")}</summary>
-    {open && (error
-      ? <div role="alert">{error} <button type="button" onClick={() => setError("")}>{t("重试")}</button></div>
-      : diff === null ? <p role="status">{t("正在读取提交差异…")}</p>
-        : <pre>{diff || t("此提交没有文件差异")}</pre>)}
-  </details>;
+  }, [uri, contentHash, diff, error]);
+  if (error) return <div role="alert">{error} <button type="button" onClick={() => setError("")}>{t("重试")}</button></div>;
+  if (diff === null) return <p role="status">{t("正在读取提交差异…")}</p>;
+  if (!diff || !files) return <pre>{diff || t("此提交没有文件差异")}</pre>;
+  const patches = diff.split(/(?=^diff --git )/mu).filter(Boolean);
+  const filename = (patch: string) => {
+    const header = patch.split(/^@@/mu, 1)[0];
+    const destination = /^(?:rename|copy) to (.+)$/mu.exec(header)?.[1];
+    if (destination) return destination;
+    const paths = [...header.matchAll(/^(?:\+\+\+|---) (\S[^\r\n]*)/gmu)]
+      .map(match => match[1].trim()).filter(path => path !== "/dev/null");
+    const path = paths[paths.length - 1] ?? /^diff --git .+ ("?b\/[^\r\n]+)$/mu.exec(header)?.[1];
+    return path?.replace(/^"(.*)"$/u, "$1").replace(/^[ab]\//u, "") ?? t("改动详情");
+  };
+  return <div className="team-workspace-diff">
+    <div className="team-workspace-changed-files">{patches.map((patch, index) =>
+      <button type="button" key={index} aria-pressed={selectedFile === index} onClick={() => setSelectedFile(index)}>{filename(patch)}</button>)}</div>
+    <pre><code>{(patches[selectedFile] ?? diff).split("\n").map((line, index) => <span
+      key={index} data-line={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : undefined}>{line || "\u00a0"}</span>)}</code></pre>
+  </div>;
 }
 
 export function FormalConversationPlan({
   plan, snapshot, blocked, paused, approvalsDisabled, timelineMessages = [], rawReply, onChanged,
-  onConfirm, onCodexLogin, onAdjust, onTasks, onTaskRecords, onOpenExecution,
+  onConfirm, onCodexLogin, onAdjust, onTasks, onTaskRecords, onOpenExecution, onShowDiff,
 }: FormalPlanProps) {
   const t = useTranslation();
   const [processOpen, setProcessOpen] = useState(false);
@@ -174,7 +198,7 @@ export function FormalConversationPlan({
         {deliveries.map(({ task, artifact }) => <li key={artifact.id}>
           <span><GitCommit size={16} aria-hidden="true" />{task.title}</span>
           {artifact.contentHash && <code title={artifact.contentHash}>{artifact.contentHash.slice(0, 12)}</code>}
-          {artifact.artifactType === "git_commit" && artifact.contentHash && <CommitDiff artifact={artifact} />}
+          {artifact.artifactType === "git_commit" && artifact.contentHash && <CommitDiff artifact={artifact} onShowDiff={onShowDiff} />}
           {artifact.artifactType === "review" && <details><summary>{t("查看审查结果")}</summary><ConversationMarkdown body={artifact.summary} /></details>}
         </li>)}
       </ul>}

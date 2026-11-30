@@ -15,7 +15,7 @@ export function ConversationPlanCard(props: PlanCardProps) {
   return props.plan.managed ? <ManagedConversationPlan {...props} /> : <FormalConversationPlan {...props} />;
 }
 
-function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords, onStop }: PlanCardProps) {
+function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords, onStop, onShowDiff }: PlanCardProps) {
   const t = useTranslation();
   const managed = plan.managed!;
   const done = managed.status === "completed";
@@ -55,7 +55,7 @@ function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords
         </span>}
       </div>}
       {verification && <div className="grok-cmd-box grok-delivery-cmd"><code title={verification}>{verification}</code></div>}
-      {finalCommit && <CommitDiff key={finalCommit.id} artifact={finalCommit} />}
+      {finalCommit && <CommitDiff key={finalCommit.id} artifact={finalCommit} onShowDiff={onShowDiff} />}
       {onCodexLogin && waiting && <button type="button" className="grok-pill-btn primary" disabled={blocked} onClick={onCodexLogin}>{t("登录 Codex")}</button>}
       {onStop && <button type="button" className="conversation-text-button" disabled={blocked} onClick={onStop}>{t("停止本轮")}</button>}
       <details className="formal-plan-process">

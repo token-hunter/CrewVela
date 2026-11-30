@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowClockwise, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SidebarSimple, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationMentionHighlight } from "./ConversationMentionHighlight";
@@ -27,22 +27,25 @@ import { ConversationRoundMetrics } from "./ConversationRoundMetrics";
 import { CollaborationTemplateShortcuts } from "./CollaborationTemplateShortcuts";
 import { conversationMemberActivity } from "../conversationActivity";
 import { ConversationPlanCard } from "./ConversationPlanCard";
+import { CollaborationWorkspaceTools, type CollaborationWorkspaceTool } from "./CollaborationWorkspaceTools";
+import "../styles/collaboration-workspace.css";
 import { ConversationHistoryDialog, conversationTitle } from "./ConversationHistoryDialog";
 import { ConversationSwitcher, ConversationTopicStrip } from "./ConversationSwitcher";
 import { ConversationDelegationDetails } from "./ConversationDelegationDetails";
 import { ConversationTaskView } from "./ConversationTaskView";
 import { AgentMentionMenu, type AgentMentionOption } from "./AgentMentionMenu";
+import { ConversationSkillMenu, type SkillMenuRow } from "./ConversationSkillMenu";
 import { CollaborationProjectDialog } from "./CollaborationProjectDialog";
 import { CollaborationProjectNavigation } from "./CollaborationProjectNavigation";
 import { GrokExecutionDrawer } from "./GrokExecutionDrawer";
 import { UnverifiedRunNotice } from "./UnverifiedRunNotice";
 import { Modal } from "./ui/Modal";
-import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, teamConversationRequest, redirectsTeamWork, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, hasTeamAllMention, latestConversationRound, orderedConversationMessages, TEAM_ALL_MENTION } from "../collaborationConversation";
+import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, teamConversationRequest, teamConversationSkill, teamSkillTrigger, redirectsTeamWork, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, hasTeamAllMention, latestConversationRound, orderedConversationMessages, TEAM_ALL_MENTION } from "../collaborationConversation";
 import { RUNTIME_LABELS } from "../runtimeLogos";
 import { visibleProjectTasks } from "../collaborationTasks";
 import { hasMentionToken, mentionTextSegments, selectMentionTokens } from "../multiAgentMention";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import type { AgentProfile, AgentRun, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationOriginalSession, ConversationPermissionMode, ConversationRound, ConversationSendInput, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
+import type { AgentProfile, AgentRun, ArtifactRecord, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationOriginalSession, ConversationPermissionMode, ConversationRound, ConversationSendInput, ConversationSkillOption, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
 import "../styles/collaboration-conversation.css";
 import "../styles/team-work-views.css";
 import "../styles/conversation-member-activity.css";
@@ -105,6 +108,7 @@ function sendPayload(item: PendingSend): ConversationSendInput {
     ...(item.isolatedDelivery ? { isolatedDelivery: true } : {}),
     ...(item.integrationOwner ? { integrationOwner: item.integrationOwner } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+    ...(item.skill ? { skill: item.skill } : {}),
     intent: item.intent ?? "chat", nativeCapabilities: item.nativeCapabilities ?? false,
     maxRounds: item.maxRounds ?? (item.intent === "exchange" ? 3 : 1), maxDurationSeconds: item.maxDurationSeconds ?? 600 };
 }
@@ -122,6 +126,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const [execDrawerOpen, setExecDrawerOpen] = useState(false);
   const [railPreference, setRailPreference] = useState<boolean | null>(null);
   const [wideWorkArea, setWideWorkArea] = useState(false);
+  const [workspaceTool, setWorkspaceTool] = useState<CollaborationWorkspaceTool>("changes");
+  const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState<boolean | null>(null);
+  const [skillCatalog, setSkillCatalog] = useState<{ project: string; items: ConversationSkillOption[]; error: string }>();
+  const [inspectedCommit, setInspectedCommit] = useState<{ conversationId: string; artifact: ArtifactRecord }>();
   const [workTarget, setWorkTarget] = useState<CollaborationWorkItem | null>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const workLayout = useRef<HTMLDivElement>(null);
@@ -517,6 +525,26 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const mentionTokens = useMemo(() => agents.filter(agent => supported.includes(agent.runtimeKind) && isRuntimeEnabled(agent.runtimeKind))
     .map(agent => conversationMentionToken(agent, agents)), [agents, supported, isRuntimeEnabled]);
   const intentFor = (body: string) => archivedRuleId ? "read_only" : teamConversationRequest(body, mentionTokens);
+  const releaseSkillIntent = (body: string) => {
+    const skill = teamConversationSkill(body, mentionTokens);
+    return skill ? intentFor(skill.arguments) === "read_only" ? "read_only" : "chat" : intentFor(body);
+  };
+  useEffect(() => {
+    if (!projectId || !active) return;
+    let cancelled = false;
+    setSkillCatalog(undefined);
+    void invoke<ConversationSkillOption[]>("ma_conversation_skills", { projectId }).then(items => {
+      if (!cancelled) setSkillCatalog({ project: projectId, items: Array.isArray(items) ? items : [], error: "" });
+    }, reason => {
+      if (!cancelled) setSkillCatalog({ project: projectId, items: [], error: String(reason) });
+    });
+    return () => { cancelled = true; };
+  }, [projectId, active]);
+  const currentSkillCatalog = skillCatalog?.project === projectId ? skillCatalog : undefined;
+  const skillRecipients = (route: ReturnType<typeof chatRoute>) => (route.chatDispatch?.kind === "assigned"
+    ? [route.chatDispatch.agentId] : route.ids).flatMap(id => agents.filter(agent => agent.id === id));
+  const skillAvailability = (name: string, targets: AgentProfile[]) => targets.length > 0 && targets.every(agent =>
+    currentSkillCatalog?.items.some(option => option.name === name && option.runtime === agent.runtimeKind));
   const planHasMentions = planIssues.length > 0 && mentionTokens.some(token => hasMentionToken(draft, token));
   const discussing = conversationIsActive(round);
   const activityTicking = discussing || !!conversation?.messages.some(message=>message.senderType === "agent" && message.status === "needs_decision" && snapshot?.runs.some(run=>run.id === message.runId && ["starting","running","waiting_input","waiting_approval"].includes(run.status)));
@@ -730,7 +758,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     const stillOpen = () => mounted.current && currentProject.current === projectId && currentConversation.current === conversationId;
     if ((!body && !draftFiles.length) || Array.from(body).length > 32000) { setOperationError("请输入消息或添加附件，消息最多 32000 字符。"); return; }
     try {
-      const intent = intentFor(body);
+      const skill = teamConversationSkill(body, mentionTokens);
+      const intent = releaseSkillIntent(body);
       const managed = intent === "automatic";
       const runningPlan = managed ? conversation.executionPlans.find(plan => plan.managed?.target.isolatedDelivery && plan.managed.status === "running") : undefined;
       if (runningPlan && !redirectsTeamWork(body)) throw Error("团队正在处理本轮任务。你可以先提问，或用「本轮改成…」调整方向。");
@@ -738,6 +767,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       const rule = archivedRuleId ? conversation?.archivedTaskRules?.find(value => value.id === archivedRuleId) : undefined;
       const chat = mode === "discussion";
       const chatRouting = chat ? chatRoute(body, projectId, rule?.agentId ?? undefined) : undefined;
+      if (skill) {
+        if (intent !== "chat" || !chatRouting || chatRouting.intent !== "chat") throw Error(t("技能仅可用于原生团队对话"));
+        if (!skillAvailability(skill.name, skillRecipients(chatRouting))) throw Error(t("当前收件成员无法使用技能 /{name}", { name: skill.name }));
+      }
       const ids = chatRouting?.ids ?? conversationRecipients(body, managed ? availablePlanMembers : selected, agents, projectId);
       if (managed && !mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))
         && !/(并行|分别|交叉|前后端|前端与后端|联调成员|集成成员|parallel|cross.review)/iu.test(body)) {
@@ -769,6 +802,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       const item: PendingSend = { projectId, expectedConversationId: conversation.conversation.id, clientMessageId: crypto.randomUUID(), body, participantAgentIds: ids, mode, ...routing,
         managed, isolatedDelivery: managed, integrationOwner, nativeCapabilities: intent === "chat" || intent === "plan",
         permissionMode: intent === "chat" ? permissionMode : undefined,
+        skill: skill?.name,
         taskRules: rule ? { tools: "research", archivedRuleId: rule.id } : undefined, interrupt: !managed && discussing && !queue, queue };
       if (chat && !hasTeamAllMention(body) && ids.length === 1 && mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))) item.rememberRecipientId = ids[0];
       setPlanIssues([]);
@@ -823,7 +857,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         // Editing plain text keeps the currently queued recipients. An explicit @ can change them.
         const original = message.queuedInput.participantAgentIds;
         const all = hasTeamAllMention(clean);
-        const nativeCapabilities = !!message.queuedInput.nativeCapabilities && intentFor(clean) === "chat";
+        const nativeCapabilities = !!message.queuedInput.nativeCapabilities && releaseSkillIntent(clean) === "chat";
+        const skill = teamConversationSkill(clean, mentionTokens)?.name;
+        if (skill && (skill !== message.queuedInput.skill || !nativeCapabilities)) throw Error(t("排队消息不可更换技能"));
         const available = all ? availableBroadcastRecipients(!nativeCapabilities) : original.filter(id => availableRecipients.includes(id));
         const ids = conversationRecipients(clean, available, agents, projectId);
         if (!all && !mentionTokens.some(token => hasMentionToken(conversationRoutingText(clean), token)) && ids.length !== original.length) {
@@ -834,7 +870,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         const routing = conversationChatDispatch(clean, agents.filter(agent => ids.includes(agent.id)), undefined,
           previous?.kind === "assigned" ? previous.agentId : preferredReplyId, previous?.kind === "parallel");
         input = { ...message.queuedInput, body: clean, participantAgentIds: ids, ...routing,
-          nativeCapabilities, permissionMode: nativeCapabilities ? message.queuedInput.permissionMode : undefined,
+          nativeCapabilities, permissionMode: nativeCapabilities ? message.queuedInput.permissionMode : undefined, skill,
           chatDispatch: routing.chatDispatch, maxRounds: routing.intent === "exchange" ? 3 : 1 };
       }
       const result = await mutationCall("ma_conversation_change_queued", {
@@ -1072,7 +1108,28 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const mentionSegments = useMemo(() => mentionTextSegments(draft, allMentioned ? [...mentionTokens, TEAM_ALL_MENTION] : mentionTokens), [draft, mentionTokens, allMentioned]);
   const highlightMentions = !composingMention && mentionSegments.some(segment => segment.mention);
   const partialMention = draft.slice(0, mentionCursor).match(/(?:^|\s)@([^@\n]*)$/u);
-  const mentionMatch = partialMention && !/^all[\s，。！？：,.!?:]/iu.test(partialMention[1]) ? partialMention : null;
+  const skillMatch = mentionOpen && !composingMention && projectId ? teamSkillTrigger(draft, mentionCursor, mentionTokens) : undefined;
+  const mentionMatch = !skillMatch && partialMention && !/^all[\s，。！？：,.!?:]/iu.test(partialMention[1]) ? partialMention : null;
+  const skillRows: SkillMenuRow[] = (() => {
+    if (!skillMatch || !currentSkillCatalog || !projectId) return [];
+    let targets: AgentProfile[] = [];
+    try { targets = skillRecipients(chatRoute(draft, projectId)); } catch { /* Preserve the specific recipient error on submit. */ }
+    const matches = currentSkillCatalog.items.filter(item => item.name.toLowerCase().includes(skillMatch.query)
+      || item.description.toLowerCase().includes(skillMatch.query));
+    return [...new Map(matches.map(item => [item.name, item])).values()].map(item => ({
+      name: item.name, description: item.description, memberNames: targets.map(agent => agent.name).join("、"),
+      available: skillAvailability(item.name, targets),
+    })).sort((a, b) => Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
+  })();
+  const skillIndex = Math.min(mentionIndex, Math.max(0, skillRows.length - 1));
+  const selectSkill = (row: SkillMenuRow) => {
+    if (!skillMatch || !row.available) return;
+    const prefix = `${draft.slice(0, skillMatch.start)}/${row.name} `;
+    changeDraft(prefix + draft.slice(skillMatch.end).trimStart());
+    setMentionOpen(false);
+    setMentionCursor(prefix.length);
+    requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(prefix.length, prefix.length); });
+  };
   const mentionCandidates: AgentMentionOption[] = agents.filter(agent => supported.includes(agent.runtimeKind) && isRuntimeEnabled(agent.runtimeKind)).map(agent => ({ key: agent.id, kind: "agent", agentId: agent.id, token: conversationMentionToken(agent, agents), description: t(COLLABORATION_ROLE_LABELS[agent.role]), section: "具体 Agent", runtimeKind: agent.runtimeKind, runtimeLabel: RUNTIME_LABELS[agent.runtimeKind], avatarId: agent.avatarId }));
   const mentionQuery = mentionMatch?.[1].toLocaleLowerCase() ?? "";
   const namedMentionOptions = mentionCandidates.filter(option => option.token.toLocaleLowerCase().includes(mentionQuery)).sort((a, b) =>
@@ -1125,7 +1182,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   };
   const inputText = conversationRoutingText(draft);
   const mentionCount = new Set(mentionTokens.filter(token => hasMentionToken(inputText, token))).size;
-  const draftIntent = intentFor(draft);
+  const draftIntent = releaseSkillIntent(draft);
   const planning = draftIntent === "automatic" || draftIntent === "plan";
   const showChatRecipient = !planning && !mentionCount && !!chatRecipientId && !conversationRequestsGroup(draft);
   const previewChatScope = () => {
@@ -1161,6 +1218,13 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     formalPlanMessages.set(plan.id, matching);
   }
   const renderPlan = (plan: ConversationExecutionPlan, rawReply?: string) => <><ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot}
+    onShowDiff={projectOverview && active && workView === "chat" && conversation ? artifact => {
+      setInspectedCommit({ conversationId: conversation.conversation.id, artifact });
+      setWorkspaceTool("changes");
+      setWorkspaceToolsOpen(true);
+      setRailPreference(false);
+      setExecDrawerOpen(false);
+    } : undefined}
     onStop={plan.managed?.target.isolatedDelivery && plan.managed.status === "running" && conversation?.executionPlans.some(activePlan => activePlan.id === plan.id)
       ? () => { void mutationCall("ma_conversation_stop_isolated_plan", {
         projectId, conversationId: conversation.conversation.id, planId: plan.id,
@@ -1227,6 +1291,16 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const showExecDrawer = projectOverview && workView === "chat" && execDrawerOpen && !delegation;
   const showWorkRail = !!(active && conversation && projectId && workView === "chat" && !delegation && !showExecDrawer
     && railPreference);
+  const toolsOpen = workspaceToolsOpen ?? wideWorkArea;
+  const showWorkspaceTools = projectOverview && toolsOpen && !delegation && !showExecDrawer && !showWorkRail && workView === "chat";
+  const inspectedArtifact = inspectedCommit && inspectedCommit.conversationId === conversationId
+    && inspectedCommit.artifact.projectId === projectId ? inspectedCommit.artifact : undefined;
+  const lastDelivery = [...(conversation?.executionPlans ?? [])].reverse().find(plan =>
+    plan.projectId === projectId && plan.managed?.status === "completed" && plan.managed.commit)?.managed;
+  const workspaceArtifact = inspectedArtifact ?? (lastDelivery && snapshot?.artifacts.find(artifact =>
+    artifact.projectId === projectId && artifact.taskId === lastDelivery.finalTaskId
+    && artifact.artifactType === "git_commit" && artifact.contentHash === lastDelivery.commit));
+  const workspaceRoot = snapshot?.project.id === projectId ? snapshot?.project.rootPath ?? null : null;
   const sourceItem = active && sourceId ? workItems.find(item => item.id === sourceId && item.projectId === projectId) : undefined;
   const workToggle = workView === "chat" && !delegation && <button type="button" className="conversation-icon collab-work-toggle"
     aria-label={t(showWorkRail ? "收起任务队列" : "展开任务队列")} title={t("任务队列")} aria-expanded={showWorkRail}
@@ -1288,6 +1362,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
 
   return <div className={`collaboration-project-host${projectOverview ? " has-project-navigation" : ""}`} data-multi-agent-style="grok_noir" data-surface={projectOverview ? "bot" : "docked"}>
     {projectOverview && <CollaborationProjectNavigation active={active} projects={projects} projectId={projectId}
+      topics={active && projectId && conversation && <ConversationTopicStrip key={projectId} projectId={projectId}
+        currentId={conversation.conversation.id} currentTitle={currentTitle} busy={newConversationBlocked} fullWidth tree
+        revision={topicRevision} onSwitch={switchConversation} onCreate={startNewConversation} />}
       onSelect={chooseProject} onCreate={() => setCreatingProject(true)} onRename={async (id, name) => {
         const updated = await invoke<MultiAgentProject>("ma_rename_project", { projectId: id, name });
         if (mounted.current) {
@@ -1298,21 +1375,26 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         }
         return updated;
       }} />}
-    <div ref={workLayout} className={`conversation-delegation-layout${delegation ? " has-delegation" : showExecDrawer ? " has-grok-drawer" : showWorkRail && wideWorkArea ? " has-work-rail" : ""}`}>
+    <div ref={workLayout} className={`conversation-delegation-layout${delegation ? " has-delegation" : showExecDrawer ? " has-grok-drawer" : showWorkRail && wideWorkArea ? " has-work-rail" : showWorkspaceTools ? " has-workspace-tools" : ""}`}>
     <section className="collaboration-conversation team-work-views" aria-label={t("团队协作会话")}>
     <header className="conversation-header is-grok-noir">
       {projectOverview ? (
         <div className="grok-topbar">
           <div className="grok-top-left">
             <h1 className="collaboration-project-title" title={snapshot?.project.rootPath}>{projectTitleText}</h1>
-            {switcherEl}
+            {conversation && <><span className="team-workspace-crumb-separator" aria-hidden="true">/</span>
+              <span className="team-workspace-topic-title" title={currentTitle}>{t(currentTitle)}</span></>}
           </div>
           <div className="grok-top-center">{workView !== "chat" && modeTabsEl}</div>
           <div className="grok-top-right">
             {membersTriggerEl}
-            {(showWorkRail || workItems.some(item => item.group === "attention" && item.projectId !== projectId)) && workToggle}
+            {workToggle}
             {historyActionsEl}
             {settingsBtnEl}
+            <button type="button" className="conversation-icon" aria-label={t("协作工作面板")} aria-expanded={showWorkspaceTools}
+              onClick={() => { setRailPreference(false); setExecDrawerOpen(false); setWorkspaceToolsOpen(!showWorkspaceTools); }}>
+              <SidebarSimple size={18} aria-hidden="true" />
+            </button>
             {onReturnToSidebar && <span className="grok-return-to-sidebar">
               <button ref={modeButtonRef} type="button" className="conversation-icon" aria-label={t("返回辅助栏")} title={t("返回辅助栏")} onClick={onReturnToSidebar}>
                 <ArrowRight size={17} aria-hidden="true" />
@@ -1341,7 +1423,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         </>
       )}
     </header>
-    {active && workView === "chat" && projectId && conversation && <ConversationTopicStrip key={projectId} projectId={projectId}
+    {!projectOverview && active && workView === "chat" && projectId && conversation && <ConversationTopicStrip key={projectId} projectId={projectId}
       currentId={conversation.conversation.id} currentTitle={currentTitle} busy={newConversationBlocked} fullWidth={projectOverview}
       revision={topicRevision} onSwitch={switchConversation} onCreate={startNewConversation} />}
     {membersOpen === "header" && createPortal(<div id={membersId} ref={membersMenu} className="conversation-member-menu-wrap"
@@ -1502,7 +1584,6 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
                 if (run && task) void openManagedRunRecord(run, task);
                 else void openSessionRecord(null, { projectId: message.projectId, runId, agentName: t("团队成员"), request: "", reply: "", error: null });
               } : undefined} /> : null}
-            {requestRound && <ConversationRoundMetrics projectId={requestRound.projectId} roundId={requestRound.id} updatedAt={requestRound.updatedAt} />}
             {message.kind === "codex_login_required" && message.status === "failed" && <div className="conversation-progress">
               <span>{loginRetryRound === message.roundId ? "已登录，等待本轮结束后重试失败成员" : loggingIn ? "正在等待 Codex 登录…" : CODEX_LOGIN_REQUIRED}</span>
               <button type="button" className="conversation-text-button" disabled={loggingIn || !!loginRetryRound || busy || !!pending || !healthy || !active || (discussing && (round?.id !== message.roundId || !!planReplyRound))}
@@ -1542,7 +1623,14 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
               onOpen={openOriginal}
               onStop={message.roundId === round?.id && discussing ? () => void control("cancel") : undefined}
             />}
-            {!compactReply && copyAction}
+            {requestRound ? (
+              <ConversationRoundMetrics
+                projectId={requestRound.projectId}
+                roundId={requestRound.id}
+                updatedAt={requestRound.updatedAt}
+                trailingActions={!compactReply ? copyAction : undefined}
+              />
+            ) : (!compactReply && copyAction)}
           </div>
         </article>;
       })}
@@ -1600,8 +1688,22 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
          })}</div>}
         <div className="conversation-editor multi-agent-composer-editor" data-highlighted={highlightMentions}>
           {highlightMentions && <ConversationMentionHighlight textareaRef={editor} segments={mentionSegments}/> }
-           <textarea ref={editor} onCompositionStart={() => setComposingMention(true)} onCompositionEnd={() => setComposingMention(false)} aria-label={discussing ? t("给团队插话") : t("给团队发消息")} role="combobox" aria-expanded={mentionOpen && !!mentionMatch && (mentionOptions.length > 0 || mentionMultiple)} aria-controls="conversation-mentions" aria-activedescendant={mentionOpen && mentionOptions.length ? `conversation-mentions-option-${Math.min(mentionIndex, mentionOptions.length - 1)}` : undefined} value={draft} placeholder={t(planning ? "描述要一起完成的开发任务…" : "给团队发消息，@ 指定成员")} disabled={!projectId} onChange={event => { changeDraft(event.target.value); setMentionCursor(event.target.selectionStart); setMentionIndex(0); setMentionOpen(true); }} onSelect={event => { if (event.currentTarget.selectionStart !== mentionCursor) { setMentionCursor(event.currentTarget.selectionStart); setMentionOpen(true); } }} onKeyDown={event => {
+           <textarea ref={editor} onCompositionStart={() => setComposingMention(true)} onCompositionEnd={() => setComposingMention(false)} aria-label={discussing ? t("给团队插话") : t("给团队发消息")} role="combobox" aria-expanded={!!skillMatch || (mentionOpen && !!mentionMatch && (mentionOptions.length > 0 || mentionMultiple))} aria-controls={skillMatch ? "conversation-skills" : "conversation-mentions"} aria-activedescendant={skillMatch ? (skillRows.length ? `conversation-skill-${skillIndex}` : undefined) : mentionOpen && mentionOptions.length ? `conversation-mentions-option-${Math.min(mentionIndex, mentionOptions.length - 1)}` : undefined} value={draft} placeholder={t(planning ? "描述要一起完成的开发任务…" : "给团队发消息，@ 成员 · $ 技能 · / 技能")} disabled={!projectId} onChange={event => { changeDraft(event.target.value); setMentionCursor(event.target.selectionStart); setMentionIndex(0); setMentionOpen(true); }} onSelect={event => { if (event.currentTarget.selectionStart !== mentionCursor) { setMentionCursor(event.currentTarget.selectionStart); setMentionOpen(true); } }} onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (skillMatch) {
+              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); return; }
+              if (skillRows.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+                event.preventDefault();
+                setMentionIndex((skillIndex + (event.key === "ArrowDown" ? 1 : -1) + skillRows.length) % skillRows.length);
+                return;
+              }
+              if (event.key === "Enter" || event.key === "Tab") {
+                const skill = skillRows[skillIndex];
+                if (skill?.available || event.key === "Enter") event.preventDefault();
+                if (skill?.available) selectSkill(skill);
+                return;
+              }
+            }
             if (mentionOpen && mentionMatch && (mentionOptions.length || mentionMultiple)) {
               if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); return; }
               if (mentionOptions.length && ["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setMentionIndex(value => (value + (event.key === "ArrowDown" ? 1 : -1) + mentionOptions.length) % mentionOptions.length); return; }
@@ -1619,6 +1721,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
           }} />
         </div>
         {mentionOpen && mentionMatch && (mentionOptions.length > 0 || mentionMultiple) && <AgentMentionMenu id="conversation-mentions" options={mentionOptions} activeIndex={Math.min(mentionIndex, mentionOptions.length - 1)} onHighlight={setMentionIndex} onSelect={selectMentionOption} allSelected={allMentionsSelected} onSelectAll={selectAllMentions} multiple={mentionMultiple} selectedKeys={mentionSelection} selectedCount={selectedMentionOptions.length} onMultipleChange={enabled => { if (enabled !== mentionMultiple) { setMentionMultiple(enabled); setMentionSelection([]); } }} onConfirm={insertSelectedMentions} />}
+        {skillMatch && <ConversationSkillMenu rows={skillRows} index={skillIndex} loading={!currentSkillCatalog} error={currentSkillCatalog?.error ?? ""}
+          onHighlight={setMentionIndex} onSelect={selectSkill} />}
         <div className="conversation-composer-actions">
           {!!conversation?.archivedTaskRules?.length && <label className="conversation-task-rule">{t("本次规则")}<select aria-label={t("本次规则")} title={conversation.archivedTaskRules.find(rule => rule.id === archivedRuleId)?.instructions ?? "仅在本条请求生效，不自动延续到下一条"} value={archivedRuleId} disabled={busy || !!pending} onChange={event => setArchivedRuleId(event.target.value)}><option value="">{t("无附加规则")}</option>{conversation.archivedTaskRules.map(rule => <option key={rule.id} value={rule.id}>{rule.agentId ? agents.find(agent => agent.id === rule.agentId)?.name ?? t("历史成员") : t("项目")} · {rule.label} · {new Date(rule.createdAt).toLocaleString(getInterfaceLanguage())}</option>)}</select></label>}
            <div className="conversation-composer-mode-row">
@@ -1726,6 +1830,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       <div><button ref={cancelClear} type="button" disabled={busy} onClick={() => setClearConfirmation(null)}>{t("取消")}</button><button type="button" className="conversation-clear-confirm" disabled={clearBlocked || clearChanged} onClick={() => void confirmClear()}>{busy ? "正在清空…" : "清空记录"}</button></div>
     </Modal>, document.body)}
     </section>
+    {projectOverview && <CollaborationWorkspaceTools active={active} visible={showWorkspaceTools} tab={workspaceTool}
+      root={workspaceArtifact?.uri ?? workspaceRoot} artifact={workspaceArtifact} onTab={setWorkspaceTool}
+      onClose={() => setWorkspaceToolsOpen(false)} />}
     {showWorkRail && conversation && projectId && <CollaborationWorkRail id={workRailId} items={workItems}
       agents={snapshot?.agents ?? []} currentId={conversation.conversation.id} compact={!wideWorkArea} disabled={busy || !healthy}
       onOpen={item => void openWork(item)} onClose={() => {

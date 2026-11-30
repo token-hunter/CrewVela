@@ -45,7 +45,7 @@ impl TemplateAction {
             client_message_id: client.into(), body: self.body.clone(), participant_agent_ids: vec![self.agent_id.clone()],
             attachment_ids: vec![], chat_dispatch: None, mode: "discussion".into(), managed: false, isolated_delivery: false,
             integration_owner: None, intent: "chat".into(), max_rounds: 1, max_duration_seconds: 600,
-            task_rules: Some(crate::multi_agent::conversation::ConversationTaskRules::default()), native_capabilities: false, permission_mode: None,
+            task_rules: Some(crate::multi_agent::conversation::ConversationTaskRules::default()), native_capabilities: false, permission_mode: None, skill: None,
         }
     }
 }

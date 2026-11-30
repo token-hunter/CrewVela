@@ -266,6 +266,7 @@ pub(crate) struct AcpConnection {
     steering_supported: bool,
     steering_run: Option<String>,
     plugin_supported: bool,
+    team_skill_supported: bool,
     prompt_images_supported: bool,
     goal_reported: bool,
     goal: Option<CodexGoal>,
@@ -717,6 +718,7 @@ impl AcpConnection {
             steering_supported: false,
             steering_run: None,
             plugin_supported: false,
+            team_skill_supported: false,
             prompt_images_supported: false,
             goal_reported: false,
             goal: None,
@@ -763,6 +765,8 @@ impl AcpConnection {
         connection.plugin_supported = adapter == ManagedAcpKind::Codex
             && initialized.pointer("/_meta/crewvelaPlugins/version").and_then(Value::as_u64) == Some(1)
             && initialized.pointer("/_meta/crewvelaPlugins/nativeMentions").and_then(Value::as_bool) == Some(true);
+        connection.team_skill_supported = adapter != ManagedAcpKind::Codex
+            || initialized.pointer("/_meta/crewvelaSkills/nativeMentions").and_then(Value::as_bool) == Some(true);
         connection.steering_supported = adapter == ManagedAcpKind::Codex
             && initialized.pointer("/_meta/crewvelaSteering/version").and_then(Value::as_u64) == Some(1)
             && initialized.pointer("/_meta/crewvelaSteering/activeTurnOnly").and_then(Value::as_bool) == Some(true);
@@ -2082,7 +2086,7 @@ pub(crate) fn execute_managed_research_acp(
     });
     execute_managed_acp_inner(kind, app_session_id, cwd, None, prompt, mcp_url, token,
         ManagedAcpMode::ReadOnly, cancelled, None, Some(permissions), update_handler,
-        Some(ManagedResearchPolicy { tools_enabled }), None, images, before_prompt, None, None, false, false)
+        Some(ManagedResearchPolicy { tools_enabled }), None, images, before_prompt, None, None, false, false, None)
 }
 
 pub(crate) struct ManagedCodexThread {
@@ -2099,6 +2103,7 @@ pub(crate) struct CollaborationAcpOptions {
     pub before_prompt: Option<BeforeAcpPrompt>,
     pub exact_resume: bool,
     pub task_scoped_tools: bool,
+    pub skill: Option<String>,
 }
 
 /// Discover values with a fresh, message-free handshake. Never resume a
@@ -2180,7 +2185,7 @@ pub(crate) fn execute_collaboration_acp(
 ) -> Result<ManagedAcpOutcome> {
     let before_prompt = options.before_prompt;
     execute_managed_acp_inner(kind, app_session_id, cwd, resume_session_id, prompt, mcp_url, token,
-        mode, cancelled, model, permission_handler, update_handler, None, scoped_design_tool, images, before_prompt, codex, conversation_config, options.exact_resume, options.task_scoped_tools)
+        mode, cancelled, model, permission_handler, update_handler, None, scoped_design_tool, images, before_prompt, codex, conversation_config, options.exact_resume, options.task_scoped_tools, options.skill)
 }
 
 fn execute_managed_acp_inner(
@@ -2204,6 +2209,7 @@ fn execute_managed_acp_inner(
     conversation_config: Option<ConversationConfigurator>,
     exact_resume: bool,
     task_scoped_tools: bool,
+    skill: Option<String>,
 ) -> Result<ManagedAcpOutcome> {
     let process_id = Arc::new(AtomicU32::new(0));
     // 保留配置中启用的 http 类型用户 server 一并交给 Agent；
@@ -2292,8 +2298,14 @@ fn execute_managed_acp_inner(
     if exact_resume && resume_session_id.is_some_and(|expected| expected != connection.session_id) {
         return Err(anyhow!("ACP 恢复返回了不同的原生会话 ID"));
     }
-    let content = if connection.prompt_images_supported && !images.is_empty() {
-        Some(managed_image_prompt(prompt, images)?)
+    let images = if connection.prompt_images_supported { images } else { &[] };
+    let content = if skill.is_some() || !images.is_empty() {
+        let mut content = managed_image_prompt(prompt, images)?;
+        if let Some(name) = skill {
+            anyhow::ensure!(connection.team_skill_supported, "当前 Codex 适配器不支持原生技能引用");
+            apply_team_skill(kind, &name, &mut content)?;
+        }
+        Some(content)
     } else { None };
     let managed_checkpoint = before_prompt.is_some();
     if let Some(checkpoint) = before_prompt {
@@ -2340,6 +2352,33 @@ fn execute_managed_acp_inner(
     })();
     connection.unregister_conversation_steering();
     finish_managed_connection(connection, outcome)
+}
+
+fn apply_team_skill(kind: ManagedAcpKind, name: &str, content: &mut Vec<Value>) -> Result<()> {
+    anyhow::ensure!(crate::skill_center::valid_conversation_skill_name(name), "无效的团队技能名称");
+    match kind {
+        ManagedAcpKind::ClaudeCode => {
+            let text = content[0]["text"].as_str().unwrap_or_default();
+            content[0]["text"] = json!(format!("/{name} {text}"));
+        }
+        ManagedAcpKind::Codex => content.push(json!({
+            "type": "resource_link", "name": name, "uri": format!("crewvela-skill://{name}")
+        })),
+        _ => return Err(anyhow!("{} 暂不支持调用团队技能", kind.label())),
+    }
+    Ok(())
+}
+
+#[test]
+fn team_skill_uses_each_providers_native_input() {
+    let name = "crewvela-team-skill-check";
+    let mut codex = managed_image_prompt("check", &[]).unwrap();
+    apply_team_skill(ManagedAcpKind::Codex, name, &mut codex).unwrap();
+    assert_eq!(codex[1]["uri"], "crewvela-skill://crewvela-team-skill-check");
+    let mut claude = managed_image_prompt("check", &[]).unwrap();
+    apply_team_skill(ManagedAcpKind::ClaudeCode, name, &mut claude).unwrap();
+    assert_eq!(claude[0]["text"], "/crewvela-team-skill-check check");
+    assert!(apply_team_skill(ManagedAcpKind::ClaudeCode, "permissions", &mut claude).is_err());
 }
 
 fn managed_image_prompt(prompt: &str, images: &[(PathBuf, String)]) -> Result<Vec<Value>> {

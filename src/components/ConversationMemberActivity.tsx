@@ -14,12 +14,15 @@ export function ConversationMemberActivity({activity,now,children,onOpen,onStop,
   const compact = Boolean(compactHeading);
   const Summary = compact ? "header" : "div";
   const toggleLabel = expanded ? "收起活动" : "查看活动";
+  const hasWork = compact && phase === "completed" && (activity.elapsed > 0 || activity.steps.some(step => step.id.startsWith("tool:")));
+  const steps = activity.steps.filter(step => step.id.startsWith("tool:")).length;
   const toggle = (live || expanded || activity.lastActivityAt != null || onOpen) && (
     <button type="button" className="member-activity-toggle" aria-label={compact ? toggleLabel : undefined} title={compact ? toggleLabel : undefined} aria-expanded={expanded} aria-controls={id} onClick={()=>setExpanded(value=>!value)}>
-      {compact ? <ListBullets size={17} aria-hidden="true" /> : <>{toggleLabel}{expanded ? <CaretUp size={16}/> : <CaretDown size={16}/>}</>}
+      {hasWork ? <><span>{t("工作了 {duration}", { duration: activityDuration(activity.elapsed) })}{steps > 0 && t(" · {count} 个步骤", { count: steps })}</span><CaretDown size={14} /></>
+        : compact ? <ListBullets size={17} aria-hidden="true" /> : <>{toggleLabel}{expanded ? <CaretUp size={16}/> : <CaretDown size={16}/>}</>}
     </button>
   );
-  return <div className="member-activity" data-phase={phase} data-stale={stale} data-compact={compact || undefined}>
+  return <div className="member-activity" data-phase={phase} data-stale={stale} data-compact={compact || undefined} data-work-summary={hasWork || undefined}>
     <Summary className="member-activity-summary" aria-live="off">
       {compactHeading}
       <div className="member-activity-state" title={compact ? activity.label : undefined}><Icon size={compact ? 16 : 21} className={active ? "member-activity-spin" : undefined} aria-hidden="true"/><span className={compact ? "member-activity-status-label" : undefined}><span role="status" aria-live="polite">{stale && ["analysis","reply","read","search","web","command","edit","tool"].includes(phase) ? "等待新活动" : phase === "completed" ? completedLabel ?? activity.label : activity.label}</span>{live && <span aria-live="off"> · {activityDuration(activity.elapsed)}</span>}</span></div>

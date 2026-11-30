@@ -13,6 +13,33 @@ try {
   const editor = page.locator(".conversation-editor textarea");
   const send = page.getByRole("button", { name: "发送消息", exact: true });
   const transcript = page.getByRole("log", { name: "团队对话", exact: true });
+  const tools = page.getByRole("complementary", { name: "协作工作面板" });
+  const divider = tools.getByRole("separator", { name: "调整协作工作面板宽度" });
+  await divider.waitFor();
+  const originalTools = await tools.boundingBox();
+  const conversation = page.getByRole("region", { name: "团队协作会话" });
+  const originalConversation = await conversation.boundingBox();
+  const grip = await divider.boundingBox();
+  const dragX = grip.x + grip.width / 2;
+  const dragY = grip.y + grip.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX - 120, dragY, { steps: 6 });
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width - 120) < 2);
+  assert.ok(Math.abs((await conversation.boundingBox()).width - originalConversation.width + 120) < 2);
+  await page.mouse.move(dragX - 80, dragY, { steps: 4 });
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width - 80) < 2);
+  await page.mouse.move(dragX - 120, dragY);
+  await page.mouse.up();
+  await tools.getByRole("button", { name: "文件", exact: true }).click();
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width - 120) < 2);
+  await page.reload();
+  await divider.waitFor();
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width - 120) < 2);
+  await divider.press("ArrowRight");
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width - 96) < 2);
+  await divider.dblclick();
+  assert.ok(Math.abs((await tools.boundingBox()).width - originalTools.width) < 2);
   await editor.fill("先分析，别改代码");
   await send.click();
   await transcript.getByText("这是只读分析，未修改文件。", { exact: true }).waitFor();
@@ -25,9 +52,11 @@ try {
   await delivery.getByText(/独立只读审查通过/).waitFor();
   await delivery.getByText("npm test", { exact: true }).waitFor();
   assert.equal(await delivery.getByText("开发成员称候选提交未生成", { exact: true }).isVisible(), false);
+  await tools.getByRole("button", { name: "改动", exact: true }).waitFor();
   await delivery.getByText("查看改动", { exact: true }).click();
-  await delivery.getByText(/\+matchPinyin\(query\)/).waitFor();
-  await delivery.getByText("查看改动", { exact: true }).click();
+  await tools.getByRole("button", { name: "search.ts", exact: true }).waitFor();
+  await tools.getByText(/\+matchPinyin\(query\)/).waitFor();
+  assert.equal(await delivery.getByText(/\+matchPinyin\(query\)/).count(), 0);
   assert.equal(await page.getByRole("button", { name: "协作开发", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "确认并开始执行", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "任务队列", exact: true }).count(), 0);
@@ -51,6 +80,18 @@ try {
   assert.ok(!calls.some(call => call.command === "ma_conversation_execute_plan"));
   assert.equal(calls.find(call => call.command === "git_diff").args.cwd, "/fixture/team-worktree");
   await page.screenshot({ path: "output/playwright/unified-team-conversation.png" });
+  await tools.getByRole("button", { name: "文件", exact: true }).click();
+  await page.waitForFunction(() => window.conversationMock.calls.some(call =>
+    call.command === "workspace_list_directory" && call.args.root === "/fixture/team-worktree"));
+  await tools.getByRole("button", { name: /search\.ts/ }).click();
+  await tools.getByText("matchPinyin(query);", { exact: true }).waitFor();
+  assert.equal(await tools.getByRole("complementary", { name: "项目文件树" }).isVisible(), false);
+  await tools.getByRole("button", { name: "关闭文件", exact: true }).click();
+  await tools.getByRole("complementary", { name: "项目文件树" }).waitFor();
+  await tools.getByRole("button", { name: "收起协作工作面板" }).click();
+  await tools.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "协作工作面板", exact: true }).click();
+  await tools.waitFor();
   await page.goto(url.href.replace("team-auto=ready", "team-auto=running"));
   await editor.fill("修复导航");
   await send.click();
@@ -74,6 +115,42 @@ try {
   const rejected = transcript.getByRole("region", { name: "团队协作进度" });
   await rejected.getByText(/审批请求被拒.*无法在执行中新增审批/).waitFor();
   assert.equal(await rejected.getByText(/测试文件不存在|测试通过|查看改动/).count(), 0);
+  await page.goto(url.href);
+  for (const [member, id] of [["Codex", "codex"], ["Claude Code", "claude"]]) {
+    await editor.fill(`@${member} /team`);
+    const menu = page.getByRole("listbox", { name: "已安装技能" });
+    const option = menu.getByRole("option", { name: /team-check/ });
+    await option.waitFor();
+    assert.equal(await option.getAttribute("aria-disabled"), "false");
+    await editor.press("Enter");
+    assert.equal(await editor.inputValue(), `@${member} /team-check `);
+    await editor.press("End");
+    await page.keyboard.insertText("查看已提交的结果");
+    await send.click();
+    await page.waitForFunction((memberId) => window.conversationMock.calls.some(call =>
+      call.command === "ma_conversation_send" && call.args.input.skill === "team-check"
+      && call.args.input.participantAgentIds.length === 1 && call.args.input.participantAgentIds[0] === memberId
+      && call.args.input.mode === "discussion"), id);
+  }
+  await editor.fill("@all /team");
+  const unavailable = page.getByRole("option", { name: /team-check/ });
+  await unavailable.waitFor();
+  assert.equal(await unavailable.getAttribute("aria-disabled"), "true");
+  await page.goto(url.href + "&app=1&ui-preview=1&sessions=empty");
+  await page.getByRole("button", { name: "切换右侧栏", exact: true }).click();
+  const shortcut = page.getByRole("button", { name: "多智能体", exact: true });
+  await shortcut.click();
+  const topics = page.getByRole("navigation", { name: "最近话题" });
+  await topics.getByRole("button", { name: "新建话题" }).click();
+  await editor.fill("快捷入口恢复话题验证");
+  await send.click();
+  await topics.getByRole("button", { name: "快捷入口恢复话题验证" }).waitFor();
+  await page.getByRole("button", { name: "返回辅助栏", exact: true }).click();
+  await page.getByRole("tab", { name: "开始", exact: true }).click();
+  await shortcut.click();
+  await topics.getByRole("button", { name: "快捷入口恢复话题验证" }).waitFor();
+  assert.equal(await page.locator(".collaboration-project-host").count(), 1);
+  assert.equal(await page.evaluate(() => window.conversationMock.calls.filter(call => call.command === "ma_conversation_new").length), 1);
   assert.deepEqual(errors, []);
   console.log("Single composer, readonly request, automatic pair delivery, scoped stop and default team passed");
 } finally {

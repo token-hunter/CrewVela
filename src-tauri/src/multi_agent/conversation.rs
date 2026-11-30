@@ -263,6 +263,8 @@ pub struct ConversationSendInput {
     pub native_capabilities: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<ConversationPermissionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +537,8 @@ pub struct ConversationInterruptInput {
     pub native_capabilities: Option<bool>,
     #[serde(default)]
     pub permission_mode: Option<ConversationPermissionMode>,
+    #[serde(default)]
+    pub skill: Option<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -834,6 +838,11 @@ fn validate_send_input(input: &mut ConversationSendInput) -> Result<()> {
     if !matches!(input.intent.as_str(), "chat" | "exchange") {
         bail!("无效群聊意图");
     }
+    if let Some(skill) = &input.skill {
+        ensure!(crate::skill_center::valid_conversation_skill_name(skill), "无效的团队技能名称");
+        ensure!(input.native_capabilities && !input.managed && input.mode == "discussion"
+            && input.intent == "chat" && input.task_rules.is_none(), "技能仅可用于原生团队对话");
+    }
     if !(1..=3).contains(&input.max_rounds) || !(60..=1800).contains(&input.max_duration_seconds) {
         bail!("接话预算必须为 1–3，最长 1800 秒，最短 60 秒");
     }
@@ -1110,6 +1119,40 @@ fn render_conversation_markdown(project: &str, messages: &[ConversationMessage],
 }
 
 impl MultiAgentStore {
+    pub(crate) fn conversation_skill_catalog(&self, project: &str) -> Result<Vec<crate::skill_center::ConversationSkillOption>> {
+        let project = self.project(project)?;
+        let root = std::path::Path::new(&project.root_path);
+        let mut options = crate::skill_center::conversation_skill_options(root, "codex", crate::codex_storage::CodexStorage::CrewVela)?;
+        options.extend(crate::skill_center::conversation_skill_options(root, "claude_code", crate::codex_storage::CodexStorage::CrewVela)?);
+        Ok(options)
+    }
+
+    fn validate_conversation_skill(&self, input: &ConversationSendInput) -> Result<()> {
+        let Some(name) = &input.skill else { return Ok(()); };
+        let catalog = self.conversation_skill_catalog(&input.project_id)?;
+        let members = match &input.chat_dispatch {
+            Some(ConversationChatDispatch::Assigned { agent_id }) => std::slice::from_ref(agent_id),
+            _ => input.participant_agent_ids.as_slice(),
+        };
+        for id in members {
+            let profile = self.agent_profile(id)?;
+            ensure!(profile.project_id == input.project_id && profile.enabled
+                && catalog.iter().any(|item| item.name == *name && item.runtime == profile.runtime_kind.as_str()),
+                "{} 无法使用技能 /{name}", profile.name);
+        }
+        Ok(())
+    }
+
+    pub(super) fn conversation_turn_skill(&self, task: &str) -> Result<Option<String>> {
+        let connection = self.connection.lock().unwrap();
+        let request: Option<String> = connection.query_row(
+            "SELECT r.request_json FROM ma_conversation_turns t JOIN ma_conversation_rounds r ON r.id=t.round_id
+             WHERE t.task_id=?1 AND json_extract(r.data_json,'$.mode')='discussion'
+             AND json_extract(t.data_json,'$.phase')='chat'",
+            [task], |row| row.get(0),
+        ).optional()?;
+        Ok(request.map(decode::<ConversationSendInput>).transpose()?.and_then(|input| input.skill))
+    }
     pub fn stage_conversation_attachments(&self, project: &str, conversation: &str, paths: &[String]) -> Result<Vec<ConversationAttachment>> {
         let directory = attachments::scope(&self.conversation_attachment_root, project, conversation)?;
         {
@@ -1384,6 +1427,7 @@ impl MultiAgentStore {
             }
             let _lease = crate::runtime_preferences::acquire(agent.runtime_kind)?;
         }
+        self.validate_conversation_skill(&input)?;
         let mut connection = self.connection.lock().unwrap();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Recheck under the write transaction: two IPC retries must not race.
@@ -1591,6 +1635,7 @@ impl MultiAgentStore {
             max_duration_seconds: Some(input.max_duration_seconds), task_rules: input.task_rules,
             native_capabilities: Some(input.native_capabilities),
             permission_mode: input.permission_mode,
+            skill: input.skill,
         }, false)
     }
 
@@ -1612,6 +1657,7 @@ impl MultiAgentStore {
                 task_rules: input.task_rules,
                 native_capabilities: input.native_capabilities.unwrap_or(false),
                 permission_mode: input.permission_mode,
+                skill: input.skill,
             };
             validate_send_input(&mut request)?;
             Some(request)
@@ -1644,6 +1690,7 @@ impl MultiAgentStore {
                 }
                 let _lease = crate::runtime_preferences::acquire(agent.runtime_kind)?;
             }
+            self.validate_conversation_skill(request)?;
         }
         let mut connection = self.connection.lock().unwrap();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1760,6 +1807,7 @@ impl MultiAgentStore {
             ensure!(input.project_id == project && input.expected_conversation_id.as_deref() == Some(conversation_id)
                 && input.client_message_id == previous.client_message_id && input.mode == "discussion"
                 && !input.managed && input.task_rules.is_none() && input.attachment_ids == previous.attachment_ids
+                && input.skill.as_ref().is_none_or(|skill| Some(skill) == previous.skill.as_ref())
                 && (!input.native_capabilities || (previous.native_capabilities && input.permission_mode == previous.permission_mode)),
                 "排队编辑必须保留原会话、消息编号和附件，且不能扩大原权限");
             for agent in &input.participant_agent_ids {

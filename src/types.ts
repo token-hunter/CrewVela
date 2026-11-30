@@ -1231,10 +1231,16 @@ export interface ConversationMemberModelSummary {
   reasoning: string | null;
 }
 export type ConversationPermissionMode = "full_access" | "supervised";
+export interface ConversationSkillOption {
+  runtime: AgentRuntimeKind;
+  name: string;
+  description: string;
+}
 
 export interface ConversationSendInput {
   nativeCapabilities?: boolean;
   permissionMode?: ConversationPermissionMode;
+  skill?: string;
   managed?: boolean;
   isolatedDelivery?: boolean;
   integrationOwner?: string;
@@ -1256,6 +1262,7 @@ export interface ConversationSendInput {
 export interface ConversationInterruptInput {
   nativeCapabilities?: boolean;
   permissionMode?: ConversationPermissionMode;
+  skill?: string;
   projectId: string;
   clientMessageId: string;
   attachmentIds?: string[];

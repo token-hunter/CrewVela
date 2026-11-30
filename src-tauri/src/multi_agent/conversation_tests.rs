@@ -39,6 +39,32 @@ struct Fixture {
 }
 
 #[test]
+fn installed_team_skill_is_scoped_to_the_assigned_runtime_and_chat_turn() {
+    let fixture = Fixture::new();
+    let name = "crewvela-team-skill-check";
+    let root = fixture.root.join("project").join(".agents/skills").join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("SKILL.md"), format!("---\nname: {name}\ndescription: Inspect the delivery.\n---\n")).unwrap();
+    let member = &fixture.agents[0];
+    let mut input = fixture.input();
+    input.body = format!("/{name} inspect the delivery");
+    input.native_capabilities = true;
+    input.skill = Some(name.into());
+    input.chat_dispatch = Some(ConversationChatDispatch::Assigned { agent_id: member.clone() });
+
+    let mut invalid = input.clone();
+    invalid.skill = Some("crewvela-missing-team-skill".into());
+    assert!(fixture.store.begin_conversation(invalid).unwrap_err().to_string().contains("无法使用技能"));
+    let mut readonly = input.clone();
+    readonly.native_capabilities = false;
+    assert!(fixture.store.begin_conversation(readonly).unwrap_err().to_string().contains("仅可用于原生团队对话"));
+
+    let (round, _) = fixture.store.begin_conversation(input).unwrap();
+    let turn = prepare_turn(&fixture.store, &round.id, 1, "chat", 0, member).unwrap();
+    assert_eq!(fixture.store.conversation_turn_skill(&turn.task_id).unwrap().as_deref(), Some(name));
+}
+
+#[test]
 fn member_editor_saves_chat_models_with_the_profile_and_supports_reset() {
     use crate::multi_agent::conversation_models::{PreparedSelection, Selection};
     use crate::multi_agent::UpdateAgentInput;
@@ -328,7 +354,7 @@ impl Fixture {
         }
     }
     fn input(&self) -> ConversationSendInput {
-        ConversationSendInput { native_capabilities: false, permission_mode: None, managed: false, isolated_delivery: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
+        ConversationSendInput { native_capabilities: false, permission_mode: None, skill: None, managed: false, isolated_delivery: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
             project_id: self.project.clone(),
             client_message_id: "user-1".into(),
             body: "Discuss the project".into(),
@@ -464,7 +490,7 @@ fn controlled_reply(body: &str, control: Value) -> String {
 }
 
 fn interjection(input: &ConversationSendInput) -> ConversationInterruptInput {
-    ConversationInterruptInput { native_capabilities: None, permission_mode: None, expected_conversation_id: input.expected_conversation_id.clone(), project_id: input.project_id.clone(), client_message_id: input.client_message_id.clone(),
+    ConversationInterruptInput { native_capabilities: None, permission_mode: None, skill: None, expected_conversation_id: input.expected_conversation_id.clone(), project_id: input.project_id.clone(), client_message_id: input.client_message_id.clone(),
         body: input.body.clone(), attachment_ids: input.attachment_ids.clone(), participant_agent_ids: Some(input.participant_agent_ids.clone()), mode: Some(input.mode.clone()),
         intent: Some(input.intent.clone()), chat_dispatch: input.chat_dispatch.clone(), max_rounds: Some(input.max_rounds), max_duration_seconds: Some(input.max_duration_seconds), task_rules: input.task_rules.clone() }
 }

@@ -1339,6 +1339,11 @@ fn ma_conversation_new(input: multi_agent::ConversationClearInput, state: State<
 }
 
 #[tauri::command]
+async fn ma_conversation_skills(project_id: String, app: AppHandle) -> Result<Vec<skill_center::ConversationSkillOption>, String> {
+    blocking_command(move || app.state::<MultiAgentStore>().conversation_skill_catalog(&project_id).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn ma_conversation_history(project_id: String, state: State<'_, MultiAgentStore>) -> Result<Vec<multi_agent::conversation::ConversationHistoryEntry>, String> {
     let store = state.inner().clone();
     blocking_command(move || store.conversation_history(&project_id).map_err(to_err)).await
@@ -6902,6 +6907,7 @@ pub fn run() {
             ma_conversation_clear,
             ma_conversation_new,
             ma_conversation_history,
+            ma_conversation_skills,
             ma_conversation_switch,
             ma_conversation_rename,
             ma_conversation_delete,

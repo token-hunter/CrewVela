@@ -2456,6 +2456,11 @@ fn execute_background_acp(
     let task_scoped = request.managed_native() || formal_claude || formal_codex;
     let discussion_policy = discussion.then(|| request.store.conversation_task_policy(&request.task.id, &request.agent.id)).transpose()?;
     let native_discussion = discussion_policy.as_ref().is_some_and(|policy| policy.uses_native_capabilities());
+    let skill = if native_discussion { request.store.conversation_turn_skill(&request.task.id)? } else { None };
+    if let Some(name) = &skill {
+        let options = crate::skill_center::conversation_skill_options(&request.cwd, request.agent.runtime_kind.as_str(), request.codex_storage)?;
+        anyhow::ensure!(options.iter().any(|option| option.name == *name), "{} 无法使用技能 /{name}", request.agent.name);
+    }
     let team_permission = discussion_policy.as_ref().and_then(|policy| policy.permission_mode);
     let research_policy = discussion_policy.filter(|policy| !policy.uses_native_capabilities());
     let member_mcp = native_discussion && !request.managed && kind != ManagedAcpKind::Antigravity;
@@ -2749,6 +2754,7 @@ fn execute_background_acp(
             before_prompt,
             exact_resume: task_scoped,
             task_scoped_tools: task_scoped,
+            skill,
         },
     ) };
     let outcome = match outcome {

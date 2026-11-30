@@ -2034,7 +2034,8 @@ export default function App() {
   };
 
   const selectRightSidebarTab = useCallback(
-    async (tab: RightSidebarTab, expandCollaboration = false) => {
+    async (tab: RightSidebarTab) => {
+      if (sidebarTabKind(tab) === "multi_agent") tab = "multi_agent";
       if (tab === "files" && !workspaceRootRef.current) {
         showError("请先打开一个工作区");
         return;
@@ -2072,7 +2073,7 @@ export default function App() {
       }
       setControlDetached(false);
       setControlOpen(true);
-      if (expandCollaboration) setSidebarMaximized(true);
+      setSidebarMaximized(true);
       return;
     }
     setControlOpen(false);
@@ -2268,7 +2269,7 @@ export default function App() {
       return;
     }
     if (!isTerminalShell(tool)) {
-      await selectRightSidebarTab(`${tool}:${crypto.randomUUID()}`);
+      await selectRightSidebarTab(tool === "multi_agent" ? "multi_agent" : `${tool}:${crypto.randomUUID()}`);
       return;
     }
     if (!activeWorkspaceRoot) { showError("请先打开一个工作区"); return; }

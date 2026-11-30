@@ -8,7 +8,7 @@ import { patchAdapter } from '../tools/codex-acp-wrapper.mjs';
 
 const original = (await readFile(new URL(import.meta.resolve('@agentclientprotocol/codex-acp')), 'utf8')).replaceAll('\r\n', '\n');
 const patched = patchAdapter(original, 'file:///native/package/dist/index.js');
-const promptStart = patched.indexOf('function buildPromptItems(prompt)');
+const promptStart = patched.indexOf('function buildPromptItems(prompt, nativeSkill)');
 const build = Function('formatUriAsLink', patched.slice(promptStart, patched.indexOf('function imageDataUrl', promptStart)) + '; return buildPromptItems;')((name, uri) => `[${name}](${uri})`);
 test('steering uses only the live native turn and never starts another turn', async () => {
   const functionStart = patched.indexOf('async function crewvelaSteerActive');
@@ -86,6 +86,31 @@ test('actual adapter sendPrompt sends the typed mention in runTurn input', async
     { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'workspaceWrite' } }, { model: 'supported', effort: 'medium' }, null, false, '/cwd', []);
   assert.deepEqual(wire.input, [{ type: 'mention', name: 'Figma', path: 'plugin://figma@market' }]);
   assert.equal(wire.approvalPolicy, 'on-request');
+});
+test('team skill uses only an enabled skill reported for the active project', async () => {
+  const start = patched.indexOf('async sendPrompt(request, agentMode, modelId');
+  const method = patched.slice(start, patched.indexOf('  async runAgentFileChangeReport(', start));
+  const send = Function('buildPromptItems', 'addAdditionalDirectoriesToSandboxPolicy',
+    `return ({${method}}).sendPrompt;`)(build, policy => policy);
+  const wires = [];
+  const name = 'team-check';
+  const context = {
+    refreshSkills: async () => ({ data: [
+      { cwd: '/unrelated', skills: [{ name, enabled: true, path: '/unrelated/SKILL.md' }] },
+      { cwd: '/cwd', skills: [{ name, enabled: true, path: '/home/SKILL.md', scope: 'user' },
+        { name, enabled: true, path: '/cwd/SKILL.md', scope: 'repo' },
+        { name: 'disabled', enabled: false, path: '/cwd/disabled/SKILL.md' }] },
+    ] }),
+    codexClient: { runTurn: async payload => wires.push(payload) },
+  };
+  const invoke = (skill, name = skill) => send.call(context, { sessionId: 'thread',
+    prompt: [{ type: 'resource_link', name, uri: 'crewvela-skill://' + skill }] },
+  { approvalPolicy: 'on-request' }, { model: 'supported' }, null, false, '/cwd', []);
+  await invoke(name, '/unrelated/SKILL.md');
+  assert.deepEqual(wires[0].input, [{ type: 'skill', name, path: '/cwd/SKILL.md' }]);
+  await assert.rejects(invoke('disabled'), /unavailable or disabled/);
+  await assert.rejects(invoke('../other'), /Invalid team skill reference/);
+  assert.equal(wires.length, 1);
 });
 test('catalog uses the live connection and plugin validation rejects disabled/missing references', async () => {
   const start = patched.indexOf('async function crewvelaPluginCatalog');

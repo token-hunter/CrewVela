@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationChatDispatch, conversationRecipients, conversationMentionToken, conversationQuote, conversationRequestMode, conversationRequestsGroup, defaultConversationReplyMember, teamConversationRequest } from '../src/collaborationConversation.ts';
+import { conversationChatDispatch, conversationRecipients, conversationMentionToken, conversationQuote, conversationRequestMode, conversationRequestsGroup, defaultConversationReplyMember, teamConversationRequest, teamConversationSkill } from '../src/collaborationConversation.ts';
 const agents = [
  {id:'claude',name:'Claude Code',enabled:true,projectId:'p'},
  {id:'codex',name:'Codex',enabled:true,projectId:'p'},
@@ -13,6 +13,14 @@ test('带来源的话题引用可以复用，历史点名和执行要求不参�
  assert.match(quote, /^> 引用自「安装器修复」· Codex\n> @Claude Code/);
  assert.deepEqual(conversationRecipients(`${quote}\n\n@Codex 你怎么看？`, [], agents, 'p'), ['codex']);
  assert.equal(conversationRequestMode(`${quote}\n\n这条还有关联吗？`), 'discussion');
+});
+test('只把消息开头的明确技能请求交给原生 Agent', () => {
+ const mentions = ['@Claude Code', '@Codex'];
+ assert.deepEqual(teamConversationSkill('> /其他技能\n\n@Claude Code /team-check 核对 `src/main.ts`', mentions),
+  {name:'team-check', arguments:'核对 `src/main.ts`'});
+ for (const body of ['`命令示例` /team-check', '```text\n/team-check\n```', '> /team-check', '解释 /team-check', '/tmp/file']) {
+  assert.equal(teamConversationSkill(body, mentions), undefined);
+ }
 });
 test('普通消息仅发送到当前项目选中的具体成员，不进入全局广播',()=>{
  assert.deepEqual(conversationRecipients('讨论接口',['codex','codex','foreign','missing'],agents,'p'),['codex']);

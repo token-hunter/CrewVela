@@ -52,6 +52,21 @@ function withoutMentionTokens(body: string, mentionTokens: readonly string[]): s
     .reduce((text, token) => replaceMentionToken(text, token, ""), body);
 }
 
+export function teamConversationSkill(body: string, mentionTokens: readonly string[] = []) {
+  const request = withoutTeamAllMention(withoutMentionTokens(conversationInputText(body), mentionTokens)).trim();
+  const match = /^[/$]([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?=\s|$)/u.exec(request);
+  if (!match) return undefined;
+  return { name: match[1], arguments: request.slice(match[0].length).trim() };
+}
+
+export function teamSkillTrigger(body: string, cursor: number, mentionTokens: readonly string[] = []) {
+  const match = /(?:^|\s)([/$])([A-Za-z0-9_-]{0,64})$/u.exec(body.slice(0, cursor));
+  if (!match) return undefined;
+  const start = cursor - match[1].length - match[2].length;
+  if (withoutTeamAllMention(withoutMentionTokens(conversationInputText(body.slice(0, start)), mentionTokens)).trim()) return undefined;
+  return { start, end: cursor + (body.slice(cursor).match(/^[A-Za-z0-9_-]*/u)?.[0].length ?? 0), query: match[2].toLowerCase() };
+}
+
 export function teamConversationRequest(body: string, mentionTokens: readonly string[] = []): "chat" | "read_only" | "plan" | "automatic" {
   const all = hasTeamAllMention(body);
   const request = withoutTeamAllMention(withoutMentionTokens(conversationRoutingText(body), mentionTokens)).trim();

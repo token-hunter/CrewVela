@@ -1,5 +1,5 @@
 import { useTranslation } from "../useInterfaceLanguage";
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { CaretDown, DotsThree, FolderSimple, MagnifyingGlass, PencilSimple, Plus, SidebarSimple } from "@phosphor-icons/react";
@@ -38,9 +38,10 @@ interface Props {
   onSelect: (id: string) => void;
   onCreate: () => void;
   onRename: (id: string, name: string) => Promise<MultiAgentProject>;
+  topics?: ReactNode;
 }
 
-export function CollaborationProjectNavigation({ active, projects, projectId, onSelect, onCreate, onRename }: Props) {
+export function CollaborationProjectNavigation({ active, projects, projectId, onSelect, onCreate, onRename, topics }: Props) {
   const t = useTranslation();
   const [railCollapsed, setRailCollapsed] = useState<boolean>(loadMultiAgentRailCollapsed);
   const toggleRailCollapsed = () => {
@@ -206,7 +207,8 @@ export function CollaborationProjectNavigation({ active, projects, projectId, on
               <span>{t(group.label)} {rows.length}</span><CaretDown size={15} aria-hidden="true" />
             </button>
             <ul id={groupId} hidden={!open}>
-              {rows.map(({ project, activity: status }) => <li className="collaboration-project-list-item" key={project.id}>
+              {rows.map(({ project, activity: status }) => <li key={project.id}>
+                <div className="collaboration-project-list-item">
                 <button type="button" className="collaboration-project-row" aria-current={project.id === projectId ? "true" : undefined}
                   title={`${project.name}\n${project.rootPath}`} onClick={() => {
                     onSelect(project.id);
@@ -226,6 +228,8 @@ export function CollaborationProjectNavigation({ active, projects, projectId, on
                     const position = actionMenuPosition(anchor.getBoundingClientRect());
                     setMenu(current => current?.project.id === project.id ? null : { project, anchor, position });
                   }}><DotsThree size={18} aria-hidden="true" /></button>
+                </div>
+                {project.id === projectId && topics}
               </li>)}
             </ul>
           </section>;

@@ -37,8 +37,27 @@ export function patchAdapter(source, originalUrl) {
   replaceOnce('function startCodexConnection(codexPath, env) {', `${crewvelaStartIsolatedAppServer.toString()}
 function startCodexConnection(codexPath, env) {`);
   replaceOnce('return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };',
-    'if (block.uri?.startsWith("plugin://")) { if (!/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(block.uri)) throw new Error("Invalid plugin reference"); return { type: "mention", name: block.name, path: block.uri }; } return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };');
-  replaceOnce('goal: {\n          version: GOAL_EXTENSION_VERSION,', 'crewvelaPlugins: { version: 1, catalogMethod: "_crewvela/plugins", nativeMentions: true },\n        crewvelaGoal: { version: 1, nativeSubscriptions: true },\n        crewvelaSteering: { version: 1, activeTurnOnly: true },\n        goal: {\n          version: GOAL_EXTENSION_VERSION,');
+    'if (block.uri?.startsWith("crewvela-skill://")) { if (!nativeSkill || block.uri !== "crewvela-skill://" + nativeSkill.name) throw new Error("Unresolved team skill"); return nativeSkill; } if (block.uri?.startsWith("plugin://")) { if (!/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(block.uri)) throw new Error("Invalid plugin reference"); return { type: "mention", name: block.name, path: block.uri }; } return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };');
+  replaceOnce('function buildPromptItems(prompt) {', 'function buildPromptItems(prompt, nativeSkill) {');
+  replaceOnce('    await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],', '    return await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],');
+  replaceOnce('    const input = buildPromptItems(request.prompt);\n    const effort = modelId.effort;\n    await this.refreshSkills(cwd, additionalDirectories);',
+    `    const effort = modelId.effort;
+    const skillCatalog = await this.refreshSkills(cwd, additionalDirectories);
+    const skillRefs = request.prompt.filter(block => block.type === "resource_link" && block.uri?.startsWith("crewvela-skill://"));
+    let nativeSkill;
+    if (skillRefs.length) {
+      const name = skillRefs[0].uri.slice("crewvela-skill://".length);
+      if (skillRefs.length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
+        throw new Error("Invalid team skill reference");
+      }
+      const options = (skillCatalog?.data ?? []).flatMap(entry => entry.cwd === cwd ? entry.skills : [])
+        .filter(skill => skill.enabled === true && skill.name === name && typeof skill.path === "string" && skill.path.length > 0);
+      const selected = options.find(skill => skill.scope === "repo") ?? options[0];
+      if (!selected) throw new Error("Codex skill /" + name + " is unavailable or disabled in this project");
+      nativeSkill = { type: "skill", name, path: selected.path };
+    }
+    const input = buildPromptItems(request.prompt, nativeSkill);`);
+  replaceOnce('goal: {\n          version: GOAL_EXTENSION_VERSION,', 'crewvelaPlugins: { version: 1, catalogMethod: "_crewvela/plugins", nativeMentions: true },\n        crewvelaSkills: { nativeMentions: true },\n        crewvelaGoal: { version: 1, nativeSubscriptions: true },\n        crewvelaSteering: { version: 1, activeTurnOnly: true },\n        goal: {\n          version: GOAL_EXTENSION_VERSION,');
   replaceOnce('.onRequest(methods.agent.session.prompt, (ctx) => getAgent().prompt(ctx.params, ctx.signal))',
     '.onRequest(methods.agent.session.prompt, async (ctx) => { await crewvelaValidatePlugins(ctx.params); return getAgent().prompt(ctx.params, ctx.signal); })');
   // Goal set/resume in 1.11.0 can cause native turns before any session event

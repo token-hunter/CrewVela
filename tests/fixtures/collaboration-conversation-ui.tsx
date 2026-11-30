@@ -331,7 +331,15 @@ const mock = {
     }
     if (command === "ma_snapshot") { const result=snapshot(args.projectId); result.defaultReplyAgentId=sessionStorage.getItem(`fixture.reply-preference.${args.projectId}`); if((params.get("activity")==="1" || workQueueFixture || formalApprovals)&&args.projectId==="A"){result.runtimeEvents=activityEvents;result.approvals=activityApprovals;result.artifacts=formalArtifacts;} if(resumedDelivery && args.projectId==="A")result.approvals=[resumedDelivery]; if(params.has("logs-only"))result.runLogs=[]; return structuredClone(result); }
     if (command === "git_diff" && params.has("formal-delivery")) return "diff --git a/formal.txt b/formal.txt\n+FORMAL-OK";
-    if (command === "git_diff" && params.has("team-auto")) return "diff --git a/search.ts b/search.ts\n+matchPinyin(query)";
+    if (command === "git_diff" && params.has("team-auto")) return "diff --git a/search.ts b/search.ts\n--- a/search.ts\n+++ b/search.ts\n@@ -1 +1 @@\n-search(query)\n+matchPinyin(query)";
+    if (command === "workspace_list_directory" && params.has("team-auto")) return [
+      { name: "search.ts", relativePath: "search.ts", directory: false, size: 22, modifiedAt: clock, extension: "ts" },
+    ];
+    if (command === "workspace_read_text" && params.has("team-auto")) return "matchPinyin(query);";
+    if (command === "ma_conversation_skills") return [
+      { runtime: "codex", name: "team-check", description: "核对协作交付" },
+      { runtime: "claude_code", name: "team-check", description: "核对协作交付" },
+    ];
     if (command === "ma_create_agent" && params.has("member-templates")) {
       const input = args.input;
       if (input.projectId !== "A") throw Error("Unexpected member project");
@@ -617,6 +625,7 @@ const mock = {
       return params.has("attachments") ? ["/fixture/设计截图.png", "/fixture/需求说明.md"] : "/fixture/new-project";
     }
     if (command === "get_runtime_preferences") return { disabledRuntimes: params.get("disabled") ? [params.get("disabled")] : [] };
+    if (params.has("app") && command.startsWith("plugin:window|")) return false;
     if (command === "plugin:event|listen") return 1;
     if (command === "plugin:event|unlisten") return null;
     throw Error(`隔离页面未模拟 ${command}`);
@@ -672,7 +681,8 @@ if(params.get("queued")==="1") {
 }
 if(params.get("markdown")==="1") chats.A.messages.push(message("m90","agent",'# 方案\n\n**已经确认**，使用 `read()`。\n\n- 第一步\n- 第二步\n\n```js\nconst value = "<safe>";\n```\n\n| 名称 | 状态 |\n| --- | --- |\n| 接口 | 完成 |\n\n[安全链接](https://example.com/) [危险链接](javascript:alert(1))\n\n![不要自动加载](https://example.invalid/tracking.png)\n\n<script>window.unsafeExecuted=true</script>',"claude"));
 (window as any).conversationMock = mock;
-(window as any).__TAURI_INTERNALS__ = { invoke: mock.invoke, transformCallback: () => 1, convertFileSrc: (path: string) => path };
+(window as any).__TAURI_INTERNALS__ = { invoke: mock.invoke, transformCallback: () => 1, convertFileSrc: (path: string) => path,
+  metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } } };
 function Fixture() {
   const [projectRequest,setProjectRequest] = useState<CollaborationSettingsRequest>();
   const taskSequence = useRef(0);
@@ -688,4 +698,7 @@ function Fixture() {
 function XMark() { return <X size={17} aria-hidden="true" style={{ marginLeft: 18 }} />; }
 const style = document.createElement("style"); style.textContent = 'html,body,#root{height:100%;margin:0;overflow:hidden}.conversation-fixture-frame{height:100%;display:flex;flex-direction:column;background:var(--bg-elev);color:var(--text)}.conversation-fixture-resource{height:64px;flex:none;display:flex;align-items:center;gap:18px;padding:0 30px;border-bottom:1px solid var(--border);background:var(--bg)}.conversation-fixture-resource>span{white-space:nowrap;flex:none;display:flex;align-items:center;gap:9px;padding:8px 13px;border-radius:8px;background:var(--bg-hover);font:600 17px var(--display-font)}.conversation-fixture-resource>small{margin-left:auto;color:var(--text-dim);font:11px var(--display-font)}@media(max-width:480px){.conversation-fixture-resource{padding:0 14px;gap:8px}.conversation-fixture-resource>small{font-size:9px}}'; document.head.append(style);
 const hot = import.meta.hot as { data: { root?: Root } } | undefined;
-const root = hot?.data.root ?? createRoot(document.getElementById("root")!); if (hot) hot.data.root = root; root.render(<Fixture />);
+const root = hot?.data.root ?? createRoot(document.getElementById("root")!);
+if (hot) hot.data.root = root;
+if (params.has("app")) void import("../../src/App").then(({ default: App }) => root.render(<App />));
+else root.render(<Fixture />);

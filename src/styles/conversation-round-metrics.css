@@ -1,44 +1,599 @@
 .conversation-round-metrics {
+  --crm-cool: #60a5fa;
+  --crm-glass-pill: color-mix(in srgb, var(--bg-elev) 78%, transparent);
+  --crm-glass-panel: color-mix(in srgb, var(--bg-elev) 88%, var(--bg));
+  --crm-tile-bg: color-mix(in srgb, var(--text) 4.8%, transparent);
+  --crm-specular: rgba(255, 255, 255, 0.14);
+  --crm-sheen: rgba(255, 255, 255, 0.07);
+  --crm-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.13);
+  --crm-shadow-panel: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   margin-top: 5px;
   color: var(--text-dim);
   font-size: 12px;
 }
+
+:root[data-theme="light"] .conversation-round-metrics,
+:root[data-appearance-theme="sand"] .conversation-round-metrics,
+:root[data-appearance-theme="aurora"] .conversation-round-metrics {
+  --crm-cool: #2563eb;
+  --crm-glass-pill: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  --crm-glass-panel: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+  --crm-tile-bg: color-mix(in srgb, var(--text) 4.2%, transparent);
+  --crm-specular: rgba(255, 255, 255, 0.92);
+  --crm-sheen: rgba(20, 20, 19, 0.04);
+  --crm-shadow-pill: 0 2px 8px rgba(20, 20, 19, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.95);
+  --crm-shadow-panel: 0 14px 32px rgba(20, 20, 19, 0.11), 0 2px 6px rgba(20, 20, 19, 0.05), inset 0 0.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+.crm-action-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.crm-action-bar .conversation-message-actions {
+  margin-top: 0;
+  min-height: 26px;
+}
+
 .conversation-round-metrics-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 55%, var(--border));
+  border-radius: 999px;
+  background: var(--crm-glass-pill);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  box-shadow: var(--crm-shadow-pill);
+  color: var(--text);
   font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 220ms ease;
 }
+
 .conversation-round-metrics-toggle:hover,
-.conversation-round-metric-tasks summary:hover { color: var(--text); }
-.conversation-round-metrics section {
-  margin-top: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-elev);
-  overflow-wrap: anywhere;
+.conversation-round-metrics-toggle.is-expanded {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--bg-hover) 82%, var(--bg-elev));
 }
-.conversation-round-metrics p { margin: 6px 0; }
+
+.conversation-round-metrics-toggle:hover {
+  transform: translateY(-0.5px);
+}
+
+.conversation-round-metrics-toggle:active {
+  transform: scale(0.975);
+}
+
+.crm-ring-canvas {
+  display: block;
+  flex: none;
+}
+
+/* ── macOS Frosted Glass Dial Panel ── */
+.crm-panel {
+  position: relative;
+  width: min(352px, 100%);
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 11px 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, var(--border));
+  border-radius: 18px;
+  background: var(--crm-glass-panel);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: var(--crm-shadow-panel);
+  overflow-wrap: anywhere;
+  text-align: left;
+  animation: crm-spring-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top right;
+}
+
+.crm-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(210px circle at var(--crm-mx, 82%) var(--crm-my, 0%), var(--crm-sheen), transparent 65%);
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.crm-panel:hover::before {
+  opacity: 1;
+}
+
+@keyframes crm-spring-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.96);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.005);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.crm-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.crm-panel-title {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.crm-panel-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.crm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.crm-icon-btn:hover,
+.crm-icon-btn:focus-visible {
+  background: var(--crm-tile-bg);
+  color: var(--text);
+}
+
+.crm-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.crm-icon-btn.is-spinning svg {
+  animation: crm-spin 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes crm-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Info footnote tooltip */
+.crm-info-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.crm-info-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: -4px;
+  z-index: var(--z-popover, 30);
+  width: min(232px, 72vw);
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--crm-glass-panel);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: var(--crm-shadow-panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.5;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px) scale(0.97);
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 150ms ease;
+}
+
+.crm-info-wrap:hover .crm-info-tip,
+.crm-info-wrap:focus-within .crm-info-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+}
+
+/* ── Dial + Readout Matrix ── */
+.crm-dial-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.crm-dial-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.crm-dial-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.crm-dial-center strong {
+  color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.crm-dial-center strong.is-warn {
+  color: var(--warn);
+}
+
+.crm-dial-center strong.is-danger {
+  color: var(--danger);
+}
+
+.crm-dial-center span {
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  line-height: 1.1;
+}
+
+.crm-metrics-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.crm-scope-caption {
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  color: var(--text-faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crm-scope-caption.is-task {
+  color: var(--accent);
+}
+
 .conversation-round-metric-values {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(6.4rem, 100%), 1fr));
-  gap: 3px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
 }
+
+.conversation-round-metric-values > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.conversation-round-metric-values dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .conversation-round-metric-values dd {
-  margin: 2px 0;
+  margin: 0;
   color: var(--text);
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.conversation-round-metric-values dd.is-unknown {
+  color: var(--text-faint);
+  font-family: inherit;
+  font-weight: 400;
+}
+
+.conversation-round-metric-values > div.is-warn dt,
+.conversation-round-metric-values > div.is-warn dd {
+  color: var(--warn);
+}
+
+.crm-legend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--text-dim) 42%, transparent);
+}
+
+.crm-legend-dot.is-accent {
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.crm-legend-dot.is-ok {
+  background: var(--success);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 70%, transparent);
+}
+
+.crm-legend-dot.is-cool {
+  background: var(--crm-cool);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--crm-cool) 70%, transparent);
+}
+
+.crm-legend-dot.is-warn {
+  background: var(--warn);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 70%, transparent);
+}
+
+/* ── Linked Per-Task Disclosure ── */
+.conversation-round-metric-tasks {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.conversation-round-metric-tasks summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: color 140ms ease;
+}
+
+.conversation-round-metric-tasks summary::-webkit-details-marker {
+  display: none;
+}
+
+.conversation-round-metric-tasks summary:hover {
+  color: var(--text);
+}
+
+.crm-tasks-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.crm-tasks-caret {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.conversation-round-metric-tasks[open] .crm-tasks-caret {
+  transform: rotate(90deg);
+}
+
+.crm-tasks-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--crm-tile-bg);
+  color: var(--text-faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-.conversation-round-metric-tasks { margin-top: 7px; }
-.conversation-round-metric-tasks summary { cursor: pointer; }
-.conversation-round-metric-tasks ul { margin: 0; padding: 0; list-style: none; }
-.conversation-round-metric-tasks li { margin: 6px 0; padding-top: 5px; border-top: 1px solid var(--border); }
-.conversation-round-metric-tasks strong { display: block; margin-bottom: 3px; }
+
+.conversation-round-metric-tasks ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation-round-metric-tasks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  cursor: default;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.conversation-round-metric-tasks li:hover,
+.conversation-round-metric-tasks li:focus-visible,
+.conversation-round-metric-tasks li.is-active {
+  border-color: color-mix(in srgb, var(--border-strong) 70%, transparent);
+  background: var(--crm-tile-bg);
+}
+
+.crm-task-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.crm-task-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  border: 1.5px solid var(--text-faint);
+  background: transparent;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.crm-task-dot.is-ok {
+  border-color: var(--success);
+}
+
+.crm-task-dot.is-warn {
+  border-color: var(--warn);
+}
+
+.conversation-round-metric-tasks li.is-active .crm-task-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.crm-task-title {
+  display: block;
+  min-width: 0;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 450;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crm-task-summary {
+  flex: none;
+  color: var(--text-dim);
+  font-family: var(--mono-font);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.crm-task-summary.is-unknown {
+  color: var(--text-faint);
+  font-family: inherit;
+}
+
+/* ── Unstarted Members, Loading & Error ── */
+.crm-unstarted {
+  margin: 8px 0 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--crm-tile-bg);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.crm-error-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.crm-error-body p {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.crm-loading-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+
+.crm-loading-col p {
+  margin: 2px 0 0;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.crm-shimmer {
+  position: relative;
+  display: block;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--crm-tile-bg);
+  overflow: hidden;
+}
+
+.crm-shimmer.w-70 { width: 68%; }
+.crm-shimmer.w-85 { width: 84%; }
+.crm-shimmer.w-100 { width: 100%; }
+
+.crm-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, var(--crm-specular), transparent);
+  animation: crm-shimmer-sweep 1.25s ease-in-out infinite;
+}
+
+@keyframes crm-shimmer-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(240%); }
+}
+
+@media (max-width: 440px) {
+  .crm-panel {
+    padding: 10px;
+  }
+  .crm-dial-row {
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-panel,
+  .crm-icon-btn.is-spinning svg,
+  .crm-shimmer::after {
+    animation: none;
+  }
+}
