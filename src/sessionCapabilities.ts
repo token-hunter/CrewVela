@@ -46,7 +46,7 @@ export function isPtySession(session: SessionRecord): boolean {
 }
 
 export function isBackgroundChatHost(session: SessionRecord): boolean {
-  return session.backgroundChatHost === true && session.runtimeCommandHost === true && session.ptyId !== null;
+  return session.backgroundChatHost === true && session.ptyId !== null;
 }
 
 export function isForegroundSessionActive(session: SessionRecord): boolean {

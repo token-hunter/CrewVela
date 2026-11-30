@@ -1016,7 +1016,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       ?? sessions.find(belongsToAgent);
     const run = snapshot?.runs.find(item => item.projectId === message.projectId && item.id === message.runId);
     // The host is reused across turns. Only show its terminal when it belongs to this run.
-    const terminalMatches = session?.ptyId != null && !session.runtimeCommandHost
+    const terminalMatches = session?.ptyId != null && !session.runtimeCommandHost && !session.backgroundChatHost
       && (!message.runId || (session.id === binding?.appSessionId && binding.currentRunId === message.runId));
     const original: ConversationOriginalSession | undefined = message.runId && !terminalMatches ? {
       projectId: message.projectId,
@@ -1094,7 +1094,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     : previewChatScope();
   const sendLabel = queueFollowup && !archivedRuleId && conversationRequestMode(draft, "discussion", mentionTokens) === "discussion"
     ? t("加入发送队列") : discussing ? t("发送插话") : t("发送消息");
-  const renderPlan = (plan: ConversationExecutionPlan) => <ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot}
+  const renderPlan = (plan: ConversationExecutionPlan) => <><ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot}
     blocked={busy || loggingIn || !healthy || discussing || !active} paused={snapshot?.project.status === "paused"}
     onCodexLogin={blockedPlanId === plan.id || plan.managed?.status === "waiting_login" ? () => void loginCodex(async () => {
       if (plan.managed) {
@@ -1114,7 +1114,26 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       } else {
         setWorkView("taskRecords");
       }
-    }} />;
+    }} />
+    {conversation?.executionPlans.some(item => item.id === plan.id) && <ConversationApprovalRequests
+      approvals={(snapshot?.approvals ?? []).filter(approval => approval.projectId === plan.projectId
+        && approval.status === "pending" && approval.taskId !== null && plan.taskIds.includes(approval.taskId)
+        && ["runtime_permission", "task_review"].includes(approval.approvalType))}
+      disabled={busy || !active || !healthy} onChanged={() => void refresh()} />}
+  </>;
+
+  const topicRunIds = new Set(conversationMessages.map(message => message.runId));
+  const topicTaskIds = new Set(conversation?.executionPlans.flatMap(plan => plan.taskIds));
+  const waitingTerminals = onOpenSession ? (snapshot?.agentSessions ?? []).flatMap(binding => {
+    if (binding.projectId !== projectId || !binding.currentRunId) return [];
+    const run = snapshot?.runs.find(item => item.id === binding.currentRunId);
+    if (!run || !["starting", "running", "waiting_input", "waiting_approval"].includes(run.status)
+      || (!topicRunIds.has(run.id) && !topicTaskIds.has(run.taskId))) return [];
+    const session = sessions.find(item => item.id === binding.appSessionId && item.multiAgentProjectId === projectId
+      && item.multiAgentAgentId === binding.agentId && item.ptyId != null && !item.runtimeCommandHost
+      && item.backgroundChatHost && item.status === "waiting");
+    return session ? [{ session, agentName: agents.find(agent => agent.id === binding.agentId)?.name ?? session.title }] : [];
+  }) : [];
 
   const conversationId = conversation?.conversation.id;
   const delegationsByRun = useMemo(() => {
@@ -1462,6 +1481,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     </div>
 
     <footer className="conversation-footer">
+      {waitingTerminals.map(({ session, agentName }) => <div key={session.id} className="conversation-progress" role="status">
+        <span>{t("{name} 正等待终端输入", { name: agentName })}</span>
+        <button type="button" className="conversation-text-button" disabled={!active}
+          title={session.waitingReason ?? undefined} onClick={() => void openSessionRecord(session.id)}>{t("打开终端")}</button>
+      </div>)}
       {planIssues.length > 0 && <div className="conversation-plan-issues" role="alert">
         <strong>{t("暂无法生成分工，开发尚未开始")}</strong>
         <ul>{planIssues.map(issue => <li key={issue.message}>{t(issue.message)}</li>)}</ul>

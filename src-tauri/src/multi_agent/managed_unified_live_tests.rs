@@ -111,7 +111,8 @@ fn real_unified_managed_unit_converter() -> Result<()> {
         })?;
         participants.push(profile.id);
     }
-    let terminals = AgentTerminalHost::new(PtyManager::new(), SessionManager::open_at(root.join("sessions.json"), root.join("session-events"))?);
+    let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("session-events"))?;
+    let terminals = AgentTerminalHost::new(PtyManager::new(), sessions.clone());
     let bridge = CollaborationBridge::start(store.clone())?;
     let chat = ConversationSupervisor::default();
     let engineering = MultiAgentSupervisor::default();
@@ -130,7 +131,12 @@ fn real_unified_managed_unit_converter() -> Result<()> {
     let outcome = (|| -> Result<()> {
         let started = Instant::now();
         let mut last_state = String::new();
+        let mut saw_background_terminal = false;
         while started.elapsed() < Duration::from_secs(1200) {
+            for session in sessions.list().into_iter().filter(|session| session.pty_id.is_some()) {
+                ensure!(session.background_chat_host, "协作自动启动了前台终端：{}", session.title);
+                saw_background_terminal = true;
+            }
             let snapshot = store.conversation_snapshot(&project.id)?;
             let round = snapshot.rounds.last().context("missing live planning round")?;
             let plan = snapshot.execution_plans.iter().find(|plan| plan.round_id == round.id);
@@ -185,7 +191,7 @@ fn real_unified_managed_unit_converter() -> Result<()> {
                             ensure!(verified > 0, "本轮未验证任何 Codex 托管原会话");
                             eprintln!("CODEX_NATIVE_READBACK_RUNS={verified}");
                         }
-                        eprintln!("DELIVERED_SHA={hash} BROWSER_SCREENSHOT={}", root.join("browser.png").display());
+                        eprintln!("DELIVERED_SHA={hash} BACKGROUND_TERMINAL_OBSERVED={saw_background_terminal} BROWSER_SCREENSHOT={}", root.join("browser.png").display());
                         return Ok(());
                     }
                     ensure!(!matches!(preview["state"].as_str(), Some("failed" | "error")), "automatic Demo failed; inspect the isolated store at {}", root.display());

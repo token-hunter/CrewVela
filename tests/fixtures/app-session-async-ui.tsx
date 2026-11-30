@@ -16,6 +16,7 @@ let sessions: SessionRecord[] = ["one", "two"].map((id, i) => ({
 const bulkFixture = new URLSearchParams(location.search).get("bulk-actions");
 const originalRunFixture = new URLSearchParams(location.search).has("original-run");
 const originalPiChatHost = new URLSearchParams(location.search).has("pi-chat-host");
+const originalWaitingHost = new URLSearchParams(location.search).has("waiting-host");
 const appUpdateFixture = new URLSearchParams(location.search).has("app-update-notice");
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
 if (appUpdateFixture) {
@@ -24,8 +25,9 @@ if (appUpdateFixture) {
 }
 if (originalRunFixture) {
   sessions[0] = { ...sessions[0], title: originalPiChatHost ? "Pi 审查" : "Claude 原终端", agentRuntimeKind: originalPiChatHost ? "pi" : "claude_code",
-    multiAgentProjectId: "A", multiAgentAgentId: "agent-A", status: "running", ptyId: 1,
-    runtimeCommandHost: originalPiChatHost || new URLSearchParams(location.search).has("command-host"), backgroundChatHost: originalPiChatHost };
+    multiAgentProjectId: "A", multiAgentAgentId: "agent-A", status: originalWaitingHost ? "waiting" : "running", ptyId: 1,
+    runtimeCommandHost: originalPiChatHost || new URLSearchParams(location.search).has("command-host"),
+    backgroundChatHost: originalPiChatHost || originalWaitingHost };
 }
 if (bulkFixture) {
   sessions = [
@@ -151,6 +153,7 @@ const api = {
         return [{ role: "assistant", text: "从 Claude 原会话读取的历史正文", at: null }];
       }
       if (command === "ma_list_projects") return structuredClone(navigationProjects);
+      if (command === "ma_conversation_history") return [];
       if (command === "ma_list_interventions") return [];
       if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
     }

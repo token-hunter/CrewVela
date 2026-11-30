@@ -384,7 +384,7 @@ pub struct SessionRecord {
     /// 一次性任务的 PTY 是命令/日志宿主，不能接收聊天输入。
     #[serde(default)]
     pub runtime_command_host: bool,
-    /// The attached PTY was opened solely to deliver an ordinary team chat reply.
+    /// 协作自动启动的 PTY，默认隐藏，仍可由用户手动打开。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_chat_host: bool,
     #[serde(default, skip_serializing_if = "crate::codex_storage::CodexStorage::is_personal")]
@@ -2917,7 +2917,6 @@ impl SessionManager {
             .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
         let clear_prompt = enabled || session.runtime_command_host != enabled;
         session.runtime_command_host = enabled;
-        if !enabled { session.background_chat_host = false; }
         self.persist_candidate(&mut stored, data)?;
         drop(stored);
         if clear_prompt {
@@ -4670,6 +4669,10 @@ mod tests {
         let chat = sessions.attach_runtime_in(&member.id, 9, None, true).unwrap();
         assert!(chat.background_chat_host && chat.runtime_command_host);
         assert_eq!(chat.pty_id, Some(9));
+        sessions.set_runtime_command_host(&chat.id, false).unwrap();
+        let native = sessions.get(&chat.id).unwrap();
+        assert!(native.background_chat_host && !native.runtime_command_host);
+        sessions.set_runtime_command_host(&chat.id, true).unwrap();
         sessions.mark_agent_activity(&chat.id, SessionStatus::Completed, None).unwrap();
         assert!(sessions.get(&chat.id).unwrap().background_chat_host);
         let foreground = sessions.attach_runtime(&chat.id, 9).unwrap();

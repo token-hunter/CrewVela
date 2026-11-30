@@ -81,11 +81,24 @@ try {
   await project.getByRole("button", { name: /^成员 ▾/ }).click();
   await project.locator(".ma-agent-strip").getByRole("button", { name: /成员 A/ }).click();
   await project.locator(".pane-maximized").getByText("Pi 审查", { exact: true }).waitFor();
-  await project.getByRole("button", { name: "显示全部终端" }).click();
+  await project.getByRole("button", { name: "返回终端总览" }).click();
   await project.locator(".ma-terminal-awaiting").waitFor();
   assert.deepEqual(await pi.evaluate(() => window.appSessionMock.calls), []);
+  await pi.close();
+
+  const waiting = await openTeam("&waiting-host=1");
+  const inputNotice = waiting.getByRole("status").filter({ hasText: "成员 A 正等待终端输入" });
+  await inputNotice.waitFor();
+  assert.equal(await waiting.locator(".main-terminal-host .pane").count(), 0);
+  await openOriginal(waiting, "live");
+  await waiting.getByRole("dialog", { name: /成员 A · 原会话/ }).waitFor();
+  await waiting.keyboard.press("Escape");
+  await inputNotice.getByRole("button", { name: "打开终端", exact: true }).click();
+  await waiting.locator(".pane.pane-maximized").getByText("Claude 原终端", { exact: true }).waitFor();
+  assert.equal(await waiting.getByRole("tab", { name: "团队聊天" }).isVisible(), true);
+  assert.deepEqual(await waiting.evaluate(() => window.appSessionMock.calls), []);
   assert.deepEqual(errors, []);
-  console.log("PASS: exact conversation history, cross-workspace terminal, detached route, and opt-in project view of a background Pi chat host");
+  console.log("PASS: original conversation history, foreground session continuity, and explicit opening of a background terminal");
 } finally {
   await browser.close();
 }

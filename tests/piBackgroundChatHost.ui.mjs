@@ -17,17 +17,17 @@ try {
   })));
   const snapshot = records => page.evaluate(next => window.appSessionMock.setSessions(next), records);
   const filter = page.getByRole("button", { name: /^会话状态/ });
-  const runningCount = filter.locator(".filter-count");
+  const runningCount = page.locator('[data-filter="running"] .filter-count');
   const waitCount = (locator, count) => locator.filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
   await snapshot(members);
   // The physical poller mounts even when the workspace has no user-facing terminals.
   await page.locator(".main-terminal-host[hidden]").waitFor({ state: "attached" });
+  await filter.click();
   await waitCount(runningCount, 0);
   await page.waitForFunction(() => !document.querySelector(".main-terminal-host .pane"));
   assert.equal(await page.locator(".main-terminal-host .pane").count(), 0);
   assert.equal(await page.locator(".ews-card").isVisible(), true);
 
-  await filter.click();
   await waitCount(page.locator('[data-filter="stopped"] .filter-count'), 0);
   await page.locator('[data-filter="all"]').click();
   await page.locator(".session-item").filter({ hasText: "Pi 审查" }).click();
@@ -51,13 +51,32 @@ try {
     { ...members[0], id: "other-engine", title: "其他命令宿主", agentRuntimeKind: "opencode",
       backgroundChatHost: false, ptyId: 4 },
   ]);
+  await filter.click();
   await waitCount(runningCount, 3);
   for (const title of ["Pi 审查", "独立 Pi", "其他命令宿主"]) {
     await page.locator(".main-terminal-host .pane").getByText(title, { exact: true }).waitFor();
   }
   assert.equal(await page.locator(".main-terminal-host .pane").filter({ hasText: "Pi 联调" }).count(), 0);
-  await filter.click();
   await page.locator('[data-filter="all"]').click();
+  // A real interactive PTY is separate from its visibility. An incoming
+  // managed host must leave the user's current foreground and focus alone.
+  await page.locator(".session-item").filter({ hasText: "独立 Pi" }).click();
+  await page.locator(".pane-maximized").getByText("独立 Pi", { exact: true }).waitFor();
+  await filter.focus();
+  const managed = { ...members[0], id: "managed", title: "托管开发", agentRuntimeKind: "codex",
+    runtimeCommandHost: false, ptyId: 5 };
+  const withManaged = await page.evaluate(record => [...window.appSessionMock.bulkSessions(), record], managed);
+  await snapshot(withManaged);
+  const managedItem = page.locator(".session-item").filter({ hasText: "托管开发" });
+  await managedItem.waitFor();
+  assert.equal(await filter.evaluate(node => document.activeElement === node), true);
+  assert.equal(await page.locator(".pane-maximized").getByText("独立 Pi", { exact: true }).isVisible(), true);
+  assert.equal(await page.locator(".main-terminal-host .pane").filter({ hasText: "托管开发" }).count(), 0);
+  await managedItem.click();
+  await page.locator(".pane-maximized").getByText("托管开发", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "还原会话", exact: true }).click();
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll(".main-terminal-host .pane"))
+    .some(pane => pane.textContent?.includes("托管开发")));
   await page.getByRole("button", { name: "Pi 联调更多操作", exact: true }).click();
   await page.getByRole("menuitem", { name: "停止", exact: true }).click();
   await page.waitForFunction(() => window.appSessionMock.bulkCalls.some(call => call.command === "stop_session" && call.sessionId === "two"));

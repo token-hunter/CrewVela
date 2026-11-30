@@ -139,6 +139,9 @@ fn real_native_group_reads_with_original_cli_tools_and_keeps_role() {
     assert_eq!(std::env::var("CREWVELA_RUN_NATIVE_GROUP").as_deref(), Ok("1"));
     let base = std::env::var_os("CREWVELA_NATIVE_PROBE_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let runtimes = std::env::var("CREWVELA_NATIVE_PROBE_RUNTIMES").unwrap_or_else(|_| "codex,claude_code,zcode_cli".into());
+    if runtimes == "claude_code" {
+        crate::test_profile::initialize(&base.join(format!("cv-chat-profile-{}", id()))).unwrap();
+    }
     for runtime in runtimes.split(',') {
         let runtime = match runtime { "codex" => AgentRuntimeKind::Codex, "claude_code" => AgentRuntimeKind::ClaudeCode, "zcode_cli" => AgentRuntimeKind::ZCodeCli, "pi" => AgentRuntimeKind::Pi, _ => panic!("unknown native probe runtime") };
         let fixture = Fixture::at(base.join(format!("native-{}-{}", runtime.as_str(), id())));
@@ -160,8 +163,9 @@ fn real_native_group_reads_with_original_cli_tools_and_keeps_role() {
                 std::thread::sleep(Duration::from_millis(100));
             }
         });
-        let mut input = fixture.input(); input.native_capabilities = true; input.participant_agent_ids = vec![fixture.agents[0].clone()]; input.max_duration_seconds = 180;
-        input.body = "本次是普通群聊中的文件读取请求，不是模型验收。请使用你当前 CLI 原有的文件读取工具读取项目根目录的 probe.txt，准确返回其中的随机字符串；不要猜测，不修改任何文件，不发信，不运行其他任务。".into();
+        let mut input = fixture.input(); input.native_capabilities = true; input.participant_agent_ids = fixture.agents[..2].to_vec(); input.max_duration_seconds = 180;
+        input.chat_dispatch = Some(ConversationChatDispatch::Assigned { agent_id: fixture.agents[0].clone() });
+        input.body = "@member-0 请使用当前 CLI 的文件读取工具读取项目根目录的 probe.txt，准确返回其中的随机字符串。不要修改文件、发信或运行其他任务。".into();
         let outcome = fixture.store.begin_conversation(input).and_then(|(round,_)| run_discussion(&fixture.store, &round.id, &Arc::new(AtomicBool::new(false)), &executor));
         done.store(true, Ordering::Release); watcher.join().unwrap();
         let snapshot = fixture.store.conversation_snapshot(&fixture.project).unwrap();
@@ -171,6 +175,9 @@ fn real_native_group_reads_with_original_cli_tools_and_keeps_role() {
         let path=fixture.root.join("evidence.json"); std::fs::write(&path,serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
         eprintln!("NATIVE_GROUP_EVIDENCE={} read={read}",path.display());
         outcome.unwrap();
+        let runs = fixture.store.snapshot(&fixture.project).unwrap().runs;
+        assert_eq!(runs.iter().map(|run| run.agent_id.as_str()).collect::<Vec<_>>(), vec![fixture.agents[0].as_str()],
+            "only the mentioned member should start");
         assert!(read,"native CLI must read the unknown marker, not just claim tools are available");
         assert_eq!(std::fs::read_to_string(fixture.root.join("project/probe.txt")).unwrap(),marker);
     }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { COLLABORATION_UI_PREVIEW_SNAPSHOT } from "./CollaborationSettingsPanel";
 import { workspaceParticipation } from "../multiAgentWorkspacePresentation";
-import { isBackgroundChatHost } from "../sessionCapabilities";
+import { isWorkspaceTerminal } from "../sessionCapabilities";
 import { MultiTerminal } from "./MultiTerminal";
 import type {
   AppTheme,
@@ -183,7 +183,12 @@ export function MultiAgentWorkspace({
       await invoke<AgentControlReceipt>(manual ? "ma_takeover_agent" : "ma_return_agent_control", {
         input: { projectId, agentId, ...(manual ? { instruction: null } : {}) },
       });
-      if (request === controlRequest.current) await refresh();
+      if (request === controlRequest.current) {
+        await refresh();
+        if (request === controlRequest.current) {
+          setFocusedAgentId(current => manual ? agentId : current === agentId ? null : current);
+        }
+      }
     } catch (reason) {
       if (request === controlRequest.current) setControlError(String(reason));
     } finally {
@@ -208,7 +213,7 @@ export function MultiAgentWorkspace({
   );
   const focusedAppSessionId = focusedAgentId ? appSessionByAgent.get(focusedAgentId) ?? null : null;
   const hasProjectSession = sessions.some(session => linkedSessionIds.has(session.id)
-    && (session.id === focusedAppSessionId || !isBackgroundChatHost(session)));
+    && isWorkspaceTerminal(session, focusedAppSessionId));
 
   return (
     <section className="multi-agent-workspace">
@@ -222,7 +227,7 @@ export function MultiAgentWorkspace({
       {snapshot.runs.filter(run => run.sessionLocator?.stopUnverified === true).map(run => <UnverifiedRunNotice key={run.id} run={run} taskTitle={snapshot.tasks.find(task => task.id === run.taskId)?.title} onConfirmed={refresh} />)}
       <div className="ma-workspace-body">
         <div className="ma-visible-terminal-stage">
-          <div className="ma-participation-summary"><span>参与 <b>{participation.participating.size}</b> · 执行中 <b>{participation.executing.size}</b> · 待处理 <b>{participation.pending.size}</b></span><button type="button" aria-expanded={membersExpanded} onClick={() => setMembersExpanded((value) => !value)}>{t("成员")}{membersExpanded ? " ▴" : " ▾"}</button>{focusedAgentId && <button type="button" onClick={() => setFocusedAgentId(null)}>{t("显示全部终端")}</button>}</div>
+          <div className="ma-participation-summary"><span>参与 <b>{participation.participating.size}</b> · 执行中 <b>{participation.executing.size}</b> · 待处理 <b>{participation.pending.size}</b></span><button type="button" aria-expanded={membersExpanded} onClick={() => setMembersExpanded((value) => !value)}>{t("成员")}{membersExpanded ? " ▴" : " ▾"}</button>{focusedAgentId && <button type="button" onClick={() => setFocusedAgentId(null)}>{t("返回终端总览")}</button>}</div>
           {membersExpanded && <div className="ma-agent-strip">
             {participatingAgents.map((agent) => {
               const session = sessionByAgent.get(agent.id) ?? null;
@@ -265,7 +270,7 @@ export function MultiAgentWorkspace({
               onSessionsChange={onSessionsChange}
             />
           ) : (
-            <div className="ma-terminal-awaiting">暂无参与中的终端，可从右侧下达任务或选择成员。</div>
+            <div className="ma-terminal-awaiting">{t("协作成员在后台运行。可在对话查看进度，或选择成员打开终端。")}</div>
           )}
         </div>
       </div>
