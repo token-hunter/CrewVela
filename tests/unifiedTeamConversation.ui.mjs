@@ -21,6 +21,10 @@ try {
   const delivery = transcript.getByRole("region", { name: "团队协作进度" });
   await delivery.getByText("已完成 · 测试通过", { exact: true }).waitFor();
   await delivery.getByText(/交付已保存在独立工作树/).waitFor();
+  await delivery.getByText("宿主测试通过", { exact: true }).waitFor();
+  await delivery.getByText(/独立只读审查通过/).waitFor();
+  await delivery.getByText("npm test", { exact: true }).waitFor();
+  assert.equal(await delivery.getByText("开发成员称候选提交未生成", { exact: true }).isVisible(), false);
   await delivery.getByText("查看改动", { exact: true }).click();
   await delivery.getByText(/\+matchPinyin\(query\)/).waitFor();
   await delivery.getByText("查看改动", { exact: true }).click();
@@ -30,7 +34,10 @@ try {
   const details = delivery.locator(".formal-plan-process");
   assert.equal(await details.getAttribute("open"), null);
   await details.getByText("查看过程", { exact: true }).click();
-  await details.getByText("npm test", { exact: true }).waitFor();
+  await details.getByText("开发成员原始回复", { exact: true }).click();
+  await details.getByText("开发成员称候选提交未生成", { exact: true }).waitFor();
+  await details.getByText("查看审查结果", { exact: true }).click();
+  await details.getByText("已核对最终候选提交。", { exact: true }).waitFor();
   await details.getByText("查看过程", { exact: true }).click();
   const calls = await page.evaluate(() => window.conversationMock.calls);
   const sent = calls.filter(call => call.command === "ma_conversation_send").map(call => call.args.input);
@@ -61,6 +68,12 @@ try {
   await page.goto(url.href + "&members=none");
   await page.getByRole("button", { name: "使用默认团队", exact: true }).click();
   await page.getByRole("button", { name: "使用默认团队", exact: true }).waitFor({ state: "detached" });
+  await page.goto(url.href.replace("team-auto=ready", "team-auto=approval-rejected"));
+  await editor.fill("修复导航，写入前需要审批");
+  await send.click();
+  const rejected = transcript.getByRole("region", { name: "团队协作进度" });
+  await rejected.getByText(/审批请求被拒.*无法在执行中新增审批/).waitFor();
+  assert.equal(await rejected.getByText(/测试文件不存在|测试通过|查看改动/).count(), 0);
   assert.deepEqual(errors, []);
   console.log("Single composer, readonly request, automatic pair delivery, scoped stop and default team passed");
 } finally {

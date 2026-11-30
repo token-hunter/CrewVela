@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationChatDispatch, conversationRecipients, conversationMentionToken, conversationQuote, conversationRequestMode, conversationRequestsGroup, defaultConversationReplyMember } from '../src/collaborationConversation.ts';
+import { conversationChatDispatch, conversationRecipients, conversationMentionToken, conversationQuote, conversationRequestMode, conversationRequestsGroup, defaultConversationReplyMember, teamConversationRequest } from '../src/collaborationConversation.ts';
 const agents = [
  {id:'claude',name:'Claude Code',enabled:true,projectId:'p'},
  {id:'codex',name:'Codex',enabled:true,projectId:'p'},
@@ -23,7 +23,30 @@ test('显式多选@保留精确成员，带空格名称和大小写可正常解�
  assert.deepEqual(conversationRecipients('@Kimi Code @Codex',["claude"],agents,'p'),['codex','kimi']);
 });
 test('未知或停用目标不能悄悄降级为向当前团队发送',()=>{
- for(const body of ['@不存在 问候','@停用成员 测试','@CodexCLI 测试','@All 测试']) assert.throws(()=>conversationRecipients(body,['claude','codex'],agents,'p'),/未找到明确/);
+ for(const body of ['@不存在 问候','@停用成员 测试','@CodexCLI 测试','@alligator 测试','@all.example.com 测试']) assert.throws(()=>conversationRecipients(body,['claude','codex'],agents,'p'),/未找到明确/);
+});
+test('@all 只召集当前可用成员，混合点名不重复，始终各自答复', () => {
+ const available = ['claude', 'codex', 'codex', 'off', 'foreign'];
+ for (const text of ['@all 大家好', '@ALL，逐个说说', '@all @Codex @all 互相讨论']) {
+  assert.deepEqual(conversationRecipients(text, available, agents, 'p', 'kimi'), ['claude', 'codex']);
+  assert.equal(conversationRequestsGroup(text), true);
+  assert.deepEqual(conversationChatDispatch(text, agents.slice(0, 2)), {intent:'chat', chatDispatch:{kind:'parallel'}});
+ }
+ assert.equal(teamConversationRequest('@all @all 修复这个问题'), 'read_only');
+ assert.equal(teamConversationRequest('@all 你好'), 'chat');
+ assert.throws(() => conversationRecipients('@all @不存在', available, agents, 'p'), /未找到明确/);
+ assert.throws(() => conversationRecipients('@all', ['off', 'foreign'], agents, 'p'), /至少一位/);
+});
+test('@all 保留引用、代码、邮箱和同名成员的普通行为', () => {
+ for (const body of ['> @all 你好\n这是什么？', '解释 `@all` 的用途', '联系 team@all.example.com']) {
+  assert.equal(conversationRequestsGroup(body), false);
+  assert.deepEqual(conversationRecipients(body, ['codex'], agents, 'p'), ['codex']);
+ }
+ for (const name of ['all', 'All Hands']) {
+  const member = {...agents[1], id: 'named', name};
+  const team = [...agents, member];
+  assert.deepEqual(conversationRecipients(`${conversationMentionToken(member, team)} 你好`, ['claude','codex'], team, 'p'), ['named']);
+ }
 });
 test('同名成员以完整身份区分，不误投前缀相似的实例',()=>{
  const duplicate=[{...agents[1],id:'id-a'},{...agents[1],id:'id-ab'}];

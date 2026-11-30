@@ -275,6 +275,18 @@
 .conversation-message.plan-continuation .conversation-message-content > header { display: none; }
 .conversation-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 4px; }
 .conversation-composer-actions > .conversation-task-rule { flex-basis: 100%; }
+.conversation-composer-permission select {
+  max-width: 100%;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-dim);
+  background: var(--bg);
+  font: inherit;
+  font-size: 12px;
+}
+.conversation-composer-permission select:hover,
+.conversation-composer-permission select:focus-visible { color: var(--text); }
 .conversation-composer-plan-actions { display: flex; align-items: center; gap: 6px 8px; min-width: 0; max-width: 100%; }
 .conversation-composer-send-actions { display: flex; flex: 0 0 auto; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .conversation-composer-tools { position: relative; flex: none; }

@@ -1202,6 +1202,7 @@ export interface ConversationSnapshot {
   executionPlans: ConversationExecutionPlan[];
   retainedExecutionPlans?: ConversationExecutionPlan[];
   supportedDiscussionRuntimes: AgentRuntimeKind[];
+  supportedReadOnlyRuntimes?: AgentRuntimeKind[];
   projectPolicy?: ConversationPolicyEntry;
   memberPolicies?: ConversationPolicyEntry[];
   runtimeCapabilities?: ConversationRuntimeCapability[];
@@ -1229,8 +1230,11 @@ export interface ConversationMemberModelSummary {
   model: string | null;
   reasoning: string | null;
 }
+export type ConversationPermissionMode = "full_access" | "supervised";
+
 export interface ConversationSendInput {
   nativeCapabilities?: boolean;
+  permissionMode?: ConversationPermissionMode;
   managed?: boolean;
   isolatedDelivery?: boolean;
   integrationOwner?: string;
@@ -1251,6 +1255,7 @@ export interface ConversationSendInput {
 }
 export interface ConversationInterruptInput {
   nativeCapabilities?: boolean;
+  permissionMode?: ConversationPermissionMode;
   projectId: string;
   clientMessageId: string;
   attachmentIds?: string[];

@@ -88,6 +88,8 @@ pub struct ConversationMigrationApplyInput {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EffectiveConversationPolicy {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<ConversationPermissionMode>,
     pub boundary: ConversationHardBoundary,
     pub task_instructions: String,
     pub restriction_reasons: Vec<String>,
@@ -95,7 +97,7 @@ pub(crate) struct EffectiveConversationPolicy {
 impl EffectiveConversationPolicy {
     // Old queued rounds must never gain new tools after an application update.
     pub(crate) fn legacy() -> Self {
-        Self { version: 1, boundary: ConversationHardBoundary { tools: "none".into(), network: "none".into(), denied_read_paths: Vec::new() }, task_instructions: String::new(), restriction_reasons: vec!["升级前请求保留原无工具策略".into()] }
+        Self { version: 1, permission_mode: None, boundary: ConversationHardBoundary { tools: "none".into(), network: "none".into(), denied_read_paths: Vec::new() }, task_instructions: String::new(), restriction_reasons: vec!["升级前请求保留原无工具策略".into()] }
     }
     pub(crate) fn allows_tools(&self) -> bool { self.boundary.tools == "research" }
     pub(crate) fn uses_native_capabilities(&self) -> bool { self.version == 2 }
@@ -228,7 +230,7 @@ pub(super) fn resolve_round_policies(connection: &Connection, input: &Conversati
             if let Some(rule) = archived.as_ref().filter(|rule| rule.agent_id.as_ref().is_none_or(|owner| owner == agent)) {
                 instructions = format!("{}\n{}", rule.instructions, instructions);
             }
-            (agent.clone(), EffectiveConversationPolicy { version: 2, boundary: Default::default(), task_instructions: instructions, restriction_reasons: Vec::new() })
+            (agent.clone(), EffectiveConversationPolicy { version: 2, permission_mode: input.permission_mode, boundary: Default::default(), task_instructions: instructions, restriction_reasons: Vec::new() })
         }).collect());
     }
     if explicit_no_tools(&input.body) || explicit_no_tools(&rules.instructions) { rules.tools = "none".into(); }
@@ -236,7 +238,7 @@ pub(super) fn resolve_round_policies(connection: &Connection, input: &Conversati
     let mut result = HashMap::new();
     for agent_id in &input.participant_agent_ids {
         let member = policy_entry(connection, &input.project_id, Some(agent_id))?;
-        let mut policy = EffectiveConversationPolicy { version: 1, boundary: project.boundary.clone(), task_instructions: rules.instructions.clone(), restriction_reasons: Vec::new() };
+        let mut policy = EffectiveConversationPolicy { version: 1, permission_mode: None, boundary: project.boundary.clone(), task_instructions: rules.instructions.clone(), restriction_reasons: Vec::new() };
         intersect(&mut policy.boundary, &member.boundary);
         for text in [&input.body, &rules.instructions] {
             if legacy_no_network(text) { policy.boundary.network = "none".into(); policy.restriction_reasons.push("本次消息禁止联网，后续消息重新计算".into()); }

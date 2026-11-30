@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ArrowElbowDownLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowElbowDownLeft";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import type { AgentRuntimeKind } from "../types";
 import { AgentAvatar } from "./AgentAvatar";
 
@@ -52,14 +53,14 @@ export function AgentMentionMenu({ id, options, activeIndex, onHighlight, onSele
           <button type="button" aria-pressed={!multiple} onMouseDown={(event) => event.preventDefault()} onClick={() => onMultipleChange(false)}>单选</button>
           <button type="button" aria-pressed={multiple} onMouseDown={(event) => event.preventDefault()} onClick={() => onMultipleChange(true)}>多选</button>
         </div>}
-        <button type="button" className="multi-agent-mention-select-all" disabled={!options.length} onMouseDown={(event) => event.preventDefault()} onClick={onSelectAll}>
+        <button type="button" className="multi-agent-mention-select-all" disabled={!options.some(option => option.kind !== "all")} onMouseDown={(event) => event.preventDefault()} onClick={onSelectAll}>
           {allSelected ? "取消全选" : "全选"}
         </button>
       </div>
     </div>
     <div ref={listRef} id={id} className="multi-agent-mention-results" role="listbox" aria-label="选择协作 Agent" aria-multiselectable={multiple}>
       {!options.length && <p>没有匹配的成员</p>}
-      {(["具体 Agent"] as const).map((section) => {
+      {(["群组", "具体 Agent"] as const).map((section) => {
         const items = options.filter((option) => option.section === section);
         if (!items.length) return null;
         return <div className="multi-agent-mention-section" role="group" aria-label={section} key={section}>
@@ -68,16 +69,16 @@ export function AgentMentionMenu({ id, options, activeIndex, onHighlight, onSele
             const checked = selectedKeys.includes(option.key);
             return <button
               key={option.key} id={`${id}-option-${index}`} type="button" role="option"
-              aria-selected={multiple ? checked : index === activeIndex}
-              className={`multi-agent-mention-option${index === activeIndex ? " active" : ""}${multiple ? " multiple" : ""}`}
+              aria-selected={multiple && option.kind !== "all" ? checked : index === activeIndex}
+              className={`multi-agent-mention-option${index === activeIndex ? " active" : ""}${multiple && option.kind !== "all" ? " multiple" : ""}`}
               title={`${option.token} · ${option.description}`}
               onMouseDown={(event) => event.preventDefault()}
               onMouseMove={() => onHighlight(index)} onClick={() => onSelect(option)}
             >
-              {multiple && <span className="multi-agent-mention-check" aria-hidden="true">{checked && <CheckIcon size={13} weight="bold" />}</span>}
+              {multiple && option.kind !== "all" && <span className="multi-agent-mention-check" aria-hidden="true">{checked && <CheckIcon size={13} weight="bold" />}</span>}
               {option.runtimeKind
                 ? <AgentAvatar className="ma-mention-avatar" avatarId={option.avatarId} runtimeKind={option.runtimeKind} decorative />
-                : <RobotIcon className="ma-mention-avatar" aria-hidden="true" />}
+                : option.kind === "all" ? <UsersIcon className="ma-mention-avatar" aria-hidden="true" /> : <RobotIcon className="ma-mention-avatar" aria-hidden="true" />}
               <span className="multi-agent-mention-identity">
                 <strong className="multi-agent-mention-name">{option.token}</strong>
                 {option.runtimeLabel && <small className="multi-agent-mention-runtime">{option.runtimeLabel}</small>}

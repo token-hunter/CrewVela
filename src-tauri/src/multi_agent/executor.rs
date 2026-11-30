@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::acp::{execute_collaboration_acp, CollaborationAcpOptions, ManagedAcpKind, ManagedAcpMode, ManagedAcpOutcome, UnverifiedStop};
+use super::conversation::ConversationPermissionMode;
 use crate::pty::PtyManager;
 use crate::codex_storage::CodexStorage;
 use crate::sessions::{NewAgentSession, SessionManager, SessionStatus};
@@ -1291,6 +1292,15 @@ pub(super) fn execute_run(
         }
         error
     });
+    if managed_target.is_some() && !cancelled.load(Ordering::Acquire)
+        && !outcome.as_ref().err().is_some_and(|error| error.downcast_ref::<UnverifiedStop>().is_some())
+        && store.managed_approval_rejected(&run_id)?
+    {
+        let reason = MultiAgentStore::MANAGED_APPROVAL_REJECTED;
+        let locator = outcome.ok().map(|result| result.session_locator);
+        store.fail_run_permanently(&run_id, reason, locator)?;
+        return Err(anyhow!(PermanentRunError(reason.into())));
+    }
     match outcome {
         Ok(result) => {
             let checkpoint_requested = request.task.id.starts_with("conversation-task-") && store.design_requested(&run_id)?;
@@ -1326,21 +1336,20 @@ pub(super) fn execute_run(
                 })?;
             }
             let _ = store.append_run_log(&run_id, "system", "Agent 执行结束，开始验收与保存交付物");
-            let acceptance_verified = match verify_task_acceptance(
-                &request.task,
-                &cwd,
-                cancelled,
-                Some((&request.store, &request.run_id)),
-            ) {
-                Ok(verified) => verified,
-                Err(error) => {
+            let verify_candidate = managed_native && managed_target.as_ref().is_some_and(|target| target.host_finalizes());
+            let telemetry = Some((&request.store, request.run_id.as_str()));
+            let record_verification = |verification: Result<bool>| {
+                verification.map_err(|error| {
                     let _ = store.fail_run_with_retry(
                         &run_id,
                         &format!("验收命令失败：{error}"),
-                        Some(result.session_locator),
+                        Some(result.session_locator.clone()),
                     );
-                    return Err(error);
-                }
+                    error
+                })
+            };
+            let acceptance_verified = if verify_candidate { false } else {
+                record_verification(verify_task_acceptance(&request.task, &cwd, cancelled, telemetry))?
             };
             let content_hash = if message_turn {
                 None
@@ -1370,6 +1379,10 @@ pub(super) fn execute_run(
                     }
                 }
             };
+            let acceptance_verified = if verify_candidate {
+                record_verification(content_hash.as_deref().context("托管任务缺少验收提交")
+                    .and_then(|commit| verify_managed_commit(&request.project, &request.task, commit, cancelled, telemetry)))?
+            } else { acceptance_verified };
             if let Some(target) = &managed_target {
                 if request.task.workspace_mode == WorkspaceMode::Worktree {
                     let valid = (|| {
@@ -1707,6 +1720,12 @@ pub(super) fn validate_planned_delivery(
 }
 
 pub(super) fn verify_delivery_worktree(project: &MultiAgentProject, cwd: &std::path::Path) -> Result<(PathBuf, PathBuf)> {
+    verify_managed_workspace(project, cwd, false)
+}
+
+pub(super) fn verify_managed_workspace(
+    project: &MultiAgentProject, cwd: &std::path::Path, allow_review_snapshot: bool,
+) -> Result<(PathBuf, PathBuf)> {
     let project_dir = std::path::Path::new(&project.root_path);
     let (repo, relative) = git_repository_layout(cwd)?;
     let (project_repo, project_relative) = git_repository_layout(project_dir)?;
@@ -1715,7 +1734,18 @@ pub(super) fn verify_delivery_worktree(project: &MultiAgentProject, cwd: &std::p
         let output = delivery_git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
         Ok(std::fs::canonicalize(std::str::from_utf8(&output)?.trim())?)
     };
-    anyhow::ensure!(common_git_dir(&repo)? == common_git_dir(&project_repo)?, "原任务工作树与项目不属于同一个 Git 仓库");
+    let source_git = common_git_dir(&project_repo)?;
+    let current_git = common_git_dir(&repo)?;
+    if current_git != source_git {
+        anyhow::ensure!(allow_review_snapshot && current_git == repo.join(".git"),
+            "原任务工作树与项目不属于同一个 Git 仓库");
+        let alternates = std::fs::read_to_string(current_git.join("objects/info/alternates"))?;
+        let mut paths = alternates.lines();
+        let source = paths.next().context("审查快照缺少原仓库对象路径")?;
+        anyhow::ensure!(paths.next().is_none() && PathBuf::from(source).canonicalize()? == source_git.join("objects").canonicalize()?
+            && std::fs::read_to_string(current_git.join("info/attributes"))? == RAW_SNAPSHOT_ATTRIBUTES,
+            "审查快照的原仓库或字节检出规则已变更");
+    }
     Ok((repo, relative))
 }
 
@@ -2135,6 +2165,30 @@ pub(super) fn verify_task_acceptance(
     }
 }
 
+pub(super) fn verify_managed_commit(
+    project: &MultiAgentProject, task: &MultiAgentTask, commit: &str, cancelled: &AtomicBool,
+    telemetry: Option<(&MultiAgentStore, &str)>,
+) -> Result<bool> {
+    let root = crate::providers::config_dir()?.join("multi-agent-verification");
+    std::fs::create_dir_all(&root)?;
+    let root = root.canonicalize()?;
+    let snapshot = root.join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&snapshot)?;
+    let result = checkout_commit_bytes(project, &snapshot, commit).and_then(|cwd| {
+        let verified = verify_task_acceptance(task, &cwd, cancelled, telemetry)?;
+        anyhow::ensure!(git_head(&snapshot)? == commit
+            && delivery_git(&snapshot, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
+            "验收命令修改了候选提交快照");
+        Ok(verified)
+    });
+    if snapshot.canonicalize().is_ok_and(|path| path == snapshot) {
+        if let Err(error) = std::fs::remove_dir_all(&snapshot) {
+            eprintln!("[crewvela] 无法清理临时验收快照 {}：{error}", snapshot.display());
+        }
+    }
+    result
+}
+
 fn verification_reports_zero_tests(command: &str, stdout: &str, stderr: &str) -> bool {
     let normalized_command = command.trim().to_ascii_lowercase();
     let is_test_command = normalized_command.contains("npm test")
@@ -2400,11 +2454,10 @@ fn execute_background_acp(
     let formal_codex = kind == ManagedAcpKind::Codex && request.formal_worktree();
     let formal_claude = kind == ManagedAcpKind::ClaudeCode && request.formal_worktree();
     let task_scoped = request.managed_native() || formal_claude || formal_codex;
-    let research_policy = if discussion {
-        let policy = request.store.conversation_task_policy(&request.task.id, &request.agent.id)?;
-        if policy.uses_native_capabilities() { None } else { Some(policy) }
-    } else { None };
-    let native_discussion = discussion && research_policy.is_none();
+    let discussion_policy = discussion.then(|| request.store.conversation_task_policy(&request.task.id, &request.agent.id)).transpose()?;
+    let native_discussion = discussion_policy.as_ref().is_some_and(|policy| policy.uses_native_capabilities());
+    let team_permission = discussion_policy.as_ref().and_then(|policy| policy.permission_mode);
+    let research_policy = discussion_policy.filter(|policy| !policy.uses_native_capabilities());
     let member_mcp = native_discussion && !request.managed && kind != ManagedAcpKind::Antigravity;
     if research_policy.is_some() && kind != ManagedAcpKind::ClaudeCode {
         bail!("{} 暂不能强制执行完整群聊工具白名单与读取边界；请使用已适配的 Claude 或 Pi。未启动模型，也未降级为 YOLO；明确授权的工程任务仍可使用此 Runtime", request.agent.runtime_kind.as_str());
@@ -2420,13 +2473,16 @@ fn execute_background_acp(
             .then(|| request.run_id.clone());
         let selection = store.discussion_model_selection(&request.task.id, &agent, runtime)?;
         if store.is_plain_chat_turn(&request.task.id)? {
-            let binding = serde_json::json!({
+            let mut binding = serde_json::json!({
                 "version": 1,
                 "runtime": runtime,
                 "selection": selection,
                 "permissionProfile": request.agent.permission_profile,
                 "cwd": request.cwd,
             });
+            if kind == ManagedAcpKind::DeepSeekHarness {
+                if let Some(permission) = team_permission { binding["permissionMode"] = serde_json::json!(permission); }
+            }
             topic_continuation = store.topic_session(&request.task.id, &project, &agent, &binding)?;
             topic_binding = Some(binding);
         }
@@ -2476,7 +2532,12 @@ fn execute_background_acp(
     } else {
         locator_string(request.resume_locator.as_ref(), locator_keys).map(str::to_owned)
     };
-    let mode = if kind == ManagedAcpKind::ClaudeCode && !discussion && request.task.workspace_mode != WorkspaceMode::ReadOnly {
+    let mode = if let Some(permission) = team_permission {
+        match permission {
+            ConversationPermissionMode::FullAccess => ManagedAcpMode::TeamFullAccess,
+            ConversationPermissionMode::Supervised => ManagedAcpMode::TeamSupervised,
+        }
+    } else if kind == ManagedAcpKind::ClaudeCode && !discussion && request.task.workspace_mode != WorkspaceMode::ReadOnly {
         match (request.launch.mode(), request.agent.permission_profile) {
             (Some("yolo"), _) | (None, PermissionProfile::Yolo) => ManagedAcpMode::FullAccess,
             (Some("accept_edits"), _) => ManagedAcpMode::ClaudeAcceptEdits,
@@ -2498,7 +2559,7 @@ fn execute_background_acp(
     ) };
     let deepseek_policy = match mode {
         ManagedAcpMode::ReadOnly => "read-only",
-        ManagedAcpMode::FullAccess => "danger-full-access",
+        ManagedAcpMode::FullAccess | ManagedAcpMode::TeamFullAccess => "danger-full-access",
         _ => "workspace-write",
     };
     let mode_label = if kind == ManagedAcpKind::DeepSeekHarness { deepseek_policy } else { match mode {
@@ -2510,6 +2571,10 @@ fn execute_background_acp(
         ManagedAcpMode::ClaudeAuto => "Claude Auto（以 SDK 提供的模式为准）",
         ManagedAcpMode::Auto => "协作 Auto（适配器协商）",
         ManagedAcpMode::FullAccess => "协作 YOLO（适配器协商）",
+        ManagedAcpMode::TeamFullAccess if kind == ManagedAcpKind::Antigravity => "协作 Auto · 原话题审批",
+        ManagedAcpMode::TeamFullAccess | ManagedAcpMode::TeamSupervised if kind == ManagedAcpKind::OpenCode => "OpenCode 原生权限 · 原话题审批",
+        ManagedAcpMode::TeamFullAccess => "协作 Full access（按适配器能力协商）",
+        ManagedAcpMode::TeamSupervised => "协作受监督 · 原话题审批",
     } };
     if kind == ManagedAcpKind::DeepSeekHarness && resume_session_id.is_some() {
         let locator = topic_continuation.as_ref().map(|(locator, _, _)| locator).or(request.resume_locator.as_ref())
@@ -2545,7 +2610,7 @@ fn execute_background_acp(
     publish_activity(SessionStatus::Running, None)?;
     request.log_launch(mode_label, "ACP")?;
     let permission_handler: Option<crate::acp::ManagedPermissionHandler> =
-        if !request.managed && matches!(mode, ManagedAcpMode::Default | ManagedAcpMode::Inherit | ManagedAcpMode::CodexWorkspace | ManagedAcpMode::ClaudeAcceptEdits | ManagedAcpMode::ClaudeAuto) {
+        if !request.managed && matches!(mode, ManagedAcpMode::Default | ManagedAcpMode::Inherit | ManagedAcpMode::CodexWorkspace | ManagedAcpMode::ClaudeAcceptEdits | ManagedAcpMode::ClaudeAuto | ManagedAcpMode::TeamFullAccess | ManagedAcpMode::TeamSupervised) {
             let store = request.store.clone();
             let project_id = request.project.id.clone();
             let task_id = request.task.id.clone();
@@ -2821,10 +2886,16 @@ impl AgentRuntimeAdapter for ZCodeAdapter {
         if self.0 == AgentRuntimeKind::ZCodeCli && request.managed {
             return managed_zcode::execute(request, cancelled);
         }
-        if self.0 == AgentRuntimeKind::ZCodeCli && native_conversation(request)? {
+        let native = native_conversation(request)?;
+        let team_permission = if native {
+            request.store.conversation_task_policy(&request.task.id, &request.agent.id)?.permission_mode
+        } else { None };
+        let supervised = team_permission == Some(ConversationPermissionMode::Supervised);
+        if native && self.0 == AgentRuntimeKind::ZCodeCli && !supervised {
             // Use the real CLI's own account/config/tool stack, rather than a
             // Desktop Account Host that cannot decrypt the CLI's credentials.
-            let mode = if request.agent.permission_profile == PermissionProfile::Yolo { "yolo" } else { "build" };
+            let mode = if team_permission == Some(ConversationPermissionMode::FullAccess) ||
+                request.agent.permission_profile == PermissionProfile::Yolo { "yolo" } else { "build" };
             let command = super::zcode::native_cli_prompt_command(&request.cwd, &render_task_prompt(request), mode)?;
             request.log_launch(mode, "ZCode CLI")?;
             return execute_command(self.0, command, None, request, cancelled);
@@ -2858,13 +2929,16 @@ impl AgentRuntimeAdapter for ZCodeAdapter {
             .map_err(|error| PermanentRunError(error.to_string()))?;
         super::zcode::runtime_executable(self.0)
             .map_err(|error| PermanentRunError(error.to_string()))?;
-        let mode = match request.launch.mode() {
-            Some(mode @ ("build" | "edit" | "yolo")) => mode,
-            Some("cli_default") => "build",
+        let mode = match (team_permission, request.launch.mode()) {
+            (Some(ConversationPermissionMode::Supervised), _) => "build",
+            (Some(ConversationPermissionMode::FullAccess), _) => "yolo",
+            (_, Some(mode @ ("build" | "edit" | "yolo"))) => mode,
+            (_, Some("cli_default")) => "build",
             _ if request.agent.permission_profile == PermissionProfile::Yolo => "yolo",
             _ => "build",
         };
-        let auto_approve = request.launch.mode().map_or(request.agent.permission_profile != PermissionProfile::Default, |mode| mode == "yolo");
+        let auto_approve = team_permission.is_none() &&
+            request.launch.mode().map_or(request.agent.permission_profile != PermissionProfile::Default, |mode| mode == "yolo");
         let previous = request.resume_locator.as_ref()
             .filter(|locator| locator.get("launchChannel").and_then(serde_json::Value::as_str) != Some("zcode-cli-prompt"));
         let resume = zcode_resume_session(
@@ -3576,13 +3650,20 @@ impl AgentRuntimeAdapter for PiAdapter {
     }
     fn execute(&self, request: &RuntimeRequest, cancelled: &AtomicBool) -> Result<RuntimeResult> {
         if request.managed && !request.managed_planner() { return managed_pi::execute(request, cancelled); }
-        let native_chat = native_conversation(request)?;
+        let native_policy = if super::conversation::is_conversation_task(&request.task.id) {
+            Some(request.store.conversation_task_policy(&request.task.id, &request.agent.id)?)
+                .filter(|policy| policy.uses_native_capabilities())
+        } else { None };
+        let native_chat = native_policy.is_some();
+        let supervised = native_policy.and_then(|policy| policy.permission_mode) == Some(ConversationPermissionMode::Supervised);
         let native_selection = native_chat.then(|| request.store.discussion_model_selection(&request.task.id, &request.agent.id, self.kind())).transpose()?;
         let topic_binding = if native_chat && request.store.is_plain_chat_turn(&request.task.id)? {
-            Some(serde_json::json!({
+            let mut binding = serde_json::json!({
                 "version": 1, "runtime": self.kind(), "selection": native_selection,
                 "permissionProfile": request.agent.permission_profile, "cwd": request.cwd,
-            }))
+            });
+            if supervised { binding["supervised"] = true.into(); }
+            Some(binding)
         } else { None };
         let continuation = match &topic_binding {
             Some(binding) => request.store.topic_session(&request.task.id, &request.project.id, &request.agent.id, binding)?,
@@ -3617,13 +3698,18 @@ impl AgentRuntimeAdapter for PiAdapter {
                 if let Some(thinking) = selection.reasoning.as_deref() { command.args(["--thinking", thinking]); }
             }
             command.args(["--print", "--mode", "json", "--session"]).arg(&session);
-            configure_collaboration_mcp(&mut command, request)?;
-            request.log_launch("原生 CLI 配置", "Pi CLI")?;
+            if supervised {
+                // Pi's headless print transport has no tool approval channel.
+                command.args(["--no-tools", "--no-extensions", "--no-mcp", "--no-context-files", "--no-skills", "--no-prompt-templates"]);
+            } else {
+                configure_collaboration_mcp(&mut command, request)?;
+            }
+            request.log_launch(if supervised { "受监督 · 仅回复" } else { "原生 CLI 配置" }, "Pi CLI")?;
             let mut prompt = match previous {
                 Some((_, since, message)) => request.store.topic_delta_prompt(&request.task.id, since, &message)?,
                 None => render_task_prompt(request),
             };
-            if !request.managed {
+            if !request.managed && !supervised {
                 prompt.push_str(MEMBER_CLI_GUIDANCE);
                 if request.store.is_plain_chat_turn(&request.task.id)? { prompt.push_str(MEMBER_RECEIPT_GUIDANCE); }
             }
@@ -4722,7 +4808,7 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
     } else if formal_claude_read_only(&request.task, request.agent.runtime_kind, request.managed) {
         "通过本轮配置的 CrewVela MCP 执行只读任务。用 cc_research_list、cc_research_read、cc_research_search 检查本轮独立工作树，文件路径相对工作树（例如 README.md），用 cc_task_read 查看任务和依赖。请在结果中写明实际查到的证据。".to_owned()
     } else if request.managed_native() {
-        "通过当前终端已配置的 crewvela MCP 读取任务与前置交付；工具权限仅在本次任务运行期间有效。".to_owned()
+        "通过当前运行配置的 CrewVela MCP 读取任务与前置交付。工具权限仅在本次任务运行期间有效。完成后汇报改动、测试和遗留问题。CrewVela 负责保存最终 Git 提交和验收结果。".to_owned()
     } else { format!(
         "{}\n\n{}{}{}",
         request.collaboration.prompt_contract(),
@@ -5248,6 +5334,9 @@ pub(super) fn prepare_workspace_at(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    if let Some(commit) = review_commit {
+        return checkout_commit_bytes(project, &path, commit);
+    }
     let mut command = hidden_command("git");
     command
         .arg("-C")
@@ -5266,7 +5355,7 @@ pub(super) fn prepare_workspace_at(
     }
     let output = command
         .arg(&path)
-        .arg(review_commit.unwrap_or("HEAD"))
+        .arg("HEAD")
         .output()
         .context("创建任务 Worktree 失败")?;
     if !output.status.success() {
@@ -5293,6 +5382,31 @@ pub(super) fn prepare_workspace_at(
         }
         return Err(integration_error);
     }
+    Ok(workspace)
+}
+
+const RAW_SNAPSHOT_ATTRIBUTES: &str = "* -text -crlf !eol -filter -ident !working-tree-encoding\n";
+
+/// Keep checkout conversions local to this snapshot. Its Git metadata is
+/// independent from the development worktree, while the objects are shared.
+fn checkout_commit_bytes(
+    project: &MultiAgentProject, path: &std::path::Path, commit: &str,
+) -> Result<PathBuf> {
+    let (source, relative) = git_repository_layout(std::path::Path::new(&project.root_path))?;
+    anyhow::ensure!(valid_commit_hash(commit) && git_commit_exists(&source, commit), "无法找到验收所需的候选提交");
+    let output = hidden_command("git")
+        .args(["clone", "--shared", "--no-checkout", "--template=", "-c", "core.autocrlf=false",
+            "-c", "core.sparseCheckout=false", "-c", "core.hooksPath=.git/crewvela-no-hooks", "--"])
+        .arg(external_command_path(&source)).arg(external_command_path(path))
+        .output().context("准备候选提交快照失败")?;
+    anyhow::ensure!(output.status.success(), "准备候选提交快照失败：{}", String::from_utf8_lossy(&output.stderr).trim());
+    let attributes = path.join(".git/info");
+    std::fs::create_dir_all(&attributes)?;
+    std::fs::write(attributes.join("attributes"), RAW_SNAPSHOT_ATTRIBUTES)?;
+    delivery_git(path, &["checkout", "--detach", commit])?;
+    anyhow::ensure!(git_head(path)? == commit, "候选快照未检出指定提交");
+    let workspace = path.join(relative);
+    std::fs::create_dir_all(&workspace)?;
     Ok(workspace)
 }
 

@@ -87,6 +87,8 @@ pub(crate) enum ManagedAcpMode {
     ClaudeAuto,
     Auto,
     FullAccess,
+    TeamFullAccess,
+    TeamSupervised,
 }
 
 impl ManagedAcpMode {
@@ -106,7 +108,30 @@ impl ManagedAcpMode {
                 "agent",
             ],
             Self::FullAccess => &["agent-full-access", "bypassPermissions"],
+            Self::TeamFullAccess | Self::TeamSupervised => &[],
         }
+    }
+
+    fn collaboration_candidates(self, kind: ManagedAcpKind) -> &'static [&'static str] {
+        match (self, kind) {
+            (Self::TeamFullAccess, ManagedAcpKind::ClaudeCode) => &["bypassPermissions", "auto", "default"],
+            (Self::TeamFullAccess, ManagedAcpKind::Codex) => &["agent-full-access", "agent", "read-only"],
+            (Self::TeamFullAccess, ManagedAcpKind::Kimi) => &["yolo", "auto", "default"],
+            (Self::TeamFullAccess, ManagedAcpKind::Antigravity) => &["auto", "default"],
+            (Self::TeamSupervised, ManagedAcpKind::ClaudeCode | ManagedAcpKind::Kimi | ManagedAcpKind::Antigravity) => &["default"],
+            (Self::TeamSupervised, ManagedAcpKind::Codex) => &["read-only"],
+            (_, ManagedAcpKind::DeepSeekHarness) => match self {
+                Self::Inherit => &[],
+                Self::ReadOnly => &["read-only"],
+                Self::FullAccess | Self::TeamFullAccess => &["agent-full-access"],
+                _ => &["workspace-write"],
+            },
+            _ => self.candidates(),
+        }
+    }
+
+    fn is_team_permission(self) -> bool {
+        matches!(self, Self::TeamFullAccess | Self::TeamSupervised)
     }
 }
 
@@ -904,18 +929,17 @@ impl AcpConnection {
             }
         }
         if adapter == ManagedAcpKind::Antigravity && !mode_candidates.is_empty() {
-            let default_mode = |options: &[Value]| {
-                options.iter().any(|item| item["id"] == "mode" && item["currentValue"] == "default")
+            let option = connection.config_options.iter().find(|item| item["id"] == "mode")
+                .context("Antigravity CLI 未公开权限模式")?;
+            let desired = if mode_candidates.contains(&"auto") &&
+                option["options"].as_array().is_some_and(|choices| choices.iter().any(|choice| choice["value"] == "auto"))
+            { "auto" } else { "default" };
+            let is_selected = |options: &[Value]| {
+                options.iter().any(|item| item["id"] == "mode" && item["currentValue"] == desired)
             };
-            if !default_mode(&connection.config_options) {
-                let session_id = connection.session_id.clone();
-                let updated = connection.request("session/set_config_option",
-                    json!({"sessionId": session_id, "configId": "mode", "value": "default"}),
-                    START_TIMEOUT, None)?;
-                if let Some(options) = updated["configOptions"].as_array() {
-                    connection.config_options = options.clone();
-                }
-                anyhow::ensure!(default_mode(&connection.config_options), "Antigravity CLI 未确认 Default 权限模式");
+            if !is_selected(&connection.config_options) {
+                let options = connection.set_config_option("mode", desired)?;
+                anyhow::ensure!(is_selected(&options), "Antigravity CLI 未确认 {desired} 权限模式");
             }
         }
         connection.drain_updates(Duration::from_millis(750), None)?;
@@ -2216,18 +2240,9 @@ fn execute_managed_acp_inner(
         cwd,
         resume_session_id,
         mcp_servers,
-        if kind == ManagedAcpKind::DeepSeekHarness {
-            match mode {
-                ManagedAcpMode::Inherit => &[],
-                ManagedAcpMode::ReadOnly => &["read-only"],
-                ManagedAcpMode::FullAccess => &["agent-full-access"],
-                _ => &["workspace-write"],
-            }
-        } else {
-            mode.candidates()
-        },
+        mode.collaboration_candidates(kind),
         matches!(mode, ManagedAcpMode::Auto | ManagedAcpMode::FullAccess | ManagedAcpMode::ClaudeAcceptEdits)
-            || task_scoped_tools,
+            || (mode == ManagedAcpMode::TeamFullAccess && kind == ManagedAcpKind::DeepSeekHarness) || task_scoped_tools,
         true,
         process_id,
         Some(app_session_id),
@@ -2251,7 +2266,7 @@ fn execute_managed_acp_inner(
     }
     connection.permission_handler = permission_handler;
     connection.scoped_design_tool = scoped_design_tool;
-    connection.single_use_permissions = kind == ManagedAcpKind::Antigravity || matches!(mode,ManagedAcpMode::Inherit)
+    connection.single_use_permissions = kind == ManagedAcpKind::Antigravity || matches!(mode,ManagedAcpMode::Inherit) || mode.is_team_permission()
         || after_prompt.is_some() || task_scoped_tools || exact_resume;
     if let Some(handler) = update_handler { connection.set_update_handler(handler); }
     if kind == ManagedAcpKind::DeepSeekHarness {
@@ -3545,6 +3560,50 @@ for await (const line of readline.createInterface({input:process.stdin})) {
             ManagedAcpMode::FullAccess.candidates(),
             &["agent-full-access", "bypassPermissions"]
         );
+    }
+
+    #[test]
+    fn team_permissions_select_provider_modes_before_the_prompt() {
+        let directory = std::env::temp_dir().join(format!("acp-team-mode-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let script = directory.join("team-mode.mjs");
+        std::fs::write(&script, r#"import readline from 'node:readline';
+const [initial, full, supervised] = process.argv.slice(2);
+let current = initial;
+const send = (id,result) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');
+for await (const line of readline.createInterface({input:process.stdin})) {
+ const f = JSON.parse(line);
+ if(f.method==='initialize') send(f.id,{protocolVersion:1,agentCapabilities:{loadSession:true}});
+ else if(f.method==='session/load') send(f.id,{sessionId:'team-mode',modes:{currentModeId:current,availableModes:[full,supervised].map(id=>({id,name:id}))}});
+ else if(f.method==='session/set_mode') {current=f.params.modeId;send(f.id,{});}
+ else if(f.method==='session/prompt') {
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'team-mode',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:current}}}})+'\n');
+  send(f.id,{stopReason:'end_turn'});
+ }
+}
+"#).unwrap();
+        for (kind, full, supervised) in [
+            (ManagedAcpKind::ClaudeCode, "bypassPermissions", "default"),
+            (ManagedAcpKind::Codex, "agent-full-access", "read-only"),
+            (ManagedAcpKind::Kimi, "yolo", "default"),
+        ] {
+            for (requested, initial, expected) in [
+                (ManagedAcpMode::TeamFullAccess, supervised, full),
+                (ManagedAcpMode::TeamSupervised, full, supervised),
+            ] {
+                let mut command = Command::new(which::which("node").unwrap());
+                command.arg(&script).args([initial, full, supervised]);
+                let mut peer = AcpConnection::spawn_for_with_cli_identity(
+                    kind, directory.to_str().unwrap(), Some("team-mode"), Vec::new(),
+                    requested.collaboration_candidates(kind), false, true,
+                    Arc::new(AtomicU32::new(0)), None, Some(command), None,
+                ).unwrap();
+                assert_eq!(peer.prompt("check mode").unwrap().text, expected);
+                peer.stop_checked().unwrap();
+            }
+        }
+        std::fs::remove_file(script).unwrap();
+        std::fs::remove_dir(directory).unwrap();
     }
     #[test]
     fn parses_available_commands() {

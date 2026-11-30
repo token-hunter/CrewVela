@@ -74,6 +74,29 @@ fn native_request_is_frozen_and_old_requests_keep_their_original_contract() {
 }
 
 #[test]
+fn team_permission_is_frozen_with_the_request_and_does_not_apply_to_other_workflows() {
+    let fixture = Fixture::new();
+    let mut input = fixture.input();
+    input.native_capabilities = true;
+    input.permission_mode = Some(ConversationPermissionMode::FullAccess);
+    let (round, _) = fixture.store.begin_conversation(input.clone()).unwrap();
+    assert!(round.member_policies.values().all(|policy| policy.permission_mode == input.permission_mode));
+
+    input.permission_mode = Some(ConversationPermissionMode::Supervised);
+    assert!(fixture.store.begin_conversation(input.clone()).is_err());
+
+    let mut read_only = input.clone();
+    read_only.native_capabilities = false;
+    validate_send_input(&mut read_only).unwrap();
+    assert!(read_only.permission_mode.is_none());
+
+    input.mode = "execution_plan".into();
+    input.managed = true;
+    validate_send_input(&mut input).unwrap();
+    assert!(input.permission_mode.is_none());
+}
+
+#[test]
 #[ignore = "requires CREWVELA_RUN_REAL_CODEX_MODEL=1 and isolated CODEX_HOME; one short request through the production group executor"]
 fn real_native_codex_group_inherits_model_and_completes() {
     assert_eq!(std::env::var("CREWVELA_RUN_REAL_CODEX_MODEL").as_deref(), Ok("1"));

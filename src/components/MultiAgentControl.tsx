@@ -37,12 +37,12 @@ import { CollaborationProjectNavigation } from "./CollaborationProjectNavigation
 import { GrokExecutionDrawer } from "./GrokExecutionDrawer";
 import { UnverifiedRunNotice } from "./UnverifiedRunNotice";
 import { Modal } from "./ui/Modal";
-import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, teamConversationRequest, redirectsTeamWork, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, latestConversationRound, orderedConversationMessages } from "../collaborationConversation";
+import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, teamConversationRequest, redirectsTeamWork, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, hasTeamAllMention, latestConversationRound, orderedConversationMessages, TEAM_ALL_MENTION } from "../collaborationConversation";
 import { RUNTIME_LABELS } from "../runtimeLogos";
 import { visibleProjectTasks } from "../collaborationTasks";
 import { hasMentionToken, mentionTextSegments, selectMentionTokens } from "../multiAgentMention";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import type { AgentProfile, AgentRun, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationOriginalSession, ConversationRound, ConversationSendInput, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
+import type { AgentProfile, AgentRun, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationOriginalSession, ConversationPermissionMode, ConversationRound, ConversationSendInput, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
 import "../styles/collaboration-conversation.css";
 import "../styles/team-work-views.css";
 import "../styles/conversation-member-activity.css";
@@ -79,6 +79,7 @@ const VIDEO_EXTENSIONS = ["mp4", "mov", "webm"];
 const attachmentDraftKey = (projectId: string, conversationId: string) => `crewvela.team-attachment-draft.${projectId}.${conversationId}`;
 const memberSelectionKey = (projectId: string, conversationId: string) => `crewvela.team-member-selection.${projectId}.${conversationId}`;
 const chatRecipientKey = (projectId: string, conversationId: string) => `crewvela.team-chat-recipient.${projectId}.${conversationId}`;
+const teamPermissionKey = (projectId: string, conversationId: string) => `crewvela.team-permission.${projectId}.${conversationId}`;
 function storedMemberSelection(projectId: string, conversationId: string): string[] | null {
   try {
     const value: unknown = JSON.parse(stored(memberSelectionKey(projectId, conversationId)));
@@ -103,6 +104,7 @@ function sendPayload(item: PendingSend): ConversationSendInput {
     ...(item.managed ? { managed: true } : {}),
     ...(item.isolatedDelivery ? { isolatedDelivery: true } : {}),
     ...(item.integrationOwner ? { integrationOwner: item.integrationOwner } : {}),
+    ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
     intent: item.intent ?? "chat", nativeCapabilities: item.nativeCapabilities ?? false,
     maxRounds: item.maxRounds ?? (item.intent === "exchange" ? 3 : 1), maxDurationSeconds: item.maxDurationSeconds ?? 600 };
 }
@@ -151,6 +153,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const workViewId = useId();
   const [memberSelection, setMemberSelection] = useState<string[] | null>(null);
   const [chatRecipientId, setChatRecipientId] = useState<string>();
+  const [permissionMode, setPermissionMode] = useState<ConversationPermissionMode>("full_access");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [healthy, setHealthy] = useState(false);
@@ -237,6 +240,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       setDraftFiles(storedAttachmentDraft(projectId, id));
       setMemberSelection(storedMemberSelection(projectId, id));
       setChatRecipientId(stored(chatRecipientKey(projectId, id)) || undefined);
+      setPermissionMode(stored(teamPermissionKey(projectId, id)) === "supervised" ? "supervised" : "full_access");
       setPending(storedPending(projectId, id));
       setShowOlder(false); setArchivedRuleId(""); setMembersOpen(null); setMentionOpen(false); setMentionSelection([]);
       setPlanIssues([]);
@@ -317,6 +321,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const manualMembers = useMemo(() => new Set(snapshot?.agentSessions.filter(session => session.projectId === projectId && session.controlMode === "manual").map(session => session.agentId) ?? []), [snapshot, projectId]);
   const eligibleMembers = agents.filter(agent => supported.includes(agent.runtimeKind) && isRuntimeEnabled(agent.runtimeKind)).map(agent => agent.id);
   const availableRecipients = eligibleMembers.filter(id => !manualMembers.has(id));
+  const availableBroadcastRecipients = (readOnly: boolean) => readOnly
+    ? agents.filter(agent => availableRecipients.includes(agent.id) && conversation?.supportedReadOnlyRuntimes?.includes(agent.runtimeKind)).map(agent => agent.id)
+    : availableRecipients;
   const discussionOnlyMembers = new Set(agents.filter(agent => agent.runtimeKind === "antigravity").map(agent => agent.id));
   const eligiblePlanMembers = eligibleMembers.filter(id => !discussionOnlyMembers.has(id));
   const availablePlanMembers = availableRecipients.filter(id => !discussionOnlyMembers.has(id));
@@ -326,8 +333,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const automaticReplyMember = defaultConversationReplyMember(replyMembers);
   const defaultReplyMember = defaultConversationReplyMember(replyMembers, preferredReplyId);
   const chatRoute = (body: string, project: string, ruleAgentId?: string) => {
+    const all = hasTeamAllMention(body);
+    if (archivedRuleId && all) throw Error("使用指定成员的任务规则时，请先移除 @all。");
     const pinned = conversationRequestsGroup(body) ? undefined : chatRecipientId;
-    const ids = conversationRecipients(body, availableRecipients, agents, project, pinned);
+    const available = all ? availableBroadcastRecipients(intentFor(body) === "read_only") : availableRecipients;
+    const ids = conversationRecipients(body, available, agents, project, pinned);
     return { ids, ...conversationChatDispatch(body, agents.filter(agent => ids.includes(agent.id)), ruleAgentId, preferredReplyId) };
   };
   const setDefaultReplyMember = async (recipient: string) => {
@@ -713,7 +723,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   };
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (mentionOpen && mentionMultiple) return;
+    if (mentionOpen && mentionMatch && mentionMultiple) return;
     if (mutation.current || pickingFiles || !projectId || !conversation || !healthy || !active || !runtimeReady || runtimeError || pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")) return;
     const body = draft.trim();
     const conversationId = conversation.conversation.id;
@@ -758,8 +768,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         ? agents.find(agent => ids.includes(agent.id) && agent.role === "worker")?.id : undefined;
       const item: PendingSend = { projectId, expectedConversationId: conversation.conversation.id, clientMessageId: crypto.randomUUID(), body, participantAgentIds: ids, mode, ...routing,
         managed, isolatedDelivery: managed, integrationOwner, nativeCapabilities: intent === "chat" || intent === "plan",
+        permissionMode: intent === "chat" ? permissionMode : undefined,
         taskRules: rule ? { tools: "research", archivedRuleId: rule.id } : undefined, interrupt: !managed && discussing && !queue, queue };
-      if (chat && ids.length === 1 && mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))) item.rememberRecipientId = ids[0];
+      if (chat && !hasTeamAllMention(body) && ids.length === 1 && mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))) item.rememberRecipientId = ids[0];
       setPlanIssues([]);
       if (mode === "execution_plan") {
         const checkedForm = planForm.current;
@@ -811,8 +822,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         if (!clean && !message.attachments?.length) throw Error("请输入消息或保留至少一个附件。");
         // Editing plain text keeps the currently queued recipients. An explicit @ can change them.
         const original = message.queuedInput.participantAgentIds;
-        const ids = conversationRecipients(clean, original.filter(id => availableRecipients.includes(id)), agents, projectId);
-        if (!mentionTokens.some(token => hasMentionToken(conversationRoutingText(clean), token)) && ids.length !== original.length) {
+        const all = hasTeamAllMention(clean);
+        const nativeCapabilities = !!message.queuedInput.nativeCapabilities && intentFor(clean) === "chat";
+        const available = all ? availableBroadcastRecipients(!nativeCapabilities) : original.filter(id => availableRecipients.includes(id));
+        const ids = conversationRecipients(clean, available, agents, projectId);
+        if (!all && !mentionTokens.some(token => hasMentionToken(conversationRoutingText(clean), token)) && ids.length !== original.length) {
           throw Error("原收件成员不可用，请用 @ 指定收件成员。");
         }
         if (ids.some(id => !availableRecipients.includes(id))) throw Error("排队消息的收件成员不可用。");
@@ -820,7 +834,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         const routing = conversationChatDispatch(clean, agents.filter(agent => ids.includes(agent.id)), undefined,
           previous?.kind === "assigned" ? previous.agentId : preferredReplyId, previous?.kind === "parallel");
         input = { ...message.queuedInput, body: clean, participantAgentIds: ids, ...routing,
-          nativeCapabilities: !!message.queuedInput.nativeCapabilities && intentFor(clean) === "chat",
+          nativeCapabilities, permissionMode: nativeCapabilities ? message.queuedInput.permissionMode : undefined,
           chatDispatch: routing.chatDispatch, maxRounds: routing.intent === "exchange" ? 3 : 1 };
       }
       const result = await mutationCall("ma_conversation_change_queued", {
@@ -1054,11 +1068,20 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     } : undefined;
     await openSessionRecord(session?.id ?? binding?.appSessionId ?? null, original);
   };
-  const mentionSegments = useMemo(() => mentionTextSegments(draft, mentionTokens), [draft, mentionTokens]);
+  const allMentioned = hasTeamAllMention(draft);
+  const mentionSegments = useMemo(() => mentionTextSegments(draft, allMentioned ? [...mentionTokens, TEAM_ALL_MENTION] : mentionTokens), [draft, mentionTokens, allMentioned]);
   const highlightMentions = !composingMention && mentionSegments.some(segment => segment.mention);
-  const mentionMatch = draft.slice(0, mentionCursor).match(/(?:^|\s)@([^@\n]*)$/u);
+  const partialMention = draft.slice(0, mentionCursor).match(/(?:^|\s)@([^@\n]*)$/u);
+  const mentionMatch = partialMention && !/^all[\s，。！？：,.!?:]/iu.test(partialMention[1]) ? partialMention : null;
   const mentionCandidates: AgentMentionOption[] = agents.filter(agent => supported.includes(agent.runtimeKind) && isRuntimeEnabled(agent.runtimeKind)).map(agent => ({ key: agent.id, kind: "agent", agentId: agent.id, token: conversationMentionToken(agent, agents), description: t(COLLABORATION_ROLE_LABELS[agent.role]), section: "具体 Agent", runtimeKind: agent.runtimeKind, runtimeLabel: RUNTIME_LABELS[agent.runtimeKind], avatarId: agent.avatarId }));
-  const mentionOptions = mentionCandidates.filter(option => !mentionMatch?.[1] || option.token.toLocaleLowerCase().includes(mentionMatch[1].toLocaleLowerCase())).sort((a, b) => Number(b.token.slice(1).toLocaleLowerCase().startsWith(mentionMatch?.[1]?.toLocaleLowerCase() ?? "")) - Number(a.token.slice(1).toLocaleLowerCase().startsWith(mentionMatch?.[1]?.toLocaleLowerCase() ?? "")));
+  const mentionQuery = mentionMatch?.[1].toLocaleLowerCase() ?? "";
+  const namedMentionOptions = mentionCandidates.filter(option => option.token.toLocaleLowerCase().includes(mentionQuery)).sort((a, b) =>
+    Number(b.token.slice(1).toLocaleLowerCase().startsWith(mentionQuery)) - Number(a.token.slice(1).toLocaleLowerCase().startsWith(mentionQuery)));
+  const allLabel = t("全部成员");
+  const allOption: AgentMentionOption = { key: TEAM_ALL_MENTION, kind: "all", token: TEAM_ALL_MENTION, description: allLabel, section: "群组" };
+  const showAllOption = availableRecipients.length > 0 && !archivedRuleId
+    && ("all".startsWith(mentionQuery) || allLabel.toLocaleLowerCase().startsWith(mentionQuery));
+  const mentionOptions = showAllOption ? [allOption, ...namedMentionOptions] : namedMentionOptions;
   const selectedMentionOptions = mentionCandidates.filter(option => mentionSelection.includes(option.key));
   const toggleMentionSelection = (option: AgentMentionOption) => setMentionSelection(keys => keys.includes(option.key) ? keys.filter(key => key !== option.key) : [...keys, option.key]);
   const insertMention = (option: AgentMentionOption) => {
@@ -1066,6 +1089,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     const next = prefix + draft.slice(mentionCursor); changeDraft(next); setMentionOpen(false);
     if (option.agentId) setSelected(ids => [...new Set([...ids, option.agentId!])]);
     requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(prefix.length, prefix.length); });
+  };
+  const selectMentionOption = (option: AgentMentionOption) => {
+    if (option.kind === "all" || !mentionMultiple) insertMention(option);
+    else toggleMentionSelection(option);
   };
   const insertSelectedMentions = () => {
     if (!mentionMatch || !selectedMentionOptions.length) return;
@@ -1079,16 +1106,16 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     setMentionOpen(false);
     requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(prefix.length, prefix.length); });
   };
-  const allMentionsSelected = mentionOptions.length > 0 && mentionOptions.every(option => mentionMultiple ? mentionSelection.includes(option.key) : hasMentionToken(draft, option.token));
+  const allMentionsSelected = namedMentionOptions.length > 0 && namedMentionOptions.every(option => mentionMultiple ? mentionSelection.includes(option.key) : hasMentionToken(draft, option.token));
   const selectAllMentions = () => {
     if (mentionMultiple) {
-      const keys = mentionOptions.map(option => option.key);
+      const keys = namedMentionOptions.map(option => option.key);
       setMentionSelection(current => allMentionsSelected ? current.filter(key => !keys.includes(key)) : [...new Set([...current, ...keys])]);
       return;
     }
     const withoutQuery = draft.slice(0, mentionCursor).replace(/@[^@\n]*$/u, "") + draft.slice(mentionCursor);
-    const next = selectMentionTokens(withoutQuery, mentionOptions.map(option => option.token), !allMentionsSelected);
-    const ids = mentionOptions.map(option => option.agentId!);
+    const next = selectMentionTokens(withoutQuery, namedMentionOptions.map(option => option.token), !allMentionsSelected);
+    const ids = namedMentionOptions.map(option => option.agentId!);
     setSelected(current => allMentionsSelected ? current.filter(id => !ids.includes(id)) : [...new Set([...current, ...ids])]);
     changeDraft(next); setMentionOpen(false);
     requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(next.length, next.length); });
@@ -1112,7 +1139,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       return t("{name} 答复", { name: agents.find(member => member.id === responder)!.name });
     } catch { return t("收件成员不可用"); }
   };
-  const sendScopeLabel = planning
+  const sendScopeLabel = allMentioned ? previewChatScope() : planning
     ? t(draftIntent === "automatic" ? "团队自动处理" : "拟定分工")
     : mentionCount ? t("已 @ {count} 位", { count: mentionCount })
     : showChatRecipient ? (chatRecipient ? t("发给 {name}", { name: chatRecipient.name }) : t("收件成员不可用"))
@@ -1578,13 +1605,20 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
             if (mentionOpen && mentionMatch && (mentionOptions.length || mentionMultiple)) {
               if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); return; }
               if (mentionOptions.length && ["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setMentionIndex(value => (value + (event.key === "ArrowDown" ? 1 : -1) + mentionOptions.length) % mentionOptions.length); return; }
-              if (mentionMultiple && mentionOptions.length && event.key === " ") { event.preventDefault(); toggleMentionSelection(mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)]); return; }
-              if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); if (mentionMultiple) insertSelectedMentions(); else insertMention(mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)]); return; }
+              const option = mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)];
+              if (mentionMultiple && option && event.key === " ") { event.preventDefault(); selectMentionOption(option); return; }
+              if (event.key === "Enter" || event.key === "Tab") {
+                event.preventDefault();
+                if (option?.kind === "all") insertMention(option);
+                else if (mentionMultiple) insertSelectedMentions();
+                else if (option) insertMention(option);
+                return;
+              }
             }
             if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit(); }
           }} />
         </div>
-        {mentionOpen && mentionMatch && (mentionOptions.length > 0 || mentionMultiple) && <AgentMentionMenu id="conversation-mentions" options={mentionOptions} activeIndex={Math.min(mentionIndex, mentionOptions.length - 1)} onHighlight={setMentionIndex} onSelect={mentionMultiple ? toggleMentionSelection : insertMention} allSelected={allMentionsSelected} onSelectAll={selectAllMentions} multiple={mentionMultiple} selectedKeys={mentionSelection} selectedCount={selectedMentionOptions.length} onMultipleChange={enabled => { if (enabled !== mentionMultiple) { setMentionMultiple(enabled); setMentionSelection([]); } }} onConfirm={insertSelectedMentions} />}
+        {mentionOpen && mentionMatch && (mentionOptions.length > 0 || mentionMultiple) && <AgentMentionMenu id="conversation-mentions" options={mentionOptions} activeIndex={Math.min(mentionIndex, mentionOptions.length - 1)} onHighlight={setMentionIndex} onSelect={selectMentionOption} allSelected={allMentionsSelected} onSelectAll={selectAllMentions} multiple={mentionMultiple} selectedKeys={mentionSelection} selectedCount={selectedMentionOptions.length} onMultipleChange={enabled => { if (enabled !== mentionMultiple) { setMentionMultiple(enabled); setMentionSelection([]); } }} onConfirm={insertSelectedMentions} />}
         <div className="conversation-composer-actions">
           {!!conversation?.archivedTaskRules?.length && <label className="conversation-task-rule">{t("本次规则")}<select aria-label={t("本次规则")} title={conversation.archivedTaskRules.find(rule => rule.id === archivedRuleId)?.instructions ?? "仅在本条请求生效，不自动延续到下一条"} value={archivedRuleId} disabled={busy || !!pending} onChange={event => setArchivedRuleId(event.target.value)}><option value="">{t("无附加规则")}</option>{conversation.archivedTaskRules.map(rule => <option key={rule.id} value={rule.id}>{rule.agentId ? agents.find(agent => agent.id === rule.agentId)?.name ?? t("历史成员") : t("项目")} · {rule.label} · {new Date(rule.createdAt).toLocaleString(getInterfaceLanguage())}</option>)}</select></label>}
            <div className="conversation-composer-mode-row">
@@ -1621,6 +1655,17 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
                 <span id={attachmentFormatsId} className="conversation-composer-attachment-tooltip" role="tooltip">{t("图片、视频和文档")}</span>
               </div>}
             </div>
+            {projectId && conversation && <label className="conversation-composer-permission">
+              <select aria-label={t("权限模式")} title={t("权限模式")} value={permissionMode} disabled={!active || !!pending || draftIntent !== "chat"}
+                onChange={event => {
+                  const mode = event.target.value === "supervised" ? "supervised" : "full_access";
+                  setPermissionMode(mode);
+                  save(teamPermissionKey(projectId, conversation.conversation.id), mode);
+                }}>
+                <option value="full_access">Full access</option>
+                <option value="supervised">{t("受监督")}</option>
+              </select>
+            </label>}
            </div>
            <div className="conversation-composer-send-actions">
             {showChatRecipient && conversation && projectId ? <button type="button" className="conversation-send-scope-reset"
@@ -1632,7 +1677,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
               <span id={sendScopeId} className="conversation-send-scope">{sendScopeLabel}</span><X size={13} aria-hidden="true" />
             </button> : <span id={sendScopeId} className="conversation-send-scope" title={sendScopeLabel}>{sendScopeLabel}</span>}
            <ConversationSendButton label={sendLabel} describedBy={sendScopeId}
-             disabled={busy || pickingFiles || (mentionOpen && mentionMultiple) || !healthy || !active || !runtimeReady || !!runtimeError || !projectId || (!draft.trim() && !draftFiles.length) || !!pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")} />
+             disabled={busy || pickingFiles || (mentionOpen && !!mentionMatch && mentionMultiple) || !healthy || !active || !runtimeReady || !!runtimeError || !projectId || (!draft.trim() && !draftFiles.length) || !!pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")} />
            </div></div>
       </ResizableConversationComposer>
     </footer></div>

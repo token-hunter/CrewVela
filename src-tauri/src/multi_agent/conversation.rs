@@ -36,6 +36,13 @@ pub use policy::{ConversationTaskRules, ConversationHardBoundary, ConversationPo
     ConversationRuntimeCapability, ConversationArchivedRule, ConversationPolicySetInput,
     ConversationMigrationPreviewInput, ConversationMigrationPreview, ConversationMigrationApplyInput};
 pub(crate) use policy::EffectiveConversationPolicy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationPermissionMode {
+    FullAccess,
+    Supervised,
+}
 #[path = "conversation_research.rs"]
 pub(crate) mod research;
 #[path = "conversation_templates.rs"]
@@ -206,6 +213,7 @@ pub struct ConversationSnapshot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub retained_execution_plans: Vec<ConversationExecutionPlan>,
     pub supported_discussion_runtimes: Vec<AgentRuntimeKind>,
+    pub supported_read_only_runtimes: Vec<AgentRuntimeKind>,
     pub project_policy: ConversationPolicyEntry,
     pub member_policies: Vec<ConversationPolicyEntry>,
     pub runtime_capabilities: Vec<ConversationRuntimeCapability>,
@@ -253,6 +261,8 @@ pub struct ConversationSendInput {
     /// omit this and retain their original restricted execution contract.
     #[serde(default)]
     pub native_capabilities: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<ConversationPermissionMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,6 +533,8 @@ pub struct ConversationInterruptInput {
     pub task_rules: Option<ConversationTaskRules>,
     #[serde(default)]
     pub native_capabilities: Option<bool>,
+    #[serde(default)]
+    pub permission_mode: Option<ConversationPermissionMode>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -815,6 +827,9 @@ fn validate_send_input(input: &mut ConversationSendInput) -> Result<()> {
         }
         input.native_capabilities = false;
     }
+    if !input.native_capabilities || input.mode != "discussion" || input.task_rules.is_some() {
+        input.permission_mode = None;
+    }
     ensure!(!input.isolated_delivery || input.managed, "隔离交付需要后台协作执行");
     if !matches!(input.intent.as_str(), "chat" | "exchange") {
         bail!("无效群聊意图");
@@ -919,6 +934,8 @@ fn snapshot_with(connection: &Connection, project_id: &str) -> Result<Conversati
         supported_discussion_runtimes: runtime_capabilities.iter()
             .filter(|capability| capability.research && capability.reply_only)
             .map(|capability| capability.runtime_kind).collect(),
+        supported_read_only_runtimes: runtime_capabilities.iter().map(|capability| capability.runtime_kind)
+            .filter(|runtime| supports_conversation(*runtime, false)).collect(),
         project_policy: policy::policy_entry(connection, project_id, None)?,
         member_policies: policy::member_policies(connection, project_id)?,
         runtime_capabilities,
@@ -1573,6 +1590,7 @@ impl MultiAgentStore {
             mode: Some(input.mode), intent: Some(input.intent), max_rounds: Some(input.max_rounds),
             max_duration_seconds: Some(input.max_duration_seconds), task_rules: input.task_rules,
             native_capabilities: Some(input.native_capabilities),
+            permission_mode: input.permission_mode,
         }, false)
     }
 
@@ -1593,6 +1611,7 @@ impl MultiAgentStore {
                 max_duration_seconds: input.max_duration_seconds.unwrap_or_else(default_duration),
                 task_rules: input.task_rules,
                 native_capabilities: input.native_capabilities.unwrap_or(false),
+                permission_mode: input.permission_mode,
             };
             validate_send_input(&mut request)?;
             Some(request)
@@ -1741,7 +1760,8 @@ impl MultiAgentStore {
             ensure!(input.project_id == project && input.expected_conversation_id.as_deref() == Some(conversation_id)
                 && input.client_message_id == previous.client_message_id && input.mode == "discussion"
                 && !input.managed && input.task_rules.is_none() && input.attachment_ids == previous.attachment_ids
-                && (!input.native_capabilities || previous.native_capabilities), "排队编辑必须保留原会话、消息编号和附件，且不能扩大原权限");
+                && (!input.native_capabilities || (previous.native_capabilities && input.permission_mode == previous.permission_mode)),
+                "排队编辑必须保留原会话、消息编号和附件，且不能扩大原权限");
             for agent in &input.participant_agent_ids {
                 let available: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM ma_agents a WHERE a.project_id=?1 AND a.id=?2 AND a.enabled=1

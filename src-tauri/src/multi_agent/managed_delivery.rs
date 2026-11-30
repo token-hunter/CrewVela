@@ -749,7 +749,7 @@ impl MultiAgentStore {
             PreviewConfig::from_delivery(&cwd, &candidate.commit)?.with_context(|| format!("网页成品缺少 {MANIFEST}"))?;
         }
         self.append_run_log(&candidate.run_id, "system", &format!("最终候选提交验收：{}", candidate.commit))?;
-        ensure!(super::executor::verify_task_acceptance(task, &cwd, cancelled, Some((self, &candidate.run_id)))?,
+        ensure!(super::executor::verify_managed_commit(&snapshot.project, task, &candidate.commit, cancelled, Some((self, &candidate.run_id)))?,
             "最终候选提交未通过宿主验收");
         check_workspace()?;
         ensure!(!cancelled.load(Ordering::Acquire), "最终验收已停止");
@@ -806,6 +806,9 @@ impl MultiAgentStore {
                     .filter(|run| run.task_id == task.id)
                     .max_by_key(|run| run.attempt)
                     .and_then(|run| run.error.as_deref());
+                if error == Some(Self::MANAGED_APPROVAL_REJECTED) {
+                    bail!("{}", Self::MANAGED_APPROVAL_REJECTED);
+                }
                 bail!(
                     "{}：{}",
                     task.title,
@@ -825,8 +828,12 @@ impl MultiAgentStore {
             );
             if host_finalizes {
                 let candidate = self.verify_final_delivery(snapshot, plan, cancelled)?;
-                let summary = snapshot.runs.iter().find(|run| run.id == candidate.run_id)
-                    .and_then(|run| run.output_summary.clone()).unwrap_or_default();
+                let summary = if managed.target.isolated_delivery {
+                    "交付已通过验证。".into()
+                } else {
+                    snapshot.runs.iter().find(|run| run.id == candidate.run_id)
+                        .and_then(|run| run.output_summary.clone()).unwrap_or_default()
+                };
                 let result = (candidate.commit.clone(), candidate.verification_command.clone(), summary);
                 accepted_candidate = Some(candidate);
                 return Ok(result);
@@ -1023,7 +1030,8 @@ impl MultiAgentStore {
                 task.title
             );
             let cwd = Path::new(loc["cwd"].as_str().context("原工作树位置缺失")?);
-            let (repo, _) = super::executor::verify_delivery_worktree(&snapshot.project, cwd)?;
+            let review_snapshot = managed.target.reviews_exact_commits() && task.workspace_mode == WorkspaceMode::ReadOnly;
+            let (repo, _) = super::executor::verify_managed_workspace(&snapshot.project, cwd, review_snapshot)?;
             let owner = crate::providers::config_dir()?
                 .join("worktrees")
                 .join(&plan.project_id)

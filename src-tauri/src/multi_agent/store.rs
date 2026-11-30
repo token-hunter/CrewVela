@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
@@ -1583,18 +1583,30 @@ impl MultiAgentStore {
         Ok(approvals)
     }
 
+    pub(super) const MANAGED_APPROVAL_REJECTED: &'static str =
+        "审批请求被拒：当前托管仅允许执行本轮已授权的操作，无法在执行中新增审批。";
+
+    fn managed_approval_rejected_in(connection: &Connection, run_id: &str) -> Result<bool> {
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ma_runtime_events WHERE run_id=?1 AND event_type='managed_approval_rejected')",
+            [run_id], |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn managed_approval_rejected(&self, run_id: &str) -> Result<bool> {
+        Self::managed_approval_rejected_in(&self.connection.lock().unwrap(), run_id)
+    }
+
     pub fn request_approval(&self, input: RequestApprovalInput) -> Result<ApprovalRecord> {
         let approval_type = required(&input.approval_type, "审批类型")?;
         let summary = required(&input.summary, "审批说明")?;
         let mut connection = self.connection.lock().unwrap();
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure_project_exists(&tx, &input.project_id)?;
-        if let Some(task_id) = input.task_id.as_deref() {
+        let managed_task = if let Some(task_id) = input.task_id.as_deref() {
             ensure_task_in_project(&tx, task_id, &input.project_id)?;
-            if super::managed_delivery::task_target(&tx, task_id)?.is_some() {
-                return Err(anyhow!("全自动托管只允许本任务范围内已授权的操作"));
-            }
-        }
+            super::managed_delivery::task_target(&tx, task_id)?.is_some()
+        } else { false };
         if let Some(run_id) = input.run_id.as_deref() {
             let run = get_run_with(&tx, run_id)?;
             if run.project_id != input.project_id || input.task_id.as_deref() != Some(&run.task_id)
@@ -1611,6 +1623,18 @@ impl MultiAgentStore {
                 params![run.project_id, run.agent_id, run.task_id, run.id], |row| row.get(0),
             )?;
             if !owns_task { return Err(anyhow!("该 Run 已不再持有任务")); }
+            if managed_task {
+                if !Self::managed_approval_rejected_in(&tx, &run.id)? {
+                    tx.execute(
+                        "INSERT INTO ma_runtime_events (project_id,run_id,task_id,agent_id,event_type,payload_json,created_at)
+                         VALUES (?1,?2,?3,?4,'managed_approval_rejected',?5,?6)",
+                        params![run.project_id, run.id, run.task_id, run.agent_id,
+                            serde_json::json!({"approvalType":approval_type}).to_string(), now_millis()],
+                    )?;
+                }
+                tx.commit()?;
+                bail!("{}", Self::MANAGED_APPROVAL_REJECTED);
+            }
             if run.status == RunStatus::WaitingApproval && approval_type != "runtime_permission" {
                 let existing = tx.query_row(
                     "SELECT id, project_id, task_id, run_id, approval_type, summary, status, created_at, decided_at
@@ -1639,6 +1663,7 @@ impl MultiAgentStore {
                 )?;
             }
         }
+        if managed_task { bail!("{}", Self::MANAGED_APPROVAL_REJECTED); }
         let approval = ApprovalRecord {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: input.project_id,
@@ -2018,8 +2043,10 @@ impl MultiAgentStore {
         }
         let task = get_task_with(tx, &run.task_id)?;
         let now = now_millis();
+        let rejected = Self::managed_approval_rejected_in(tx, &run.id)?;
+        let error = if rejected { Self::MANAGED_APPROVAL_REJECTED } else { error };
         let charged_attempt = delegation::charged_attempt(tx, &task.id, run.attempt)?;
-        let should_retry = allow_retry && charged_attempt < task.max_attempts;
+        let should_retry = allow_retry && !rejected && charged_attempt < task.max_attempts;
         let exponent = charged_attempt.saturating_sub(1).min(10);
         let backoff_seconds = task
             .retry_backoff_seconds

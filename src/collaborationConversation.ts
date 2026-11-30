@@ -14,6 +14,14 @@ export function conversationRoutingText(body: string): string {
   return conversationInputText(body).replace(/```[\s\S]*?(?:```|$)/g, "").replace(/`[^`]*`/g, "");
 }
 
+export const TEAM_ALL_MENTION = "@all";
+const TEAM_ALL_TOKEN = /(^|[^\p{L}\p{N}_.@-])@all(?![\p{L}\p{N}_#-]|\.[\p{L}\p{N}])/iu;
+const withoutTeamAllMention = (text: string) => text.replace(new RegExp(TEAM_ALL_TOKEN.source, "giu"), "$1");
+
+export function hasTeamAllMention(body: string): boolean {
+  return TEAM_ALL_TOKEN.test(conversationRoutingText(body));
+}
+
 export function conversationQuote(source: string, body: string): string {
   const limit = 4_000;
   const characters = Array.from(body.trim());
@@ -45,16 +53,17 @@ function withoutMentionTokens(body: string, mentionTokens: readonly string[]): s
 }
 
 export function teamConversationRequest(body: string, mentionTokens: readonly string[] = []): "chat" | "read_only" | "plan" | "automatic" {
-  const request = withoutMentionTokens(conversationRoutingText(body), mentionTokens).trim();
+  const all = hasTeamAllMention(body);
+  const request = withoutTeamAllMention(withoutMentionTokens(conversationRoutingText(body), mentionTokens)).trim();
   if (/(?:^|[，。！？；,;\n])\s*(?:请|麻烦|帮我|本轮)?\s*(?:先\s*)?(?:只\s*|仅\s*)?(?:分析|调研|评估|解释|说明|讨论|复核|审查|看看|给我讲|告诉我|总结|只读)|(?:不要|(?<!分)别|先不|暂不|不允许|不需要)\s*(?:实际|直接|开始)?\s*(?:执行|动手|开发|改(?:动|写)?代码|修改|写入|写代码)|\b(?:read[ -]only|analy[sz]e|explain|how (?:to|do)|do not (?:execute|edit|change|write)|don't (?:execute|edit|change|write))\b/iu.test(request)) return "read_only";
-  if (/(?:生成|列出|制定|安排|调整|更新)(?:一下|一份|个)?(?:正式)?分工|先(?:出|给(?:出|我)?|写|列出)(?:一份)?(?:方案|计划|分工)|(?:等|待)(?:我|用户|界面)?确认(?:后|再)(?:执行|开始|动手)|\b(?:plan only|wait for approval)\b/iu.test(request)) return "plan";
+  if (/(?:生成|列出|制定|安排|调整|更新)(?:一下|一份|个)?(?:正式)?分工|先(?:出|给(?:出|我)?|写|列出)(?:一份)?(?:方案|计划|分工)|(?:等|待)(?:我|用户|界面)?确认(?:后|再)(?:执行|开始|动手)|\b(?:plan only|wait for approval)\b/iu.test(request)) return all ? "read_only" : "plan";
   if (/^(?:(?:请|麻烦|帮我|可以|你们|大家|团队|直接|马上|先|一起|分工|协作)[，,：:\s]*)*(?:(?:把|将|给)[^。！？?\n]{0,80}?)?(?:修复|修掉|修好|修一下|修改|改成|做成|做一个|做个|做一套|处理一下|加上|加个|增加|新增|添加|实现|开发|编写|写入|写一个|构建|创建|新建|重构|优化|删除|移除|补齐|完成|执行)(?:[^。！？?\n]+|$)/u.test(request)
     || redirectsTeamWork(request)
     || /^(?:请)?按(?:照)?(?:这个|上面(?:的)?|刚才(?:的)?|已经确认的)(?:方案|计划|建议|分工)?(?:来|先)?(?:执行|落实|做|动手)[。！!\s]*$/u.test(request)
     || /^(?:(?:please|let's|together)\s+)*(?:fix|implement|add|build|create|refactor|remove|update)\s+\S/iu.test(request)
     || conversationRequestMode(body, "discussion", mentionTokens) === "execution_plan") {
     if (/(?:怎么|如何|能否|是否|多久|什么|为什么|可不可以|能不能|\?|？)/u.test(request.split(/[。！!\n]/u, 1)[0])) return "read_only";
-    return "automatic";
+    return all ? "read_only" : "automatic";
   }
   return "chat";
 }
@@ -79,7 +88,7 @@ export function conversationRequestIntent(body: string): "chat" | "exchange" {
 
 /** A group greeting alone leaves the project responder in charge. */
 export function conversationRequestsGroup(body: string): boolean {
-  if (conversationRequestIntent(body) === "exchange") return true;
+  if (hasTeamAllMention(body) || conversationRequestIntent(body) === "exchange") return true;
   const text = conversationRoutingText(body);
   return text.split(/[。！？!?；;，,\n]/u).some(part => {
     const clause = part.trim().replace(/^(?:(?:请问|麻烦|请|希望|我想|我希望|现在|想|能否|能不能|可以|让|向)\s*)+/u, "");
@@ -111,7 +120,8 @@ export function conversationIsActive(round?: ConversationRound): boolean {
 }
 export function conversationMentionToken(agent: AgentProfile, agents: AgentProfile[]): string {
   const duplicate = agents.filter(item => item.name.toLocaleLowerCase() === agent.name.toLocaleLowerCase()).length > 1;
-  return `@${agent.name}${duplicate ? `#${agent.id}` : ""}`;
+  const name = TEAM_ALL_TOKEN.test(`@${agent.name}`) ? JSON.stringify(agent.name) : agent.name;
+  return `@${name}${duplicate ? `#${agent.id}` : ""}`;
 }
 /** Bind only enabled, current-project identities. Unknown @ targets must never become a team broadcast. */
 export function conversationRecipients(
@@ -122,6 +132,7 @@ export function conversationRecipients(
   preferredRecipient?: string,
 ): string[] {
   const enabled = agents.filter(agent => agent.enabled && agent.projectId === projectId);
+  const all = hasTeamAllMention(body);
   let remaining = conversationRoutingText(body);
   const mentioned = new Set<string>();
   const tokens = enabled.map(agent => ({ agent, token: conversationMentionToken(agent, enabled) })).sort((a, b) => b.token.length - a.token.length);
@@ -130,12 +141,13 @@ export function conversationRecipients(
     mentioned.add(agent.id);
     remaining = replaceMentionToken(remaining, token, "");
   }
+  if (all) remaining = withoutTeamAllMention(remaining);
   const unknown = remaining.match(/(?:^|\s)(@[^\s@]+)/u)?.[1];
   if (unknown) throw new Error(`未找到明确的项目成员 ${unknown}，请从成员列表选择。`);
-  if (!mentioned.size && preferredRecipient && !selected.includes(preferredRecipient)) {
+  if (!all && !mentioned.size && preferredRecipient && !selected.includes(preferredRecipient)) {
     throw new Error("当前收件成员不可用，请 @ 其他成员或恢复项目默认。");
   }
-  const candidates = enabled.filter(agent => mentioned.size
+  const candidates = enabled.filter(agent => all ? selected.includes(agent.id) : mentioned.size
     ? mentioned.has(agent.id)
     : selected.includes(agent.id) && (!preferredRecipient || preferredRecipient === agent.id));
   if (!candidates.length) throw new Error("请选择至少一位项目成员。");
@@ -146,6 +158,7 @@ export function conversationChatDispatch(body: string, recipients: readonly Agen
   intent: "chat" | "exchange";
   chatDispatch?: ConversationChatDispatch;
 } {
+  if (hasTeamAllMention(body)) return { intent: "chat", chatDispatch: { kind: "parallel" } };
   const request = conversationRoutingText(body);
   const launch = /(?:启动|运行|重启|停止|关掉).{0,18}(?:项目|服务|程序|应用|游戏|成品)|(?:把|将).{0,12}(?:项目|服务|程序|应用|游戏).{0,8}(?:启动|运行|重启|停止|关掉)|(?:跑|运行|启动)起来|(?:打不开|访问不了|连不上).{0,12}(?:地址|网页|服务|页面)|(?:地址|网页|服务|页面).{0,12}(?:打不开|访问不了|连不上)|\b(?:start|run|restart|stop|launch)\s+(?:(?:this|the|my|our)\s+)?(?:project|server|app|application|game)\b/iu.test(request);
   const explanation = /(?:只|仅|先)\s*(?:分析|讨论|解释|说明)|(?:如何|怎么|怎样|何时|什么时候)\s*(?:启动|运行|重启|停止|执行|操作)|(?:不要|无需|先不|别)\s*(?:启动|运行|重启|执行|动手)|\b(?:how to|how do (?:i|we)|do not|don't)\b/iu.test(request);

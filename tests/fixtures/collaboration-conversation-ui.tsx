@@ -51,7 +51,7 @@ if (dualViews) {
   ["Claude", "Codex", "Kimi"].forEach((name,index) => { agents[index].name=name; agents[index].avatarId=["orbit","block","sprout"][index] as any; });
   ["登录页面","接口对接","测试与审查"].forEach((title,index) => { planned[index].title=title; planned[index].description=["登录表单与状态反馈","对接登录相关接口","功能验证与体验检查"][index]; planned[index].acceptanceCriteria="覆盖成功、失败和加载状态"; });
 }
-const emptyChat = (id: string): any => ({ conversation: { id: `conversation-${id}`, projectId: id, createdAt: clock }, messages: [], rounds: [], executionPlans: [], supportedDiscussionRuntimes: params.get("native") === "1" ? ["claude_code","codex","kimi_code","pi","opencode","deepseek_harness","zcode","zcode_cli"] : params.get("unsupported") === "1" ? ["claude_code", "codex"] : ["claude_code", "codex", "kimi_code", ...(params.get("header") === "1" ? ["zcode_cli"] : [])] });
+const emptyChat = (id: string): any => ({ conversation: { id: `conversation-${id}`, projectId: id, createdAt: clock }, messages: [], rounds: [], executionPlans: [], supportedReadOnlyRuntimes: ["claude_code", "codex", "pi"], supportedDiscussionRuntimes: params.get("native") === "1" ? ["claude_code","codex","kimi_code","pi","opencode","deepseek_harness","zcode","zcode_cli"] : params.get("unsupported") === "1" ? ["claude_code", "codex"] : ["claude_code", "codex", "kimi_code", ...(params.get("header") === "1" ? ["zcode_cli"] : [])] });
 const message = (id: string, senderType: string, body: string, agentId: string | null = null, status = "completed", kind = "reply"): any => ({ id, projectId: "A", conversationId: "conversation-A", roundId: "round-1", replyToMessageId: "m1", taskId: null, runId: agentId ? `run-${agentId}` : null, agentId, senderType, kind, phase: "opinions", body, status, createdAt: clock + Number(id.slice(1) || 0) * 1000, updatedAt: clock });
 const chats: Record<string, any> = { A: emptyChat("A"), B: emptyChat("B") };
 if (params.has("managed-test")) {
@@ -320,8 +320,12 @@ const mock = {
         ...task, assigneeAgentId: task.id === "t-review" ? "claude" : "codex", status: done ? "done" : task.status,
       })) : [];
       if (done) {
-        result.artifacts = [{ id: "team-artifact", projectId: args.projectId, taskId: "t-build", runId: "team-run",
+        result.artifacts = [{ id: "team-delivery-artifact", projectId: args.projectId, taskId: "t-build", runId: "team-build-run",
           artifactType: "git_commit", uri: "/fixture/team-worktree", summary: "拼音搜索", contentHash: "a".repeat(40), createdAt: clock }];
+        result.runs = [{ id: "team-build-run", projectId: args.projectId, taskId: "t-build", agentId: "codex", attempt: 1,
+          status: "succeeded", createdAt: clock, outputSummary: "开发成员称候选提交未生成" }];
+        result.reviewDecisions = [{ reviewRunId: "team-review-run", targetTaskId: "t-build", reviewerAgentId: "claude",
+          verdict: "approved", summary: "已核对最终候选提交。" }];
       }
       return structuredClone(result);
     }
@@ -522,6 +526,7 @@ const mock = {
         chat.rounds.push({id:roundId,projectId:input.projectId,conversationId:chat.conversation.id,userMessageId:user.id,participantAgentIds:input.participantAgentIds,chatDispatch:input.chatDispatch,mode:input.mode,intent:input.intent,status:"completed",phase:input.mode==="execution_plan"?"plan":input.intent==="exchange"?"exchange":"chat",maxRounds:input.maxRounds,currentRound:0,deadlineAt:clock+600000,stopReason:null,createdAt:clock+50000,updatedAt:clock+50000});
         if (params.has("team-auto") && input.isolatedDelivery) {
           const running = params.get("team-auto") === "running";
+          const failed = params.get("team-auto") === "approval-rejected";
           const proposal = { ...message(`team-delivery-reply-${roundId}`, "agent", "", "codex", "completed", "plan"),
             roundId, phase: "plan", replyToMessageId: user.id, createdAt: clock + 50001 };
           chat.messages.push(proposal);
@@ -529,8 +534,12 @@ const mock = {
             messageId: proposal.id, summary: "实现与独立审查", tasks: structuredClone(planned.slice(1)),
             status: "applied", taskIds: ["t-build", "t-review"], createdAt: clock + 50005,
             managed: { target: { root: projects[0].rootPath, branch: "main", isolatedDelivery: true },
-              status: running ? "running" : "completed", summary: running ? null : "修复通过回归测试。",
-              commit: running ? null : "a".repeat(40), finalTaskId: "t-build", verificationCommand: "npm test" } });
+              status: running ? "running" : failed ? "failed" : "completed",
+              summary: failed ? "审批请求被拒：当前托管仅允许执行本轮已授权的操作，无法在执行中新增审批。"
+                : running ? null : "开发成员称候选提交未生成",
+              commit: running || failed ? null : "a".repeat(40), finalTaskId: "t-build", verificationCommand: "npm test",
+              finalAcceptance: running || failed ? undefined : { taskId: "t-build", runId: "team-build-run",
+                artifactId: "team-delivery-artifact", commit: "a".repeat(40), verificationCommand: "npm test", reviewRunId: "team-review-run" } } });
           return structuredClone(chat);
         }
         if (params.has("team-auto") && input.mode === "discussion" && !input.nativeCapabilities) {

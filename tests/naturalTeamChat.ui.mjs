@@ -8,6 +8,46 @@ async function fresh(query='',width=780){const p=await browser.newPage({viewport
 const send=async(p,body)=>{await p.getByRole('combobox',{name:/给团队/}).fill(body);await p.locator('.conversation-composer').evaluate(form=>form.requestSubmit());};
 const call=(p,command)=>p.evaluate(command=>window.conversationMock.calls.filter(c=>c.command===command),command);
 try{
+ const all = await fresh('empty=1&natural=1&manual=kimi');
+ const allEditor = all.getByRole('combobox', {name:/给团队/});
+ const allScope = all.locator('.conversation-send-scope');
+ await send(all, '@Codex 你好');
+ await all.getByRole('button', {name:'发给 Codex，恢复项目默认', exact:true}).waitFor();
+ await allEditor.fill('@all 大家好 @Codex');
+ await allScope.getByText('全员答复 · 2 位', {exact:true}).waitFor();
+ await all.getByRole('button', {name:'发送消息', exact:true}).click();
+ await all.waitForFunction(() => window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===2);
+ const broadcast = (await call(all, 'ma_conversation_send')).at(-1).args.input;
+ assert.deepEqual(broadcast.participantAgentIds, ['claude', 'codex']);
+ assert.deepEqual(broadcast.chatDispatch, {kind:'parallel'});
+ assert.equal(broadcast.intent, 'chat');
+ assert.equal(broadcast.permissionMode, 'full_access');
+ await allEditor.fill('@');
+ const allOption = all.getByRole('option', {name:/@all.*全部成员/});
+ await allOption.click();
+ assert.equal(await allEditor.inputValue(), '@all ');
+ await allEditor.fill('@');
+ await all.getByRole('button', {name:'多选', exact:true}).click();
+ await allOption.click();
+ assert.equal(await allEditor.inputValue(), '@all ');
+ await allEditor.fill('@all 请先只分析');
+ await allScope.getByText('全员答复 · 2 位', {exact:true}).waitFor();
+ await all.getByRole('button', {name:'发送消息', exact:true}).click();
+ await all.waitForFunction(() => window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===3);
+ const analysis = (await call(all, 'ma_conversation_send')).at(-1).args.input;
+ assert.equal(analysis.nativeCapabilities, false);
+ assert.equal(analysis.permissionMode, undefined);
+ await all.close();
+ const mixedTeam = await fresh('empty=1&natural=1');
+ await send(mixedTeam, '@all 各位好');
+ await mixedTeam.waitForFunction(() => window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===1);
+ assert.deepEqual((await call(mixedTeam, 'ma_conversation_send'))[0].args.input.participantAgentIds, ['claude', 'codex', 'kimi']);
+ await send(mixedTeam, '@all 只分析，别改代码');
+ await mixedTeam.waitForFunction(() => window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===2);
+ const readOnlyBroadcast = (await call(mixedTeam, 'ma_conversation_send'))[1].args.input;
+ assert.deepEqual(readOnlyBroadcast.participantAgentIds, ['claude', 'codex']);
+ assert.equal(readOnlyBroadcast.nativeCapabilities, false);
+ await mixedTeam.close();
  for(const [body,ids,intent,mode] of [['hi',['claude','codex'],'chat','discussion'],['@Codex 解释这个函数',['codex'],'chat','discussion'],['@Codex 修复这个 bug',['codex'],'chat','execution_plan'],['@Claude Code @Codex 你们聊一下这个方案',['claude','codex'],'exchange','discussion'],['你们分工实现这个项目',['codex'],'chat','execution_plan']]){
   const p=await fresh('empty=1&natural=1&unsupported=1');await send(p,body);
   await p.waitForFunction(()=>window.conversationMock.calls.some(c=>c.command==='ma_conversation_send'));
@@ -18,6 +58,7 @@ try{
   assert.equal(await p.locator('.conversation-message.agent').count(),responders.length);
   assert.equal(await p.locator('.conversation-message.user header small').filter({hasText:'接手成员'}).count(),mode==='discussion'&&responders.length===1?1:0);
   assert.equal(!!input.isolatedDelivery, mode==='execution_plan');
+  if (mode==='execution_plan') assert.equal(input.permissionMode, undefined);
   assert.equal((await call(p,'ma_conversation_execute_plan')).length,0,'Automatic requests never require a manual plan confirmation');if(body==='hi'){mkdirSync('.scratch/natural-team-chat-20261117/ui',{recursive:true});await p.screenshot({path:'.scratch/natural-team-chat-20261117/ui/hello.png'});}await p.close();
  }
  const routing=await fresh('empty=1&natural=1&reply-routing=1',320);
@@ -50,6 +91,9 @@ try{
  await routing.close();
  const followup = await fresh('empty=1&natural=1', 320);
  const scope = followup.locator('.conversation-send-scope');
+ const permission = followup.getByRole('combobox', {name:'权限模式', exact:true});
+ assert.equal(await permission.inputValue(), 'full_access');
+ await permission.selectOption('supervised');
  const sendAndCheck = async (body, expected) => {
   const index = (await call(followup, 'ma_conversation_send')).length;
   await send(followup, body);
@@ -64,12 +108,14 @@ try{
  await resetTarget.waitFor();
  assert.equal(await scope.evaluate(element => element.scrollWidth <= element.clientWidth), true);
  await sendAndCheck('请补充一下', ['codex']);
+ assert.equal((await call(followup, 'ma_conversation_send')).at(-1).args.input.permissionMode, 'supervised');
  await sendAndCheck('@Claude Code @Kimi Code 分别给个意见', ['claude', 'kimi']);
  await sendAndCheck('继续刚才的话题', ['codex']);
 
  await followup.getByRole('button', { name: '讨论记录操作', exact: true }).click();
  await followup.getByRole('menuitem', { name: '新建会话', exact: true }).click();
  await scope.getByText('Claude Code 答复', { exact: true }).waitFor();
+ assert.equal(await permission.inputValue(), 'full_access');
  await sendAndCheck('@Claude Code @Kimi Code 看一下', ['claude', 'kimi']);
  await sendAndCheck('大家好', ['claude', 'codex', 'kimi']);
  await followup.getByRole('button', { name: '讨论记录操作', exact: true }).click();
@@ -79,6 +125,7 @@ try{
  await resetTarget.waitFor();
  await followup.reload();
  await resetTarget.waitFor();
+ assert.equal(await permission.inputValue(), 'supervised');
  await sendAndCheck('回到原会话继续', ['codex']);
  await sendAndCheck('@Kimi Code 现在问你', ['kimi']);
  await sendAndCheck('再说两句', ['kimi']);

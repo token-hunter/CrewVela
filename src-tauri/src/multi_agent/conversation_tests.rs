@@ -328,7 +328,7 @@ impl Fixture {
         }
     }
     fn input(&self) -> ConversationSendInput {
-        ConversationSendInput { native_capabilities: false, managed: false, isolated_delivery: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
+        ConversationSendInput { native_capabilities: false, permission_mode: None, managed: false, isolated_delivery: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
             project_id: self.project.clone(),
             client_message_id: "user-1".into(),
             body: "Discuss the project".into(),
@@ -464,7 +464,7 @@ fn controlled_reply(body: &str, control: Value) -> String {
 }
 
 fn interjection(input: &ConversationSendInput) -> ConversationInterruptInput {
-    ConversationInterruptInput { native_capabilities: None, expected_conversation_id: input.expected_conversation_id.clone(), project_id: input.project_id.clone(), client_message_id: input.client_message_id.clone(),
+    ConversationInterruptInput { native_capabilities: None, permission_mode: None, expected_conversation_id: input.expected_conversation_id.clone(), project_id: input.project_id.clone(), client_message_id: input.client_message_id.clone(),
         body: input.body.clone(), attachment_ids: input.attachment_ids.clone(), participant_agent_ids: Some(input.participant_agent_ids.clone()), mode: Some(input.mode.clone()),
         intent: Some(input.intent.clone()), chat_dispatch: input.chat_dispatch.clone(), max_rounds: Some(input.max_rounds), max_duration_seconds: Some(input.max_duration_seconds), task_rules: input.task_rules.clone() }
 }
@@ -2448,6 +2448,43 @@ fn managed_plan_fixture() -> (Fixture, ConversationSendInput, String) {
         depends_on:vec![review.key.clone()], ..implementation.clone() };
     draft.tasks.extend([review,integration]);
     (fixture, input, json!({"summary":draft.summary,"tasks":draft.tasks}).to_string())
+}
+
+#[test]
+fn managed_approval_denial_preserves_the_reason_and_prevents_retry() {
+    use crate::multi_agent::{ClaimTaskInput, RequestApprovalInput};
+    let (fixture, input, plan_json) = managed_plan_fixture();
+    let store = &fixture.store;
+    let chat = fixture.run_input(input, &ScriptedReplies::new(vec![plan_json]));
+    let plan = &chat.execution_plans[0];
+    let task_ids = store.apply_conversation_plan_in(&ConversationExecutePlanInput {
+        project_id: fixture.project.clone(), plan_id: plan.id.clone(),
+        client_request_id: format!("managed-{}", plan.id),
+    }, true).unwrap();
+    let run = store.claim_task(ClaimTaskInput {
+        task_id: task_ids[0].clone(), agent_id: fixture.agents[0].clone(), lease_seconds: 120,
+    }).unwrap();
+    let request = RequestApprovalInput {
+        project_id: fixture.project.clone(), task_id: Some(run.task_id.clone()), run_id: Some(run.id.clone()),
+        approval_type: "file_edit".into(), summary: "只新增验收文件".into(),
+    };
+    for _ in 0..2 {
+        assert_eq!(store.request_approval(request.clone()).unwrap_err().to_string(), MultiAgentStore::MANAGED_APPROVAL_REJECTED);
+    }
+    assert!(store.managed_approval_rejected(&run.id).unwrap());
+    let failed = store.fail_run_with_retry(&run.id, "计划指定的验收测试文件不存在", None).unwrap();
+    let snapshot = store.snapshot(&fixture.project).unwrap();
+    assert!(snapshot.approvals.is_empty());
+    assert_eq!(snapshot.runtime_events.iter().filter(|event| event.event_type == "managed_approval_rejected").count(), 1);
+    assert_eq!(failed.error.as_deref(), Some(MultiAgentStore::MANAGED_APPROVAL_REJECTED));
+    assert_eq!(snapshot.tasks.iter().find(|task| task.id == run.task_id).unwrap().status, TaskStatus::Failed);
+    let current_plan = store.managed_plan_running(&fixture.project).unwrap().unwrap();
+    store.settle_idle_managed_plan(&snapshot, &current_plan, &Default::default(), &AtomicBool::new(false)).unwrap();
+    let result = store.conversation_snapshot(&fixture.project).unwrap();
+    assert_eq!(result.conversation.id, chat.conversation.id);
+    let delivery = result.execution_plans[0].managed.as_ref().unwrap();
+    assert_eq!(delivery.status, "failed");
+    assert!(delivery.summary.as_deref().unwrap().contains(MultiAgentStore::MANAGED_APPROVAL_REJECTED));
 }
 
 #[test]

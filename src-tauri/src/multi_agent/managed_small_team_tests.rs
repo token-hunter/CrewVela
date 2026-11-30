@@ -1,6 +1,6 @@
 use super::*;
 use crate::multi_agent::{
-    executor::{commit_task_worktree, git_head, prepare_workspace_at, verify_task_acceptance},
+    executor::{commit_task_worktree, git_head, prepare_workspace_at, verify_managed_commit, verify_task_acceptance},
     project_preview::ProjectPreviews, AgentRun, ClaimTaskInput, MultiAgentTask, ReviewVerdict,
     SubmitReviewDecisionInput,
 };
@@ -138,6 +138,55 @@ fn review_task(fixture: &Fixture, plan: &ConversationExecutionPlan, root: &Path,
         target_task_id: plan.task_ids[target].clone(), verdict, summary: "scripted review".into() })?;
     record_run(fixture, &run, &cwd, sha, false)?;
     Ok(run.id)
+}
+
+#[test]
+fn managed_verification_and_review_read_the_same_committed_bytes() -> Result<()> {
+    let (fixture, plan) = small_plan(true, true);
+    let store = &fixture.store;
+    let project = store.project(&fixture.project)?;
+    let repo = Path::new(&project.root_path);
+    assert!(std::process::Command::new("git").current_dir(repo)
+        .args(["config", "--local", "core.autocrlf", "true"]).status()?.success());
+    let (task, run) = claim(&fixture, &plan, 0)?;
+    let root = fixture.root.join("byte-worktrees");
+    let cwd = prepare_workspace_at(&root, &project, &task, &run.id, &[], None)?;
+    let directory = cwd.join("src/owned");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(directory.join(".gitattributes"), "*.txt text eol=crlf\n")?;
+    let original = b"\xef\xbb\xbfLine one\nline two\n";
+    std::fs::write(directory.join("bytes.txt"), original)?;
+    std::fs::write(directory.join("check.test.js"), r#"
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
+require('node:test')('exact candidate bytes', () => {
+    const blob = execFileSync('git', ['show', 'HEAD:src/owned/bytes.txt']);
+    const expected = Buffer.from('efbbbf4c696e65206f6e650a6c696e652074776f0a', 'hex');
+    assert.deepEqual(blob, expected);
+    assert.deepEqual(readFileSync('src/owned/bytes.txt'), blob);
+});
+"#)?;
+    let commit = commit_task_worktree(&cwd, &task.title)?;
+    // The development checkout can look clean while Git presents CRLF bytes.
+    std::fs::remove_file(directory.join("bytes.txt"))?;
+    assert!(std::process::Command::new("git").current_dir(&cwd)
+        .args(["checkout-index", "--force", "--index", "--", "src/owned/bytes.txt"]).status()?.success());
+    assert_eq!(std::fs::read(directory.join("bytes.txt"))?, b"\xef\xbb\xbfLine one\r\nline two\r\n");
+    assert!(verify_managed_commit(&project, &task, &commit, &AtomicBool::new(false), Some((store, &run.id)))?);
+    record_run(&fixture, &run, &cwd, &commit, true)?;
+    let review_run = review_task(&fixture, &plan, &root, 1, 0, &commit, ReviewVerdict::Approved)?;
+    let reviewer_cwd = root.join(&project.id).join(&plan.task_ids[1]).join(&review_run);
+    assert_eq!(std::fs::read(reviewer_cwd.join("src/owned/bytes.txt"))?, original);
+    let snapshot = store.snapshot(&fixture.project)?;
+    store.settle_idle_managed_plan(&snapshot, &plan, &ProjectPreviews::default(), &AtomicBool::new(false))?;
+    let result = store.conversation_snapshot(&fixture.project)?;
+    let delivery = result.execution_plans[0].managed.as_ref().unwrap();
+    assert_eq!(delivery.status, "completed", "{:?}", delivery.summary);
+    assert_eq!(delivery.commit.as_deref(), Some(commit.as_str()));
+    assert_eq!(std::fs::read(directory.join("bytes.txt"))?, b"\xef\xbb\xbfLine one\r\nline two\r\n");
+    assert_eq!(git_head(repo)?, plan.managed.as_ref().unwrap().target.base);
+    Ok(())
 }
 
 #[test]
