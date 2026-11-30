@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1432";
+  const url = new URL("/tests/fixtures/collaboration-conversation-ui.html?empty=1&natural=1&team-auto=ready&project-overview=1", base);
+  await page.goto(url.href);
+  const editor = page.locator(".conversation-editor textarea");
+  const send = page.getByRole("button", { name: "发送消息", exact: true });
+  const transcript = page.getByRole("log", { name: "团队对话", exact: true });
+  await editor.fill("先分析，别改代码");
+  await send.click();
+  await transcript.getByText("这是只读分析，未修改文件。", { exact: true }).waitFor();
+  await editor.fill("把设置页的搜索做成支持拼音首字母");
+  await send.click();
+  const delivery = transcript.getByRole("region", { name: "团队协作进度" });
+  await delivery.getByText("已完成 · 测试通过", { exact: true }).waitFor();
+  await delivery.getByText(/交付已保存在独立工作树/).waitFor();
+  await delivery.getByText("查看改动", { exact: true }).click();
+  await delivery.getByText(/\+matchPinyin\(query\)/).waitFor();
+  await delivery.getByText("查看改动", { exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "协作开发", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "确认并开始执行", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "任务队列", exact: true }).count(), 0);
+  const details = delivery.locator(".formal-plan-process");
+  assert.equal(await details.getAttribute("open"), null);
+  await details.getByText("查看过程", { exact: true }).click();
+  await details.getByText("npm test", { exact: true }).waitFor();
+  await details.getByText("查看过程", { exact: true }).click();
+  const calls = await page.evaluate(() => window.conversationMock.calls);
+  const sent = calls.filter(call => call.command === "ma_conversation_send").map(call => call.args.input);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].mode, "discussion");
+  assert.equal(sent[0].nativeCapabilities, false);
+  assert.equal(sent[1].mode, "execution_plan");
+  assert.equal(sent[1].managed && sent[1].isolatedDelivery, true);
+  assert.equal(sent[0].expectedConversationId, sent[1].expectedConversationId);
+  assert.deepEqual(sent[1].participantAgentIds, ["codex", "claude"]);
+  assert.ok(!calls.some(call => call.command === "ma_conversation_execute_plan"));
+  assert.equal(calls.find(call => call.command === "git_diff").args.cwd, "/fixture/team-worktree");
+  await page.screenshot({ path: "output/playwright/unified-team-conversation.png" });
+  await page.goto(url.href.replace("team-auto=ready", "team-auto=running"));
+  await editor.fill("修复导航");
+  await send.click();
+  await transcript.getByText("团队正在处理", { exact: true }).waitFor();
+  await editor.fill("本轮改成处理设置页搜索");
+  await send.click();
+  await transcript.getByText("本轮已停止", { exact: true }).waitFor();
+  await transcript.getByText("本轮改成处理设置页搜索", { exact: true }).waitFor();
+  const redirects = await page.evaluate(() => window.conversationMock.calls
+    .filter(call => call.command === "ma_conversation_stop_isolated_plan" || call.command === "ma_conversation_send"));
+  assert.deepEqual(redirects.map(call => call.command), ["ma_conversation_send", "ma_conversation_stop_isolated_plan", "ma_conversation_send"]);
+  assert.equal(redirects[2].args.input.expectedConversationId, redirects[1].args.conversationId);
+  await transcript.getByRole("button", { name: "停止本轮", exact: true }).click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".grok-fold-body strong")).filter(node => node.textContent === "本轮已停止").length === 2);
+  await page.goto(url.href + "&members=none");
+  await page.getByRole("button", { name: "使用默认团队", exact: true }).click();
+  await page.getByRole("button", { name: "使用默认团队", exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  console.log("Single composer, readonly request, automatic pair delivery, scoped stop and default team passed");
+} finally {
+  await browser.close();
+}

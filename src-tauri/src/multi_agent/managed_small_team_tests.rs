@@ -6,12 +6,17 @@ use crate::multi_agent::{
 };
 use std::path::{Path, PathBuf};
 
-fn small_plan(pair: bool) -> (Fixture, ConversationExecutionPlan) {
+fn small_plan(pair: bool, isolated: bool) -> (Fixture, ConversationExecutionPlan) {
     let (fixture, mut input, draft) = managed_plan_fixture();
     let mut draft: Value = serde_json::from_str(&draft).unwrap();
     let tasks = draft["tasks"].as_array_mut().unwrap();
     tasks.truncate(if pair { 2 } else { 1 });
-    tasks[0]["writePaths"] = json!(["src/owned", "README.md"]);
+    tasks[0]["writePaths"] = if isolated { json!(["src/owned"]) } else { json!(["src/owned", "README.md"]) };
+    input.isolated_delivery = isolated;
+    if isolated {
+        let project = fixture.store.project(&fixture.project).unwrap();
+        std::fs::write(Path::new(&project.root_path).join("user-draft.txt"), "keep local changes").unwrap();
+    }
     input.participant_agent_ids = tasks.iter().map(|t| t["assigneeAgentId"].as_str().unwrap().into()).collect();
     let issues = fixture.store.conversation_plan_preflight(&input).unwrap();
     assert!(issues.is_empty(), "{issues:?}");
@@ -63,7 +68,7 @@ fn selection_preserves_required_review_and_legacy_grants() -> Result<()> {
 #[test]
 fn generated_plan_requires_one_writer_and_the_selected_reviewer() -> Result<()> {
     for pair in [false, true] {
-        let (fixture, plan) = small_plan(pair);
+        let (fixture, plan) = small_plan(pair, false);
         let round = fixture.store.conversation_round(&plan.round_id)?;
         let connection = fixture.store.connection.lock().unwrap();
         let check = |tasks| validate_plan(&connection, &round, &PlanDraft { summary: "分工".into(), tasks, final_task_key: None });
@@ -108,7 +113,9 @@ fn implement(fixture: &Fixture, plan: &ConversationExecutionPlan, revision: usiz
     let root = crate::providers::config_dir()?.join("worktrees");
     let cwd = prepare_workspace_at(&root, &project, &task, &run.id, &[], None)?;
     std::fs::create_dir_all(cwd.join("src/owned"))?;
-    std::fs::write(cwd.join("README.md"), format!("Use Node. Revision {revision}."))?;
+    if !plan.managed.as_ref().unwrap().target.isolated_delivery {
+        std::fs::write(cwd.join("README.md"), format!("Use Node. Revision {revision}."))?;
+    }
     let marker = serde_json::to_string(&fixture.root.join("fail-final-test"))?;
     std::fs::write(cwd.join("src/owned/check.test.js"), format!(
         "require('node:test')('original acceptance',()=>require('node:assert/strict').equal(require('node:fs').existsSync({marker}),false));"))?;
@@ -249,9 +256,9 @@ fn final_acceptance_merge_rework_and_restart() -> Result<()> {
         return Ok(());
     };
     crate::test_profile::initialize(Path::new(&root))?;
-    for case in ["solo", "pair-rework", "final-fails", "stale-review", "dirty", "unaudited-merge", "restart-after-merge"] {
-        let pair = matches!(case, "pair-rework" | "stale-review" | "restart-after-merge");
-        let (fixture, plan) = small_plan(pair);
+    for case in ["solo", "pair-rework", "isolated-pair", "final-fails", "stale-review", "dirty", "unaudited-merge", "restart-after-merge"] {
+        let pair = matches!(case, "pair-rework" | "isolated-pair" | "stale-review" | "restart-after-merge");
+        let (fixture, plan) = small_plan(pair, case == "isolated-pair");
         let store = &fixture.store;
         let project = store.project(&fixture.project)?;
         let base = git_head(Path::new(&project.root_path))?;
@@ -311,7 +318,14 @@ fn final_acceptance_merge_rework_and_restart() -> Result<()> {
             assert_eq!(git_head(Path::new(&project.root_path))?, base);
         } else {
             assert_eq!(result.status, "completed", "{case}: {:?}", result.summary);
-            assert_eq!(git_head(Path::new(&project.root_path))?, sha);
+            if case == "isolated-pair" {
+                assert_eq!(git_head(Path::new(&project.root_path))?, base);
+                assert_eq!(git_head(&cwd)?, sha);
+                assert_eq!(std::fs::read_to_string(Path::new(&project.root_path).join("user-draft.txt"))?, "keep local changes");
+                assert!(target.merge(&project, &sha).is_err());
+            } else {
+                assert_eq!(git_head(Path::new(&project.root_path))?, sha);
+            }
             let receipt = serde_json::to_value(result.final_acceptance.unwrap())?;
             assert_eq!(receipt["commit"], sha);
             assert_eq!(receipt["verificationCommand"], "node --test src/owned/check.test.js");

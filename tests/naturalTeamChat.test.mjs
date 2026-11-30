@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationRequestIntent, conversationRequestMode } from '../src/collaborationConversation.ts';
+import { conversationRequestIntent, conversationRequestMode, teamConversationRequest } from '../src/collaborationConversation.ts';
 test('普通问候、单人问题和只分析不进入工程执行',()=>{
  for(const body of ['hi','@Claude 解释这个函数','请解释分工开发项目的流程','你们先不要开发项目，只聊方案','分析一下怎么分工实现这个功能','示例：`请你们分工实现这个项目`'])assert.equal(conversationRequestMode(body,'discussion'),'discussion',body);
  assert.equal(conversationRequestIntent('hi'),'chat');
@@ -29,4 +29,17 @@ test('跨成员工程请求进入分工，普通开发请求直接发送', () =>
  assert.equal(conversationRequestMode('开发一个小游戏。先不要写代码，只讨论方案。'), 'discussion');
  assert.equal(conversationRequestMode('开发一个游戏，先分析可行性，不写代码。'), 'discussion');
  assert.equal(conversationRequestMode('开发一个小游戏需要多久？'), 'discussion');
+});
+test('统一入口按文字意图决定执行边界', () => {
+  for (const text of ['把设置页的搜索做成支持拼音首字母', '把这个问题修掉，测一下', 'Fix the navigation bug']) {
+    assert.equal(teamConversationRequest(text), 'automatic', text);
+  }
+  for (const text of ['先分析，别改代码', '解释这个函数怎么实现', '修复导航，先只分析', '实现这个页面要多久？', 'Do not edit files, analyze the code']) {
+    assert.equal(teamConversationRequest(text), 'read_only', text);
+  }
+  assert.equal(teamConversationRequest('@Claude 修复导航', ['@Claude']), 'automatic');
+  assert.equal(teamConversationRequest('@Claude Code @Codex 开发一个贪吃蛇小游戏。前后端分别开发，交叉审查后再由集成成员联调。', ['@Claude Code', '@Codex']), 'automatic');
+  assert.equal(teamConversationRequest('请生成一份正式分工，确认后再执行'), 'plan');
+  assert.equal(teamConversationRequest('你好'), 'chat');
+  assert.equal(teamConversationRequest('示例：`修复导航`'), 'chat');
 });

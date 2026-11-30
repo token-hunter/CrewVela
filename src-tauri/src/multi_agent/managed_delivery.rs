@@ -31,6 +31,8 @@ pub(super) struct ManagedTarget {
     pub branch: String,
     pub(super) base: String,
     pub planner: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_delivery: bool,
     #[serde(default)]
     pub mode: ManagedTeamMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,7 +186,7 @@ impl ManagedTarget {
             "项目已切换分支"
         );
         ensure!(
-            git(root, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
+            self.isolated_delivery || git(root, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
             "交付目录存在未提交的变更"
         );
         Ok(root.to_path_buf())
@@ -200,6 +202,7 @@ impl ManagedTarget {
     }
 
     pub(super) fn merge(&self, project: &MultiAgentProject, commit: &str) -> Result<()> {
+        ensure!(!self.isolated_delivery, "隔离交付未授权合入项目分支");
         ensure!(commit != self.base, "本轮没有实际交付提交");
         let root = self.check(&project.root_path)?;
         let readme = git(&root, &["show", &format!("{commit}:./README.md")])
@@ -378,6 +381,7 @@ pub(super) fn prepare(
         branch,
         base,
         planner,
+        isolated_delivery: input.isolated_delivery,
         mode,
         integration_owner,
         members,
@@ -767,6 +771,7 @@ impl MultiAgentStore {
     ) -> Result<()> {
         let managed = plan.managed.as_ref().context("缺少托管授权")?;
         let host_finalizes = managed.target.host_finalizes();
+        if managed.target.isolated_delivery && cancelled.load(Ordering::Acquire) { return Ok(()); }
         if host_finalizes && (cancelled.load(Ordering::Acquire) || self.project(&plan.project_id)?.status != ProjectStatus::Active) {
             return Ok(());
         }
@@ -852,10 +857,16 @@ impl MultiAgentStore {
                 })
                 .context("缺少集成提交")?;
             let hash = artifact.content_hash.clone().context("集成提交未记录")?;
-            ensure!(
-                git_head(Path::new(&snapshot.project.root_path))? == hash,
-                "交付分支与验收提交不一致"
-            );
+            if managed.target.isolated_delivery {
+                let mut scopes = Vec::new();
+                for task in tasks.iter().filter(|task| task.workspace_mode == WorkspaceMode::Worktree) {
+                    scopes.extend(self.managed_write_paths(&task.id)?);
+                }
+                super::executor::check_final_candidate(&snapshot.project, Path::new(&artifact.uri),
+                    &managed.target.base, &hash, &scopes)?;
+            } else {
+                ensure!(git_head(Path::new(&snapshot.project.root_path))? == hash, "交付分支与验收提交不一致");
+            }
             Ok((
                 hash,
                 final_task
@@ -883,18 +894,23 @@ impl MultiAgentStore {
                     [&plan.project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
                 ensure!(root == snapshot.project.root_path && branch == grant.target.branch, "项目交付目录或目标分支已变更");
                 ensure!(grant.target.mode != ManagedTeamMode::Solo || !requires_review(&goal), "当前项目目标要求独立审查");
-                grant.target.merge(&snapshot.project, &delivery.0)?;
+                if !grant.target.isolated_delivery { grant.target.merge(&snapshot.project, &delivery.0)?; }
                 Ok(delivery)
             });
             let accepted = result.is_ok();
             Self::finish_managed_plan_in(&tx, &plan.id, result.map_err(|e| format!("{e:#}")))?;
-            Self::set_project_status_in(&tx, &snapshot.project.id, if accepted { ProjectStatus::Completed } else { ProjectStatus::Paused })?;
+            if !managed.target.isolated_delivery {
+                Self::set_project_status_in(&tx, &snapshot.project.id, if accepted { ProjectStatus::Completed } else { ProjectStatus::Paused })?;
+            }
             tx.commit()?;
             accepted
         } else {
+            if managed.target.isolated_delivery && cancelled.load(Ordering::Acquire) { return Ok(()); }
             let accepted = result.is_ok();
             self.finish_managed_plan(&plan.id, result.map_err(|error| format!("{error:#}")))?;
-            self.set_project_status(&snapshot.project.id, if accepted { ProjectStatus::Completed } else { ProjectStatus::Paused })?;
+            if !managed.target.isolated_delivery {
+                self.set_project_status(&snapshot.project.id, if accepted { ProjectStatus::Completed } else { ProjectStatus::Paused })?;
+            }
             accepted
         };
         if accepted {
@@ -1042,7 +1058,7 @@ impl MultiAgentStore {
                         "{} 的工作树已偏离原验收提交",
                         task.title
                     );
-                    if !managed.target.host_finalizes() && member.role == AgentRole::Integrator {
+                    if !managed.target.isolated_delivery && !managed.target.host_finalizes() && member.role == AgentRole::Integrator {
                         merged = Some(sha.to_owned());
                     }
                 }
@@ -1064,7 +1080,7 @@ impl MultiAgentStore {
                 "授权分支与基线、已验收的最终候选提交不一致");
         } else if all_done {
             ensure!(
-                merged.as_deref() == Some(&head),
+                if managed.target.isolated_delivery { head == managed.target.base } else { merged.as_deref() == Some(&head) },
                 "授权分支并未指向已登记的集成验收提交"
             );
         } else {

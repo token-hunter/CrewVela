@@ -1086,7 +1086,7 @@ export interface ConversationRound {
   currentRound: number;
   deadlineAt: number;
   stopReason: string | null;
-  managedTarget?: { root: string; branch: string; mode?: "solo" | "pair" | "team" };
+  managedTarget?: { root: string; branch: string; isolatedDelivery?: boolean; mode?: "solo" | "pair" | "team" };
   createdAt: number;
   updatedAt: number;
 }
@@ -1129,7 +1129,7 @@ export interface ConversationExecutionPlan {
   status: "pending" | "applied" | "superseded";
   taskIds: string[];
   managed?: {
-    target: { root: string; branch: string; mode?: "solo" | "pair" | "team"; integrationOwner?: string; members?: Record<string, { runtime: AgentRuntimeKind; role: AgentRole }> };
+    target: { root: string; branch: string; isolatedDelivery?: boolean; mode?: "solo" | "pair" | "team"; integrationOwner?: string; members?: Record<string, { runtime: AgentRuntimeKind; role: AgentRole }> };
     status: "planning" | "waiting_login" | "running" | "completed" | "failed";
     summary: string | null;
     commit: string | null;
@@ -1232,6 +1232,7 @@ export interface ConversationMemberModelSummary {
 export interface ConversationSendInput {
   nativeCapabilities?: boolean;
   managed?: boolean;
+  isolatedDelivery?: boolean;
   integrationOwner?: string;
   projectId: string;
   expectedConversationId?: string;

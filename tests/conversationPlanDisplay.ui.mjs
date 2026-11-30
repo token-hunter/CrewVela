@@ -67,7 +67,7 @@ try {
   await proposal.getByRole("button", { name: "确认并开始执行", exact: true }).click();
   await page.waitForFunction(() => window.conversationMock.calls.filter(call => call.command === "ma_conversation_execute_plan").length === 1);
   await page.getByText("分工执行中", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("tab", { name: "团队聊天", exact: true }).getAttribute("aria-selected"), "true");
+  assert.equal(await page.getByRole("log", { name: "团队对话", exact: true }).isVisible(), true);
   await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?plan=pending`);
   await page.evaluate(() => { window.conversationMock.chats.A.planExecutionBlockers = ["「共享目录写入」正在执行"]; });
   const blocker = page.getByText("暂不能开始新分工。「共享目录写入」正在执行。", { exact: true });
@@ -78,18 +78,14 @@ try {
   assert.equal(await page.getByRole("button", { name: "确认并开始执行", exact: true }).isEnabled(), true);
 
   await page.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?empty=1&natural=1&propose=1`);
-  const modes = page.getByRole("group", { name: "消息模式" });
-  const discussion = modes.getByRole("button", { name: "对话", exact: true });
-  const development = modes.getByRole("button", { name: "协作开发", exact: true });
-  await discussion.click();
-  await editor.fill(request);
+  assert.equal(await page.getByRole("group", { name: "消息模式" }).count(), 0);
+  await editor.fill("先分析独立工作树的写入方案，别改代码");
   await send.click();
   await page.waitForFunction(() => window.conversationMock.calls.some(call => call.command === "ma_conversation_send"));
   assert.equal((await commandCalls("ma_conversation_send"))[0].args.input.mode, "discussion");
-  await development.click();
-  assert.equal(await development.getAttribute("aria-pressed"), "true");
-  await editor.fill("在独立工作树写一行校验文本");
-  await page.getByRole("button", { name: "生成分工", exact: true }).click();
+  assert.equal((await commandCalls("ma_conversation_send"))[0].args.input.nativeCapabilities, false);
+  await editor.fill("请生成一份正式分工：在独立工作树写一行校验文本，确认后再执行");
+  await send.click();
   await proposal.waitFor();
   assert.equal((await commandCalls("ma_conversation_send"))[1].args.input.mode, "execution_plan");
   assert.equal((await commandCalls("ma_conversation_execute_plan")).length, 0);
@@ -117,7 +113,7 @@ try {
   });
   await task.getByRole("button", { name: "批准本次交付" }).click();
   await task.getByRole("button", { name: "批准本次交付" }).waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("tab", { name: "团队聊天", exact: true }).getAttribute("aria-selected"), "true");
+  assert.equal(await page.getByRole("log", { name: "团队对话", exact: true }).isVisible(), true);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await work.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
   await page.screenshot({ path: "output/playwright/conversation-formal-round-narrow.png" });
@@ -136,5 +132,5 @@ try {
   await legacy.getByRole("heading", { name: "成品已交付", exact: true }).waitFor();
   assert.equal((await commandCalls("ma_conversation_send")).length, 0);
   assert.deepEqual(errors, []);
-  console.log("PASS: explicit modes, compact card, scoped approvals, original-topic timeline, immutable diff, narrow layout and retained managed delivery");
+  console.log("PASS: single composer, explicit plan request, scoped approvals, original-topic timeline, immutable diff, narrow layout and retained managed delivery");
 } finally { await browser.close(); }

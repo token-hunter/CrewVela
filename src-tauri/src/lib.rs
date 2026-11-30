@@ -1580,6 +1580,16 @@ fn ma_conversation_control(project_id: String, action: String, expected_conversa
 }
 
 #[tauri::command]
+async fn ma_conversation_stop_isolated_plan(project_id: String, conversation_id: String, plan_id: String,
+    app: AppHandle) -> Result<multi_agent::ConversationSnapshot, String> {
+    blocking_command(move || {
+        let state = app.state::<MultiAgentStore>();
+        app.state::<MultiAgentSupervisor>().stop_isolated_conversation_plan(&state, &project_id, &conversation_id, &plan_id).map_err(to_err)?;
+        state.conversation_snapshot(&project_id).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
 async fn ma_conversation_execute_plan(input: multi_agent::ConversationExecutePlanInput, app: AppHandle,
 ) -> Result<multi_agent::ConversationSnapshot, String> {
     blocking_command(move || {
@@ -6915,6 +6925,7 @@ pub fn run() {
             ma_conversation_change_queued,
             ma_conversation_steer_queued,
             ma_conversation_control,
+            ma_conversation_stop_isolated_plan,
             ma_conversation_execute_plan,
             ma_send_direct_message,
             ma_publish_artifact,

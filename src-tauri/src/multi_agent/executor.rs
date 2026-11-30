@@ -549,6 +549,33 @@ impl MultiAgentSupervisor {
         })
     }
 
+    pub(crate) fn stop_isolated_conversation_plan(
+        &self, store: &MultiAgentStore, project_id: &str, conversation_id: &str, plan_id: &str,
+    ) -> Result<()> {
+        let stop = {
+            let projects = self.projects.lock().unwrap();
+            let plan = store.managed_plan_running(project_id)?
+                .filter(|plan| plan.id == plan_id && plan.managed.as_ref().is_some_and(|run| run.target.isolated_delivery))
+                .context("当前协作任务已结束或已变更")?;
+            anyhow::ensure!(store.conversation_round(&plan.round_id)?.conversation_id == conversation_id, "协作任务不属于当前话题");
+            let stop = projects.get(project_id).cloned().context("协作正在启动，请稍后再停止")?;
+            stop.store(true, Ordering::Release);
+            stop
+        };
+        let started = Instant::now();
+        while self.projects.lock().unwrap().get(project_id).is_some_and(|flag| Arc::ptr_eq(flag, &stop)) {
+            anyhow::ensure!(started.elapsed() < SUPERVISOR_STOP_TIMEOUT, "协作仍在停止，请稍后核对");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(plan) = store.managed_plan_running(project_id)?.filter(|plan| plan.id == plan_id) {
+            anyhow::ensure!(!store.snapshot(project_id)?.runs.iter().any(|run| plan.task_ids.contains(&run.task_id)
+                && run.session_locator.as_ref().is_some_and(|locator| locator["stopUnverified"] == true)),
+                "成员进程尚未确认停止，请在原话题查看并处理");
+            store.finish_managed_plan(plan_id, Err("已停止本轮协作。".into()))?;
+        }
+        Ok(())
+    }
+
     /// Exact automation message Runs only. Never pauses a project or kills another member's work.
     pub fn stop_automation_runs(&self, store: &MultiAgentStore, targets: &[crate::automation::AutomationTarget]) -> Result<()> {
         let flags = self.run_stops.lock().unwrap();
@@ -1360,7 +1387,7 @@ pub(super) fn execute_run(
                             anyhow::ensure!(!cancelled.load(Ordering::Acquire) && store.project(&request.project.id)?.status == ProjectStatus::Active,
                                 "项目已停止，未合入交付");
                             anyhow::ensure!(store.managed_plan_running(&request.project.id)?.is_some_and(|plan| plan.task_ids.contains(&request.task.id)), "本轮托管已结束，未合入交付");
-                            target.merge(&request.project, hash)?;
+                            if !target.isolated_delivery { target.merge(&request.project, hash)?; }
                         }
                         Ok(())
                     })();
@@ -4706,7 +4733,13 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
     let managed_contract = if request.managed {
         let verification = request.task.verification_command.as_deref().unwrap_or("检查实际交付和验收证据");
         let mut contract = format!("\n本轮为全自动托管。只在当前工作区和已授权范围内执行，不请求额外权限或等待用户。\
-            应交付可验证的实际成果，系统将运行：{verification}。若为集成任务，验收测试应覆盖需求中的关键使用流程，并在 README.md 中写出能复现的启动和使用方式。");
+            应交付可验证的实际成果，系统将运行：{verification}。若为集成任务，验收测试应覆盖需求中的关键使用流程。");
+        if request.store.managed_plan_running(&request.project.id).ok().flatten()
+            .and_then(|plan| plan.managed).is_some_and(|managed| managed.target.isolated_delivery) {
+            contract.push_str("\n交付留在当前独立工作树，由宿主记录；不得操作其他工作树、合入项目分支或推送。");
+        } else {
+            contract.push_str("\n若为集成任务，在 README.md 中写出能复现的启动和使用方式。");
+        }
         if request.agent.runtime_kind == AgentRuntimeKind::Codex {
             contract.push_str("\n需要验证浏览器交互时，使用项目可用的本地自动化测试。不要请求控制桌面浏览器或打开其他应用。若无法实际验证某项要求，在结论中如实注明。");
         }

@@ -334,6 +334,7 @@ mod tests {
             branch: "main".into(),
             base: hash.clone(),
             planner: "test".into(),
+            isolated_delivery: false,
             mode: Default::default(),
             integration_owner: None,
             members: Default::default(),
@@ -468,7 +469,7 @@ mod tests {
             root_path: checkout.display().to_string(), default_branch: "main".into() }).unwrap();
         let mut delivery = ManagedDelivery::new(super::super::managed_delivery::ManagedTarget {
             root: team.root_path.clone(), branch: "main".into(), base: commit.clone(),
-            planner: "fixture".into(), mode: Default::default(), integration_owner: None, members: Default::default(),
+            planner: "fixture".into(), isolated_delivery: false, mode: Default::default(), integration_owner: None, members: Default::default(),
         });
         delivery.status = "completed".into();
         delivery.commit = Some(commit);

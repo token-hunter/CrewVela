@@ -328,7 +328,7 @@ impl Fixture {
         }
     }
     fn input(&self) -> ConversationSendInput {
-        ConversationSendInput { native_capabilities: false, managed: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
+        ConversationSendInput { native_capabilities: false, managed: false, isolated_delivery: false, integration_owner: None, expected_conversation_id: None, chat_dispatch: None,
             project_id: self.project.clone(),
             client_message_id: "user-1".into(),
             body: "Discuss the project".into(),

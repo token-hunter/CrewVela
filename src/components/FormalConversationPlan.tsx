@@ -38,7 +38,7 @@ type ProcessEntry = {
   message?: ConversationMessage;
 };
 
-function CommitDiff({ artifact }: { artifact: ArtifactRecord }) {
+export function CommitDiff({ artifact }: { artifact: ArtifactRecord }) {
   const t = useTranslation();
   const { uri, contentHash } = artifact;
   const [open, setOpen] = useState(false);

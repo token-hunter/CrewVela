@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowClockwise, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SidebarSimple, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowRight, ArrowSquareOut, Broom, CaretDown, CaretRight, Check, CheckCircle, ChatCircleText, ClockCounterClockwise, DotsThree, FileArrowDown, GearSix, ListChecks, Paperclip, Pause, PencilSimple, Plus, Robot, SlidersHorizontal, Stop, Trash, User, WarningCircle, X } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationMentionHighlight } from "./ConversationMentionHighlight";
@@ -37,12 +37,12 @@ import { CollaborationProjectNavigation } from "./CollaborationProjectNavigation
 import { GrokExecutionDrawer } from "./GrokExecutionDrawer";
 import { UnverifiedRunNotice } from "./UnverifiedRunNotice";
 import { Modal } from "./ui/Modal";
-import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, conversationRequestMode, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, latestConversationRound, orderedConversationMessages } from "../collaborationConversation";
+import { conversationChatDispatch, conversationIsActive, conversationMentionToken, conversationRecipients, conversationRequestIntent, teamConversationRequest, redirectsTeamWork, conversationRequestsGroup, conversationRoutingText, defaultConversationReplyMember, CONVERSATION_STATUS, hasConversationPlanGoal, latestConversationRound, orderedConversationMessages } from "../collaborationConversation";
 import { RUNTIME_LABELS } from "../runtimeLogos";
 import { visibleProjectTasks } from "../collaborationTasks";
 import { hasMentionToken, mentionTextSegments, selectMentionTokens } from "../multiAgentMention";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import type { AgentProfile, AgentRun, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationMode, ConversationOriginalSession, ConversationRound, ConversationSendInput, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
+import type { AgentProfile, AgentRun, ConversationAttachment, ConversationDesignDelegation, ConversationExecutionPlan, ConversationMemberModelSummary, ConversationMessage, ConversationOriginalSession, ConversationRound, ConversationSendInput, ConversationSnapshot, MultiAgentProject, MultiAgentSnapshot, MultiAgentTask, SessionRecord } from "../types";
 import "../styles/collaboration-conversation.css";
 import "../styles/team-work-views.css";
 import "../styles/conversation-member-activity.css";
@@ -101,6 +101,7 @@ function sendPayload(item: PendingSend): ConversationSendInput {
     ...(item.attachmentIds?.length ? { attachmentIds: item.attachmentIds } : {}),
     ...(item.chatDispatch ? { chatDispatch: item.chatDispatch } : {}),
     ...(item.managed ? { managed: true } : {}),
+    ...(item.isolatedDelivery ? { isolatedDelivery: true } : {}),
     ...(item.integrationOwner ? { integrationOwner: item.integrationOwner } : {}),
     intent: item.intent ?? "chat", nativeCapabilities: item.nativeCapabilities ?? false,
     maxRounds: item.maxRounds ?? (item.intent === "exchange" ? 3 : 1), maxDurationSeconds: item.maxDurationSeconds ?? 600 };
@@ -133,7 +134,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     return () => observer.disconnect();
   }, []);
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
-  const { ready: runtimeReady, error: runtimeError, isRuntimeEnabled, refresh: refreshAvailability } = useRuntimeAvailability();
+  const { ready: runtimeReady, error: runtimeError, prefs, isRuntimeEnabled, refresh: refreshAvailability } = useRuntimeAvailability();
   const [projects, setProjects] = useState<MultiAgentProject[]>([]);
   const [projectId, setProjectId] = useState<string | null>(focusedProjectId ?? projectFromStorage);
   const [snapshot, setSnapshot] = useState<MultiAgentSnapshot | null>(null);
@@ -155,9 +156,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const [healthy, setHealthy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingSend | null>(null);
-  const [membersOpen, setMembersOpen] = useState<"header" | "composer" | null>(null);
+  const [membersOpen, setMembersOpen] = useState<"header" | null>(null);
   const [composerToolsOpen, setComposerToolsOpen] = useState(false);
-  const [composerChoice, setComposerChoice] = useState<{ topicId: string; mode: ConversationMode } | null>(null);
   const [composerToolsKeyboard, setComposerToolsKeyboard] = useState(false);
   const [modelMemberId, setModelMemberId] = useState<string>();
   const [membersPosition, setMembersPosition] = useState({ left: 0, top: 0, width: MAX_MEMBER_MENU_WIDTH, maxHeight: 320 });
@@ -167,7 +167,6 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const composerToolsId = useId();
   const attachmentFormatsId = useId();
   const headerMemberTrigger = useRef<HTMLButtonElement>(null);
-  const composerMemberTrigger = useRef<HTMLButtonElement>(null);
   const composerToolsTrigger = useRef<HTMLButtonElement>(null);
   const composerToolsMenu = useRef<HTMLDivElement>(null);
   const membersMenu = useRef<HTMLDivElement>(null);
@@ -365,7 +364,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     save(memberSelectionKey(projectId, conversation.conversation.id), JSON.stringify(ids));
     setMemberSelection(ids);
   };
-  planForm.current = JSON.stringify([draft, draftFiles, selected, archivedRuleId, composerChoice, snapshot?.project.rootPath,
+  planForm.current = JSON.stringify([draft, draftFiles, selected, archivedRuleId, snapshot?.project.rootPath,
     snapshot?.project.defaultBranch, conversation?.rounds.length]);
   useEffect(() => { if (!active) { setMembersOpen(null); setHistoryMenuOpen(false); setHistoryOpen(false); setClearConfirmation(null); setMentionOpen(false); setSessionAction(null); } }, [active]);
   useEffect(() => { setComposerToolsOpen(false); }, [active, projectId, conversation?.conversation.id, workView]);
@@ -485,7 +484,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   };
   useEffect(() => {
     if (!membersOpen) return;
-    const trigger = membersOpen === "header" ? headerMemberTrigger.current : composerMemberTrigger.current;
+    const trigger = headerMemberTrigger.current;
     const frame = requestAnimationFrame(() => membersMenu.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus());
     const outside = (event: Event) => {
       if (event.target instanceof Node && !membersMenu.current?.contains(event.target) && !trigger?.contains(event.target)) setMembersOpen(null);
@@ -507,15 +506,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const hasPendingPlan = !!conversation?.executionPlans.some(plan => plan.status === "pending");
   const mentionTokens = useMemo(() => agents.filter(agent => supported.includes(agent.runtimeKind) && isRuntimeEnabled(agent.runtimeKind))
     .map(agent => conversationMentionToken(agent, agents)), [agents, supported, isRuntimeEnabled]);
-  const explicitComposerMode = composerChoice?.topicId === conversation?.conversation.id ? composerChoice?.mode : undefined;
-  const composerModeFor = (body: string): ConversationMode =>
-    explicitComposerMode ?? conversationRequestMode(body, "discussion", mentionTokens);
-  const chooseComposerMode = (mode: ConversationMode) => {
-    if (!conversation) return;
-    setComposerChoice({ topicId: conversation.conversation.id, mode });
-    setPlanIssues([]);
-    requestAnimationFrame(() => editor.current?.focus());
-  };
+  const intentFor = (body: string) => archivedRuleId ? "read_only" : teamConversationRequest(body, mentionTokens);
   const planHasMentions = planIssues.length > 0 && mentionTokens.some(token => hasMentionToken(draft, token));
   const discussing = conversationIsActive(round);
   const activityTicking = discussing || !!conversation?.messages.some(message=>message.senderType === "agent" && message.status === "needs_decision" && snapshot?.runs.some(run=>run.id === message.runId && ["starting","running","waiting_input","waiting_approval"].includes(run.status)));
@@ -531,13 +522,16 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     return [...events.values()];
   }, [snapshot?.runtimeEvents, conversation?.activityEvents]);
   const managedTaskIds = new Set(conversation?.executionPlans.flatMap(plan => plan.managed ? plan.taskIds : []) ?? []);
+  const isolatedStartNotices = new Set(conversation?.executionPlans.filter(plan => plan.managed?.target.isolatedDelivery)
+    .map(plan => `plan-applied-${plan.id}`));
   const conversationMessages = orderedConversationMessages(conversation?.messages ?? [], projectId ?? "");
   const queuedMessages = conversationMessages.filter(message => message.kind === "queued_message");
   const queueFollowup = discussing ? round?.mode === "discussion"
     : queuedMessages.some(message => message.status === "queued" || message.status === "paused");
   const currentTitle = conversationTitle(conversation?.conversation.title,
     conversationMessages.find(message => message.senderType === "user" && message.kind !== "queued_message")?.body.trim().slice(0, 80));
-  const messages = conversationMessages.filter(message => message.kind !== "queued_message" && (!message.taskId || !managedTaskIds.has(message.taskId)));
+  const messages = conversationMessages.filter(message => message.kind !== "queued_message"
+    && !isolatedStartNotices.has(message.id) && (!message.taskId || !managedTaskIds.has(message.taskId)));
   const newConversationBlocked = busy || !!pending || !healthy || !active || !conversation || !!conversation.rounds.some(conversationIsActive);
   const clearBlocked = newConversationBlocked || !conversationMessages.length;
   const deleteBlocked = newConversationBlocked || !!conversation?.executionPlans.some(plan => plan.status === "pending"
@@ -726,11 +720,29 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     const stillOpen = () => mounted.current && currentProject.current === projectId && currentConversation.current === conversationId;
     if ((!body && !draftFiles.length) || Array.from(body).length > 32000) { setOperationError("请输入消息或添加附件，消息最多 32000 字符。"); return; }
     try {
-      const mode = composerModeFor(body);
+      const intent = intentFor(body);
+      const managed = intent === "automatic";
+      const runningPlan = managed ? conversation.executionPlans.find(plan => plan.managed?.target.isolatedDelivery && plan.managed.status === "running") : undefined;
+      if (runningPlan && !redirectsTeamWork(body)) throw Error("团队正在处理本轮任务。你可以先提问，或用「本轮改成…」调整方向。");
+      const mode = managed || intent === "plan" ? "execution_plan" : "discussion";
       const rule = archivedRuleId ? conversation?.archivedTaskRules?.find(value => value.id === archivedRuleId) : undefined;
       const chat = mode === "discussion";
       const chatRouting = chat ? chatRoute(body, projectId, rule?.agentId ?? undefined) : undefined;
-      const ids = chatRouting?.ids ?? conversationRecipients(body, selected, agents, projectId);
+      const ids = chatRouting?.ids ?? conversationRecipients(body, managed ? availablePlanMembers : selected, agents, projectId);
+      if (managed && !mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))
+        && !/(并行|分别|交叉|前后端|前端与后端|联调成员|集成成员|parallel|cross.review)/iu.test(body)) {
+        const roster = agents.filter(agent => ids.includes(agent.id));
+        const worker = roster.find(agent => {
+          const permission = prefs.defaultLaunchModes?.[agent.runtimeKind] ?? "";
+          return agent.role === "worker" && (agent.runtimeKind === "codex" ? !permission || permission === "auto"
+            : agent.runtimeKind === "claude_code" ? permission === "auto" : !["read_tools", "read_only", "plan", "yolo"].includes(permission));
+        });
+        if (worker) {
+          const reviewer = roster.find(agent => agent.role === "reviewer" && agent.runtimeKind !== worker.runtimeKind)
+            ?? roster.find(agent => agent.role === "reviewer");
+          ids.splice(0, ids.length, worker.id, ...(reviewer ? [reviewer.id] : []));
+        }
+      }
       if ((!chat || archivedRuleId) && ids.some(id => discussionOnlyMembers.has(id))) throw Error("Antigravity CLI 目前仅支持团队普通对话。");
       if (ids.some(id => !isRuntimeEnabled(agents.find(agent => agent.id === id)!.runtimeKind))) throw Error("目标成员的 Runtime 已停用，请在协作设置中启用后重试。");
       if (ids.some(id => !supported.includes(agents.find(agent => agent.id === id)!.runtimeKind))) throw Error("所选成员此 Runtime 尚未接入群聊，请调整成员或在原会话中操作。");
@@ -742,7 +754,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         ? { intent: chatRouting.intent, chatDispatch: chatRouting.chatDispatch }
         : { intent: conversationRequestIntent(body) };
       const queue = queueFollowup && chat && !rule;
-      const item: PendingSend = { projectId, expectedConversationId: conversation.conversation.id, clientMessageId: crypto.randomUUID(), body, participantAgentIds: ids, mode, ...routing, nativeCapabilities: true, taskRules: rule ? { tools: "research", archivedRuleId: rule.id } : undefined, interrupt: discussing && !queue, queue };
+      const integrationOwner = managed && ids.length > 2 && !agents.some(agent => ids.includes(agent.id) && agent.role === "integrator")
+        ? agents.find(agent => ids.includes(agent.id) && agent.role === "worker")?.id : undefined;
+      const item: PendingSend = { projectId, expectedConversationId: conversation.conversation.id, clientMessageId: crypto.randomUUID(), body, participantAgentIds: ids, mode, ...routing,
+        managed, isolatedDelivery: managed, integrationOwner, nativeCapabilities: intent === "chat" || intent === "plan",
+        taskRules: rule ? { tools: "research", archivedRuleId: rule.id } : undefined, interrupt: !managed && discussing && !queue, queue };
       if (chat && ids.length === 1 && mentionTokens.some(token => hasMentionToken(conversationRoutingText(body), token))) item.rememberRecipientId = ids[0];
       setPlanIssues([]);
       if (mode === "execution_plan") {
@@ -779,6 +795,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
           if (mounted.current) setBusy(false);
         }
       }
+      if (runningPlan) {
+        const stopped = await mutationCall("ma_conversation_stop_isolated_plan", { projectId, conversationId, planId: runningPlan.id });
+        if (!stopped || !stillOpen()) return;
+      }
       save(pendingKey(projectId, item.expectedConversationId), JSON.stringify(item)); setPending(item); await deliver(item);
     } catch (reason) { if (stillOpen()) setOperationError(String(reason)); }
   };
@@ -800,6 +820,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         const routing = conversationChatDispatch(clean, agents.filter(agent => ids.includes(agent.id)), undefined,
           previous?.kind === "assigned" ? previous.agentId : preferredReplyId, previous?.kind === "parallel");
         input = { ...message.queuedInput, body: clean, participantAgentIds: ids, ...routing,
+          nativeCapabilities: !!message.queuedInput.nativeCapabilities && intentFor(clean) === "chat",
           chatDispatch: routing.chatDispatch, maxRounds: routing.intent === "exchange" ? 3 : 1 };
       }
       const result = await mutationCall("ma_conversation_change_queued", {
@@ -977,7 +998,6 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const editPlan = (plan: ConversationExecutionPlan) => {
     const prefix = `请调整分工：${plan.summary}\n`;
     changeDraft(draft.startsWith(prefix) ? draft : `${prefix}${draft || "调整要求："}`);
-    chooseComposerMode("execution_plan");
     setWorkView("chat");
     requestAnimationFrame(() => { editor.current?.focus(); editor.current?.setSelectionRange(editor.current.value.length, editor.current.value.length); });
   };
@@ -1076,11 +1096,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const toggleMember = (agent: AgentProfile) => {
     setSelected(ids => ids.includes(agent.id) ? ids.filter(id => id !== agent.id) : [...ids, agent.id]);
   };
-  const allRecipientsSelected = availablePlanMembers.length > 0
-    && availablePlanMembers.length === selected.length && availablePlanMembers.every(id => selected.includes(id));
   const inputText = conversationRoutingText(draft);
   const mentionCount = new Set(mentionTokens.filter(token => hasMentionToken(inputText, token))).size;
-  const planning = composerModeFor(draft) === "execution_plan";
+  const draftIntent = intentFor(draft);
+  const planning = draftIntent === "automatic" || draftIntent === "plan";
   const showChatRecipient = !planning && !mentionCount && !!chatRecipientId && !conversationRequestsGroup(draft);
   const previewChatScope = () => {
     if (!projectId || !availableRecipients.length) return t("暂无可答复成员");
@@ -1094,12 +1113,12 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     } catch { return t("收件成员不可用"); }
   };
   const sendScopeLabel = planning
-    ? t("分工 · {count} 位", { count: mentionCount || selected.length })
+    ? t(draftIntent === "automatic" ? "团队自动处理" : "拟定分工")
     : mentionCount ? t("已 @ {count} 位", { count: mentionCount })
     : showChatRecipient ? (chatRecipient ? t("发给 {name}", { name: chatRecipient.name }) : t("收件成员不可用"))
     : previewChatScope();
   const sendLabel = !planning && queueFollowup && !archivedRuleId ? t("加入发送队列")
-    : explicitComposerMode === "execution_plan" ? t("生成分工") : discussing ? t("发送插话") : t("发送消息");
+    : discussing ? t("发送插话") : t("发送消息");
   const planExecutionBlockers = conversation?.executionPlans.some(plan => plan.status === "pending" && !plan.managed)
     ? conversation.planExecutionBlockers ?? []
     : [];
@@ -1115,6 +1134,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     formalPlanMessages.set(plan.id, matching);
   }
   const renderPlan = (plan: ConversationExecutionPlan, rawReply?: string) => <><ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot}
+    onStop={plan.managed?.target.isolatedDelivery && plan.managed.status === "running" && conversation?.executionPlans.some(activePlan => activePlan.id === plan.id)
+      ? () => { void mutationCall("ma_conversation_stop_isolated_plan", {
+        projectId, conversationId: conversation.conversation.id, planId: plan.id,
+      }).then(refresh).catch(() => { /* Error is visible in the topic. */ }); } : undefined}
     approvalsDisabled={busy || !active || !healthy} onChanged={() => void refresh()}
     timelineMessages={formalPlanMessages.get(plan.id)} rawReply={rawReply}
     onOpenExecution={onOpenSession ? message => void openAgentSession(message, agents.find(agent => agent.id === message.agentId)?.name ?? t("历史成员")) : undefined}
@@ -1176,7 +1199,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
 
   const showExecDrawer = projectOverview && workView === "chat" && execDrawerOpen && !delegation;
   const showWorkRail = !!(active && conversation && projectId && workView === "chat" && !delegation && !showExecDrawer
-    && (railPreference ?? (wideWorkArea && projectOverview)));
+    && railPreference);
   const sourceItem = active && sourceId ? workItems.find(item => item.id === sourceId && item.projectId === projectId) : undefined;
   const workToggle = workView === "chat" && !delegation && <button type="button" className="conversation-icon collab-work-toggle"
     aria-label={t(showWorkRail ? "收起任务队列" : "展开任务队列")} title={t("任务队列")} aria-expanded={showWorkRail}
@@ -1186,7 +1209,23 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const projectSelectEl = <span className="conversation-project-select"><select aria-label={t("协作项目")} title={snapshot?.project.rootPath ? `${snapshot.project.name}\n项目目录：${snapshot.project.rootPath}` : projects.find(project => project.id === projectId)?.name} value={projectId ?? ""} onChange={event => chooseProject(event.target.value || null)}><option value="" disabled>{t("选择协作项目")}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select><CaretDown size={15} aria-hidden="true" /></span>;
   const createProjectBtnEl = <button type="button" className="conversation-icon" aria-label={t("创建协作项目")} title={t("创建协作项目")} onClick={() => setCreatingProject(true)}><Plus size={16} /></button>;
   const settingsBtnEl = onOpenProjectSettings && <button type="button" className="conversation-icon" aria-label={t("管理项目与成员")} title={t("管理项目与成员")} onClick={() => onOpenProjectSettings(projectId ?? undefined)}><GearSix size={16} /></button>;
-  const taskLinkEl = <button type="button" className="conversation-text-button conversation-task-link" disabled={!snapshot || !onOpenProjectSettings} onClick={openProjectTasks}>{t("查看任务 ·")} {tasks.length}<ArrowSquareOut size={14} /></button>;
+  const defaultTeam = async () => {
+    if (!projectId || !active || mutation.current) return;
+    const id = projectId;
+    mutation.current = true; setBusy(true); setOperationError("");
+    try {
+      const result = await invoke<{ added: number }>("ma_member_library_apply", { projectId: id });
+      if (currentProject.current !== id) return;
+      if (!result.added) setOperationError("默认团队还没有可用成员，请先到协作中心配置团队。");
+      await refresh();
+      requestAnimationFrame(() => editor.current?.focus());
+    } catch (reason) {
+      if (currentProject.current === id) setOperationError(String(reason));
+    } finally {
+      mutation.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
   const membersTriggerEl = <div className="conversation-members" aria-label={t("当前团队成员")}><button ref={headerMemberTrigger} type="button" className="conversation-members-trigger" aria-label={`选择参与成员，已选 ${selected.length} 位，共 ${agents.length} 位`} aria-expanded={membersOpen === "header"} aria-controls={membersOpen === "header" ? membersId : undefined} onClick={() => setMembersOpen(value => value === "header" ? null : "header")} disabled={!snapshot}>
     <span className="conversation-member-preview" aria-hidden="true">{agents.slice(0, delegation ? 4 : !projectOverview ? 2 : 3).map(agent => <span key={agent.id} data-selected={selected.includes(agent.id)}><AgentAvatar avatarId={agent.avatarId} runtimeKind={agent.runtimeKind} decorative /></span>)}</span><span>{agents.length}</span></button></div>;
   const modeTabsEl = <div className="conversation-modes" role="tablist" aria-label={t("协作视图")}>{([['chat', '团队聊天'], ['tasks', '任务执行']] as const).map(([value, label]) => <button type="button" role="tab" id={`${workViewId}-${value}-tab`} aria-label={t(label)} aria-controls={`${workViewId}-${value}-panel`} key={value} aria-selected={workView === value} tabIndex={workView === value ? 0 : -1} onKeyDown={event => {
@@ -1203,6 +1242,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
       historyTrigger.current?.focus(); setHistoryMenuOpen(false); startRename(conversation.conversation.id, currentTitle);
     }}><PencilSimple size={17} />{t("重命名会话")}</button>
     <button type="button" role="menuitem" disabled={!conversation} onClick={() => { historyTrigger.current?.focus(); setHistoryMenuOpen(false); setHistorySwitchError(""); setHistoryOpen(true); }}><ClockCounterClockwise size={17} />{t("历史会话")}</button>
+    <button type="button" role="menuitem" disabled={!snapshot} onClick={() => { setHistoryMenuOpen(false); setWorkView("tasks"); }}><ListChecks size={17} />{t("查看任务")}</button>
     <button type="button" role="menuitem" disabled={exportBlocked || exporting.current} title={exportBlocked ? "暂无可导出的消息" : "将当前团队会话保存为 Markdown"} onClick={() => void exportConversation()}><FileArrowDown size={17} />{t("导出会话")}</button>
     <button type="button" role="menuitem" disabled={clearBlocked} title={conversation?.rounds.some(conversationIsActive) ? "讨论进行中，结束后可清空" : pending ? "请先核对未确认的发送" : !messages.length ? "暂无讨论记录" : undefined} onClick={() => {
       if (clearBlocked || !projectId || !conversation) return;
@@ -1240,20 +1280,10 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
             <h1 className="collaboration-project-title" title={snapshot?.project.rootPath}>{projectTitleText}</h1>
             {switcherEl}
           </div>
-          <div className="grok-top-center">{modeTabsEl}</div>
+          <div className="grok-top-center">{workView !== "chat" && modeTabsEl}</div>
           <div className="grok-top-right">
-            {!showExecDrawer && onOpenProjectSettings && <div className="grok-top-task-wrap">{taskLinkEl}</div>}
             {membersTriggerEl}
-            {workToggle}
-            {workView === "chat" && !delegation && (
-              <button type="button" className={`conversation-icon grok-drawer-toggle${execDrawerOpen ? " is-active" : ""}`}
-                aria-label={execDrawerOpen ? "收起右侧执行画布" : "展开右侧执行画布"}
-                aria-pressed={execDrawerOpen}
-                title={execDrawerOpen ? "收起右侧执行画布" : "展开右侧执行画布"}
-                onClick={() => setExecDrawerOpen(value => !value)}>
-                <SidebarSimple size={16} style={{ transform: "scaleX(-1)" }} aria-hidden="true" />
-              </button>
-            )}
+            {(showWorkRail || workItems.some(item => item.group === "attention" && item.projectId !== projectId)) && workToggle}
             {historyActionsEl}
             {settingsBtnEl}
             {onReturnToSidebar && <span className="grok-return-to-sidebar">
@@ -1267,7 +1297,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
         <>
           <div className="grok-topbar is-docked">
             <div className="grok-top-left">{projectSelectEl}</div>
-            <div className="grok-top-center">{modeTabsEl}</div>
+            <div className="grok-top-center">{workView !== "chat" && modeTabsEl}</div>
             <div className="grok-top-right">
               {membersTriggerEl}
               {historyActionsEl}
@@ -1277,8 +1307,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
           <div className="grok-docked-subbar">
             <div className="grok-docked-subbar-left">{switcherEl}</div>
             <div className="grok-docked-subbar-right">
-              {onOpenProjectSettings && taskLinkEl}
-              {workToggle}
+              {(showWorkRail || workItems.some(item => item.group === "attention" && item.projectId !== projectId)) && workToggle}
               {createProjectBtnEl}
             </div>
           </div>
@@ -1319,7 +1348,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     {(error || runtimeError) && <div className="conversation-error" role="alert"><WarningCircle size={17} /><span>{error || `读取 Runtime 启用状态失败：${runtimeError}`}</span><button type="button" disabled={busy || loading} onClick={() => { void loadProjects().catch(reason => setError(String(reason))); void refreshAvailability(); void refresh(); }}>{t("重新读取")}</button></div>}
     {workView === "chat" && planExecutionBlockers.length > 0 && <div className="conversation-error" role="status"><WarningCircle size={17} /><span>{t("暂不能开始新分工。{tasks}。", { tasks: planExecutionBlockers.join("；") })}</span></div>}
     {exportNotice && exportNotice.conversationId === conversation?.conversation.id && <div className="conversation-progress conversation-export-status" role="status">已导出：{exportNotice.filename}</div>}
-    <div id={`${workViewId}-chat-panel`} className="team-chat-panel" role="tabpanel" aria-labelledby={`${workViewId}-chat-tab`} hidden={workView !== "chat"}><div className="conversation-transcript" role="log" aria-label={t("团队对话")} aria-live="polite" ref={transcript} onScroll={event => { const node = event.currentTarget; followMessages.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; }}>
+    <div id={`${workViewId}-chat-panel`} className="team-chat-panel" role="tabpanel" aria-label={t("团队对话")} hidden={workView !== "chat"}><div className="conversation-transcript" role="log" aria-label={t("团队对话")} aria-live="polite" ref={transcript} onScroll={event => { const node = event.currentTarget; followMessages.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; }}>
       <div className="conversation-transcript-inner">
       {!projectId ? <div className="conversation-empty"><ChatCircleText size={30} /><h2>{t("让 Agent 组成团队")}</h2><p>{t("创建一个协作项目，选择成员，在这里讨论或分工开发。")}</p><button type="button" className="conversation-primary" onClick={() => setCreatingProject(true)}>{t("创建协作项目")}</button></div>
         : !conversation ? <p className="conversation-empty" role="status">{loading ? "正在读取协作会话…" : "协作会话尚未读取，请重试。"}</p>
@@ -1457,14 +1486,18 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
             </div>}
             {message.queuedInput && <div className="conversation-progress"><span>{message.status === "queued" ? "等待前一轮确认停止后发送" : message.status === "cancelled" ? "这条消息尚未发送，已取消" : "这条消息尚未发送，等待你确认继续"}</span>{message.status === "needs_decision" && <button type="button" className="conversation-text-button" disabled={busy || !!pending || !healthy || !active || discussing} onClick={() => void mutationCall("ma_conversation_send", { input: message.queuedInput }).then(() => refresh()).catch(() => {})}>{t("继续发送")}</button>}</div>}
             {plan && renderPlan(plan, message.body)}
-            {rawPlanReply && !generatingPlan && (!plan || plan.managed) && <details className="conversation-raw-plan">
+            {rawPlanReply && !generatingPlan && (!plan || (plan.managed && !plan.managed.target.isolatedDelivery)) && <details className="conversation-raw-plan">
               <summary>{t("查看原始回复")}</summary>
               <pre>{message.body}</pre>
               <ConversationMessageCopy body={message.body} />
             </details>}
             {planning?.managedTarget && !planned && <div className="conversation-progress conversation-plan-progress">
-              <strong role="status">{conversationIsActive(planning) ? "全自动托管 · 正在生成分工" : "全自动托管 · 未交付"}</strong>
+              <strong role="status">{planning.managedTarget.isolatedDelivery
+                ? t(conversationIsActive(planning) ? "团队正在安排工作" : "协作未完成")
+                : conversationIsActive(planning) ? "全自动托管 · 正在生成分工" : "全自动托管 · 未交付"}</strong>
               {!conversationIsActive(planning) && planning.stopReason && <p>{planning.stopReason}</p>}
+              {planning.managedTarget.isolatedDelivery && planFailed && <button type="button" className="conversation-text-button"
+                disabled={planRetryBlocked} onClick={() => void retryPlan(planning)}>{t("重试")}</button>}
             </div>}
             {planning && !planning.managedTarget && !planned && <div className="conversation-progress conversation-plan-progress">
               <strong role="status">{planFailed ? validationError ? "分工未通过校验，开发尚未开始" : "分工未生成，开发尚未开始"
@@ -1492,6 +1525,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     </div>
 
     <footer className="conversation-footer">
+      {projectId && snapshot && agents.length === 0 && <div className="conversation-plan-issues">
+        <p>{t("先给这个项目添加团队成员，随后可以直接发消息。")}</p>
+        <button type="button" className="conversation-text-button" disabled={busy} onClick={() => void defaultTeam()}>{t("使用默认团队")}</button>
+        {onOpenProjectSettings && <button type="button" className="conversation-text-button" onClick={() => onOpenProjectSettings(projectId, "team")}>{t("打开团队成员设置")}</button>}
+      </div>}
       {planIssues.length > 0 && <div className="conversation-plan-issues" role="alert">
         <strong>{t("暂无法生成分工，开发尚未开始")}</strong>
         <ul>{planIssues.map(issue => <li key={issue.message}>{t(issue.message)}</li>)}</ul>
@@ -1501,7 +1539,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
           {planHasMentions && <p>正文里指定了 @成员，请把缺少的成员也加入 @ 列表。</p>}
           <button type="button" className="conversation-text-button" onClick={() => {
             if (planHasMentions) editor.current?.focus();
-            else setMembersOpen("composer");
+            else setMembersOpen("header");
           }}>{t(planHasMentions ? "编辑 @成员" : "调整参与成员")}</button>
           {projectId && onOpenProjectSettings && <button type="button" className="conversation-text-button"
             onClick={() => { setMembersOpen(null); onOpenProjectSettings(projectId, "team"); }}>{t("打开团队成员设置")}</button>}
@@ -1583,21 +1621,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
                 <span id={attachmentFormatsId} className="conversation-composer-attachment-tooltip" role="tooltip">{t("图片、视频和文档")}</span>
               </div>}
             </div>
-            <div className="conversation-composer-mode" role="group" aria-label={t("消息模式")}>
-              <button type="button" aria-pressed={!planning} disabled={!conversation || !active || busy || !!pending}
-                onClick={() => chooseComposerMode("discussion")}>{t("对话")}</button>
-              <button type="button" aria-pressed={planning} disabled={!conversation || !active || busy || !!pending}
-                onClick={() => chooseComposerMode("execution_plan")}>{t("协作开发")}</button>
-            </div>
            </div>
-           <div className="conversation-composer-plan-actions">
-            <button ref={composerMemberTrigger} type="button" className="conversation-target" aria-expanded={membersOpen === "composer"}
-              aria-label={t("成员 · 已选 {count} 位", { count: selected.length })} aria-controls={membersOpen === "composer" ? membersId : undefined}
-              title={t("选择参与成员。消息中有 @ 时，优先使用点名成员。")}
-              onClick={() => setMembersOpen(value => value === "composer" ? null : "composer")} disabled={!agents.length}>
-              <User size={16} /><span><b className="conversation-target-prefix">{t("成员 ·")} </b>{t("已选 {count} 位", { count: selected.length })}</span><CaretDown size={12} />
-            </button>
-          </div>
            <div className="conversation-composer-send-actions">
             {showChatRecipient && conversation && projectId ? <button type="button" className="conversation-send-scope-reset"
               title={t("{scope}，恢复项目默认", { scope: sendScopeLabel })} aria-label={t("{scope}，恢复项目默认", { scope: sendScopeLabel })} disabled={busy || !!pending}
@@ -1610,11 +1634,6 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
            <ConversationSendButton label={sendLabel} describedBy={sendScopeId}
              disabled={busy || pickingFiles || (mentionOpen && mentionMultiple) || !healthy || !active || !runtimeReady || !!runtimeError || !projectId || (!draft.trim() && !draftFiles.length) || !!pending || ["stopping", "unconfirmed"].includes(round?.status ?? "")} />
            </div></div>
-        {membersOpen === "composer" && <div id={membersId} ref={membersMenu} className="conversation-recipient-menu" aria-label={t("选择参与成员")}><header><strong>{t("成员")}</strong>
-            <div className="conversation-recipient-actions">
-              <button type="button" disabled={busy || !availablePlanMembers.length} onClick={() => setSelected(allRecipientsSelected ? [] : availablePlanMembers)}>{allRecipientsSelected ? "取消全选" : t("全选")}</button>
-            </div>
-          </header>{agents.filter(agent => !discussionOnlyMembers.has(agent.id)).map(agent => <label key={agent.id}><input type="checkbox" checked={selected.includes(agent.id)} disabled={!supported.includes(agent.runtimeKind) || !isRuntimeEnabled(agent.runtimeKind) || (manualMembers.has(agent.id) && !selected.includes(agent.id)) || busy} onChange={() => toggleMember(agent)} /><AgentAvatar avatarId={agent.avatarId} runtimeKind={agent.runtimeKind} decorative /><span>{agent.name}<small>{RUNTIME_LABELS[agent.runtimeKind]}{!isRuntimeEnabled(agent.runtimeKind) ? " · Runtime 已停用" : !supported.includes(agent.runtimeKind) ? " · 此 Runtime 尚未接入群聊" : manualMembers.has(agent.id) ? " · 用户接管中" : ""}</small></span></label>)}</div>}
       </ResizableConversationComposer>
     </footer></div>
     {workView === "tasks" && <div id={`${workViewId}-tasks-panel`} className="team-tasks-panel" role="tabpanel" aria-labelledby={`${workViewId}-tasks-tab`}><ConversationTaskView

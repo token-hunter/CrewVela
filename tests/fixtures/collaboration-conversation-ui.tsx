@@ -24,6 +24,7 @@ const agents = params.get("header") === "1"
   ? [{ ...agent("claude", "模型验收-Claude", "claude_code", "worker"), avatarId: "orbit" }, { ...agent("codex", "模型验收-Codex", "codex", "worker"), avatarId: "block" }, { ...agent("kimi", "聊天-ZCodeCLI", "zcode_cli", "orchestrator"), avatarId: "sprout" }]
   : [agent("claude", "Claude Code", "claude_code", "orchestrator"), agent("codex", "Codex", "codex", "worker"), agent("kimi", "Kimi Code", "kimi_code", "reviewer")];
 if (params.get("native") === "1") agents.push({ ...agent("zcode-review", "语义复核员", "zcode_cli", "reviewer"), avatarId: "ribbon" });
+if (params.has("team-auto")) agents[0].role = "reviewer";
 if (params.get("reply-routing") === "1") {
   agents[0].name = "后端审查";
   agents[0].role = "reviewer";
@@ -240,6 +241,18 @@ const mock = {
   },
   async invoke(command: string, args: any = {}) {
     calls.push({ command, args: structuredClone(args) });
+    if (command === "ma_member_library_apply" && params.has("team-auto")) {
+      agents.push(agent("codex", "Codex", "codex", "worker"), agent("claude", "Claude Code", "claude_code", "reviewer"));
+      return { added: 2, skipped: [] };
+    }
+    if (command === "ma_conversation_stop_isolated_plan" && params.has("team-auto")) {
+      const chat = chats[args.projectId];
+      const plan = chat.executionPlans.find((item: any) => item.id === args.planId);
+      if (!plan || chat.conversation.id !== args.conversationId) throw Error("找不到原话题的协作任务");
+      plan.managed.status = "failed";
+      plan.managed.summary = "已停止本轮协作。";
+      return structuredClone(chat);
+    }
     if (command === "ma_conversation_export") {
       if (chats[args.projectId]?.conversation.id !== args.conversationId) throw Error("会话已变化");
       const scenario = new URLSearchParams(location.search).get("export");
@@ -298,8 +311,23 @@ const mock = {
       chats.A.rounds[0].status="running";chats.A.messages.find((item:any)=>item.id==="a1").status="running";
       return {interventionId:"permission-current",projectId:"A",resumeProject:false,message:"已批准本次工具操作"};
     }
+    if (command === "ma_snapshot" && params.has("team-auto")) {
+      const result = snapshot(args.projectId);
+      const plans = chats[args.projectId]?.executionPlans ?? [];
+      const running = plans.some((plan: any) => plan.managed?.status === "running");
+      const done = plans.some((plan: any) => plan.managed?.status === "completed");
+      result.tasks = running || done ? result.tasks.filter((task: any) => task.id !== "t-design").map((task: any) => ({
+        ...task, assigneeAgentId: task.id === "t-review" ? "claude" : "codex", status: done ? "done" : task.status,
+      })) : [];
+      if (done) {
+        result.artifacts = [{ id: "team-artifact", projectId: args.projectId, taskId: "t-build", runId: "team-run",
+          artifactType: "git_commit", uri: "/fixture/team-worktree", summary: "拼音搜索", contentHash: "a".repeat(40), createdAt: clock }];
+      }
+      return structuredClone(result);
+    }
     if (command === "ma_snapshot") { const result=snapshot(args.projectId); result.defaultReplyAgentId=sessionStorage.getItem(`fixture.reply-preference.${args.projectId}`); if((params.get("activity")==="1" || workQueueFixture || formalApprovals)&&args.projectId==="A"){result.runtimeEvents=activityEvents;result.approvals=activityApprovals;result.artifacts=formalArtifacts;} if(resumedDelivery && args.projectId==="A")result.approvals=[resumedDelivery]; if(params.has("logs-only"))result.runLogs=[]; return structuredClone(result); }
     if (command === "git_diff" && params.has("formal-delivery")) return "diff --git a/formal.txt b/formal.txt\n+FORMAL-OK";
+    if (command === "git_diff" && params.has("team-auto")) return "diff --git a/search.ts b/search.ts\n+matchPinyin(query)";
     if (command === "ma_create_agent" && params.has("member-templates")) {
       const input = args.input;
       if (input.projectId !== "A") throw Error("Unexpected member project");
@@ -492,6 +520,26 @@ const mock = {
         if(user){user.status="completed";user.queuedInput=null;}else{user={...message(input.clientMessageId,"user",input.body,null,"completed","message"),clientMessageId:input.clientMessageId,createdAt:clock+50000,attachments:input.attachmentIds?.map((id: string) => stagedAttachments.get(id))};chat.messages.push(user);}
         const roundId=`round-${input.clientMessageId}`;
         chat.rounds.push({id:roundId,projectId:input.projectId,conversationId:chat.conversation.id,userMessageId:user.id,participantAgentIds:input.participantAgentIds,chatDispatch:input.chatDispatch,mode:input.mode,intent:input.intent,status:"completed",phase:input.mode==="execution_plan"?"plan":input.intent==="exchange"?"exchange":"chat",maxRounds:input.maxRounds,currentRound:0,deadlineAt:clock+600000,stopReason:null,createdAt:clock+50000,updatedAt:clock+50000});
+        if (params.has("team-auto") && input.isolatedDelivery) {
+          const running = params.get("team-auto") === "running";
+          const proposal = { ...message(`team-delivery-reply-${roundId}`, "agent", "", "codex", "completed", "plan"),
+            roundId, phase: "plan", replyToMessageId: user.id, createdAt: clock + 50001 };
+          chat.messages.push(proposal);
+          chat.executionPlans.push({ id: `team-delivery-${roundId}`, projectId: input.projectId, roundId,
+            messageId: proposal.id, summary: "实现与独立审查", tasks: structuredClone(planned.slice(1)),
+            status: "applied", taskIds: ["t-build", "t-review"], createdAt: clock + 50005,
+            managed: { target: { root: projects[0].rootPath, branch: "main", isolatedDelivery: true },
+              status: running ? "running" : "completed", summary: running ? null : "修复通过回归测试。",
+              commit: running ? null : "a".repeat(40), finalTaskId: "t-build", verificationCommand: "npm test" } });
+          return structuredClone(chat);
+        }
+        if (params.has("team-auto") && input.mode === "discussion" && !input.nativeCapabilities) {
+          chat.messages.push({ ...message(`readonly-${roundId}`, "agent", "这是只读分析，未修改文件。", "claude"),
+            roundId, phase: "chat", replyToMessageId: user.id, createdAt: clock + 50001 });
+          user.createdAt = clock + 50000 + chat.rounds.length * 10;
+          chat.messages.at(-1).createdAt = user.createdAt + 1;
+          return structuredClone(chat);
+        }
         if (firstPlan) {
           planRetryRequests.set(roundId, structuredClone(input));
           chat.rounds.at(-1).status = "running";

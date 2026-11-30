@@ -237,6 +237,8 @@ pub struct ConversationSendInput {
     pub mode: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated_delivery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration_owner: Option<String>,
     #[serde(default = "default_intent")]
@@ -813,6 +815,7 @@ fn validate_send_input(input: &mut ConversationSendInput) -> Result<()> {
         }
         input.native_capabilities = false;
     }
+    ensure!(!input.isolated_delivery || input.managed, "隔离交付需要后台协作执行");
     if !matches!(input.intent.as_str(), "chat" | "exchange") {
         bail!("无效群聊意图");
     }
@@ -1583,7 +1586,7 @@ impl MultiAgentStore {
                 body: body.clone(), participant_agent_ids: participants, chat_dispatch: input.chat_dispatch,
                 attachment_ids: input.attachment_ids.clone(),
                 mode: input.mode.unwrap_or_else(|| "discussion".into()),
-                managed: false,
+                managed: false, isolated_delivery: false,
                 integration_owner: None,
                 intent: input.intent.unwrap_or_else(default_intent),
                 max_rounds: input.max_rounds.unwrap_or_else(default_rounds),
@@ -1738,7 +1741,7 @@ impl MultiAgentStore {
             ensure!(input.project_id == project && input.expected_conversation_id.as_deref() == Some(conversation_id)
                 && input.client_message_id == previous.client_message_id && input.mode == "discussion"
                 && !input.managed && input.task_rules.is_none() && input.attachment_ids == previous.attachment_ids
-                && input.native_capabilities == previous.native_capabilities, "排队编辑必须保留原会话、消息编号和附件");
+                && (!input.native_capabilities || previous.native_capabilities), "排队编辑必须保留原会话、消息编号和附件，且不能扩大原权限");
             for agent in &input.participant_agent_ids {
                 let available: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM ma_agents a WHERE a.project_id=?1 AND a.id=?2 AND a.enabled=1
@@ -3003,12 +3006,16 @@ fn discussion_prompt(
             (ManagedTeamMode::Team, Some(owner)) => format!("本轮由开发成员 {owner} 兼任联调。按模块分别安排开发任务。为每项开发安排独立 reviewer，只读任务直接且只依赖该开发任务。开发涉及多种 Runtime 时，各项审查的 Runtime 必须不同于对应开发任务。另安排一项独立工作树联调任务，负责人必须为 {owner}，直接依赖全部模块审查。JSON 顶层增加 finalTaskKey，值为这项联调任务的 key。最后再安排一项只读最终审查，直接且只依赖 finalTaskKey。所有只读审查的 writePaths=[]，verificationCommand=null。"),
         };
         let cross_runtime = if target.mode == ManagedTeamMode::Team && target.integration_owner.is_none() { review_contract } else { "" };
+        let delivery_scope = if target.isolated_delivery {
+            "交付留在本轮独立工作树。沿用项目已有测试，验收覆盖当前需求；仅在本次需求需要时改 README.md 或启动配置。不得合入项目分支或推送。"
+        } else {
+            "最终交付任务负责端到端验收以及项目根目录 README.md 的启动和使用说明。如果成品是网页应用，最终交付任务的 writePaths 必须包含 crewvela.launch.json。其验收标准须包含启动本地 Demo、打开页面并验证核心操作。"
+        };
         format!("{cross_runtime}\n本轮已由用户明确启动全自动托管。计划通过检查后系统会执行。\
           {division} 每个任务的 reviewerAgentId 一律填 null。宿主执行写任务的验收命令。\
-          最终交付任务负责端到端验收以及项目根目录 README.md 的启动和使用说明。\
-          如果成品是网页应用，最终交付任务的 writePaths 必须包含 crewvela.launch.json。其验收标准须包含启动本地 Demo、打开页面并验证核心操作。\
+          {delivery_scope}\
           每项写任务指定一条可执行的测试命令（node --test <项目内测试文件>、npm test、python -m unittest、cargo test、go test ./... 或 dotnet test）。\
-          把编写相应测试纳入任务及写入范围。集成测试须覆盖需求中的主要流程，不能只检查文件存在。\
+          需要新增测试时，将它纳入任务及写入范围。集成测试须覆盖需求中的主要流程，不能只检查文件存在。\
           如果能按工程惯例做合理选择，直接做决定。上一轮校验信息：{}",
           round.stop_reason.as_deref().unwrap_or("无"))
     } else { review_contract.to_string() };
@@ -3320,7 +3327,7 @@ fn validate_plan(
             ensure!(reviews.iter().filter(|review| review.depends_on.as_slice() == [worker.key.as_str()]).count() == 1,
                 "每项审查必须且只直接依赖一个对应的开发任务");
         }
-        ensure!(delivery.write_paths.iter().any(|path| normalized_scope(path).is_ok_and(|scope| scope == "readme.md")),
+        ensure!(target.isolated_delivery || delivery.write_paths.iter().any(|path| normalized_scope(path).is_ok_and(|scope| scope == "readme.md")),
             "最终交付任务须有 README.md 写入范围，为成品提供启动说明");
     }
     Ok(())

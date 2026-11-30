@@ -5,10 +5,49 @@ import { CaretDown, Check, Copy, GitBranch } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
 import { ManagedDeliveryMembers } from "./ManagedDeliveryMembers";
 import { ProjectPreviewActions } from "./ProjectPreviewActions";
-import { FormalConversationPlan, type FormalPlanProps } from "./FormalConversationPlan";
+import { CommitDiff, FormalConversationPlan, type FormalPlanProps } from "./FormalConversationPlan";
 
-export function ConversationPlanCard(props: FormalPlanProps & { paused: boolean }) {
+type PlanCardProps = FormalPlanProps & { paused: boolean; onStop?: () => void };
+
+export function ConversationPlanCard(props: PlanCardProps) {
+  if (props.plan.managed?.target.isolatedDelivery) return <TeamDeliveryCard {...props} />;
   return props.plan.managed ? <ManagedConversationPlan {...props} /> : <FormalConversationPlan {...props} />;
+}
+
+function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords, onStop }: PlanCardProps) {
+  const t = useTranslation();
+  const managed = plan.managed!;
+  const done = managed.status === "completed";
+  const stopped = managed.status === "failed" && managed.summary === "已停止本轮协作。";
+  const failed = managed.status === "failed" && !stopped;
+  const waiting = managed.status === "waiting_login";
+  const work = snapshot?.tasks.filter(task => plan.taskIds.includes(task.id)) ?? [];
+  const pending = work.filter(task => ["running", "claimed", "waiting_approval", "in_review"].includes(task.status));
+  const activeNames = [...new Set(pending.map(task => snapshot?.agents.find(agent => agent.id === task.assigneeAgentId)?.name).filter(Boolean))];
+  const finalCommit = done && managed.commit
+    ? snapshot?.artifacts.find(artifact => artifact.projectId === plan.projectId && artifact.taskId === managed.finalTaskId
+      && artifact.artifactType === "git_commit" && artifact.contentHash === managed.commit)
+    : undefined;
+  const heading = done ? "已完成 · 测试通过" : stopped ? "本轮已停止" : failed ? "协作未完成"
+    : waiting ? "等待登录" : "团队正在处理";
+  return <section className="conversation-plan team-plan-card grok-plan-wrap" aria-label={t("团队协作进度")}
+    data-tone={failed ? "fail" : waiting ? "warn" : "running"}>
+    <div className="grok-fold-body">
+      <strong>{t(heading)}</strong>
+      {activeNames.length > 0 && !done && !failed && !stopped && <p>{activeNames.join(t("、"))}</p>}
+      {managed.summary && <p><LocalizedErrorText source={managed.summary} /></p>}
+      {done && managed.commit && <p>{t("交付已保存在独立工作树")} · <code>{managed.commit.slice(0, 12)}</code></p>}
+      {finalCommit && <CommitDiff key={finalCommit.id} artifact={finalCommit} />}
+      {onCodexLogin && waiting && <button type="button" className="grok-pill-btn primary" disabled={blocked} onClick={onCodexLogin}>{t("登录 Codex")}</button>}
+      {onStop && <button type="button" className="conversation-text-button" disabled={blocked} onClick={onStop}>{t("停止本轮")}</button>}
+      <details className="formal-plan-process">
+        <summary>{t("查看过程")}</summary>
+        <ManagedDeliveryMembers plan={plan} snapshot={snapshot} onRecords={onTaskRecords} />
+        {done && managed.verificationCommand && <code>{managed.verificationCommand}</code>}
+        {done && managed.finalAcceptance?.reviewRunId && <p>{t("独立只读审查通过")}</p>}
+      </details>
+    </div>
+  </section>;
 }
 
 function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin, onTasks, onTaskRecords }: FormalPlanProps & { paused: boolean }) {

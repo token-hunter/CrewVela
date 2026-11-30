@@ -8,7 +8,7 @@ async function fresh(query='',width=780){const p=await browser.newPage({viewport
 const send=async(p,body)=>{await p.getByRole('combobox',{name:/给团队/}).fill(body);await p.locator('.conversation-composer').evaluate(form=>form.requestSubmit());};
 const call=(p,command)=>p.evaluate(command=>window.conversationMock.calls.filter(c=>c.command===command),command);
 try{
- for(const [body,ids,intent,mode] of [['hi',['claude','codex'],'chat','discussion'],['@Codex 解释这个函数',['codex'],'chat','discussion'],['@Codex 修复这个 bug',['codex'],'chat','discussion'],['@Claude Code @Codex 你们聊一下这个方案',['claude','codex'],'exchange','discussion'],['你们分工实现这个项目',['claude','codex'],'chat','execution_plan']]){
+ for(const [body,ids,intent,mode] of [['hi',['claude','codex'],'chat','discussion'],['@Codex 解释这个函数',['codex'],'chat','discussion'],['@Codex 修复这个 bug',['codex'],'chat','execution_plan'],['@Claude Code @Codex 你们聊一下这个方案',['claude','codex'],'exchange','discussion'],['你们分工实现这个项目',['codex'],'chat','execution_plan']]){
   const p=await fresh('empty=1&natural=1&unsupported=1');await send(p,body);
   await p.waitForFunction(()=>window.conversationMock.calls.some(c=>c.command==='ma_conversation_send'));
   const input=(await call(p,'ma_conversation_send'))[0].args.input;
@@ -17,7 +17,8 @@ try{
   if(body==='hi')assert.deepEqual(responders,['claude']);
   assert.equal(await p.locator('.conversation-message.agent').count(),responders.length);
   assert.equal(await p.locator('.conversation-message.user header small').filter({hasText:'接手成员'}).count(),mode==='discussion'&&responders.length===1?1:0);
-  assert.equal((await call(p,'ma_conversation_execute_plan')).length,0,'Planning never grants execution permission');if(body==='hi'){mkdirSync('.scratch/natural-team-chat-20261117/ui',{recursive:true});await p.screenshot({path:'.scratch/natural-team-chat-20261117/ui/hello.png'});}await p.close();
+  assert.equal(!!input.isolatedDelivery, mode==='execution_plan');
+  assert.equal((await call(p,'ma_conversation_execute_plan')).length,0,'Automatic requests never require a manual plan confirmation');if(body==='hi'){mkdirSync('.scratch/natural-team-chat-20261117/ui',{recursive:true});await p.screenshot({path:'.scratch/natural-team-chat-20261117/ui/hello.png'});}await p.close();
  }
  const routing=await fresh('empty=1&natural=1&reply-routing=1',320);
  await routing.locator('.conversation-send-scope').getByText('后端审查 答复',{exact:true}).waitFor();
@@ -33,10 +34,10 @@ try{
  await send(routing,'@后端审查 看看启动说明');
  await routing.locator('.conversation-message.user header small').getByText('接手成员 · 后端审查',{exact:true}).waitFor();
  assert.deepEqual((await call(routing,'ma_conversation_send'))[1].args.input.participantAgentIds,['claude']);
- await routing.locator('.conversation-target').click();
- const picker=routing.locator('.conversation-recipient-menu');
- await picker.getByRole('button',{name:'取消全选',exact:true}).click();
- await routing.locator('.conversation-target').click();
+ await routing.locator('.conversation-members-trigger').click();
+ const picker=routing.locator('.conversation-member-menu-wrap');
+ for(const checkbox of await picker.getByRole('checkbox').all()) await checkbox.uncheck();
+ await routing.keyboard.press('Escape');
  await routing.getByRole('button',{name:/发给 后端审查，恢复项目默认/}).click();
  await send(routing,'请各自给一个验收意见');
  await routing.waitForFunction(()=>window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===3);
@@ -110,19 +111,18 @@ try{
   await interrupted.close();
  }
  const counts = await fresh('empty=1&natural=1&members=eight', 420);
- const pickerButton = counts.locator('.conversation-target');
+ const pickerButton = counts.locator('.conversation-members-trigger');
  const sendScope = counts.locator('.conversation-send-scope');
  const draft = counts.getByRole('combobox', {name:/给团队/});
- await pickerButton.getByText('成员 · 已选 8 位', {exact:true}).waitFor();
+ await pickerButton.waitFor();
+ assert.match(await pickerButton.getAttribute('aria-label'), /已选 8 位/);
  await pickerButton.click();
- const options = counts.locator('.conversation-recipient-menu').getByRole('checkbox');
+ const options = counts.locator('.conversation-member-menu-wrap').getByRole('checkbox');
  for (let index=3;index<8;index++) await options.nth(index).uncheck();
  await counts.keyboard.press('Escape');
- assert.equal(await pickerButton.innerText(),'成员 · 已选 3 位');
+ assert.match(await pickerButton.getAttribute('aria-label'), /已选 3 位/);
  assert.equal(await sendScope.innerText(),'Claude Code 答复');
- for (const label of [pickerButton.locator('span'), sendScope]) {
-  assert.equal(await label.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
- }
+ assert.equal(await sendScope.evaluate(element=>element.scrollWidth<=element.clientWidth),true);
  await send(counts,'大家好');
  await counts.waitForFunction(()=>window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===1);
  const selected = ['claude','codex','kimi'];
@@ -133,10 +133,9 @@ try{
  await counts.getByRole('button',{name:'发送消息',exact:true}).click();
  await counts.waitForFunction(()=>window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===2);
  assert.deepEqual((await call(counts,'ma_conversation_send'))[1].args.input.participantAgentIds,['codex']);
- await draft.fill('开发一个待办列表项目');
- await counts.getByRole('button',{name:'协作开发',exact:true}).click();
- assert.equal(await sendScope.innerText(),'分工 · 3 位');
- await counts.getByRole('button',{name:'生成分工',exact:true}).click();
+ await draft.fill('请生成一份正式分工：开发一个待办列表项目');
+ assert.equal(await sendScope.innerText(),'拟定分工');
+ await counts.getByRole('button',{name:'发送消息',exact:true}).click();
  await counts.waitForFunction(()=>window.conversationMock.calls.filter(c=>c.command==='ma_conversation_send').length===3);
  assert.deepEqual((await call(counts,'ma_conversation_send'))[2].args.input.participantAgentIds,selected);
  assert.equal((await call(counts,'ma_conversation_send'))[2].args.input.managed,undefined);
@@ -144,13 +143,12 @@ try{
  const goal = '@Claude Code @Codex 开发一个贪吃蛇小游戏。前后端分别开发，交叉审查后再由集成成员联调。';
  const blocked = await fresh('empty=1&natural=1&plan-blocked=1&member-templates=1');
  await blocked.getByRole('combobox',{name:/给团队/}).fill(goal);
- await blocked.getByRole('button',{name:'协作开发',exact:true}).click();
- await blocked.getByRole('button',{name:'生成分工',exact:true}).click();
+ await blocked.getByRole('button',{name:'发送消息',exact:true}).click();
  const warning = blocked.getByRole('alert').filter({hasText:'暂无法生成分工，开发尚未开始'});
  await warning.waitFor();
  for(const text of ['Git 工作区','Codex「独立审查」成员','「联调交付」成员'])assert.match(await warning.innerText(),new RegExp(text));
  assert.equal(await blocked.getByRole('combobox',{name:/给团队/}).inputValue(),goal);
- assert.equal((await call(blocked,'ma_conversation_plan_preflight'))[0].args.input.managed,undefined);
+ assert.equal((await call(blocked,'ma_conversation_plan_preflight'))[0].args.input.isolatedDelivery,true);
  assert.equal((await call(blocked,'ma_conversation_send')).length,0);
  assert.equal((await call(blocked,'ma_conversation_execute_plan')).length,0);
  await warning.getByRole('button',{name:'编辑 @成员',exact:true}).click();
@@ -170,7 +168,6 @@ try{
  assert.equal(createdReviewer.projectId,'A');
  assert.match(createdReviewer.description,/只读审查/);
  await blocked.getByRole('button',{name:'关闭设置',exact:true}).click();
- await blocked.getByRole('group',{name:'消息模式'}).getByRole('button',{name:'对话',exact:true}).click();
  const templateMessage = blocked.getByRole('combobox',{name:/给团队/});
  await templateMessage.fill('@代码审查工程师 帮我看看验收记录');
  await blocked.locator('.conversation-send-scope').getByText('已 @ 1 位',{exact:true}).waitFor();
@@ -179,7 +176,7 @@ try{
  assert.deepEqual((await call(blocked,'ma_conversation_send'))[0].args.input.participantAgentIds,['created-reviewer']);
  await blocked.close();
  const ready = await fresh('empty=1&natural=1&propose=1');
- await ready.getByRole('combobox',{name:/给团队/}).fill(goal);
+ await ready.getByRole('combobox',{name:/给团队/}).fill(goal + ' 先给分工。');
  await ready.getByRole('button',{name:'发送消息',exact:true}).click();
  const proposal = ready.getByRole('region',{name:'待确认分工',exact:true});
  await proposal.waitFor();
