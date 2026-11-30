@@ -11,11 +11,14 @@ import {
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import "../styles/file-explorer-editing.css";
+import "../styles/file-types.css";
 import { EmptyState } from "./ui/EmptyState";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { FileImageIcon } from "@phosphor-icons/react/dist/csr/FileImage";
+import { FileVideoIcon } from "@phosphor-icons/react/dist/csr/FileVideo";
 import { FloppyDiskIcon } from "@phosphor-icons/react/dist/csr/FloppyDisk";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
@@ -30,8 +33,9 @@ import {
   type FilePreviewKind,
   type FilePreviewSettings,
 } from "../filePreviewSettings";
+import { fileDisplayKind, knownFilePreviewKind } from "../fileTypes";
 
-interface WorkspaceFileEntry {
+export interface WorkspaceFileEntry {
   name: string;
   relativePath: string;
   directory: boolean;
@@ -43,11 +47,9 @@ interface WorkspaceFileEntry {
 interface Props {
   root: string | null;
   active: boolean;
+  openFile?: WorkspaceFileEntry;
 }
 
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"]);
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
-const BINARY_EXTENSIONS = new Set(["doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "7z", "rar"]);
 /** 可进入编辑保存的文本类预览（html 走 iframe 预览，进入编辑时再取原文）。 */
 const EDITABLE_KINDS: ReadonlySet<FilePreviewKind> = new Set(["code", "markdown", "html"]);
 const FILE_TREE_WIDTH_STORAGE_KEY = "crewvela-file-tree-width";
@@ -63,13 +65,14 @@ const PREVIEW_LABELS: Record<FilePreviewKind, string> = {
 };
 
 function previewKind(entry: WorkspaceFileEntry): FilePreviewKind {
-  if (IMAGE_EXTENSIONS.has(entry.extension)) return "image";
-  if (VIDEO_EXTENSIONS.has(entry.extension)) return "video";
-  if (entry.extension === "pdf") return "pdf";
-  if (entry.extension === "md" || entry.extension === "markdown") return "markdown";
-  if (entry.extension === "html" || entry.extension === "htm") return "html";
-  if (BINARY_EXTENSIONS.has(entry.extension)) return "binary";
-  return "code";
+  return knownFilePreviewKind(entry.extension ?? "") ?? "code";
+}
+
+function FileKindIcon({ entry }: { entry: WorkspaceFileEntry }) {
+  if (entry.directory) return <FolderIcon size={15} aria-hidden />;
+  const kind = fileDisplayKind(previewKind(entry));
+  const Icon = kind === "image" ? FileImageIcon : kind === "video" ? FileVideoIcon : FileIcon;
+  return <Icon size={15} className="file-kind-icon" data-file-kind={kind} aria-hidden />;
 }
 
 function formatBytes(bytes: number): string {
@@ -130,7 +133,7 @@ function MarkdownPreview({ content }: { content: string }) {
   return <article className="file-preview-markdown">{nodes}</article>;
 }
 
-export function FileExplorerPanel({ root, active }: Props) {
+export function FileExplorerPanel({ root, active, openFile }: Props) {
   const [children, setChildren] = useState<Record<string, WorkspaceFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
   const [loading, setLoading] = useState<Set<string>>(new Set());
@@ -162,6 +165,9 @@ export function FileExplorerPanel({ root, active }: Props) {
   const selectionsRef = useRef(new Map<string, WorkspaceFileEntry>());
   const pendingSavesRef = useRef(new Set<string>());
   const selectedRootRef = useRef(root);
+  const appliedOpenFileRef = useRef<WorkspaceFileEntry>();
+  const scrollToOpenFileRef = useRef(false);
+  const treeRef = useRef<HTMLDivElement>(null);
   const fileKey = (workspace: string, path: string) => JSON.stringify([workspace, path]);
   const autoLoadedRootRef = useRef<string | null>(null);
   const lastRootRef = useRef(root);
@@ -234,6 +240,32 @@ export function FileExplorerPanel({ root, active }: Props) {
       void loadDirectory("");
     }
   }, [active, children, loadDirectory, loading, root]);
+
+  useEffect(() => {
+    if (!active || !root || !openFile || appliedOpenFileRef.current === openFile) return;
+    appliedOpenFileRef.current = openFile;
+    ++previewLoadRef.current;
+    selectedRootRef.current = root;
+    selectedRef.current = openFile;
+    selectionsRef.current.set(root, openFile);
+    setSelected(openFile);
+    setQuery("");
+    scrollToOpenFileRef.current = true;
+
+    const ancestors = [""];
+    const parts = openFile.relativePath.split("/");
+    for (let depth = 1; depth < parts.length; depth++) ancestors.push(parts.slice(0, depth).join("/"));
+    setExpanded(current => new Set([...current, ...ancestors]));
+    for (const parent of ancestors) void loadDirectory(parent, true);
+  }, [active, loadDirectory, openFile, root]);
+
+  useEffect(() => {
+    if (!active || !scrollToOpenFileRef.current || selected !== openFile) return;
+    const row = treeRef.current?.querySelector<HTMLElement>(".file-tree-row.selected");
+    if (!row) return;
+    scrollToOpenFileRef.current = false;
+    row.scrollIntoView({ block: "nearest" });
+  }, [active, children, openFile, selected]);
 
   useEffect(() => {
     if (!root || !selected || selectedRootRef.current !== root || selectedRef.current !== selected) return;
@@ -326,7 +358,7 @@ export function FileExplorerPanel({ root, active }: Props) {
           title={entry.relativePath}
         >
           {entry.directory ? <CaretRightIcon className={expanded.has(entry.relativePath) ? "expanded" : ""} size={12} /> : <span className="file-tree-spacer" />}
-          {entry.directory ? <FolderIcon size={15} /> : <FileIcon size={15} />}
+          <FileKindIcon entry={entry} />
           <span>{entry.name}</span>
         </button>
         {entry.directory && expanded.has(entry.relativePath) && (
@@ -512,7 +544,7 @@ export function FileExplorerPanel({ root, active }: Props) {
           <>
             <header>
               <div className="file-preview-file-line">
-                <FileIcon size={15} />
+                <FileKindIcon entry={selected} />
                 <strong title={selected.name}>{selected.name}</strong>
                 <span>{formatBytes(selected.size)} · {PREVIEW_LABELS[kind]}</span>
               </div>
@@ -617,9 +649,9 @@ export function FileExplorerPanel({ root, active }: Props) {
           <MagnifyingGlassIcon size={14} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="筛选文件…" disabled={!root} />
         </label>
-        <div className="file-explorer-tree">
+        <div className="file-explorer-tree" ref={treeRef}>
           {(treeError || settingsError) && <div role="alert" style={{ padding: 8, color: "var(--danger)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{[treeError, settingsError].filter(Boolean).join("\n")}</div>}
-          {!root ? <p className="file-explorer-empty">当前工作区没有可浏览的目录</p> : query.trim().length >= 2 ? searchResults.map((entry) => <button type="button" className="file-tree-row file-search-result" key={entry.relativePath} onClick={() => entry.directory ? toggleDirectory(entry) : selectFile(entry)}><span className="file-tree-spacer" />{entry.directory ? <FolderIcon size={15} /> : <FileIcon size={15} />}<span>{entry.relativePath}</span></button>) : loading.has("") && !children[""] ? <p className="file-explorer-empty">正在读取文件…</p> : children[""]?.length === 0 ? <p className="file-explorer-empty">目录为空</p> : renderEntries("")}
+          {!root ? <p className="file-explorer-empty">当前工作区没有可浏览的目录</p> : query.trim().length >= 2 ? searchResults.map((entry) => <button type="button" className="file-tree-row file-search-result" key={entry.relativePath} onClick={() => entry.directory ? toggleDirectory(entry) : selectFile(entry)}><span className="file-tree-spacer" /><FileKindIcon entry={entry} /><span>{entry.relativePath}</span></button>) : loading.has("") && !children[""] ? <p className="file-explorer-empty">正在读取文件…</p> : children[""]?.length === 0 ? <p className="file-explorer-empty">目录为空</p> : renderEntries("")}
         </div>
       </aside>
     </section>

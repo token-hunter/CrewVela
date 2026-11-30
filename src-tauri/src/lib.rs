@@ -1615,6 +1615,16 @@ async fn workspace_read_text(root: String, relative_path: String) -> Result<Stri
 }
 
 #[tauri::command]
+async fn workspace_resolve_terminal_file(
+    root: String,
+    path: String,
+) -> Result<workspace_files::WorkspaceFileEntry, String> {
+    blocking_command(move || {
+        workspace_files::resolve_terminal_file(&root, &path).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
 async fn workspace_search_files(
     root: String,
     query: String,
@@ -6734,6 +6744,7 @@ pub fn run() {
             notification_history_clear,
             workspace_list_directory,
             workspace_read_text,
+            workspace_resolve_terminal_file,
             workspace_search_files,
             workspace_media_path,
             workspace_open_path,

@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { CanvasAddon } from "@xterm/addon-canvas";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import "../styles/file-types.css";
 import { invoke } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { CornersInIcon } from "@phosphor-icons/react/dist/csr/CornersIn";
@@ -33,6 +34,7 @@ import type {
   TerminalShell,
 } from "../types";
 import { terminalPaneHeaderPresentation } from "./terminalPaneHeader";
+import { installTerminalFileLinks } from "./terminalFileLinks";
 import { launchModeLabel } from "../runtimeLaunch";
 import { resolveTerminalTheme } from "../terminalPalette";
 import { useCliPtyWorking } from "../ptyPolling";
@@ -57,6 +59,7 @@ interface Props {
   hidden: boolean;
   maximized?: boolean;
   onClose: () => void;
+  onOpenFile?: (cwd: string, path: string) => void;
   onToggleMaximize?: () => void;
   onSwitchAgent?: () => void;
   onViewSourceHistory?: () => void;
@@ -188,6 +191,7 @@ export function TerminalPane({
   hidden,
   maximized = false,
   onClose,
+  onOpenFile,
   onToggleMaximize,
   onSwitchAgent,
   onViewSourceHistory,
@@ -215,6 +219,9 @@ export function TerminalPane({
   const cliWorking = useCliPtyWorking(cliPetKind && !preview ? sessionId : null);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const openFileRef = useRef<((path: string) => void) | null>(null);
+  const fileLinksEnabled = Boolean(onOpenFile && (header.runtimeKind === "claude_code" || header.runtimeKind === "codex"));
+  openFileRef.current = fileLinksEnabled && onOpenFile ? (path) => onOpenFile(cwd, path) : null;
   const fitRef = useRef<FitAddon | null>(null);
   const [imageDropActive, setImageDropActive] = useState(false);
   const [terminalError, setTerminalError] = useState<string | null>(null);
@@ -313,6 +320,12 @@ export function TerminalPane({
         fitRef.current = null;
     };
   }, [preview, sessionId]);
+
+  useEffect(() => {
+    const terminal = termRef.current;
+    if (preview || !terminal || !fileLinksEnabled) return;
+    return installTerminalFileLinks(terminal, (path) => openFileRef.current?.(path));
+  }, [fileLinksEnabled, preview, sessionId]);
 
   useEffect(() => {
     if (termRef.current) {

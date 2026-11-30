@@ -65,6 +65,48 @@ fn relative_string(root: &Path, path: &Path) -> Result<String> {
         .replace('\\', "/"))
 }
 
+pub fn resolve_terminal_file(root: &str, candidate: &str) -> Result<WorkspaceFileEntry> {
+    let relative = if Path::new(candidate).is_absolute() {
+        // Check the lexical workspace boundary before touching the candidate.
+        // resolve_path validates the canonical target, including symlinks.
+        let matched = absolute_relative(Path::new(root), Path::new(candidate))
+            .or_else(|| canonical_root(root).ok().and_then(|root| absolute_relative(&root, Path::new(candidate))));
+        matched.ok_or_else(|| anyhow!("文件路径不能超出当前工作区"))?
+    } else {
+        safe_relative_path(candidate)?
+    };
+    let relative_path = relative_string(Path::new(""), &relative)?;
+    let path = resolve_path(root, &relative_path)?;
+    let metadata = path.metadata()?;
+    if !metadata.is_file() {
+        return Err(anyhow!("目标不是文件: {relative_path}"));
+    }
+    Ok(WorkspaceFileEntry {
+        name: relative.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        extension: relative.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_lowercase(),
+        relative_path,
+        directory: false,
+        size: metadata.len(),
+        modified_at: metadata.modified().ok().and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64),
+    })
+}
+
+fn absolute_relative(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    #[cfg(not(windows))]
+    { candidate.strip_prefix(root).ok().map(Path::to_path_buf) }
+    #[cfg(windows)]
+    {
+        let mut components = candidate.components();
+        for component in root.components() {
+            if !component.as_os_str().eq_ignore_ascii_case(components.next()?.as_os_str()) {
+                return None;
+            }
+        }
+        Some(components.as_path().to_path_buf())
+    }
+}
+
 pub fn list_directory(root: &str, relative_path: &str) -> Result<Vec<WorkspaceFileEntry>> {
     let root = canonical_root(root)?;
     let directory = resolve_path(root.to_string_lossy().as_ref(), relative_path)?;
@@ -269,6 +311,43 @@ mod tests {
         assert!(resolve_path(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
         assert!(read_text(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn terminal_file_links_resolve_files_inside_the_session_directory() {
+        let root = workspace();
+        let outside = workspace();
+        let root_str = root.to_str().unwrap();
+        let relative = "src/中文 文件.ts";
+        let absolute = root.join(relative);
+        fs::write(&absolute, "export {};\n").unwrap();
+        for candidate in [relative, absolute.to_str().unwrap()] {
+            let entry = resolve_terminal_file(root_str, candidate).unwrap();
+            assert_eq!(entry.relative_path, relative);
+            assert_eq!(entry.name, "中文 文件.ts");
+            assert_eq!(entry.extension, "ts");
+        }
+        #[cfg(windows)]
+        assert_eq!(resolve_terminal_file(root_str, &absolute.to_str().unwrap().to_ascii_uppercase()).unwrap().extension, "ts");
+        assert!(resolve_terminal_file(root_str, "missing.ts").unwrap_err().to_string().contains("文件不存在"));
+        for candidate in ["src", "../secret.txt", outside.join("README.md").to_str().unwrap()] {
+            assert!(resolve_terminal_file(root_str, candidate).is_err());
+        }
+        let link = root.join("outside");
+        #[cfg(windows)]
+        junction::create(&outside, &link).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(any(unix, windows))]
+        let escape = resolve_terminal_file(root_str, "outside/README.md");
+        #[cfg(windows)]
+        junction::delete(&link).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&link).unwrap();
+        #[cfg(any(unix, windows))]
+        assert!(escape.is_err(), "workspace links must not expose files outside it");
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

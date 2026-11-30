@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { knownFilePreviewKind } from "../src/fileTypes.ts";
 
 const panel = readFileSync(new URL("../src/components/FileExplorerPanel.tsx", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
@@ -18,8 +19,13 @@ test("项目文件页签接入工作区文件树和受限读取命令", () => {
 test("预览器覆盖安全 HTML 与原生视频播放", () => {
   assert.match(panel, /sandbox=""/);
   assert.match(panel, /<video src=\{mediaUrl\} controls playsInline preload="metadata"/);
-  assert.match(panel, /IMAGE_EXTENSIONS/);
-  assert.match(panel, /VIDEO_EXTENSIONS/);
+  assert.match(panel, /knownFilePreviewKind\(entry\.extension/);
+  for (const extension of ["PNG", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"]) {
+    assert.equal(knownFilePreviewKind(extension), "image");
+  }
+  for (const extension of ["mp4", "webm", "mov", "m4v", "ogv"]) {
+    assert.equal(knownFilePreviewKind(extension), "video");
+  }
   assert.match(panel, /FilePreviewSettings/);
 });
 

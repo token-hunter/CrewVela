@@ -93,7 +93,7 @@ import {
 } from "./components/SettingsDialog";
 import { ControlSidebar } from "./components/ControlSidebar";
 import { GitSourceControlPanel } from "./components/GitSettingsPanel";
-import { FileExplorerPanel } from "./components/FileExplorerPanel";
+import { FileExplorerPanel, type WorkspaceFileEntry } from "./components/FileExplorerPanel";
 import { BrowserPanel } from "./components/BrowserPanel";
 import { saveBrowserPanelState } from "./browserPanelState";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
@@ -496,6 +496,14 @@ export default function App() {
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [appToolsMenuOpen, setAppToolsMenuOpen] = useState(false);
   const [sidebarMaximized, setSidebarMaximized] = useState(false);
+  const [terminalFile, setTerminalFile] = useState<{
+    workspaceId: string;
+    workspaceRoot: string | null;
+    tab: RightSidebarTab;
+    cwd: string;
+    entry: WorkspaceFileEntry;
+  } | null>(null);
+  const terminalFileRequest = useRef(0);
   const focusSidebarModeButton = useRef(false);
   const sidebarTerminalLaunchRef = useRef(false);
   const workspaceRootRef = useRef<string | null>(null);
@@ -2111,6 +2119,26 @@ export default function App() {
   // 幂等激活，连续工具调用不反复关闭面板；创建失败由组件巡检重试。
   const selectRightSidebarTabRef = useRef(selectRightSidebarTab);
   selectRightSidebarTabRef.current = selectRightSidebarTab;
+  const openTerminalFile = useCallback(async (cwd: string, path: string) => {
+    const request = ++terminalFileRequest.current;
+    const workspaceId = nativeViewLocation.current.tabId;
+    const currentRequest = () => request === terminalFileRequest.current && workspaceId === nativeViewLocation.current.tabId;
+    try {
+      const entry = await invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root: cwd, path });
+      if (!currentRequest()) return;
+      const activeTab = activeRightSidebarTabRef.current;
+      const existingTab = activeTab && sidebarTabKind(activeTab) === "files"
+        ? activeTab
+        : openRightSidebarTabsRef.current.find(tab => sidebarTabKind(tab) === "files");
+      const tab = existingTab && (existingTab !== "files" || workspaceRootRef.current)
+        ? existingTab : `files:${crypto.randomUUID()}` as const;
+      setTerminalFile({ workspaceId, workspaceRoot: workspaceRootRef.current, tab, cwd, entry });
+      setSidebarMaximized(false);
+      await selectRightSidebarTabRef.current(tab);
+    } catch (error) {
+      if (currentRequest()) showError(`打开文件失败：${String(error)}`);
+    }
+  }, [showError]);
   useEffect(() => {
     if (UI_PREVIEW) return;
     let disposed = false;
@@ -2282,6 +2310,7 @@ export default function App() {
       catch (error) { showError(`关闭浏览器失败：${String(error)}`); return; }
     }
     setMountedRightSidebarTabs(current => { const next = new Set(current); next.delete(tab); return next; });
+    if (sidebarTabKind(tab) === "files") setTerminalFile(current => current?.tab === tab ? null : current);
     const currentTabs = openRightSidebarTabsRef.current;
     const remaining = currentTabs.filter(item => item !== tab);
     openRightSidebarTabsRef.current = remaining.length ? remaining : ["start"];
@@ -2608,6 +2637,7 @@ export default function App() {
                       onClose={closeSessionById}
                       onToggleMaximize={toggleMaximizeSession}
                       onSessionsChange={handleSessionSnapshot}
+                      onOpenFile={openTerminalFile}
                       switchRecords={switchRecords}
                       onSwitchAgent={openSwitch}
                       onViewSourceHistory={setTranscriptFor}
@@ -2781,14 +2811,19 @@ export default function App() {
                       />
                       </div>
                     ))}
-                    {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "files").map(tab => (
-                      <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        <MemoFileExplorerPanel
-                          root={activeWorkspaceRoot}
-                          active={!guideRequest && activeRightSidebarTab === tab}
-                        />
-                      </div>
-                    ))}
+                    {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "files").map(tab => {
+                      const target = terminalFile?.tab === tab && terminalFile.workspaceId === workspace.activeTabId
+                        && terminalFile.workspaceRoot === activeWorkspaceRoot ? terminalFile : null;
+                      return (
+                        <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
+                          <MemoFileExplorerPanel
+                            root={target?.cwd ?? activeWorkspaceRoot}
+                            openFile={target?.entry}
+                            active={!guideRequest && activeRightSidebarTab === tab}
+                          />
+                        </div>
+                      );
+                    })}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <MemoBrowserPanel panelId={tab === "browser" ? undefined : tab.slice(8)} active={!guideRequest && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />

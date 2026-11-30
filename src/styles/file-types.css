@@ -1,0 +1,41 @@
+.terminal-file-highlights {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  pointer-events: none;
+}
+
+.terminal-file-highlight,
+.file-kind-icon {
+  --file-type-color: var(--accent);
+}
+
+.terminal-file-highlights,
+.file-kind-icon[data-file-kind="video"] {
+  --video-file-color: #a391d8;
+}
+
+:root[data-theme="light"] .terminal-file-highlights,
+:root[data-theme="light"] .file-kind-icon[data-file-kind="video"] {
+  --video-file-color: #6946aa;
+}
+
+.terminal-file-highlight[data-file-kind="image"],
+.file-kind-icon[data-file-kind="image"] {
+  --file-type-color: var(--success);
+}
+
+.terminal-file-highlight[data-file-kind="video"],
+.file-kind-icon[data-file-kind="video"] {
+  --file-type-color: var(--video-file-color);
+}
+
+.terminal-file-highlight {
+  box-shadow: inset 0 -1px var(--file-type-color);
+}
+
+.file-explorer-tree .file-tree-row > .file-kind-icon[data-file-kind],
+.file-preview-file-line > .file-kind-icon[data-file-kind] {
+  color: var(--file-type-color);
+}

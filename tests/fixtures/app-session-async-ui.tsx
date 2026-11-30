@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { Terminal } from "@xterm/xterm";
 import App from "../../src/App";
 import type { SessionRecord } from "../../src/types";
 import { navigationProjects, navigationSnapshot, navigationConversation } from "./collaboration-task-navigation-data";
@@ -19,6 +20,25 @@ const originalPiChatHost = new URLSearchParams(location.search).has("pi-chat-hos
 const originalWaitingHost = new URLSearchParams(location.search).has("waiting-host");
 const appUpdateFixture = new URLSearchParams(location.search).has("app-update-notice");
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
+const terminalFilesFixture = new URLSearchParams(location.search).has("terminal-files");
+const terminalFiles = {
+  terminals: [] as Terminal[],
+  calls: [] as Array<{ command: string; args: Record<string, unknown> | undefined }>,
+};
+if (terminalFilesFixture) {
+  sessions = sessions.map((session, index) => ({
+    ...session, kind: index === 0 ? "claude" : "terminal", agentRuntimeKind: index === 0 ? null : "codex",
+    providerName: index === 0 ? "Claude Code" : "Codex CLI", shell: null,
+    cwd: index === 0 ? "C:\\claude-project" : "C:\\codex-project", status: "running", ptyId: index + 1,
+  }));
+  const open = Terminal.prototype.open;
+  Terminal.prototype.open = function (element) {
+    terminalFiles.terminals.push(this);
+    return open.call(this, element);
+  };
+  Object.assign(window, { terminalFiles });
+  Object.assign(window.__TAURI_INTERNALS__, { convertFileSrc: (path: string) => `/media-fixture/${encodeURIComponent(path)}` });
+}
 if (appUpdateFixture) {
   document.documentElement.dataset.view = "main";
   Object.assign(window, { isTauri: true });
@@ -115,6 +135,29 @@ const api = {
     }
   },
   async invoke(command: string, args?: Record<string, unknown>) {
+    if (terminalFilesFixture && command.startsWith("workspace_")) {
+      terminalFiles.calls.push({ command, args });
+      const file = { name: "中文 文件.ts", relativePath: "src/中文 文件.ts", directory: false, size: 25, modifiedAt: 0, extension: "ts" };
+      const media = [
+        { ...file, name: "cover.SVG", relativePath: "cover.SVG", extension: "svg" },
+        { ...file, name: "demo.webm", relativePath: "demo.webm", extension: "webm" },
+      ];
+      if (command === "workspace_resolve_terminal_file") {
+        if (args?.path === "src/missing.ts") throw Error("文件不存在: src/missing.ts");
+        const asset = media.find(item => item.relativePath === args?.path);
+        if (asset) return asset;
+        if (args?.path !== "src/中文 文件.ts" && args?.path !== "C:\\codex-project\\src\\中文 文件.ts") throw Error("unexpected path");
+        return { ...file };
+      }
+      if (command === "workspace_list_directory") {
+        return args?.relativePath === "src" ? [file] : [{ name: "src", relativePath: "src", directory: true, size: 0, modifiedAt: 0, extension: "" }, ...media];
+      }
+      if (command === "workspace_media_path") return args?.relativePath;
+      if (command === "workspace_read_text") {
+        return args?.root === "C:\\claude-project" ? "const source = 'Claude'" : "const source = 'Codex'";
+      }
+      throw Error("unexpected file command");
+    }
     if (command === "set_interface_language") {
       api.nativeLanguageUpdates.push(args?.language);
       if (new URLSearchParams(location.search).has("tray-language-failure")) throw new Error("无法写入偏好文件");

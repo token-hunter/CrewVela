@@ -21,6 +21,7 @@ interface Props {
   onClose: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onSessionsChange: (sessions: SessionRecord[]) => void;
+  onOpenFile?: (cwd: string, path: string) => void;
   switchRecords?: SessionSwitchRecord[];
   onSwitchAgent?: (session: SessionRecord) => void;
   onViewSourceHistory?: (session: SessionRecord) => void;
@@ -45,6 +46,7 @@ export function MultiTerminal({
   onClose,
   onToggleMaximize,
   onSessionsChange,
+  onOpenFile,
   switchRecords = [],
   onSwitchAgent,
   onViewSourceHistory,
@@ -145,6 +147,7 @@ export function MultiTerminal({
             hidden={hidden}
             maximized={selectedSessionId === session.id}
             onClose={() => onClose(session.id)}
+            onOpenFile={interactiveCli ? onOpenFile : undefined}
             onToggleMaximize={() => onToggleMaximize(session.id)}
             onSwitchAgent={onSwitchAgent && sessionSwitchReason(session) === null ? () => onSwitchAgent(session) : undefined}
             onViewSourceHistory={onViewSourceHistory && switchedHistory(session.id, switchRecords) ? () => onViewSourceHistory(switchedHistory(session.id, switchRecords)!) : undefined}
