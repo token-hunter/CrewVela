@@ -861,7 +861,7 @@ impl LocalProjectServices {
             .collect()
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn has_active_services(&self) -> bool {
         self.instances.lock().unwrap().values()
             .any(|entry| matches!(entry.lock().unwrap().status.state, "starting" | "running"))

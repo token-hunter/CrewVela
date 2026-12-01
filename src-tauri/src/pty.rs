@@ -858,7 +858,7 @@ impl PtyManager {
         s.process_exit_code().is_none()
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn has_open_terminals(&self) -> bool {
         !self.sessions.lock().unwrap().is_empty()
     }

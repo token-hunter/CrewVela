@@ -2073,7 +2073,7 @@ pub struct ConversationSupervisor {
     active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 impl ConversationSupervisor {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn has_active_rounds(&self) -> bool {
         !self.active.lock().unwrap().is_empty()
     }
