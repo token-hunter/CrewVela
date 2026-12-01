@@ -2,7 +2,7 @@
 //! The roundtable store owns ordering and handoff context.
 
 use crate::chat_turn_changes::{test_checks, TurnCheck};
-use crate::runtime::{self, AgentRuntimeKind};
+use crate::runtime::{self, models::Selection, AgentRuntimeKind};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -10,13 +10,117 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_INPUT: usize = 512 * 1024;
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+const PREFLIGHT_POLL: Duration = Duration::from_millis(25);
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(150);
+const MAX_PREFLIGHTS: usize = 4;
+static ACTIVE_PREFLIGHTS: AtomicUsize = AtomicUsize::new(0);
+
+/// The previous native conversation remains usable after this error.
+#[derive(Debug)]
+pub(crate) struct NativeTurnNotStarted(String);
+
+impl std::fmt::Display for NativeTurnNotStarted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+pub(crate) fn before_native_turn<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| {
+        let message = NativeTurnNotStarted(error.to_string());
+        error.context(message)
+    })
+}
+
+pub(crate) fn check_before_native_turn(cancelled: &AtomicBool) -> Result<()> {
+    before_native_turn(if cancelled.load(Ordering::Acquire) {
+        Err(anyhow!("圆桌回合已取消"))
+    } else {
+        Ok(())
+    })
+}
+
+struct PreflightSlot;
+
+impl Drop for PreflightSlot {
+    fn drop(&mut self) {
+        ACTIVE_PREFLIGHTS.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Only for read-only discovery that already has independent subprocess
+/// deadlines. A cancelled turn releases its working directory immediately.
+pub(crate) fn wait_preflight<T: Send + 'static>(
+    cancelled: &AtomicBool,
+    probe: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let deadline = Instant::now() + PREFLIGHT_TIMEOUT;
+    let slot = loop {
+        check_before_native_turn(cancelled)?;
+        if ACTIVE_PREFLIGHTS
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < MAX_PREFLIGHTS).then_some(active + 1)
+            })
+            .is_ok()
+        {
+            break PreflightSlot;
+        }
+        if Instant::now() >= deadline {
+            return before_native_turn(Err(anyhow!("等待圆桌运行环境检查超时")));
+        }
+        std::thread::sleep(PREFLIGHT_POLL);
+    };
+    let (tx, rx) = mpsc::sync_channel(0);
+    before_native_turn(
+        std::thread::Builder::new()
+            .name("roundtable-preflight".into())
+            .spawn(move || {
+                let _slot = slot;
+                if let Err(mpsc::SendError(Err(error))) = tx.send(probe()) {
+                    // The waiting round may have ended before discovery
+                    // finished. Reap any subprocess it could not stop.
+                    if let Some(process) =
+                        error.downcast_ref::<crate::title_summary::CliStopPending>()
+                    {
+                        if process.confirm_stop().is_err() {
+                            tracing::warn!("无法确认已取消的圆桌目录探测进程是否退出");
+                        }
+                    }
+                }
+            })
+            .context("启动圆桌运行环境检查失败"),
+    )?;
+    loop {
+        check_before_native_turn(cancelled)?;
+        if Instant::now() >= deadline {
+            return before_native_turn(Err(anyhow!("圆桌运行环境检查超时")));
+        }
+        match rx.recv_timeout(PREFLIGHT_POLL) {
+            Ok(result) => {
+                if result.as_ref().is_err_and(|error| {
+                    error.is::<crate::title_summary::CliStopPending>()
+                        || error.is::<crate::acp::UnverifiedStop>()
+                }) {
+                    return before_native_turn(result);
+                }
+                check_before_native_turn(cancelled)?;
+                return before_native_turn(result);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return before_native_turn(Err(anyhow!("圆桌运行环境检查已中断")));
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnMode {
@@ -87,6 +191,7 @@ fn prepare_turn(
     prompt: &str,
     prior_session: Option<&str>,
     mode: TurnMode,
+    selection: &Selection,
 ) -> Result<Vec<u8>> {
     // All three native CLIs return UUIDs. A malformed stored ID must never
     // become a flag, shell token, or alias for the latest session.
@@ -105,6 +210,7 @@ fn prepare_turn(
                 "--permission-mode",
                 permission,
             ]);
+            crate::runtime_launch::configure_models(command, kind.as_str(), selection)?;
             if let Some(id) = prior_session {
                 command.args(["--resume", id]);
             }
@@ -118,6 +224,7 @@ fn prepare_turn(
             // Sandbox and color are exec options, including when the following
             // subcommand is resume. Resume has its own --json option.
             command.args(["exec", "--sandbox", sandbox, "--color", "never"]);
+            crate::runtime_launch::configure_models(command, kind.as_str(), selection)?;
             if let Some(id) = prior_session {
                 command.args(["resume", "--json", "--skip-git-repo-check", id, "-"]);
             } else {
@@ -135,6 +242,7 @@ fn prepare_turn(
                 "--mode",
                 permission,
             ]);
+            crate::runtime_launch::configure_models(command, kind.as_str(), selection)?;
             if let Some(id) = prior_session {
                 command.args(["--conversation", id]);
             }
@@ -155,6 +263,7 @@ fn prepare_turn(
     Ok(prompt.as_bytes().to_vec())
 }
 
+#[cfg(test)]
 pub(crate) fn run_turn(
     kind: AgentRuntimeKind,
     cwd: &Path,
@@ -163,19 +272,51 @@ pub(crate) fn run_turn(
     mode: TurnMode,
     cancelled: &AtomicBool,
 ) -> Result<TurnOutput> {
-    supported(kind)?;
-    ensure!(
-        cwd.is_absolute() && cwd.is_dir(),
-        "工作区目录不存在或无法访问"
-    );
-    ensure!(!prompt.trim().is_empty(), "请输入一条消息");
-    ensure!(
-        prompt.len() <= MAX_INPUT,
-        "本轮消息与交接上下文超过 512 KiB"
-    );
-    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
-    let _lease = crate::runtime_preferences::acquire(kind)?;
-    let command = resolve_command(kind)?;
+    run_turn_with_options(
+        kind,
+        cwd,
+        prompt,
+        prior_session,
+        mode,
+        cancelled,
+        &Selection::default(),
+    )
+}
+
+pub(crate) fn run_turn_with_options(
+    kind: AgentRuntimeKind,
+    cwd: &Path,
+    prompt: &str,
+    prior_session: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+    selection: &Selection,
+) -> Result<TurnOutput> {
+    before_native_turn((|| {
+        supported(kind)?;
+        ensure!(!prompt.trim().is_empty(), "请输入一条消息");
+        ensure!(
+            prompt.len() <= MAX_INPUT,
+            "本轮消息与交接上下文超过 512 KiB"
+        );
+        Ok(())
+    })())?;
+    check_before_native_turn(cancelled)?;
+    let _lease = before_native_turn(crate::runtime_preferences::acquire(kind))?;
+    let directory = cwd.to_path_buf();
+    let settings = selection.clone();
+    let command = wait_preflight(cancelled, move || {
+        ensure!(
+            directory.is_absolute() && directory.is_dir(),
+            "工作区目录不存在或无法访问"
+        );
+        if settings.is_custom() {
+            // A queued choice can outlive installation or account changes.
+            runtime::models::cli_options(kind, &settings)
+                .context("无法使用本轮选择的模型或推理级别，请重新选择")?;
+        }
+        resolve_command(kind)
+    })?;
     run_command(
         command,
         kind,
@@ -185,6 +326,7 @@ pub(crate) fn run_turn(
         mode,
         cancelled,
         TURN_TIMEOUT,
+        selection,
     )
 }
 
@@ -340,10 +482,18 @@ fn run_command(
     mode: TurnMode,
     cancelled: &AtomicBool,
     timeout: Duration,
+    selection: &Selection,
 ) -> Result<TurnOutput> {
     command.current_dir(cwd);
-    let input = prepare_turn(&mut command, kind, prompt, prior_session, mode)?;
-    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
+    let input = before_native_turn(prepare_turn(
+        &mut command,
+        kind,
+        prompt,
+        prior_session,
+        mode,
+        selection,
+    ))?;
+    check_before_native_turn(cancelled)?;
     let operation = format!("{} 圆桌回合", kind.as_str());
     let output = crate::title_summary::run_cli_until_cancelled(
         command,

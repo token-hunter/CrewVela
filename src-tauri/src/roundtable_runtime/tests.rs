@@ -31,6 +31,7 @@ fn all_three_transports_preserve_the_exact_prompt_and_native_session_id() {
             TurnMode::Review,
             &AtomicBool::new(false),
             Duration::from_secs(10),
+            &Selection::default(),
         )
         .unwrap();
         assert_eq!(result.native_session_id.as_deref(), Some(SESSION));
@@ -45,6 +46,85 @@ fn all_three_transports_preserve_the_exact_prompt_and_native_session_id() {
             assert!(checks[0]["exitCode"].is_null());
         }
         assert!(!result.permissions_limited);
+    }
+}
+
+#[test]
+fn explicit_selection_reaches_each_cli_without_changing_its_resume_or_permission_modes() {
+    let selection = Selection {
+        model: Some("fixture/model".into()),
+        reasoning: Some("high".into()),
+    };
+    for kind in [
+        AgentRuntimeKind::ClaudeCode,
+        AgentRuntimeKind::Codex,
+        AgentRuntimeKind::Antigravity,
+    ] {
+        let turn = run_command(
+            fixture_for(kind, "options"),
+            kind,
+            &std::env::temp_dir(),
+            "保持中文与换行\n& this is literal | echo NEVER 🚀",
+            Some(SESSION),
+            TurnMode::Review,
+            &AtomicBool::new(false),
+            Duration::from_secs(10),
+            &selection,
+        )
+        .unwrap();
+        assert_eq!(turn.native_session_id.as_deref(), Some(SESSION));
+        assert_eq!(turn.text, FIXTURE_REPLY);
+    }
+}
+
+#[test]
+fn starting_a_turn_keeps_defaults_and_rejects_invalid_selected_models_or_efforts() {
+    let mut command = Command::new("fixture");
+    prepare_turn(
+        &mut command,
+        AgentRuntimeKind::Codex,
+        "hello",
+        None,
+        TurnMode::Development,
+        &Selection::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [
+            "exec",
+            "--sandbox",
+            "workspace-write",
+            "--color",
+            "never",
+            "--json",
+            "--skip-git-repo-check",
+            "-"
+        ],
+    );
+    for selection in [
+        Selection {
+            model: Some("--help".into()),
+            reasoning: None,
+        },
+        Selection {
+            model: None,
+            reasoning: Some("high;exit".into()),
+        },
+    ] {
+        let mut command = Command::new("fixture");
+        assert!(prepare_turn(
+            &mut command,
+            AgentRuntimeKind::Codex,
+            "hello",
+            None,
+            TurnMode::Development,
+            &selection,
+        )
+        .is_err());
+        assert!(command
+            .get_args()
+            .all(|argument| argument != "--model" && argument != "--config"));
     }
 }
 
@@ -66,6 +146,7 @@ fn native_failures_missing_end_and_wrong_resume_identity_are_not_answers() {
             TurnMode::Review,
             &AtomicBool::new(false),
             Duration::from_secs(10),
+            &Selection::default(),
         )
         .err()
         .expect("fixture should fail");
@@ -87,6 +168,7 @@ fn denied_tool_is_reported_without_discarding_partial_work() {
         TurnMode::Review,
         &AtomicBool::new(false),
         Duration::from_secs(10),
+        &Selection::default(),
     )
     .unwrap();
     assert!(result.permissions_limited);
@@ -116,6 +198,7 @@ fn cancellation_and_timeouts_close_the_native_process() {
                 TurnMode::Development,
                 &flag,
                 Duration::from_millis(limit),
+                &Selection::default(),
             )
             .err()
             .expect("run must be interrupted");
@@ -134,6 +217,7 @@ fn invalid_prior_session_ids_cannot_be_interpreted_as_cli_arguments() {
         "hello",
         Some("--last"),
         TurnMode::Development,
+        &Selection::default(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("ID 无效"));
@@ -209,13 +293,22 @@ fn user_test_command_is_an_exact_wire_value_and_uses_read_only_for_the_reporter(
     ] {
         let mut normal = Command::new("unused");
         let mut after_user_test = Command::new("unused");
-        prepare_turn(&mut normal, kind, "fixture", None, TurnMode::Test(None)).unwrap();
+        prepare_turn(
+            &mut normal,
+            kind,
+            "fixture",
+            None,
+            TurnMode::Test(None),
+            &Selection::default(),
+        )
+        .unwrap();
         prepare_turn(
             &mut after_user_test,
             kind,
             "fixture",
             None,
             TurnMode::Test(Some(TestCommand::Node)),
+            &Selection::default(),
         )
         .unwrap();
         assert!(!normal

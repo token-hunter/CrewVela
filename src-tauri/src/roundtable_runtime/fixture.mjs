@@ -16,7 +16,7 @@ if (scenario === "auth") {
     emit({type: "turn.failed", error: {message: "401 Unauthorized DO_NOT_EXPOSE_SECRET"}});
     process.exit(1);
 }
-if (scenario === "success") {
+if (scenario === "success" || scenario === "options") {
     assert(args.includes(session));
     assert(!args.includes("--dangerously-skip-permissions"));
     if (kind === "antigravity") {
@@ -27,6 +27,18 @@ if (scenario === "success") {
         assert.equal(frame.message.content[0].text, expectedPrompt);
     } else {
         assert.equal(prompt, expectedPrompt);
+    }
+}
+
+if (scenario === "options") {
+    assert.equal(args[args.indexOf("--model") + 1], "fixture/model");
+    if (kind === "codex") {
+        assert.equal(args[args.indexOf("--config") + 1], 'model_reasoning_effort="high"');
+        assert(args.indexOf("--model") < args.indexOf("resume"));
+        assert(args.indexOf("--config") < args.indexOf("resume"));
+        assert.equal(args.at(-1), "-");
+    } else {
+        assert.equal(args[args.indexOf("--effort") + 1], "high");
     }
 }
 

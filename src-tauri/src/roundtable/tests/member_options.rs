@@ -1,0 +1,389 @@
+use super::*;
+
+#[test]
+fn preflight_rejection_keeps_the_native_session_for_retry_and_followup() {
+    let fixture = Fixture::new(false);
+    let (observed, receipts) = mpsc::channel();
+    let fail_once = AtomicBool::new(true);
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, _, selection| {
+        observed.send(prior.map(str::to_owned))?;
+        if selection.is_custom() && fail_once.swap(false, Ordering::AcqRel) {
+            return roundtable_runtime::before_native_turn(Err(anyhow!(
+                "模型目录变化，请重新选择"
+            )));
+        }
+        Ok(output("fixture reply", NATIVE_CODEX))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(),
+        runner,
+        RuntimeAdmission::default(),
+    )
+    .unwrap();
+    let thread_id = manager
+        .send(
+            fixture.request("first", Agent::Codex, "start"),
+            fixture.sessions(),
+        )
+        .unwrap()
+        .summary
+        .id;
+    let first = await_round(&manager, &thread_id);
+    let original_step_id = &first.rounds[0].steps[0].id;
+    assert_eq!(receipts.recv().unwrap(), None);
+
+    let mut next = fixture.request("stale-model", Agent::Codex, "continue");
+    next.thread_id = Some(thread_id.clone());
+    next.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            model: Some("gpt-5".into()),
+            ..AgentOptions::default()
+        },
+    );
+    manager.send(next, fixture.sessions()).unwrap();
+    let failed = await_round(&manager, &thread_id);
+    assert_eq!(failed.rounds[1].steps[0].status, Status::Failed);
+    assert!(failed.rounds[1].steps[0].native_turn_not_started);
+    assert_eq!(receipts.recv().unwrap().as_deref(), Some(NATIVE_CODEX));
+    {
+        let state = manager.lock().unwrap();
+        let stored = read_thread(&state.connection, &thread_id).unwrap();
+        assert_eq!(&stored.native[&Agent::Codex].last_step, original_step_id);
+    }
+
+    manager
+        .retry(
+            &thread_id,
+            &failed.rounds[1].id,
+            "retry-model",
+            None,
+            fixture.sessions(),
+        )
+        .unwrap();
+    let retried = await_round(&manager, &thread_id);
+    assert_eq!(retried.rounds[2].steps[0].status, Status::Completed);
+    assert_eq!(receipts.recv().unwrap().as_deref(), Some(NATIVE_CODEX));
+}
+
+#[test]
+fn stop_releases_the_directory_while_catalog_checks_are_still_running() {
+    let fixture = Fixture::new(false);
+    let (started, scanning) = mpsc::channel();
+    let (finish_probe, release_probe) = mpsc::channel();
+    let release_probe = Mutex::new(Some(release_probe));
+    let (observed, receipts) = mpsc::channel();
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, cancelled, selection| {
+        if selection.is_custom() {
+            let release_probe = release_probe.lock().unwrap().take().unwrap();
+            let started = started.clone();
+            roundtable_runtime::wait_preflight(cancelled, move || {
+                started.send(())?;
+                release_probe.recv_timeout(Duration::from_secs(15))?;
+                Ok(())
+            })?;
+            panic!("a cancelled preflight must never enter the CLI");
+        }
+        observed.send(prior.map(str::to_owned))?;
+        Ok(output("fixture reply", NATIVE_CODEX))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(),
+        runner,
+        RuntimeAdmission::default(),
+    )
+    .unwrap();
+    let thread_id = manager
+        .send(
+            fixture.request("first", Agent::Codex, "start"),
+            fixture.sessions(),
+        )
+        .unwrap()
+        .summary
+        .id;
+    await_round(&manager, &thread_id);
+    assert_eq!(receipts.recv().unwrap(), None);
+
+    let mut next = fixture.request("waiting-catalog", Agent::Codex, "continue");
+    next.thread_id = Some(thread_id.clone());
+    next.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            model: Some("gpt-5".into()),
+            ..AgentOptions::default()
+        },
+    );
+    let submitted = manager.send(next, fixture.sessions()).unwrap();
+    scanning.recv_timeout(Duration::from_secs(4)).unwrap();
+    manager.stop(&thread_id, &submitted.rounds[1].id).unwrap();
+    let stopped = await_round_with_timeout(&manager, &thread_id, Duration::from_secs(4));
+    assert_eq!(stopped.rounds[1].steps[0].status, Status::Cancelled);
+    assert!(stopped.rounds[1].steps[0].native_turn_not_started);
+
+    let mut next = fixture.request("continue-again", Agent::Codex, "continue again");
+    next.thread_id = Some(thread_id.clone());
+    manager.send(next, fixture.sessions()).unwrap();
+    let completed = await_round_with_timeout(&manager, &thread_id, Duration::from_secs(4));
+    assert_eq!(completed.rounds[2].steps[0].status, Status::Completed);
+    assert_eq!(receipts.recv().unwrap().as_deref(), Some(NATIVE_CODEX));
+    finish_probe.send(()).unwrap();
+}
+
+#[test]
+fn wires_only_options_for_executing_members_and_preserves_old_request_fingerprints() {
+    let fixture = Fixture::new(false);
+    let mut request = fixture.request("wire", Agent::Codex, "check this");
+    let old = serde_json::json!({
+        "requestId": "wire",
+        "threadId": null,
+        "directory": fixture.work.to_string_lossy(),
+        "text": "check this",
+        "primary": "codex",
+        "recipients": [],
+        "mode": "reply"
+    });
+    assert_eq!(serde_json::to_value(&request).unwrap(), old);
+    assert!(serde_json::from_value::<SendRequest>(old)
+        .unwrap()
+        .per_agent
+        .is_empty());
+    let fingerprint = serde_json::to_string(&request).unwrap();
+
+    request
+        .per_agent
+        .insert(Agent::Codex, AgentOptions::default());
+    request.per_agent.insert(
+        Agent::ClaudeCode,
+        AgentOptions {
+            model: Some("saved-for-another-turn".into()),
+            ..AgentOptions::default()
+        },
+    );
+    request.normalize_agent_options().unwrap();
+    assert_eq!(serde_json::to_string(&request).unwrap(), fingerprint);
+
+    request.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            model: Some("--help".into()),
+            ..AgentOptions::default()
+        },
+    );
+    assert!(request.normalize_agent_options().is_err());
+    request.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            skills: vec!["abc".into(), "def".into()],
+            ..AgentOptions::default()
+        },
+    );
+    assert!(request.normalize_agent_options().is_err());
+}
+
+#[test]
+fn skill_only_messages_need_a_skill_on_the_member_who_starts_work() {
+    let fixture = Fixture::new(false);
+    let mut request = fixture.request("skill-only", Agent::Codex, "");
+    assert!(queue::PendingMessage::new(&request).is_err());
+    request.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            skills: vec!["abc".into()],
+            ..AgentOptions::default()
+        },
+    );
+    let one = queue::PendingMessage::new(&request).unwrap().into_round();
+    assert!(one.text.is_empty());
+    assert_eq!(one.per_agent[&Agent::Codex].skills, ["abc"]);
+    request.recipients = vec![Agent::Codex, Agent::ClaudeCode];
+    assert!(queue::PendingMessage::new(&request).is_err());
+    request.mode = Mode::Collaborate;
+    let collaboration = queue::PendingMessage::new(&request).unwrap().into_round();
+    assert_eq!(collaboration.steps.len(), 2);
+    assert!(!collaboration.per_agent.contains_key(&Agent::ClaudeCode));
+}
+
+#[test]
+fn skill_identifiers_stay_in_the_target_step_and_out_of_shared_handoff_text() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|_, _, _, _, _, _| panic!("this test does not dispatch a CLI")),
+    )
+    .unwrap();
+    let mut request = fixture.request("scoped-skill", Agent::ClaudeCode, "实际任务");
+    request.mode = Mode::Collaborate;
+    request.recipients.push(Agent::Codex);
+    let skill_id = "claude-skill-must-not-be-shared";
+    request.per_agent.insert(
+        Agent::ClaudeCode,
+        AgentOptions {
+            skills: vec![skill_id.into()],
+            ..AgentOptions::default()
+        },
+    );
+    request.normalize_agent_options().unwrap();
+    let mut stored = StoredThread::new(
+        fixture.work.display().to_string(),
+        request.primary,
+        &request.text,
+    );
+    let (execution, _) = stored.prepare_execution(
+        queue::PendingMessage::new(&request).unwrap().into_round(),
+        Project::new(fixture.work.clone()),
+    );
+    save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
+
+    let implementer = manager.prepare_step(&execution).unwrap().unwrap();
+    assert_eq!(implementer.options.skills, [skill_id]);
+    assert!(!implementer.prompt.contains(skill_id));
+    assert!(implementer.prompt.ends_with(&request.text));
+    assert!(manager
+        .complete_step(
+            &execution,
+            &implementer.step.id,
+            Ok(output("实现结果", NATIVE_CLAUDE)),
+            false,
+            None,
+            None,
+        )
+        .unwrap());
+    let reviewer = manager.prepare_step(&execution).unwrap().unwrap();
+    assert_eq!(reviewer.step.agent, Agent::Codex);
+    assert!(reviewer.options.skills.is_empty());
+    assert!(!reviewer.prompt.contains(skill_id));
+    assert!(reviewer.prompt.contains("实现结果"));
+    assert!(reviewer.prompt.ends_with(&request.text));
+}
+
+#[test]
+fn restores_queued_member_models_and_retries_only_the_failed_member() {
+    let fixture = Fixture::new(false);
+    let (observed, receive) = mpsc::channel();
+    let fail_once = AtomicBool::new(true);
+    let run: Arc<ConfiguredRunner> = Arc::new(move |kind, _, _, prior, _, _, selection| {
+        observed.send((
+            kind,
+            prior.map(str::to_owned),
+            selection.model.clone(),
+            selection.reasoning.clone(),
+        ))?;
+        if selection.model.as_deref() == Some("gpt-5") && fail_once.swap(false, Ordering::AcqRel) {
+            return Err(anyhow!("模拟 Codex 请求失败"));
+        }
+        let native_id = match kind {
+            AgentRuntimeKind::ClaudeCode => NATIVE_CLAUDE,
+            _ => NATIVE_CODEX,
+        };
+        Ok(output("fixture reply", native_id))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(),
+        run.clone(),
+        RuntimeAdmission::default(),
+    )
+    .unwrap();
+    let first = manager
+        .send(
+            fixture.request("one", Agent::Codex, "start"),
+            fixture.sessions(),
+        )
+        .unwrap();
+    let thread_id = first.summary.id;
+    await_round(&manager, &thread_id);
+
+    let mut next = fixture.request("two", Agent::Codex, "review");
+    next.thread_id = Some(thread_id.clone());
+    next.recipients = vec![Agent::Codex, Agent::ClaudeCode];
+    next.per_agent.insert(
+        Agent::Codex,
+        AgentOptions {
+            model: Some("gpt-5".into()),
+            reasoning: Some("high".into()),
+            skills: Vec::new(),
+        },
+    );
+    next.per_agent.insert(
+        Agent::ClaudeCode,
+        AgentOptions {
+            model: Some("sonnet".into()),
+            reasoning: Some("medium".into()),
+            skills: Vec::new(),
+        },
+    );
+    next.per_agent.insert(
+        Agent::Antigravity,
+        AgentOptions {
+            model: Some("ignored".into()),
+            ..AgentOptions::default()
+        },
+    );
+    let queued = manager.queue_message(next.clone()).unwrap();
+    assert!(queued.queue_paused);
+    let mut different = next.clone();
+    different
+        .per_agent
+        .get_mut(&Agent::Codex)
+        .unwrap()
+        .reasoning = Some("low".into());
+    assert!(manager.queue_message(different).is_err());
+    next.per_agent.remove(&Agent::Antigravity);
+    assert_eq!(
+        manager.queue_message(next).unwrap().pending_messages.len(),
+        1
+    );
+    drop(manager);
+
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(),
+        run,
+        RuntimeAdmission::default(),
+    )
+    .unwrap();
+    let wire = serde_json::to_value(manager.thread(&thread_id).unwrap()).unwrap();
+    let options = &wire["pendingMessages"][0]["perAgent"];
+    assert_eq!(options["codex"]["model"], "gpt-5");
+    assert_eq!(options["claude_code"]["reasoning"], "medium");
+    assert!(options["antigravity"].is_null());
+    manager
+        .resume_queue(&thread_id, "two", fixture.sessions())
+        .unwrap();
+    let thread = await_round(&manager, &thread_id);
+    let round = &thread.rounds[1];
+    assert_eq!(round.steps[0].status, Status::Failed);
+    assert_eq!(round.steps[1].status, Status::Completed);
+
+    manager
+        .retry(&thread_id, &round.id, "retry-two", None, fixture.sessions())
+        .unwrap();
+    let thread = await_round(&manager, &thread_id);
+    assert_eq!(thread.rounds[2].steps.len(), 1);
+    assert_eq!(thread.rounds[2].steps[0].status, Status::Completed);
+    assert_eq!(thread.rounds[2].per_agent.len(), 1);
+
+    let observations: Vec<_> = receive.try_iter().collect();
+    assert_eq!(
+        observations,
+        vec![
+            (AgentRuntimeKind::Codex, None, None, None),
+            (
+                AgentRuntimeKind::Codex,
+                Some(NATIVE_CODEX.into()),
+                Some("gpt-5".into()),
+                Some("high".into())
+            ),
+            (
+                AgentRuntimeKind::ClaudeCode,
+                None,
+                Some("sonnet".into()),
+                Some("medium".into())
+            ),
+            (
+                AgentRuntimeKind::Codex,
+                None,
+                Some("gpt-5".into()),
+                Some("high".into())
+            ),
+        ]
+    );
+}

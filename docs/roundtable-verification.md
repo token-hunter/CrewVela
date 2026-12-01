@@ -22,6 +22,12 @@ Windows EXE 首次启动时即可输入任务，也能从左下角进入设置�
 
 ## 真实 CLI 与浏览器分别验什么
 
+圆桌输入框的模型、推理等级及技能有一条独立的三成员验收。它在临时项目中为每个 CLI 写入一个带随机标记的技能，然后通过同一条圆桌消息发送三个不同的选择。验收要求每位成员返回自己技能中的标记和原消息标记，并核对重新打开数据库后仍保存对应选项。在已登录三种 CLI 的 Windows 上可运行以下命令（会发起真实模型请求）。
+
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib live_roundtable_model_reasoning_and_skill_selection -- --ignored --nocapture
+```
+
 移植后在 Windows 通过 436 项前端测试、734 项 Rust 测试和 10 组浏览器交互回归。Rust 默认套件另有 52 项标记为忽略，其中两项实际圆桌 CLI 用例已单独运行并通过，合计 115.50 秒。浏览器回归驱动真实 React 界面，用模拟 IPC 重现慢回执和失败。另用隔离数据启动发行版 EXE，在 WebView 中输入首句草稿、打开设置，并从保存的历史查看待发队列、继续按钮及成员接力回执。隔离模式停用真实账号，因此桌面窗口验证止于发送前；下述三 CLI 实测从生产后端入口发起。
 
 已登录三种 CLI 的开发机可显式运行下面的真实协作测试。它使用临时 Git 仓库，会产生实际模型请求和本机原生会话。Claude Code 修改文件，Codex 审查固定的差异，在本轮显式选择的 `node --test` 由 CrewVela 在临时仓库运行，Google Antigravity 接收退出回执并报告；随后再切到 Codex 验证同一条对话的上下文。

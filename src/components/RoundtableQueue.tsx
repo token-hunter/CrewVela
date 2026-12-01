@@ -36,16 +36,19 @@ export function RoundtableQueue({ t, messages, paused, pauseReason, working, bus
       {messages.map(message => {
         const agents = message.mode === "collaborate" || !message.recipients.length
           ? [...new Set([message.primary, ...message.recipients])] : message.recipients;
+        const text = message.text.trim() ? message.text : t("技能调用");
         return <li key={message.id}>
           <details>
             <summary>
-              <span className="roundtable-queued-preview">{message.text}</span>
+              <span className="roundtable-queued-preview">{text}</span>
               <span className="roundtable-queued-collapse">{t("收起消息")}</span>
             </summary>
-            <p className="roundtable-queued-text">{message.text}</p>
+            <p className="roundtable-queued-text">{text}</p>
           </details>
           <p className="roundtable-queued-targets">
-            {t(message.mode === "collaborate" ? "分工协作" : "独立回复")} · {agents.map(agent => ROUNDTABLE_LABELS[agent]).join(" · ")}
+            {t(message.mode === "collaborate" ? "分工协作" : "独立回复")} · {agents.map(agent =>
+              ROUNDTABLE_LABELS[agent] + (message.perAgent?.[agent]?.skills?.length ? ` (${t("技能调用")})` : "")
+            ).join(" · ")}
             {message.testCommand && <> · <code>{message.testCommand}</code></>}
           </p>
           <button type="button" className="roundtable-icon-button" disabled={busy}

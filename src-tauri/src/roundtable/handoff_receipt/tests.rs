@@ -16,6 +16,7 @@ fn round(text: &str, primary: Agent, mode: Mode, steps: Vec<Step>) -> Round {
         handoff: None,
         retry_of: None,
         steps,
+        per_agent: Default::default(),
     }
 }
 

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chat_turn_changes::{TurnChanges, TurnCheck, WorktreeSnapshot};
-use crate::roundtable_runtime::{self, TestCommand, TurnMode, TurnOutput};
+use crate::roundtable_runtime::{self, NativeTurnNotStarted, TestCommand, TurnMode, TurnOutput};
+use crate::runtime::models::Selection;
 use crate::runtime::{external_command_path, AgentRuntimeKind};
 use crate::runtime_admission::RuntimeAdmission;
 use crate::sessions::{SessionManager, SessionStatus};
@@ -34,7 +35,7 @@ pub(crate) enum Agent {
 impl Agent {
     const ALL: [Self; 3] = [Self::Codex, Self::ClaudeCode, Self::Antigravity];
 
-    fn kind(self) -> AgentRuntimeKind {
+    pub(crate) fn kind(self) -> AgentRuntimeKind {
         match self {
             Self::Codex => AgentRuntimeKind::Codex,
             Self::ClaudeCode => AgentRuntimeKind::ClaudeCode,
@@ -119,6 +120,8 @@ struct Step {
     project_test: Option<TurnCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handoff_context: Option<HandoffContext>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_turn_not_started: bool,
 }
 
 impl Step {
@@ -134,6 +137,7 @@ impl Step {
             changes_note: None,
             project_test: None,
             handoff_context: None,
+            native_turn_not_started: false,
         }
     }
 }
@@ -159,6 +163,8 @@ struct Round {
     handoff: Option<Handoff>,
     retry_of: Option<String>,
     steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    per_agent: BTreeMap<Agent, AgentOptions>,
 }
 
 impl Round {
@@ -225,7 +231,11 @@ struct StoredThread {
 
 impl StoredThread {
     fn new(directory: String, primary: Agent, text: &str) -> Self {
-        let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = if text.is_empty() {
+            "技能调用".to_owned()
+        } else {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
         Self {
             data: Thread {
                 summary: ThreadSummary {
@@ -277,6 +287,7 @@ impl StoredThread {
                     .iter()
                     .find(|step| step.status != Status::Completed)
             })
+            .filter(|step| !step.native_turn_not_started)
             .map(|step| step.agent)
         {
             // An incomplete native turn may have advanced its local history
@@ -311,6 +322,64 @@ pub(crate) struct SendRequest {
     mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     test_command: Option<TestCommand>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    per_agent: BTreeMap<Agent, AgentOptions>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AgentOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<String>,
+}
+
+impl AgentOptions {
+    fn is_empty(&self) -> bool {
+        self.model.is_none() && self.reasoning.is_none() && self.skills.is_empty()
+    }
+
+    fn model_selection(&self) -> Selection {
+        Selection {
+            model: self.model.clone(),
+            reasoning: self.reasoning.clone(),
+        }
+    }
+}
+
+impl SendRequest {
+    fn normalize_agent_options(&mut self) -> Result<()> {
+        ensure!(
+            self.recipients.len() <= Agent::ALL.len(),
+            "最多可选择 3 个回复成员"
+        );
+        if self.per_agent.is_empty() {
+            return Ok(());
+        }
+        let steps = plan_steps(self.mode, self.primary, &self.recipients);
+        self.per_agent.retain(|agent, options| {
+            !options.is_empty() && steps.iter().any(|(member, _)| member == agent)
+        });
+        for (&agent, options) in &self.per_agent {
+            crate::runtime_launch::validate_models(
+                agent.kind().as_str(),
+                &options.model_selection(),
+            )
+            .with_context(|| format!("{} 的模型选项无效", agent.name()))?;
+            ensure!(options.skills.len() <= 1, "每位成员一次只能调用一个技能");
+            ensure!(
+                options.skills.iter().all(|id| {
+                    !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+                }),
+                "{} 的技能标识无效",
+                agent.name()
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -364,14 +433,26 @@ struct Shared {
     changed: Condvar,
 }
 
+#[cfg(test)]
 type Runner = dyn Fn(AgentRuntimeKind, &Path, &str, Option<&str>, TurnMode, &AtomicBool) -> Result<TurnOutput>
+    + Send
+    + Sync;
+type ConfiguredRunner = dyn Fn(
+        AgentRuntimeKind,
+        &Path,
+        &str,
+        Option<&str>,
+        TurnMode,
+        &AtomicBool,
+        &Selection,
+    ) -> Result<TurnOutput>
     + Send
     + Sync;
 
 #[derive(Clone)]
 pub(crate) struct RoundtableManager {
     shared: Arc<Shared>,
-    run_turn: Arc<Runner>,
+    run_turn: Arc<ConfiguredRunner>,
     admission: RuntimeAdmission,
     #[cfg(test)]
     queue_probe_hook: Option<Arc<queue::ProbeHook>>,
@@ -391,7 +472,7 @@ impl RoundtableState {
         Self(
             RoundtableManager::with_runner_and_admission(
                 path,
-                Arc::new(roundtable_runtime::run_turn),
+                Arc::new(roundtable_runtime::run_turn_with_options),
                 admission,
             )
             .map_err(|error| format!("{error:#}")),
@@ -410,6 +491,13 @@ struct Execution {
     git_root: Option<PathBuf>,
     test_command: Option<TestCommand>,
     cancelled: Arc<AtomicBool>,
+}
+
+struct PreparedStep {
+    step: Step,
+    prompt: String,
+    native_session: Option<String>,
+    options: AgentOptions,
 }
 
 struct Project {
@@ -649,17 +737,27 @@ fn read_step_evidence(
 impl RoundtableManager {
     #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        Self::with_runner(path, Arc::new(roundtable_runtime::run_turn))
+        Self::with_runner_and_admission(
+            path,
+            Arc::new(roundtable_runtime::run_turn_with_options),
+            RuntimeAdmission::default(),
+        )
     }
 
     #[cfg(test)]
     fn with_runner(path: &Path, run_turn: Arc<Runner>) -> Result<Self> {
-        Self::with_runner_and_admission(path, run_turn, RuntimeAdmission::default())
+        Self::with_runner_and_admission(
+            path,
+            Arc::new(move |kind, cwd, prompt, session, mode, cancelled, _| {
+                run_turn(kind, cwd, prompt, session, mode, cancelled)
+            }),
+            RuntimeAdmission::default(),
+        )
     }
 
     fn with_runner_and_admission(
         path: &Path,
-        run_turn: Arc<Runner>,
+        run_turn: Arc<ConfiguredRunner>,
         admission: RuntimeAdmission,
     ) -> Result<Self> {
         let mut connection = Connection::open(path).context("打开圆桌对话数据库失败")?;
@@ -793,8 +891,13 @@ impl RoundtableManager {
             .transpose()
     }
 
-    pub(crate) fn send(&self, request: SendRequest, sessions: SessionManager) -> Result<Thread> {
+    pub(crate) fn send(
+        &self,
+        mut request: SendRequest,
+        sessions: SessionManager,
+    ) -> Result<Thread> {
         validate_request_id(&request.request_id)?;
+        request.normalize_agent_options()?;
         let fingerprint = serde_json::to_string(&request)?;
         if let Some(thread) =
             self.existing_request(&self.lock()?.connection, &request.request_id, &fingerprint)?
@@ -878,6 +981,12 @@ impl RoundtableManager {
             created_at: now(),
             handoff: None,
             retry_of: Some(round_id.to_owned()),
+            per_agent: original
+                .per_agent
+                .iter()
+                .filter(|(agent, _)| steps.iter().any(|step| step.agent == **agent))
+                .map(|(&agent, options)| (agent, options.clone()))
+                .collect(),
             steps,
         };
         let directory = selected_directory(&stored.data.summary.directory)?;
@@ -1078,9 +1187,13 @@ impl RoundtableManager {
         };
         let result = (|| -> Result<()> {
             let mut stored = read_thread(&inner.connection, thread_id)?;
-            stored
-                .round_mut(round_id)?
-                .stop_remaining(Status::Interrupted, &format!("{error:#}"));
+            let round = stored.round_mut(round_id)?;
+            if error.is::<NativeTurnNotStarted>() {
+                if let Some(step) = round.steps.iter_mut().find(|step| step.status.active()) {
+                    step.native_turn_not_started = true;
+                }
+            }
+            round.stop_remaining(Status::Interrupted, &format!("{error:#}"));
             stored
                 .data
                 .pause_queue("上一轮中断，待发消息需要手动继续。");
@@ -1107,36 +1220,65 @@ impl RoundtableManager {
 
     fn execute(&self, execution: &Execution, sessions: &SessionManager) -> Result<()> {
         loop {
-            let Some((step, mut prompt, native_session)) = self.prepare_step(execution)? else {
+            let Some(PreparedStep {
+                step,
+                mut prompt,
+                native_session,
+                options,
+            }) = self.prepare_step(execution)?
+            else {
                 return Ok(());
             };
             let evidence = capture_before(execution, sessions);
             let mut checks = Vec::new();
             let mut result = (|| -> Result<TurnOutput> {
-                ensure!(!execution.cancelled.load(Ordering::Acquire), "已取消");
+                let kind = step.agent.kind();
+                let selection = options.model_selection();
+                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
+                if !options.skills.is_empty() {
+                    let directory = execution.directory.clone();
+                    let skills = options.skills;
+                    let invocation =
+                        roundtable_runtime::wait_preflight(&execution.cancelled, move || {
+                            crate::roundtable_skills::invocation(kind, &directory, &skills)
+                        })?;
+                    if !invocation.is_empty() {
+                        prompt.insert_str(0, &format!("{invocation}\n\n"));
+                    }
+                }
+                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
                 if let TurnMode::Test(Some(command)) = step.role.mode(execution.test_command) {
-                    let receipt = roundtable_runtime::run_project_test(
+                    let receipt = match roundtable_runtime::run_project_test(
                         &execution.directory,
                         command,
                         &execution.cancelled,
+                    ) {
+                        Err(error) if stop_unverified(&error) => return Err(error),
+                        result => roundtable_runtime::before_native_turn(result)?,
+                    };
+                    roundtable_runtime::before_native_turn(
+                        self.record_project_test(execution, &step.id, &receipt),
                     )?;
-                    self.record_project_test(execution, &step.id, &receipt)?;
                     // An actual exit must survive a later native response failure.
                     prompt.push('\n');
                     prompt.push_str(&roundtable_runtime::project_test_context(&receipt));
                     checks.push(receipt);
                 }
-                ensure!(!execution.cancelled.load(Ordering::Acquire), "已取消");
+                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
                 if let Some(context) = &step.handoff_context {
-                    self.record_handoff_context(execution, &step.id, context)?;
+                    roundtable_runtime::before_native_turn(
+                        self.record_handoff_context(execution, &step.id, context),
+                    )?;
                 }
+                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
                 (self.run_turn)(
-                    step.agent.kind(),
+                    kind,
                     &execution.directory,
                     &prompt,
                     native_session.as_deref(),
                     step.role.mode(execution.test_command),
                     &execution.cancelled,
+                    &selection,
                 )
             })();
             let cancelled = execution.cancelled.load(Ordering::Acquire);
@@ -1195,16 +1337,19 @@ impl RoundtableManager {
         save_thread(&inner.connection, &stored)
     }
 
-    fn prepare_step(
-        &self,
-        execution: &Execution,
-    ) -> Result<Option<(Step, String, Option<String>)>> {
+    fn prepare_step(&self, execution: &Execution) -> Result<Option<PreparedStep>> {
         let inner = self.lock()?;
         let mut stored = read_thread(&inner.connection, &execution.thread_id)?;
         if execution.cancelled.load(Ordering::Acquire) {
-            stored
-                .round_mut(&execution.round_id)?
-                .stop_remaining(Status::Cancelled, "本次执行已取消");
+            let round = stored.round_mut(&execution.round_id)?;
+            if let Some(step) = round
+                .steps
+                .iter_mut()
+                .find(|step| step.status == Status::Queued)
+            {
+                step.native_turn_not_started = true;
+            }
+            round.stop_remaining(Status::Cancelled, "本次执行已取消");
             save_thread(&inner.connection, &stored)?;
             return Ok(None);
         }
@@ -1224,6 +1369,12 @@ impl RoundtableManager {
             step.clone()
         };
         let previous = stored.native.get(&step.agent);
+        let options = stored
+            .round(&execution.round_id)?
+            .per_agent
+            .get(&step.agent)
+            .cloned()
+            .unwrap_or_default();
         let (prompt, context) = build_prompt(
             &inner.connection,
             &stored,
@@ -1233,11 +1384,12 @@ impl RoundtableManager {
         )?;
         save_thread(&inner.connection, &stored)?;
         step.handoff_context = context;
-        Ok(Some((
+        Ok(Some(PreparedStep {
             step,
             prompt,
-            previous.map(|session| session.id.clone()),
-        )))
+            native_session: previous.map(|session| session.id.clone()),
+            options,
+        }))
     }
 
     fn complete_step(
@@ -1290,6 +1442,7 @@ impl RoundtableManager {
                 }
             }
             Err(error) => {
+                step.native_turn_not_started = error.is::<NativeTurnNotStarted>();
                 step.status = if cancelled {
                     Status::Cancelled
                 } else {
@@ -1329,7 +1482,7 @@ impl RoundtableManager {
         let pending = round.status.active();
         if let Some((agent, receipt)) = native.filter(|_| !failed && !stopped) {
             stored.native.insert(agent, receipt);
-        } else {
+        } else if !evidence_step.native_turn_not_started {
             stored.native.remove(&evidence_step.agent);
         }
         stored.data.summary.updated_at = now();

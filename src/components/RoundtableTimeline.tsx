@@ -32,9 +32,10 @@ interface Props {
   onRetry: (roundId: string, command?: RoundtableTestCommand) => void;
 }
 
-function RoundtableReply({ t, step, collaborate, selected, onDiff }: {
+function RoundtableReply({ t, step, config, collaborate, selected, onDiff }: {
   t: RoundtableText;
   step: RoundtableStep;
+  config?: NonNullable<RoundtableRound["perAgent"]>[RoundtableStep["agent"]];
   collaborate: boolean;
   selected: boolean;
   onDiff: () => void;
@@ -47,6 +48,9 @@ function RoundtableReply({ t, step, collaborate, selected, onDiff }: {
       <div className="roundtable-message-author">
         <strong>{ROUNDTABLE_LABELS[step.agent]}</strong>
         {collaborate && <span>{t(roleText[step.role])}</span>}
+        {config?.model && <code title={`${t("模型")} · ${config.model}`}>{config.model}</code>}
+        {config?.reasoning && <code title={`${t("推理等级")} · ${config.reasoning}`}>{config.reasoning}</code>}
+        {!!config?.skills?.length && <span>{t("技能调用")}</span>}
         {(step.status !== "completed" || collaborate) && <span className="roundtable-step-state">
           {step.status === "completed" && <CheckCircle size={15} />}
           {step.status === "failed" && <WarningCircle size={15} />}
@@ -80,7 +84,8 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
     && !thread.rounds.some(candidate => candidate.retryOf === round.id);
   const canRetry = retryable && !thread.rounds.some(candidate => isRoundActive(candidate.status));
   const retryCommand = canRetry && round.steps.some(step => step.role === "test" && step.status !== "completed") ? round.testCommand : null;
-  return <article className="roundtable-turn" aria-label={round.text}>
+  const message = round.text.trim() ? round.text : t("技能调用");
+  return <article className="roundtable-turn" aria-label={message}>
     {round.handoff && <div className="roundtable-handoff">
       <ArrowRight size={16} />
       <span>{t("主 Agent 已切换")}</span>
@@ -90,7 +95,7 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
       : <div className="roundtable-user-message">
         <UserCircle size={34} weight="fill" />
         <div><div className="roundtable-message-author"><strong>{t("我")}</strong><time>{formatRoundtableTime(round.createdAt)}</time></div>
-          <p className="roundtable-user-bubble"><RoundtableMentionText text={round.text} /></p></div>
+          <p className="roundtable-user-bubble"><RoundtableMentionText text={message} /></p></div>
       </div>}
     {round.steps.length > 1 && <div className="roundtable-reply-group-label">
       <UsersThree size={18} />
@@ -100,7 +105,7 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
       <Terminal size={16} />{t("本轮由 CrewVela 在本机运行")} <code>{round.testCommand}</code>
     </span>}
     <div className="roundtable-turn-replies" data-grouped={round.steps.length > 1 || undefined}>
-      {round.steps.map(step => <RoundtableReply key={step.id} t={t} step={step} collaborate={round.mode === "collaborate"}
+      {round.steps.map(step => <RoundtableReply key={step.id} t={t} step={step} config={round.perAgent?.[step.agent]} collaborate={round.mode === "collaborate"}
         selected={evidence?.threadId === thread.id && evidence.roundId === round.id && evidence.stepId === step.id}
         onDiff={() => onDiff({ threadId: thread.id, roundId: round.id, stepId: step.id })} />)}
     </div>

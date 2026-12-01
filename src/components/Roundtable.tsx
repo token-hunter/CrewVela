@@ -4,8 +4,8 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { nativeRoundtableClient } from "../roundtableClient";
 import {
-  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, directoryKey, emptyDraft, isRoundActive, mentionedAgents,
-  replyTargets, roundtableProjectKey, roundtableTestMember, roundtableTitle,
+  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
+  roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTestMember, roundtableTitle,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableClient, type RoundtableDraft,
   type RoundtableRequest, type RoundtableSummary, type RoundtableTestCommand, type RoundtableThread,
 } from "../roundtableModel";
@@ -34,9 +34,22 @@ export interface RoundtableProps {
 const newDraftKey = "new";
 const pollMs = 800;
 
+function editableDraftSignature(draft: RoundtableDraft) {
+  const config = ROUNDTABLE_AGENTS.flatMap(agent => {
+    const selected = draft.perAgent?.[agent];
+    return selected && (selected.model || selected.reasoning || selected.skills?.length)
+      ? [[agent, selected.model, selected.reasoning, selected.skills?.map(skill => skill.id) ?? []]]
+      : [];
+  });
+  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(config.length ? [config] : [])]);
+}
+
 function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
-  return left.text === right.text && left.primary === right.primary && left.mode === right.mode
-    && left.members.length === right.members.length && left.members.every((agent, index) => agent === right.members[index]);
+  return editableDraftSignature(left) === editableDraftSignature(right);
+}
+
+function hasDraftContent(draft: RoundtableDraft | undefined) {
+  return !!draft?.text.trim() || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
 }
 
 function retryingDraft(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">) {
@@ -81,21 +94,30 @@ export function Roundtable(props: RoundtableProps) {
       const nextScope = roundtableProjectKey(props.workspaceId, directory);
       if (nextScope === scope) return;
       setDirectoryNotice(undefined);
-      if (editingNew && draft.text.trim()) {
+      const firstProjectWithOptions = !project?.path && Object.values(draft.perAgent ?? {})
+        .some(options => options.model || options.reasoning);
+      if (editingNew && (hasDraftContent(draft) || firstProjectWithOptions)) {
         const destination = readRoundtableView(nextScope);
-        const conflict = !!destination.drafts[newDraftKey]?.text.trim();
-        const { attempt, ...movingDraft } = draft;
-        const drafts = conflict ? destination.drafts : { ...destination.drafts, [newDraftKey]: movingDraft };
+        const existing = destination.drafts[newDraftKey];
+        const conflict = hasDraftContent(existing);
+        const { attempt, perAgent, ...movingDraft } = draft;
+        const scopedSkills = project?.path && Object.values(perAgent ?? {}).some(options => options.skills?.length);
+        // Without a directory, any selected skill is from the global catalog.
+        const next = { ...movingDraft, perAgent: project?.path ? existing?.perAgent : perAgent ?? existing?.perAgent };
+        const drafts = conflict ? destination.drafts : { ...destination.drafts, [newDraftKey]: next };
         if (!saveRoundtableView(nextScope, { ...destination, selected: null, drafts })) {
           setDirectoryNotice({ scope, text: "无法保存目标目录的草稿。请重试。" });
           return;
         }
         if (conflict) {
           setDirectoryNotice({ scope: nextScope, text: "目标目录已有草稿。你刚写的草稿仍保存在原目录。" });
+        } else if (scopedSkills) {
+          setDirectoryNotice({ scope: nextScope, text: "技能选择保留在原工作目录。" });
         } else if (!attempt) {
           const original = readRoundtableView(scope);
           const sourceDrafts = { ...original.drafts };
-          delete sourceDrafts[newDraftKey];
+          if (project?.path && perAgent) sourceDrafts[newDraftKey] = { ...movingDraft, text: "", perAgent };
+          else delete sourceDrafts[newDraftKey];
           saveRoundtableView(scope, { ...original, drafts: sourceDrafts });
         }
       }
@@ -157,14 +179,14 @@ function RoundtableWorkspace({
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const tester = roundtableTestMember(draft, primary);
   const testCommand = testGrant && testGrant.draftKey === draftKey && testGrant.agent === tester ? testGrant.command : undefined;
-  const targets = replyTargets(primary, draft.members, draft.text);
-  const recipients = draft.mode === "collaborate" ? targets.filter(agent => agent !== primary) : targets;
+  const responders = roundtableResponders(draft, primary);
+  const recipients = draft.mode === "collaborate" ? responders.filter(agent => agent !== primary) : responders;
   const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
-    ...(current ? { threadId: current.id } : { directory }), text: draft.text, primary, recipients, mode: draft.mode,
+    ...(current ? { threadId: current.id } : { directory }), ...roundtableMessage(draft, responders), primary, recipients, mode: draft.mode,
     ...(testCommand ? { testCommand } : {}),
   };
   const signature = JSON.stringify(requestWithoutId);
-  const draftSignature = JSON.stringify([draft.text, draft.primary, draft.members, draft.mode]);
+  const draftSignature = editableDraftSignature(draft);
   const attempt = retryingDraft(draft, draftSignature, requestWithoutId) ? draft.attempt : undefined;
   const queued = working || pendingMessages.length > 0;
   const evidence = view.evidence?.threadId === current?.id ? view.evidence : undefined;
@@ -211,7 +233,7 @@ function RoundtableWorkspace({
       if (!live || requestedVersion !== workspaceStore.snapshot().version) return;
       setThreads(list);
       const lastView = workspaceStore.snapshot().view;
-      if (project?.path && list.length > 0 && lastView.selected === undefined && !lastView.drafts[newDraftKey]?.text.trim()) {
+      if (project?.path && list.length > 0 && lastView.selected === undefined && !hasDraftContent(lastView.drafts[newDraftKey])) {
         setSavedView(value => ({ ...value, selected: list[0].id }));
       }
     }).catch(reason => {
@@ -250,7 +272,7 @@ function RoundtableWorkspace({
         if (pendingAttempt && (result.pendingMessages?.some(message => message.id === pendingAttempt.id)
           || result.rounds.some(round => round.requestId === pendingAttempt.id))) {
           setSavedView(value => ({
-            ...value, drafts: { ...value.drafts, [result.id]: { ...latestDraft, text: "", attempt: undefined } },
+            ...value, drafts: { ...value.drafts, [result.id]: clearRoundtableSkills({ ...latestDraft, text: "", attempt: undefined }) },
           }));
           workspaceStore.clearError(pendingAttempt.id);
           setTestGrant(value => value?.draftKey === result.id ? undefined : value);
@@ -334,11 +356,10 @@ function RoundtableWorkspace({
     }
   }
   const send = () => {
-    if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !draft.text.trim()
+    if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !hasRoundtableMessage(draft, responders)
       || (selected && !current)) return;
     if (draft.mode === "collaborate" && recipients.length === 0) return;
-    const participants = draft.mode === "collaborate" ? [primary, ...recipients] : recipients;
-    if (participants.some(agent => agentStatus[agent]?.available === false)) return;
+    if (responders.some(agent => agentStatus[agent]?.available === false)) return;
     const requestId = attempt?.id ?? crypto.randomUUID();
     const request = { requestId, ...requestWithoutId };
     updateDraft({ ...draft, attempt: { signature, draftSignature, id: requestId } });
@@ -353,12 +374,12 @@ function RoundtableWorkspace({
         const latest = value.drafts[draftKey];
         if (latest?.attempt?.id !== requestId) return value;
         const { attempt: _, ...retained } = latest;
-        const nextDraft = sameEditableDraft(latest, draft) ? { ...retained, text: "" } : retained;
+        const nextDraft = sameEditableDraft(latest, draft) ? clearRoundtableSkills({ ...retained, text: "" }) : retained;
         const drafts = { ...value.drafts };
-        if (result.id !== draftKey && drafts[result.id]?.text.trim()) {
+        if (result.id !== draftKey && hasDraftContent(drafts[result.id])) {
           // History may expose the committed thread before the first send returns.
           // Preserve a draft already written in that thread and any newer source text.
-          if (nextDraft.text.trim()) drafts[draftKey] = nextDraft;
+          if (hasDraftContent(nextDraft)) drafts[draftKey] = nextDraft;
           else delete drafts[draftKey];
         } else {
           drafts[result.id] = nextDraft;
@@ -470,7 +491,7 @@ function RoundtableWorkspace({
           {busy && <span className="roundtable-message-muted" role="status">{t("正在提交…")}</span>}
           <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
-          <RoundtableComposer key={draftKey} t={t} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
+          <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
             available={agentStatus} sending={busy} blocked={!!selected && !current} queued={queued} directory={directory}
             inputRef={inputRef} membersRequest={membersRequest} testCommand={testCommand}
             onTestCommandChange={command => {

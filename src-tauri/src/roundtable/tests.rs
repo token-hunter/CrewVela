@@ -3,7 +3,9 @@ use std::fs;
 use std::sync::mpsc;
 
 mod live_codex_command;
+mod live_options;
 mod live_queue;
+mod member_options;
 
 #[test]
 fn lost_ack_lookup_is_project_scoped_and_does_not_resend_a_withdrawn_request() {
@@ -85,6 +87,7 @@ impl Fixture {
             recipients: Vec::new(),
             mode: Mode::Reply,
             test_command: None,
+            per_agent: BTreeMap::new(),
         }
     }
 }
@@ -479,6 +482,7 @@ fn reopening_an_interrupted_round_keeps_completed_outputs_without_replaying() {
         handoff: None,
         retry_of: None,
         steps,
+        per_agent: BTreeMap::new(),
     });
     let runner: Arc<Runner> = Arc::new(|_, _, _, _, _, _| panic!("reopen must not execute"));
     {

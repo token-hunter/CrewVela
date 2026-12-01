@@ -46,6 +46,7 @@ mod pty;
 mod retired_integrations;
 mod roundtable;
 mod roundtable_runtime;
+mod roundtable_skills;
 mod runtime_preferences;
 mod runtime_launch;
 mod runtime_dependencies;
@@ -813,6 +814,15 @@ async fn workspace_quick_open(
     query: String,
 ) -> Result<workspace_files::QuickOpenResults, String> {
     blocking_command(move || workspace_files::quick_open(&root, &query).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_skills(
+    agent: roundtable::Agent, directory: Option<String>,
+) -> Result<Vec<roundtable_skills::SkillChoice>, String> {
+    blocking_command(move || {
+        roundtable_skills::list(agent.kind(), directory.as_deref().map(std::path::Path::new)).map_err(to_err)
+    }).await
 }
 
 #[tauri::command]
@@ -2972,6 +2982,7 @@ pub fn run() {
             workspace_search_files,
             workspace_quick_open,
             roundtable_status,
+            roundtable_skills,
             roundtable_list,
             roundtable_thread,
             roundtable_request_thread,

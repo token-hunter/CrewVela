@@ -67,7 +67,7 @@ pub(crate) fn supports_reasoning(runtime: &str) -> bool {
 pub(crate) fn valid_reasoning(runtime: &str, value: &str) -> bool {
     match runtime {
         "claude_code" => matches!(value, "low" | "medium" | "high" | "xhigh" | "max" | "ultracode"),
-        "codex" => matches!(value, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"),
+        "codex" => matches!(value, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"),
         "pi" => matches!(value, "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"),
         "antigravity" => matches!(value, "low" | "medium" | "high" | "xhigh" | "max"),
         _ => false,
@@ -127,6 +127,9 @@ mod tests {
         assert!(validate_models("zcode_cli", &model_only).is_err());
         assert!(validate_models("claude_code", &Selection { model: Some("--help".into()), reasoning: None }).is_err());
         assert!(validate_models("codex", &Selection { model: None, reasoning: Some("ultracode".into()) }).is_err());
+        let mut codex = Command::new("fixture-cli");
+        configure_models(&mut codex, "codex", &Selection { model: None, reasoning: Some("ultra".into()) }).unwrap();
+        assert_eq!(codex.get_args().collect::<Vec<_>>(), ["--config", "model_reasoning_effort=\"ultra\""]);
     }
     #[test]
     fn explicit_native_default_and_override_win_without_affecting_saved_defaults() {

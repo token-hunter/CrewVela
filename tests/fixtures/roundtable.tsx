@@ -47,6 +47,7 @@ const fixture = {
   releaseSend: null as (() => void) | null,
   holdRuns: false,
   directoryToPick: exampleDirectory,
+  extraSkills: [] as Array<{ id: string; name: string; description: string }>,
   available: ROUNDTABLE_AGENTS.filter(agent => !params.has("without-antigravity") || agent !== "antigravity"),
   file: null as { root: string; path: string; line?: number; column?: number } | null,
   finishRound(threadId: string, status: "completed" | "failed", delayClaim = false) {
@@ -75,7 +76,7 @@ function makeRound(request: RoundtableRequest, thread: RoundtableThread): Roundt
   const id = String(thread.rounds.length + 1);
   const agentOrder = mode === "collaborate" ? [primary, ...recipients] : recipients;
   return {
-    id, requestId, primary, mode, text, testCommand: request.testCommand,
+    id, requestId, primary, mode, text, testCommand: request.testCommand, perAgent: request.perAgent,
     createdAt: stamp + thread.rounds.length * 120_000,
     status: fixture.holdRuns ? "running" : "completed",
     handoff: thread.primary !== primary ? { from: thread.primary, to: primary } : undefined,
@@ -125,6 +126,21 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
+    case "cli_session_model_options": {
+      const runtime = String(payload.runtimeKind);
+      const ids = runtime === "codex" ? ["gpt-demo", "gpt-fast"] : runtime === "claude_code" ? ["sonnet", "haiku"] : ["gemini-pro", "orchestrator"];
+      return {
+        model: ids.map(value => ({ value, label: value })),
+        reasoning: payload.model === "orchestrator" ? [] : [["low", "Low"], ["high", "High"]].map(([value, label]) => ({ value, label })),
+      };
+    }
+    case "roundtable_skills": {
+      const agent = String(payload.agent);
+      const project = payload.directory === otherDirectory ? "clients" : payload.directory ? "sales" : "global";
+      const skills = agent === "codex" ? ["readme-review", "review-test", "plugin:docs.qa"]
+        : agent === "claude_code" ? ["claude-review"] : ["gemini-review"];
+      return [...skills.map(name => ({ id: `${project}:${agent}:${name}`, name, description: `${project} skill · ${name}` })), ...fixture.extraSkills];
+    }
     case "roundtable_list": {
       const directory = payload.directory;
       return threads.filter(t => !directory || t.directory === directory)
@@ -142,7 +158,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const prior = threads.find(thread => thread.rounds.some(round => round.requestId === request.requestId));
       if (prior) return prior;
       const thread = request.threadId ? getThread(threads, request.threadId) : {
-        id: crypto.randomUUID(), title: request.text, directory: request.directory!, primary: request.primary, updatedAt: stamp, rounds: [],
+        id: crypto.randomUUID(), title: request.text.trim() || "技能调用", directory: request.directory!, primary: request.primary, updatedAt: stamp, rounds: [],
       };
       const round = makeRound(request, thread);
       thread.rounds.push(round);

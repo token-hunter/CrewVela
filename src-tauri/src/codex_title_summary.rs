@@ -175,6 +175,18 @@ pub(crate) fn no_tools_config(effective: &Value) -> Value {
     Value::Object(config)
 }
 
+/// Ask the configured CLI for its enabled skills without starting a thread.
+pub(crate) fn skill_catalog(directory: &std::path::Path) -> Result<Value> {
+    let path = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::Codex)
+        .map_err(anyhow::Error::msg)?;
+    let mut command = crate::runtime::command_for_path(&path);
+    command.arg("app-server");
+    let mut peer = Peer::spawn(command, directory, Duration::from_secs(20))?;
+    peer.request(1, "initialize", json!({"clientInfo":{"name":"crewvela_skills","version":"1"},"capabilities":{"experimentalApi":true}}))?;
+    peer.send(json!({"method":"initialized"}))?;
+    peer.request(2, "skills/list", json!({"cwds":[directory]}))
+}
+
 pub(crate) fn summarize(prompt: &str, model: Option<&str>) -> Result<String> {
     use crate::runtime::AgentRuntimeKind;
     let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;

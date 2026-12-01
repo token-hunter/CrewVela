@@ -182,7 +182,7 @@
 }
 .roundtable-message-author { display: flex; flex-wrap: wrap; min-height: 25px; align-items: center; gap: 4px 10px; }
 .roundtable-message-author > strong { font-size: 17px; font-weight: 650; }
-.roundtable-message-author > :is(time, span) { color: var(--rt-muted); font-size: 12px; }
+.roundtable-message-author > :is(time, span, code) { color: var(--rt-muted); font-size: 12px; overflow-wrap: anywhere; }
 .roundtable-reply { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
 .roundtable-reply > .roundtable-agent-mark { width: 34px; height: 34px; }
 .roundtable-reply-content { flex: 1; min-width: 0; padding-block: 1px 3px; }
@@ -332,6 +332,7 @@
 .roundtable-composer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; margin-top: 1px; }
 .roundtable-primary-picker,
 .roundtable-test-command,
+.roundtable-model-picker > summary,
 .roundtable-member-menu > summary {
   display: inline-flex;
   align-items: center;
@@ -344,6 +345,8 @@
 }
 .roundtable-primary-picker:hover,
 .roundtable-test-command:not(:has(select:disabled)):hover,
+.roundtable-model-picker > summary:hover,
+.roundtable-model-picker[open] > summary,
 .roundtable-member-menu > summary:hover,
 .roundtable-member-menu[open] > summary { background: var(--rt-wash); }
 .roundtable-primary-picker img,
@@ -356,10 +359,28 @@
 .roundtable select option { background: var(--rt-surface); color: var(--rt-text); }
 .roundtable-primary-picker > svg { margin-left: 2px; pointer-events: none; }
 .roundtable-member-menu { position: relative; }
-.roundtable-member-menu > summary { list-style: none; }
+.roundtable-member-menu > summary,
+.roundtable-model-picker > summary { list-style: none; }
 .roundtable-member-menu > summary::-webkit-details-marker,
+.roundtable-model-picker > summary::-webkit-details-marker,
 .roundtable-history > summary::-webkit-details-marker { display: none; }
 .roundtable-member-menu > summary > strong { font-size: 13px; }
+.roundtable-model-picker > summary { color: var(--rt-muted); }
+.roundtable-model-picker > summary strong { color: var(--rt-text); font-size: 13px; max-width: min(18ch, 28vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roundtable-model-options {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-end: calc(100% + 6px);
+  width: min(340px, calc(100% - 20px));
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+.roundtable-model-options label { display: grid; grid-template-columns: 7.5ch minmax(0, 1fr); align-items: center; gap: 7px; font-size: 13px; }
+.roundtable-model-options label span,
+.roundtable-model-options small { color: var(--rt-muted); }
+.roundtable .roundtable-model-options select { width: 100%; padding-inline: 9px; text-overflow: ellipsis; }
+.roundtable-options-error { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .roundtable .roundtable-test-command select {
   border: 0;
   padding: 2px 0;
@@ -410,6 +431,26 @@
 .roundtable-mention-menu { width: min(250px, 95%); margin: 0; padding-block: 5px; list-style: none; }
 .roundtable-mention-menu li { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
 .roundtable-mention-menu li:is(:hover, [aria-selected="true"]) { background: var(--rt-wash); color: var(--rt-accent); }
+.roundtable-skill-menu { width: min(340px, 94%); max-height: min(260px, 34vh); overflow-y: auto; }
+.roundtable-skill-menu li > div { min-width: 0; }
+.roundtable-skill-menu small { display: block; color: var(--rt-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roundtable-skill-menu .roundtable-skill-owner { color: var(--rt-muted); font-size: 12px; cursor: default; }
+.roundtable-selected-skills { display: flex; flex-wrap: wrap; gap: 5px; padding: 3px 8px; }
+.roundtable-selected-skills button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid var(--rt-line);
+  border-radius: 7px;
+  background: var(--rt-wash);
+  color: var(--rt-text);
+  padding: 3px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.roundtable-selected-skills code { overflow: hidden; text-overflow: ellipsis; }
+.roundtable-selected-skills img { width: 15px; height: 15px; }
 .roundtable-history-popup {
   position: absolute;
   top: calc(100% + 6px);

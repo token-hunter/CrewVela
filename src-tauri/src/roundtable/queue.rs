@@ -44,24 +44,33 @@ pub(super) struct PendingMessage {
     mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     test_command: Option<TestCommand>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    per_agent: BTreeMap<Agent, AgentOptions>,
 }
 
 impl PendingMessage {
     pub(super) fn new(request: &SendRequest) -> Result<Self> {
         let text = request.text.trim();
+        let steps = plan_steps(request.mode, request.primary, &request.recipients);
+        if text.is_empty() {
+            let accepts_skill_only = |agent| {
+                request
+                    .per_agent
+                    .get(&agent)
+                    .is_some_and(|options| !options.skills.is_empty())
+            };
+            ensure!(
+                if request.mode == Mode::Collaborate {
+                    accepts_skill_only(request.primary)
+                } else {
+                    steps.iter().all(|(member, _)| accepts_skill_only(*member))
+                },
+                "请输入消息，或为需要执行的成员选择技能"
+            );
+        }
+        ensure!(text.chars().count() <= MAX_MESSAGE, "消息最多 32000 字符");
         ensure!(
-            !text.is_empty() && text.chars().count() <= MAX_MESSAGE,
-            "请输入 1–32000 字符的消息"
-        );
-        ensure!(
-            request.recipients.len() <= Agent::ALL.len(),
-            "最多可选择 3 个回复成员"
-        );
-        ensure!(
-            request.test_command.is_none()
-                || plan_steps(request.mode, request.primary, &request.recipients)
-                    .iter()
-                    .any(|(_, role)| *role == Role::Test),
+            request.test_command.is_none() || steps.iter().any(|(_, role)| *role == Role::Test),
             "本轮需要指定实现、审查、测试三个职责后才能授权测试命令"
         );
         Ok(Self {
@@ -71,6 +80,7 @@ impl PendingMessage {
             recipients: request.recipients.clone(),
             mode: request.mode,
             test_command: request.test_command,
+            per_agent: request.per_agent.clone(),
         })
     }
 
@@ -87,6 +97,7 @@ impl PendingMessage {
             handoff: None,
             retry_of: None,
             steps: make_steps(self.mode, self.primary, &self.recipients),
+            per_agent: self.per_agent,
         }
     }
 }
@@ -120,8 +131,9 @@ impl Thread {
 }
 
 impl RoundtableManager {
-    pub(crate) fn queue_message(&self, request: SendRequest) -> Result<Thread> {
+    pub(crate) fn queue_message(&self, mut request: SendRequest) -> Result<Thread> {
         validate_request_id(&request.request_id)?;
+        request.normalize_agent_options()?;
         let thread_id = request.thread_id.as_deref().context("请先打开圆桌对话")?;
         let fingerprint = serde_json::to_string(&request)?;
         let before = {

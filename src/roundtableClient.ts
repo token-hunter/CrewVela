@@ -14,5 +14,7 @@ export const nativeRoundtableClient: RoundtableClient = {
   retry: (threadId, roundId, requestId, testCommand) => invoke("roundtable_retry", { threadId, roundId, requestId, testCommand }),
   diff: (threadId, roundId, stepId) => invoke("roundtable_diff", { threadId, roundId, stepId }),
   status: () => invoke("roundtable_status"),
+  modelOptions: (agent, model) => invoke("cli_session_model_options", { runtimeKind: agent, model }),
+  skills: (agent, directory) => invoke("roundtable_skills", { agent, directory: directory ?? null }),
   pickDirectory: defaultPath => open({ directory: true, multiple: false, defaultPath, title: "选择圆桌对话的工作目录" }),
 };

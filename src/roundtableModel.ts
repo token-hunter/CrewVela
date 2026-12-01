@@ -7,6 +7,25 @@ export type RoundtableStatus = "queued" | "running" | "completed" | "failed" | "
 export const ROUNDTABLE_TEST_COMMANDS = ["node --test", "npm test", "cargo test"] as const;
 export type RoundtableTestCommand = typeof ROUNDTABLE_TEST_COMMANDS[number];
 
+export interface RoundtableSkill {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface RoundtableModelOptions {
+  model: { value: string; label: string }[];
+  reasoning: { value: string; label: string }[];
+}
+
+interface AgentModelSelection {
+  model?: string;
+  reasoning?: string;
+}
+
+type RoundtableAgentDraft = AgentModelSelection & { skills?: Pick<RoundtableSkill, "id" | "name">[] };
+type RoundtableAgentOptions = Partial<Record<RoundtableAgent, AgentModelSelection & { skills?: string[] }>>;
+
 export interface RoundtableSummary {
   id: string;
   title: string;
@@ -44,6 +63,7 @@ export interface RoundtableRound {
   createdAt: number;
   retryOf?: string | null;
   testCommand?: RoundtableTestCommand | null;
+  perAgent?: RoundtableAgentOptions;
   handoff?: { from: RoundtableAgent; to: RoundtableAgent } | null;
   steps: RoundtableStep[];
 }
@@ -70,9 +90,10 @@ export interface RoundtableRequest {
   recipients: RoundtableAgent[];
   mode: RoundtableMode;
   testCommand?: RoundtableTestCommand;
+  perAgent?: RoundtableAgentOptions;
 }
 
-export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "mode" | "testCommand"> & { id: string };
+export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "mode" | "testCommand" | "perAgent"> & { id: string };
 
 export interface RoundtableDiff extends ChatTurnChanges {
   root?: string | null;
@@ -92,6 +113,8 @@ export interface RoundtableClient {
   diff(threadId: string, roundId: string, stepId: string): Promise<RoundtableDiff | null>;
   status(): Promise<RoundtableAgentStatus[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  modelOptions(agent: RoundtableAgent, model?: string): Promise<RoundtableModelOptions>;
+  skills(agent: RoundtableAgent, directory?: string): Promise<RoundtableSkill[]>;
 }
 
 export interface RoundtableDraft {
@@ -99,6 +122,7 @@ export interface RoundtableDraft {
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
   mode: RoundtableMode;
+  perAgent?: Partial<Record<RoundtableAgent, RoundtableAgentDraft>>;
   attempt?: { id: string; signature: string; draftSignature?: string };
 }
 
@@ -154,6 +178,59 @@ export function replyTargets(primary: RoundtableAgent, members: readonly Roundta
   return selected.length ? selected : [primary];
 }
 
+export function roundtableResponders(draft: RoundtableDraft, primary: RoundtableAgent): RoundtableAgent[] {
+  const targets = replyTargets(primary, draft.members, draft.text);
+  return draft.mode === "collaborate" ? [primary, ...targets.filter(agent => agent !== primary)] : targets;
+}
+
+export function slashAtCursor(text: string, end: number) {
+  const match = /(?:^|\s)\/([\p{L}\p{N}_:.-]{0,128})$/u.exec(text.slice(0, end));
+  return match ? { start: end - match[1].length - 1, end, query: match[1].toLowerCase() } : null;
+}
+
+export function completedSlashQuery(previous: string, text: string, cursor: number) {
+  // Accept a newly typed delimiter or a pasted leading command with arguments.
+  const leading = /^\s*\/[^\s]+ /u.exec(text);
+  const justTyped = text[cursor - 1] === " " ? slashAtCursor(text, cursor - 1) : null;
+  const token = justTyped ?? (leading && leading[0].length <= cursor ? slashAtCursor(text, leading[0].length - 1) : null);
+  if (!token?.query || previous.slice(0, token.end + 1) === text.slice(0, token.end + 1)) return null;
+  const before = text.slice(0, token.start);
+  let end = 0;
+  for (const mention of roundtableMentions(before)) {
+    if (before.slice(end, mention.start).trim()) return null;
+    end = mention.end;
+  }
+  return before.slice(end).trim() ? null : token;
+}
+
+export function roundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]) {
+  const perAgent: RoundtableAgentOptions = {};
+  for (const agent of ROUNDTABLE_AGENTS) {
+    const config = agents.includes(agent) ? draft.perAgent?.[agent] : undefined;
+    if (!config || (!config.model && !config.reasoning && !config.skills?.length)) continue;
+    perAgent[agent] = {
+      ...(config.model && { model: config.model }),
+      ...(config.reasoning && { reasoning: config.reasoning }),
+      ...(config.skills?.length && { skills: config.skills.map(skill => skill.id) }),
+    };
+  }
+  return {
+    text: draft.text,
+    ...(Object.keys(perAgent).length > 0 && { perAgent }),
+  };
+}
+
+export function hasRoundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]): boolean {
+  return !!draft.text.trim() || (draft.mode === "collaborate" ? agents.slice(0, 1) : agents)
+    .every(agent => !!draft.perAgent?.[agent]?.skills?.length);
+}
+
+export function clearRoundtableSkills(draft: RoundtableDraft): RoundtableDraft {
+  if (!draft.perAgent) return draft;
+  const perAgent = Object.fromEntries(Object.entries(draft.perAgent).map(([agent, { skills, ...config }]) => [agent, config]));
+  return { ...draft, perAgent };
+}
+
 export function roundtableTestMember(draft: RoundtableDraft, primary: RoundtableAgent): RoundtableAgent | undefined {
   if (draft.mode !== "collaborate") return undefined;
   return replyTargets(primary, draft.members, draft.text).filter(agent => agent !== primary)[1];
@@ -177,11 +254,26 @@ export function draftFromStored(value: unknown): RoundtableDraft {
   if (typeof value !== "object" || !value) return emptyDraft();
   const draft = value as Partial<RoundtableDraft>;
   const attempt = draft.attempt;
+  const perAgent: NonNullable<RoundtableDraft["perAgent"]> = {};
+  for (const agent of ROUNDTABLE_AGENTS) {
+    const config = draft.perAgent?.[agent];
+    if (!config || typeof config !== "object") continue;
+    const skills = Array.isArray(config.skills)
+      ? config.skills.filter(skill => typeof skill?.id === "string" && !!skill.id
+        && typeof skill?.name === "string" && !!skill.name)
+      : [];
+    perAgent[agent] = {
+      ...(typeof config.model === "string" && config.model && { model: config.model }),
+      ...(typeof config.reasoning === "string" && config.reasoning && { reasoning: config.reasoning }),
+      ...(skills.length && { skills: [{ id: skills[0].id, name: skills[0].name }] }),
+    };
+  }
   return {
     text: typeof draft.text === "string" ? draft.text : "",
     primary: isAgent(draft.primary) ? draft.primary : null,
     members: Array.isArray(draft.members) ? [...new Set(draft.members.filter(isAgent))] : [],
     mode: draft.mode === "collaborate" ? "collaborate" : "reply",
+    ...(Object.keys(perAgent).length > 0 && { perAgent }),
     ...(attempt && typeof attempt.id === "string" && typeof attempt.signature === "string" ? { attempt } : {}),
   };
 }
