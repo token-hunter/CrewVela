@@ -15,6 +15,13 @@ export interface RoundtableSummary {
   updatedAt: number;
 }
 
+export interface RoundtableHandoffContext {
+  includedEntries: number;
+  truncated: boolean;
+  reasons: ("entry_byte_limit" | "history_byte_limit")[];
+  redactedEntries: number;
+}
+
 export interface RoundtableStep {
   id: string;
   agent: RoundtableAgent;
@@ -24,6 +31,7 @@ export interface RoundtableStep {
   error?: string | null;
   hasChanges: boolean;
   changesNote?: string | null;
+  handoffContext?: RoundtableHandoffContext | null;
 }
 
 export interface RoundtableRound {
@@ -42,6 +50,9 @@ export interface RoundtableRound {
 
 export interface RoundtableThread extends RoundtableSummary {
   rounds: RoundtableRound[];
+  pendingMessages?: RoundtablePendingMessage[];
+  queuePaused?: boolean;
+  queuePauseReason?: string | null;
 }
 
 export interface RoundtableAgentStatus {
@@ -61,6 +72,8 @@ export interface RoundtableRequest {
   testCommand?: RoundtableTestCommand;
 }
 
+export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "mode" | "testCommand"> & { id: string };
+
 export interface RoundtableDiff extends ChatTurnChanges {
   root?: string | null;
   checks: (ChatTurnChanges["checks"][number] & { source?: "crewvela" })[];
@@ -69,7 +82,11 @@ export interface RoundtableDiff extends ChatTurnChanges {
 export interface RoundtableClient {
   list(directory?: string): Promise<RoundtableSummary[]>;
   thread(threadId: string): Promise<RoundtableThread>;
+  requestThread(requestId: string, directory: string): Promise<RoundtableThread | null>;
   send(request: RoundtableRequest): Promise<RoundtableThread>;
+  queueMessage(request: RoundtableRequest): Promise<RoundtableThread>;
+  removeQueued(threadId: string, messageId: string): Promise<RoundtableThread>;
+  resumeQueue(threadId: string, messageId: string): Promise<RoundtableThread>;
   stop(threadId: string, roundId: string): Promise<RoundtableThread>;
   retry(threadId: string, roundId: string, requestId: string, testCommand?: RoundtableTestCommand): Promise<RoundtableThread>;
   diff(threadId: string, roundId: string, stepId: string): Promise<RoundtableDiff | null>;
@@ -82,7 +99,7 @@ export interface RoundtableDraft {
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
   mode: RoundtableMode;
-  attempt?: { id: string; signature: string };
+  attempt?: { id: string; signature: string; draftSignature?: string };
 }
 
 export const ROUNDTABLE_LABELS: Record<RoundtableAgent, string> = {

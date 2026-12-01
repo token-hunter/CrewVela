@@ -26,16 +26,17 @@ try {
   await send.click();
   await page.getByRole("alert").filter({ hasText: "提交结果暂时无法确认" }).waitFor();
   assert.equal(await composer.inputValue(), input);
-  const firstId = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_send").payload.request.requestId);
+  const firstRequest = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_send").payload.request);
+  assert.deepEqual(firstRequest.recipients, ["codex"]);
   await page.reload();
   assert.equal(await composer.inputValue(), input);
   await send.click();
   await page.getByRole("heading", { name: input }).waitFor();
   assert.equal(await page.getByRole("article").count(), 1);
   assert.equal(await composer.inputValue(), "");
-  const firstRequest = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_send").payload.request);
-  assert.equal(firstRequest.requestId, firstId);
-  assert.deepEqual(firstRequest.recipients, ["codex"]);
+  const recovered = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_request_thread").payload);
+  assert.equal(recovered.requestId, firstRequest.requestId);
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "roundtable_send").length), 0);
 
   // A keyboard mention consumes Enter without submitting a turn.
   await composer.fill("这条请 @Cl");
@@ -49,7 +50,8 @@ try {
   await composer.fill("请检查空表。");
   await send.click();
   await page.getByText("Codex → Claude Code", { exact: true }).waitFor();
-  const secondRequest = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "roundtable_send")[1].payload.request);
+  await page.getByText("主 Agent 已切换", { exact: true }).waitFor();
+  const secondRequest = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "roundtable_send").at(-1).payload.request);
   assert.ok(secondRequest.threadId);
   assert.deepEqual(secondRequest.recipients, ["claude_code"]);
 
@@ -69,7 +71,7 @@ try {
   await composer.fill("实现、审查并且回归 CSV 修复。");
   await page.evaluate(() => { window.roundtableFixture.holdRuns = true; });
   await send.click();
-  const thirdRequest = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "roundtable_send")[2].payload.request);
+  const thirdRequest = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "roundtable_send").at(-1).payload.request);
   assert.equal(thirdRequest.threadId, secondRequest.threadId);
   assert.equal(thirdRequest.mode, "collaborate");
   assert.deepEqual(thirdRequest.recipients, ["codex", "antigravity"]);

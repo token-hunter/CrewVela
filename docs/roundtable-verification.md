@@ -6,6 +6,9 @@
 | --- | --- | --- |
 | 打开工作区，先写首句，再选项目目录 | 草稿在刷新、切换工作区和投递失败后可恢复。首次请求确认后才显示新对话。 | [圆桌交互](../tests/roundtableConversation.ui.mjs) |
 | 同一对话中更换主 Agent，再点名两位成员 | 会话 ID 连续，回复按成员归属。需要接力时，审查者获得之前的交付与相关上下文。 | [圆桌交互](../tests/roundtableConversation.ui.mjs) · [会话存储与调度](../src-tauri/src/roundtable/tests.rs) |
+| 运行中加入两条跟进消息，再撤回其中一条 | 每条记录保留原成员与测试选择。成功后依序领取，失败或重启会暂停。恢复只作用于用户看到的队首。 | [队列与停止竞态](../src-tauri/src/roundtable/queue_tests.rs) · [浏览器操作](../tests/roundtableQueue.ui.mjs) |
+| 带测试命令的消息发送后丢失回执，重开窗口再发送 | 查到账时打开原记录。未落库时沿用原标识，命令取自当前显式选择。 | [丢回执浏览器回归](../tests/roundtableLostAck.ui.mjs) |
+| 用第二个 CLI 接手一段较长的对话 | 接手人的步骤显示实际带入的历史条数、另行隐藏的条数及截断原因。重开历史仍可查看。 | [交接预算、隐私与续接](../src-tauri/src/roundtable/handoff_receipt/tests.rs) · [发行版显示验收](../tests/roundtableQueueDesktopSmoke.ps1) |
 | 中断、关闭应用并重新打开 | 查看历史不重放旧任务。显式重新连接从未完成步骤续跑，保留旧轮次和已完成的工作。 | [恢复与幂等](../src-tauri/src/roundtable/tests.rs) |
 | 点击某轮的「查看本轮改动」，切换文件与代码行 | 面板按需取得该轮冻结的证据。后续编辑不改变旧轮差异；可引用差异，或跳到当前项目文件。 | [差异面板](../tests/roundtableEvidence.ui.mjs) |
 | Ctrl+K 输入 `src/export.ts:2:7`，再切换工作区和刷新 | 打开对应文件、行与列。原工作区记住面板和位置；新工作区使用自己的状态。 | [工作区集成](../tests/workspaceDeskFeatures.ui.mjs) · [路径与布局](../tests/workspaceQuickOpen.test.ts) |
@@ -19,7 +22,7 @@ Windows EXE 首次启动时即可输入任务，也能从左下角进入设置�
 
 ## 真实 CLI 与浏览器分别验什么
 
-本次 Windows 验收通过了 436 项前端测试、710 项 Rust 测试和 8 组浏览器交互回归。Rust 默认测试另有 51 项标记为忽略，需要真实环境的圆桌协作用例单独执行。浏览器回归驱动真实 React 界面，用模拟 IPC 重现慢回执和失败。另用隔离数据启动发行版 EXE，在 WebView 中输入首句草稿并打开可搜索的设置。隔离模式停用真实账号，因此桌面窗口验证止于发送前；下述三 CLI 实测从生产后端入口发起。
+移植后在 Windows 通过 436 项前端测试、734 项 Rust 测试和 10 组浏览器交互回归。Rust 默认套件另有 52 项标记为忽略，其中两项实际圆桌 CLI 用例已单独运行并通过，合计 115.50 秒。浏览器回归驱动真实 React 界面，用模拟 IPC 重现慢回执和失败。另用隔离数据启动发行版 EXE，在 WebView 中输入首句草稿、打开设置，并从保存的历史查看待发队列、继续按钮及成员接力回执。隔离模式停用真实账号，因此桌面窗口验证止于发送前；下述三 CLI 实测从生产后端入口发起。
 
 已登录三种 CLI 的开发机可显式运行下面的真实协作测试。它使用临时 Git 仓库，会产生实际模型请求和本机原生会话。Claude Code 修改文件，Codex 审查固定的差异，在本轮显式选择的 `node --test` 由 CrewVela 在临时仓库运行，Google Antigravity 接收退出回执并报告；随后再切到 Codex 验证同一条对话的上下文。
 
@@ -32,3 +35,12 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib roundtable_real_t
 本次三 CLI 协作通过。Claude Code 写入了本轮独有的标记，Codex 审查了这次修改，CrewVela 执行 `node --test` 并记录退出码 0，Antigravity 解读了回执。再次切回 Codex 时，它在原生会话中答出了此前标记。重新打开数据库后，两轮记录都在。
 
 Claude Code、Antigravity 还分别完成了真实编辑与续聊。Codex 官方 Windows 沙箱自检返回 `updateRequired`，本机的 Codex 写入和命令执行未通过。更新后需重新运行其真实编辑用例。
+
+## 追加消息与换 CLI 的真实回归
+
+此用例先把带有随机标记的长消息交给 Claude Code，在运行中将另两条消息分别排给 Codex、Antigravity。要求三轮按顺序完成，两位接手者都从历史中读回原标记。重新打开数据库后，队列应为空，后两步应保留按单条长度截断的回执。[真实三 CLI 用例](../src-tauri/src/roundtable/tests/live_queue.rs) · [五个项目的源码依据](research/agent-collaboration-ports-2026-12-02.md)
+
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib real_queued_messages_switch_between_three_clis -- --ignored --nocapture
+pwsh -File tests/roundtableQueueDesktopSmoke.ps1
+```

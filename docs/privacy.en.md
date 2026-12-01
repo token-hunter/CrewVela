@@ -6,7 +6,7 @@ Last updated December 2, 2026. This notice describes how the current CrewVela ap
 
 CrewVela stores settings, session indexes, workspace state, automation tasks, and run records in the application data directory and local interface storage. Depending on the session type, records may include prompts, replies, tool output, paths, and runtime errors. Context and usage displays may also save structured state locally.
 
-Roundtable stores tasks, participant replies, execution states and available per-turn file changes in `roundtable.db` in the local configuration directory. Unsent drafts and workspace layouts are stored locally by the desktop webview. Each CLI manages its own native sessions.
+Roundtable stores tasks, participant replies, execution states and available per-turn file changes in `roundtable.db` in the local configuration directory. The desktop webview keeps composer drafts and workspace layouts in local storage. Adding a message to the queue saves its text and recipients to the local database. The CLI is called when the message reaches its turn. Handoff receipts record how many history entries were prepared or redacted for each recipient and why any content was shortened. Each CLI manages its own native sessions.
 
 ## Agents, models, and tools
 

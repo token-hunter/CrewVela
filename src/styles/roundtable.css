@@ -216,6 +216,16 @@
 .roundtable-reply-group-label > :is(svg, span) { color: var(--rt-accent); }
 .roundtable-reply-group-label { margin-inline-start: 11px; }
 .roundtable-handoff { padding: 2px 0 13px; color: var(--rt-accent); }
+.roundtable-handoff-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 2px 0 5px;
+  color: var(--rt-muted);
+  font-size: 12px;
+}
+.roundtable-handoff-context > svg { flex: none; color: var(--rt-accent); }
 .roundtable-turn-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
 .roundtable-test-permission {
   display: inline-flex;
@@ -228,7 +238,7 @@
 }
 .roundtable-test-permission code { color: var(--rt-accent); }
 
-.roundtable :is(.roundtable-evidence-button, .roundtable-turn-actions > button, .roundtable-evidence-actions > button, .roundtable-load-error > button) {
+.roundtable :is(.roundtable-evidence-button, .roundtable-turn-actions > button, .roundtable-evidence-actions > button, .roundtable-load-error > button, .roundtable-queue-header > button) {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -253,6 +263,29 @@
   padding-block: 9px max(12px, min(2.5vh, 25px));
   flex: none;
 }
+.roundtable-queue {
+  margin-block-end: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--rt-line);
+  border-radius: 12px;
+  background: var(--rt-surface);
+  font-size: 13px;
+}
+.roundtable-queue-header,
+.roundtable-queue-header > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.roundtable-queue-header { justify-content: space-between; }
+.roundtable-queue-header > div > :is(svg, span) { color: var(--rt-accent); }
+.roundtable-queue-note,
+.roundtable-queued-targets { margin: 2px 0 4px; color: var(--rt-muted); overflow-wrap: anywhere; }
+.roundtable-queue-list { max-height: min(20vh, 180px); overflow: auto; margin: 0; padding: 0 2px 0 21px; }
+.roundtable-queue-list > li { position: relative; padding: 4px 32px 2px 1px; border-top: 1px solid var(--rt-line); }
+.roundtable-queue-list > li::marker { color: var(--rt-muted); font-variant-numeric: tabular-nums; }
+.roundtable-queue-list summary { cursor: pointer; }
+.roundtable-queued-preview { display: inline-block; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.roundtable-queued-collapse, .roundtable-queue-list details[open] .roundtable-queued-preview { display: none; }
+.roundtable-queue-list details[open] .roundtable-queued-collapse { display: inline; color: var(--rt-accent); }
+.roundtable-queued-text { margin: 3px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.roundtable .roundtable-queue-list .roundtable-icon-button { position: absolute; inset: 3px 1px auto auto; width: 28px; height: 28px; }
 .roundtable-composer {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--rt-accent) 35%, var(--rt-line));
@@ -350,6 +383,7 @@
   border-radius: 12px;
   cursor: pointer;
 }
+.roundtable .roundtable-send[data-queued] { display: inline-flex; gap: 6px; width: auto; padding-inline: 10px; font-size: 13px; white-space: nowrap; }
 .roundtable .roundtable-send:hover:not(:disabled) { background: color-mix(in srgb, var(--rt-action) 87%, #111); }
 .roundtable-composer-note { margin: 4px 8px 0; font-size: 12px; }
 

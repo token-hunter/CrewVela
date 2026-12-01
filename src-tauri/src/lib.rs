@@ -847,6 +847,16 @@ async fn roundtable_thread(
 }
 
 #[tauri::command]
+async fn roundtable_request_thread(
+    request_id: String,
+    directory: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<Option<roundtable::Thread>, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.request_thread(&request_id, &directory).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn roundtable_send(
     request: roundtable::SendRequest,
     state: State<'_, roundtable::RoundtableState>,
@@ -860,6 +870,42 @@ async fn roundtable_send(
         let _start = admission.admit().map_err(to_err)?;
         manager.send(request, sessions).map_err(to_err)
     }).await
+}
+
+#[tauri::command]
+async fn roundtable_queue_message(
+    request: roundtable::SendRequest,
+    state: State<'_, roundtable::RoundtableState>,
+    admission: State<'_, runtime_admission::RuntimeAdmission>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let admission = admission.inner().clone();
+    blocking_command(move || {
+        let _start = admission.admit().map_err(to_err)?;
+        manager.queue_message(request).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
+async fn roundtable_remove_queued(
+    thread_id: String,
+    message_id: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.remove_queued(&thread_id, &message_id).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_resume_queue(
+    thread_id: String,
+    message_id: String,
+    state: State<'_, roundtable::RoundtableState>,
+    sessions: State<'_, SessionManager>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let sessions = sessions.inner().clone();
+    blocking_command(move || manager.resume_queue(&thread_id, &message_id, sessions).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -3836,9 +3882,11 @@ pub fn run() {
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             let runtime_admission = runtime_admission::RuntimeAdmission::default();
             app.manage(PtyManager::with_admission(runtime_admission.clone()));
+            app.manage(roundtable::RoundtableState::with_admission(
+                &config_dir.join("roundtable.db"), runtime_admission.clone(),
+            ));
             app.manage(runtime_admission);
             app.manage(ApprovalAutoResponder::default());
-            app.manage(roundtable::RoundtableState::open(&config_dir.join("roundtable.db")));
             if !test_profile::active() { browser_control::start_panel_request_service(app.handle(), &config_dir)?; }
             app.manage(
                 SessionActionQueue::open_at(config_dir.join("session-prompts.json"))
@@ -3991,7 +4039,11 @@ pub fn run() {
             roundtable_status,
             roundtable_list,
             roundtable_thread,
+            roundtable_request_thread,
             roundtable_send,
+            roundtable_queue_message,
+            roundtable_remove_queued,
+            roundtable_resume_queue,
             roundtable_retry,
             roundtable_stop,
             roundtable_diff,

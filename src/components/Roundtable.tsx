@@ -17,6 +17,7 @@ import { useRoundtableText, type RoundtableTextKey } from "../roundtableText";
 import type { SessionDirectory } from "../types";
 import { RoundtableAgentMark, RoundtableComposer } from "./RoundtableComposer";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
+import { RoundtableQueue } from "./RoundtableQueue";
 import { RoundtableTimeline } from "./RoundtableTimeline";
 import "../styles/roundtable.css";
 
@@ -32,6 +33,25 @@ export interface RoundtableProps {
 
 const newDraftKey = "new";
 const pollMs = 800;
+
+function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
+  return left.text === right.text && left.primary === right.primary && left.mode === right.mode
+    && left.members.length === right.members.length && left.members.every((agent, index) => agent === right.members[index]);
+}
+
+function retryingDraft(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">) {
+  const attempt = draft.attempt;
+  if (!attempt) return false;
+  if (attempt.draftSignature !== undefined) return attempt.draftSignature === draftSignature;
+  // Earlier drafts stored the submitted wire payload, including the transient test grant.
+  try {
+    const { testCommand: previousGrant, ...previous } = JSON.parse(attempt.signature);
+    const { testCommand: currentGrant, ...current } = request;
+    return JSON.stringify(previous) === JSON.stringify(current);
+  } catch {
+    return false;
+  }
+}
 
 export function Roundtable(props: RoundtableProps) {
   const externalScope = roundtableProjectKey(props.workspaceId, props.project?.path);
@@ -131,11 +151,22 @@ function RoundtableWorkspace({
   const draft = view.drafts[draftKey] ?? emptyDraft();
   const current = thread?.id === selected ? thread : acknowledged?.id === selected ? acknowledged : undefined;
   const working = current?.rounds.some(round => isRoundActive(round.status)) ?? false;
+  const pendingMessages = current?.pendingMessages ?? [];
   const directory = current?.directory ?? project?.path;
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const tester = roundtableTestMember(draft, primary);
   const testCommand = testGrant && testGrant.draftKey === draftKey && testGrant.agent === tester ? testGrant.command : undefined;
+  const targets = replyTargets(primary, draft.members, draft.text);
+  const recipients = draft.mode === "collaborate" ? targets.filter(agent => agent !== primary) : targets;
+  const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
+    ...(current ? { threadId: current.id } : { directory }), text: draft.text, primary, recipients, mode: draft.mode,
+    ...(testCommand ? { testCommand } : {}),
+  };
+  const signature = JSON.stringify(requestWithoutId);
+  const draftSignature = JSON.stringify([draft.text, draft.primary, draft.members, draft.mode]);
+  const attempt = retryingDraft(draft, draftSignature, requestWithoutId) ? draft.attempt : undefined;
+  const queued = working || pendingMessages.length > 0;
   const evidence = view.evidence?.threadId === current?.id ? view.evidence : undefined;
   const participants = new Set<RoundtableAgent>([primary, ...draft.members, ...mentionedAgents(draft.text)]);
   for (const step of current?.rounds[current.rounds.length - 1]?.steps ?? []) participants.add(step.agent);
@@ -212,7 +243,19 @@ function RoundtableWorkspace({
         }
         setThread(result);
         setLoadError("");
-        if (result.rounds.some(round => isRoundActive(round.status))) {
+        // A stored queue item or round can confirm a send whose
+        // acknowledgement was lost. Edits invalidate the saved attempt.
+        const latestDraft = workspaceStore.snapshot().view.drafts[result.id];
+        const pendingAttempt = latestDraft?.attempt;
+        if (pendingAttempt && (result.pendingMessages?.some(message => message.id === pendingAttempt.id)
+          || result.rounds.some(round => round.requestId === pendingAttempt.id))) {
+          setSavedView(value => ({
+            ...value, drafts: { ...value.drafts, [result.id]: { ...latestDraft, text: "", attempt: undefined } },
+          }));
+          workspaceStore.clearError(pendingAttempt.id);
+          setTestGrant(value => value?.draftKey === result.id ? undefined : value);
+        }
+        if (result.rounds.some(round => isRoundActive(round.status)) || (!result.queuePaused && !!result.pendingMessages?.length)) {
           timer = window.setTimeout(refresh, pollMs);
         }
       } catch (reason) {
@@ -236,7 +279,12 @@ function RoundtableWorkspace({
 
   const updateDraft = (value: RoundtableDraft) => {
     if (testGrant && testGrant.agent !== roundtableTestMember(value, value.primary ?? primary)) setTestGrant(undefined);
-    setSavedView(state => ({ ...state, drafts: { ...state.drafts, [draftKey]: value } }));
+    setSavedView(state => {
+      const previous = state.drafts[draftKey];
+      const submittedDraftEdited = draftKey !== newDraftKey && previous?.attempt && previous.attempt.id === value.attempt?.id
+        && !sameEditableDraft(previous, value);
+      return { ...state, drafts: { ...state.drafts, [draftKey]: submittedDraftEdited ? { ...value, attempt: undefined } : value } };
+    });
   };
   function selectThread(id: string | null) {
     if (historyRef.current) historyRef.current.open = false;
@@ -274,37 +322,38 @@ function RoundtableWorkspace({
       if (liveRef.current) setPickingDirectory(false);
     }
   }
-  async function dispatch(operation: () => Promise<RoundtableThread>, accepted: (result: RoundtableThread) => void) {
+  async function dispatch(operation: () => Promise<RoundtableThread>, accepted: (result: RoundtableThread) => void, requestId?: string) {
     if (!activeRef.current || !workspaceStore.begin()) return;
     try {
       const result = await operation();
       accepted(result);
       workspaceStore.finish(result);
     } catch (reason) {
-      workspaceStore.finish(undefined, String(reason));
+      workspaceStore.finish(undefined, String(reason), requestId);
+      if (liveRef.current) setReload(value => value + 1);
     }
   }
   const send = () => {
-    if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !draft.text.trim() || working
+    if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !draft.text.trim()
       || (selected && !current)) return;
-    const targets = replyTargets(primary, draft.members, draft.text);
-    const recipients = draft.mode === "collaborate" ? targets.filter(agent => agent !== primary) : targets;
     if (draft.mode === "collaborate" && recipients.length === 0) return;
     const participants = draft.mode === "collaborate" ? [primary, ...recipients] : recipients;
     if (participants.some(agent => agentStatus[agent]?.available === false)) return;
-    const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
-      ...(current ? { threadId: current.id } : { directory }), text: draft.text, primary, recipients, mode: draft.mode,
-      ...(testCommand ? { testCommand } : {}),
-    };
-    const signature = JSON.stringify(requestWithoutId);
-    const requestId = draft.attempt?.signature === signature ? draft.attempt.id : crypto.randomUUID();
-    updateDraft({ ...draft, attempt: { signature, id: requestId } });
-    void dispatch(() => client.send({ requestId, ...requestWithoutId }), result => {
+    const requestId = attempt?.id ?? crypto.randomUUID();
+    const request = { requestId, ...requestWithoutId };
+    updateDraft({ ...draft, attempt: { signature, draftSignature, id: requestId } });
+    void dispatch(async () => {
+      if (attempt) {
+        const accepted = await client.requestThread(requestId, directory);
+        if (accepted) return accepted;
+      }
+      return queued ? client.queueMessage(request) : client.send(request);
+    }, result => {
       setSavedView(value => {
         const latest = value.drafts[draftKey];
         if (latest?.attempt?.id !== requestId) return value;
         const { attempt: _, ...retained } = latest;
-        const nextDraft = latest.text === draft.text ? { ...retained, text: "" } : retained;
+        const nextDraft = sameEditableDraft(latest, draft) ? { ...retained, text: "" } : retained;
         const drafts = { ...value.drafts };
         if (result.id !== draftKey && drafts[result.id]?.text.trim()) {
           // History may expose the committed thread before the first send returns.
@@ -317,10 +366,15 @@ function RoundtableWorkspace({
         }
         return { ...value, drafts };
       });
-      if (liveRef.current) setTestGrant(undefined);
+      if (liveRef.current) setTestGrant(value => value === testGrant ? undefined : value);
       acceptResponse(result, selected);
-    });
+    }, requestId);
   };
+  function handleQueueAction(messageId: string, action: "remove" | "resume") {
+    if (!current || workspaceStore.snapshot().busy || !activeRef.current) return;
+    void dispatch(() => action === "remove" ? client.removeQueued(current.id, messageId) : client.resumeQueue(current.id, messageId),
+      result => acceptResponse(result, selected));
+  }
   function handleRoundAction(roundId: string, action: "stop" | "retry", command?: RoundtableTestCommand) {
     if (!current || workspaceStore.snapshot().busy || !activeRef.current) return;
     if (action === "stop") {
@@ -414,10 +468,14 @@ function RoundtableWorkspace({
           {directoryError && <p role="alert" className="roundtable-error">{directoryError}</p>}
           {actionError && <p role="alert" className="roundtable-error">{actionError}</p>}
           {busy && <span className="roundtable-message-muted" role="status">{t("正在提交…")}</span>}
+          <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
+            onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
           <RoundtableComposer key={draftKey} t={t} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
-            available={agentStatus} sending={busy} blocked={working || (!!selected && !current)} directory={directory}
+            available={agentStatus} sending={busy} blocked={!!selected && !current} queued={queued} directory={directory}
             inputRef={inputRef} membersRequest={membersRequest} testCommand={testCommand}
-            onTestCommandChange={command => setTestGrant(command && tester ? { draftKey, agent: tester, command } : undefined)} />
+            onTestCommandChange={command => {
+              setTestGrant(command && tester ? { draftKey, agent: tester, command } : undefined);
+            }} />
         </div>
       </div>
       {evidence && directory && <RoundtableEvidence key={`${evidence.threadId}:${evidence.roundId}:${evidence.stepId}`}

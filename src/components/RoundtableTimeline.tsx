@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowsClockwise, CheckCircle, GitDiff, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle } from "@phosphor-icons/react";
+import { ArrowRight, ArrowsClockwise, CheckCircle, GitDiff, Notepad, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle } from "@phosphor-icons/react";
 import { MarkdownBody } from "./MarkdownBody";
 import { RoundtableAgentMark, RoundtableMentionText } from "./RoundtableComposer";
 import {
@@ -15,6 +15,11 @@ const statusText: Record<RoundtableStep["status"], RoundtableTextKey> = {
 
 const roleText: Record<RoundtableStep["role"], RoundtableTextKey> = {
   reply: "回复", implement: "实现", review: "审查", test: "测试",
+};
+
+const handoffReasons: Record<NonNullable<RoundtableStep["handoffContext"]>["reasons"][number], RoundtableTextKey> = {
+  entry_byte_limit: "单条内容过长，保留首尾",
+  history_byte_limit: "超出历史传递长度，省略较早内容",
 };
 
 interface Props {
@@ -34,6 +39,8 @@ function RoundtableReply({ t, step, collaborate, selected, onDiff }: {
   selected: boolean;
   onDiff: () => void;
 }) {
+  const context = step.handoffContext;
+  const reasons = context?.reasons.filter(reason => Object.prototype.hasOwnProperty.call(handoffReasons, reason)) ?? [];
   return <div className="roundtable-reply" data-status={step.status} data-selected={selected || undefined}>
     <RoundtableAgentMark agent={step.agent} />
     <div className="roundtable-reply-content">
@@ -46,6 +53,14 @@ function RoundtableReply({ t, step, collaborate, selected, onDiff }: {
           {t(statusText[step.status])}
         </span>}
       </div>
+      {context && <p className="roundtable-handoff-context">
+        <Notepad size={15} />
+        <span>{t("接力上下文")} {context.includedEntries} {t("条历史")}</span>
+        {context.redactedEntries > 0 && <span>· {t("另有")} {context.redactedEntries} {t("条因含敏感内容已隐藏")}</span>}
+        {context.truncated && (reasons.length
+          ? reasons.map(reason => <span key={reason}>· {t(handoffReasons[reason])}</span>)
+          : <span>· {t("历史内容已节选")}</span>)}
+      </p>}
       {step.text && <div className="roundtable-markdown">
         <MarkdownBody components={{ img: ({ alt }) => alt ? <span>{alt}</span> : null,
           a: ({ href, children }) => <span title={href}>{children}</span> }}>{step.text}</MarkdownBody>
@@ -68,6 +83,7 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
   return <article className="roundtable-turn" aria-label={round.text}>
     {round.handoff && <div className="roundtable-handoff">
       <ArrowRight size={16} />
+      <span>{t("主 Agent 已切换")}</span>
       <span>{ROUNDTABLE_LABELS[round.handoff.from]} → {ROUNDTABLE_LABELS[round.handoff.to]}</span>
     </div>}
     {round.retryOf ? <div className="roundtable-handoff"><ArrowsClockwise size={16} />{t("继续执行未完成步骤")}</div>

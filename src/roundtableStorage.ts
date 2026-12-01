@@ -64,6 +64,7 @@ interface ScopeSnapshot {
   version: number;
   acknowledged?: RoundtableThread;
   error?: string;
+  errorRequestId?: string;
 }
 
 function createScope(scope: string) {
@@ -85,14 +86,16 @@ function createScope(scope: string) {
     },
     begin: () => {
       if (snapshot.busy) return false;
-      publish({ ...snapshot, busy: true, version: snapshot.version + 1, error: undefined });
+      publish({ ...snapshot, busy: true, version: snapshot.version + 1, error: undefined, errorRequestId: undefined });
       return true;
     },
-    finish: (acknowledged?: RoundtableThread, error?: string) => {
-      publish({ ...snapshot, busy: false, acknowledged: acknowledged ?? snapshot.acknowledged, error });
+    finish: (acknowledged?: RoundtableThread, error?: string, errorRequestId?: string) => {
+      publish({ ...snapshot, busy: false, acknowledged: acknowledged ?? snapshot.acknowledged, error, errorRequestId });
     },
-    clearError: () => {
-      if (snapshot.error) publish({ ...snapshot, error: undefined });
+    clearError: (expectedRequestId?: string) => {
+      if (snapshot.error && (!expectedRequestId || snapshot.errorRequestId === expectedRequestId)) {
+        publish({ ...snapshot, error: undefined, errorRequestId: undefined });
+      }
     },
   };
 }

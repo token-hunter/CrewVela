@@ -2,6 +2,51 @@ use super::*;
 use std::fs;
 use std::sync::mpsc;
 
+mod live_queue;
+
+#[test]
+fn lost_ack_lookup_is_project_scoped_and_does_not_resend_a_withdrawn_request() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|_, _, _, _, _, _| Ok(output("done", NATIVE_CODEX))),
+    )
+    .unwrap();
+    let first = fixture.request("receipt-origin", Agent::Codex, "first");
+    let project = fixture.work.to_str().unwrap();
+    let id = manager.send(first, fixture.sessions()).unwrap().summary.id;
+    await_round(&manager, &id);
+    assert_eq!(
+        manager
+            .request_thread("receipt-origin", project)
+            .unwrap()
+            .unwrap()
+            .summary
+            .id,
+        id
+    );
+    assert!(manager
+        .request_thread("receipt-origin", fixture.root.to_str().unwrap())
+        .unwrap()
+        .is_none());
+    assert!(manager
+        .request_thread("receipt-missing", project)
+        .unwrap()
+        .is_none());
+    let mut queued = fixture.request("receipt-withdrawn", Agent::ClaudeCode, "second");
+    queued.thread_id = Some(id.clone());
+    manager.queue_message(queued).unwrap();
+    manager.remove_queued(&id, "receipt-withdrawn").unwrap();
+    let found = manager
+        .request_thread("receipt-withdrawn", project)
+        .unwrap()
+        .unwrap();
+    assert!(found.pending_messages.is_empty());
+    assert_eq!(found.rounds.len(), 1);
+}
+#[path = "queue_tests.rs"]
+mod queue_tests;
+
 const NATIVE_CODEX: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NATIVE_CLAUDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 

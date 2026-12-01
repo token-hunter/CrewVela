@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Roundtable } from "../../src/components/Roundtable";
 import {
-  ROUNDTABLE_AGENTS, type RoundtableAgent, type RoundtableRequest, type RoundtableRound, type RoundtableSummary, type RoundtableThread,
+  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableRequest, type RoundtableRound, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
 import type { SessionDirectory } from "../../src/types";
 import "../../src/styles.css";
@@ -29,7 +29,8 @@ const sample: RoundtableThread = {
       ] },
     { id: "csv-2", requestId: "seed-2", text: "@Claude Code @Google Antigravity 请分别审查和测试。",
       primary: "codex", mode: "reply", status: "completed", createdAt: stamp + 180_000, steps: [
-        { id: "csv-2-1", agent: "claude_code", role: "reply", status: "completed", text: responseText.claude_code, hasChanges: false },
+        { id: "csv-2-1", agent: "claude_code", role: "reply", status: "completed", text: responseText.claude_code, hasChanges: false,
+          handoffContext: { includedEntries: 4, truncated: true, redactedEntries: 1, reasons: ["entry_byte_limit", "history_byte_limit"] } },
         { id: "csv-2-2", agent: "antigravity", role: "reply", status: "completed", text: responseText.antigravity, hasChanges: false },
       ] },
   ],
@@ -41,12 +42,32 @@ const fixture = {
   calls,
   failNextSend: false,
   failNextRetry: false,
+  failNextQueue: false,
   holdNextAcknowledgement: false,
   releaseSend: null as (() => void) | null,
   holdRuns: false,
   directoryToPick: exampleDirectory,
   available: ROUNDTABLE_AGENTS.filter(agent => !params.has("without-antigravity") || agent !== "antigravity"),
   file: null as { root: string; path: string; line?: number; column?: number } | null,
+  finishRound(threadId: string, status: "completed" | "failed", delayClaim = false) {
+    const threads = load();
+    const thread = getThread(threads, threadId);
+    const running = thread.rounds.find(round => isRoundActive(round.status));
+    if (!running) throw new Error("没有执行中的轮次");
+    running.status = status;
+    running.steps = running.steps.map(step => ({ ...step, status, text: responseText[step.agent] }));
+    if (status === "failed" && thread.pendingMessages?.length) {
+      thread.queuePaused = true;
+      thread.queuePauseReason = "上一轮执行失败，待发送消息已保留。";
+    }
+    if (status === "completed" && !thread.queuePaused && !delayClaim) claimQueueHead(thread);
+    save(threads);
+  },
+  startNextQueued(threadId: string) {
+    const threads = load();
+    claimQueueHead(getThread(threads, threadId));
+    save(threads);
+  },
 };
 
 function makeRound(request: RoundtableRequest, thread: RoundtableThread): RoundtableRound {
@@ -64,6 +85,24 @@ function makeRound(request: RoundtableRequest, thread: RoundtableThread): Roundt
       text: fixture.holdRuns ? undefined : responseText[agent], hasChanges: !fixture.holdRuns && index === 0,
     })),
   };
+}
+
+function claimQueueHead(thread: RoundtableThread) {
+  const head = thread.pendingMessages?.shift();
+  if (!head) return;
+  const { id, ...request } = head;
+  thread.rounds.push(makeRound({ requestId: id, threadId: thread.id, ...request }, thread));
+  thread.primary = head.primary;
+  thread.queuePaused = false;
+  delete thread.queuePauseReason;
+  thread.updatedAt += 200_000;
+}
+
+async function maybeDelayAcknowledgement() {
+  if (!fixture.holdNextAcknowledgement) return;
+  fixture.holdNextAcknowledgement = false;
+  await new Promise<void>(resolve => { fixture.releaseSend = resolve; });
+  fixture.releaseSend = null;
 }
 
 function getThread(threads: RoundtableThread[], threadId: string): RoundtableThread {
@@ -92,6 +131,9 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         .map(({ rounds: _, ...t }): RoundtableSummary => t).sort((a, b) => b.updatedAt - a.updatedAt);
     }
     case "roundtable_thread": return getThread(threads, String(payload.threadId));
+    case "roundtable_request_thread": return threads.find(thread => thread.directory === payload.directory
+      && (thread.pendingMessages?.some(item => item.id === payload.requestId)
+        || thread.rounds.some(round => round.requestId === payload.requestId))) ?? null;
     case "roundtable_status": return ROUNDTABLE_AGENTS.map(agent => ({ agent, available: fixture.available.includes(agent) }));
     case "plugin:dialog|open": return fixture.directoryToPick;
     case "roundtable_diff": return openDiff;
@@ -111,9 +153,41 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         fixture.failNextSend = false;
         throw new Error(fixtureError);
       }
-      if (fixture.holdNextAcknowledgement) {
-        fixture.holdNextAcknowledgement = false;
-        await new Promise<void>(resolve => { fixture.releaseSend = resolve; });
+      await maybeDelayAcknowledgement();
+      return thread;
+    }
+    case "roundtable_queue_message": {
+      const { requestId, threadId, directory: _, ...request } = payload.request as RoundtableRequest;
+      const thread = getThread(threads, threadId!);
+      if (thread.pendingMessages?.some(message => message.id === requestId) || thread.rounds.some(round => round.requestId === requestId)) return thread;
+      thread.pendingMessages ??= [];
+      thread.pendingMessages.push({ id: requestId, ...request });
+      if (!thread.rounds.some(round => isRoundActive(round.status))) thread.queuePaused = true;
+      save(threads);
+      if (fixture.failNextQueue) {
+        fixture.failNextQueue = false;
+        throw new Error(fixtureError);
+      }
+      await maybeDelayAcknowledgement();
+      return thread;
+    }
+    case "roundtable_remove_queued": {
+      const thread = getThread(threads, String(payload.threadId));
+      if (thread.rounds.some(round => round.requestId === payload.messageId)) throw new Error("消息已经开始执行");
+      thread.pendingMessages = thread.pendingMessages?.filter(message => message.id !== payload.messageId);
+      if (!thread.pendingMessages?.length) {
+        thread.queuePaused = false;
+        delete thread.queuePauseReason;
+      }
+      save(threads);
+      return thread;
+    }
+    case "roundtable_resume_queue": {
+      const thread = getThread(threads, String(payload.threadId));
+      if (!thread.rounds.some(round => round.requestId === payload.messageId)) {
+        if (thread.pendingMessages?.[0]?.id !== payload.messageId) throw new Error("队首已经发生变化");
+        claimQueueHead(thread);
+        save(threads);
       }
       return thread;
     }
@@ -122,6 +196,10 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const round = thread.rounds.find(item => item.id === payload.roundId)!;
       round.status = "cancelled";
       round.steps = round.steps.map(step => ({ ...step, status: step.status === "running" ? "cancelled" : "skipped" }));
+      if (thread.pendingMessages?.length) {
+        thread.queuePaused = true;
+        thread.queuePauseReason = "本轮已停止，待发送消息已保留。";
+      }
       save(threads);
       return thread;
     }

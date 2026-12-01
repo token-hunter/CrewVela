@@ -12,11 +12,15 @@ use uuid::Uuid;
 use crate::chat_turn_changes::{TurnChanges, TurnCheck, WorktreeSnapshot};
 use crate::roundtable_runtime::{self, TestCommand, TurnMode, TurnOutput};
 use crate::runtime::{external_command_path, AgentRuntimeKind};
+use crate::runtime_admission::RuntimeAdmission;
 use crate::sessions::{SessionManager, SessionStatus};
 
+mod handoff_receipt;
+mod queue;
+mod request_receipt;
+use handoff_receipt::{build_prompt, HandoffContext};
+
 const MAX_MESSAGE: usize = 32_000;
-const MAX_HISTORY_CONTEXT: usize = 24_000;
-const MAX_STEP_CONTEXT: usize = 8_000;
 const MAX_HANDOFF_DIFF: usize = 12_000;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -113,6 +117,8 @@ struct Step {
     changes_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     project_test: Option<TurnCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handoff_context: Option<HandoffContext>,
 }
 
 impl Step {
@@ -127,6 +133,7 @@ impl Step {
             has_changes: false,
             changes_note: None,
             project_test: None,
+            handoff_context: None,
         }
     }
 }
@@ -188,6 +195,12 @@ pub(crate) struct Thread {
     #[serde(flatten)]
     summary: ThreadSummary,
     rounds: Vec<Round>,
+    #[serde(default)]
+    pending_messages: Vec<queue::PendingMessage>,
+    #[serde(default)]
+    queue_paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queue_pause_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -223,6 +236,9 @@ impl StoredThread {
                     updated_at: now(),
                 },
                 rounds: Vec::new(),
+                pending_messages: Vec::new(),
+                queue_paused: false,
+                queue_pause_reason: None,
             },
             native: BTreeMap::new(),
         }
@@ -242,6 +258,43 @@ impl StoredThread {
             .iter_mut()
             .find(|round| round.id == id)
             .context("找不到这一轮对话")
+    }
+
+    fn prepare_execution(&mut self, mut round: Round, project: Project) -> (Execution, String) {
+        let previous = self.data.summary.primary;
+        if previous != round.primary {
+            round.handoff = Some(Handoff {
+                from: previous,
+                to: round.primary,
+            });
+        }
+        if let Some(agent) = round
+            .retry_of
+            .as_ref()
+            .and_then(|id| self.round(id).ok())
+            .and_then(|old| {
+                old.steps
+                    .iter()
+                    .find(|step| step.status != Status::Completed)
+            })
+            .map(|step| step.agent)
+        {
+            // An incomplete native turn may have advanced its local history
+            // without returning a usable receipt. Rebuild from known history.
+            self.native.remove(&agent);
+        }
+        self.data.summary.primary = round.primary;
+        self.data.summary.updated_at = now();
+        let execution = Execution {
+            thread_id: self.data.summary.id.clone(),
+            round_id: round.id.clone(),
+            directory: project.directory,
+            git_root: project.git_root,
+            test_command: round.test_command,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        };
+        self.data.rounds.push(round);
+        (execution, project.scope)
     }
 }
 
@@ -302,6 +355,8 @@ struct State {
     connection: Connection,
     active: HashMap<String, ActiveRound>,
     pending_stops: HashMap<String, PendingStop>,
+    shutdowns: usize,
+    shutdown_generation: u64,
 }
 
 struct Shared {
@@ -317,6 +372,9 @@ type Runner = dyn Fn(AgentRuntimeKind, &Path, &str, Option<&str>, TurnMode, &Ato
 pub(crate) struct RoundtableManager {
     shared: Arc<Shared>,
     run_turn: Arc<Runner>,
+    admission: RuntimeAdmission,
+    #[cfg(test)]
+    queue_probe_hook: Option<Arc<queue::ProbeHook>>,
 }
 
 /// A conversation storage failure is local to the roundtable. The terminal
@@ -324,8 +382,20 @@ pub(crate) struct RoundtableManager {
 pub(crate) struct RoundtableState(Result<RoundtableManager, String>);
 
 impl RoundtableState {
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Self {
-        Self(RoundtableManager::open(path).map_err(|error| format!("{error:#}")))
+        Self::with_admission(path, RuntimeAdmission::default())
+    }
+
+    pub(crate) fn with_admission(path: &Path, admission: RuntimeAdmission) -> Self {
+        Self(
+            RoundtableManager::with_runner_and_admission(
+                path,
+                Arc::new(roundtable_runtime::run_turn),
+                admission,
+            )
+            .map_err(|error| format!("{error:#}")),
+        )
     }
 
     pub(crate) fn manager(&self) -> Result<&RoundtableManager, String> {
@@ -340,6 +410,62 @@ struct Execution {
     git_root: Option<PathBuf>,
     test_command: Option<TestCommand>,
     cancelled: Arc<AtomicBool>,
+}
+
+struct Project {
+    directory: PathBuf,
+    git_root: Option<PathBuf>,
+    scope: String,
+}
+
+impl Project {
+    fn new(directory: PathBuf) -> Self {
+        let git_root = crate::git_source_control::validated_repo_root(&directory).ok();
+        let scope = normalize_directory(git_root.as_deref().unwrap_or(&directory));
+        Self {
+            directory,
+            git_root,
+            scope,
+        }
+    }
+}
+
+impl State {
+    fn check_scope(
+        &self,
+        thread_id: Option<&str>,
+        scope: &str,
+        replacing_round: Option<&str>,
+    ) -> Result<()> {
+        ensure!(self.shutdowns == 0, "圆桌正在退出，请稍后重试");
+        ensure!(
+            self.active.iter().all(|(id, active)| {
+                Some(id.as_str()) == replacing_round
+                    || (Some(active.thread_id.as_str()) != thread_id
+                        && !overlap(scope, &active.scope))
+            }),
+            "此工作目录已有圆桌任务正在执行，请等待或停止那一轮"
+        );
+        ensure!(
+            self.pending_stops.values().all(|pending| {
+                Some(pending.round.thread_id.as_str()) != thread_id
+                    && !overlap(scope, &pending.round.scope)
+            }),
+            "此工作目录原生进程尚未确认停止，请回到中断的轮次重新连接"
+        );
+        Ok(())
+    }
+
+    fn reserve(&mut self, execution: &Execution, scope: String) {
+        self.active.insert(
+            execution.round_id.clone(),
+            ActiveRound {
+                thread_id: execution.thread_id.clone(),
+                scope,
+                cancelled: execution.cancelled.clone(),
+            },
+        );
+    }
 }
 
 fn now() -> i64 {
@@ -395,6 +521,13 @@ fn selected_directory(value: &str) -> Result<PathBuf> {
 }
 
 fn make_steps(mode: Mode, primary: Agent, candidates: &[Agent]) -> Vec<Step> {
+    plan_steps(mode, primary, candidates)
+        .into_iter()
+        .map(|(agent, role)| Step::pending(agent, role))
+        .collect()
+}
+
+fn plan_steps(mode: Mode, primary: Agent, candidates: &[Agent]) -> Vec<(Agent, Role)> {
     let mut recipients = Vec::new();
     for &candidate in candidates {
         if !recipients.contains(&candidate) {
@@ -407,20 +540,15 @@ fn make_steps(mode: Mode, primary: Agent, candidates: &[Agent]) -> Vec<Step> {
         }
         return recipients
             .into_iter()
-            .map(|agent| Step::pending(agent, Role::Reply))
+            .map(|agent| (agent, Role::Reply))
             .collect();
     }
     recipients.retain(|agent| *agent != primary);
     if recipients.is_empty() {
         recipients.extend(Agent::ALL.into_iter().filter(|agent| *agent != primary));
     }
-    let mut steps = vec![Step::pending(primary, Role::Implement)];
-    steps.extend(
-        recipients
-            .into_iter()
-            .zip([Role::Review, Role::Test])
-            .map(|(agent, role)| Step::pending(agent, role)),
-    );
+    let mut steps = vec![(primary, Role::Implement)];
+    steps.extend(recipients.into_iter().zip([Role::Review, Role::Test]));
     steps
 }
 
@@ -442,7 +570,8 @@ fn save_thread(connection: &Connection, stored: &StoredThread) -> Result<()> {
         .data
         .rounds
         .last()
-        .is_some_and(|round| round.status.active());
+        .is_some_and(|round| round.status.active())
+        || (!stored.data.pending_messages.is_empty() && !stored.data.queue_paused);
     connection.execute(
         "INSERT INTO roundtable_threads(id, directory_key, updated_at, pending, summary, document)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6)
@@ -518,11 +647,21 @@ fn read_step_evidence(
 }
 
 impl RoundtableManager {
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
         Self::with_runner(path, Arc::new(roundtable_runtime::run_turn))
     }
 
+    #[cfg(test)]
     fn with_runner(path: &Path, run_turn: Arc<Runner>) -> Result<Self> {
+        Self::with_runner_and_admission(path, run_turn, RuntimeAdmission::default())
+    }
+
+    fn with_runner_and_admission(
+        path: &Path,
+        run_turn: Arc<Runner>,
+        admission: RuntimeAdmission,
+    ) -> Result<Self> {
         let mut connection = Connection::open(path).context("打开圆桌对话数据库失败")?;
         connection.busy_timeout(Duration::from_secs(2))?;
         connection.execute_batch(
@@ -562,6 +701,9 @@ impl RoundtableManager {
                     "应用曾退出，当前步骤没有确认完成。可重新连接后继续。",
                 );
             }
+            stored
+                .data
+                .pause_queue("应用曾退出，待发消息需要手动继续。");
             save_thread(&recovery, &stored)?;
         }
         recovery.commit()?;
@@ -571,10 +713,15 @@ impl RoundtableManager {
                     connection,
                     active: HashMap::new(),
                     pending_stops: HashMap::new(),
+                    shutdowns: 0,
+                    shutdown_generation: 0,
                 }),
                 changed: Condvar::new(),
             }),
             run_turn,
+            admission,
+            #[cfg(test)]
+            queue_probe_hook: None,
         })
     }
 
@@ -585,11 +732,13 @@ impl RoundtableManager {
             .map_err(|_| anyhow!("圆桌对话存储不可用"))
     }
 
+    fn directory_lookup_key(raw: &str) -> String {
+        let physical = selected_directory(raw).unwrap_or_else(|_| PathBuf::from(raw));
+        normalize_directory(&physical)
+    }
+
     pub(crate) fn list(&self, directory: Option<&str>) -> Result<Vec<ThreadSummary>> {
-        let key = directory.map(|raw| {
-            let physical = selected_directory(raw).unwrap_or_else(|_| PathBuf::from(raw));
-            normalize_directory(&physical)
-        });
+        let key = directory.map(Self::directory_lookup_key);
         let inner = self.lock()?;
         let mut statement = inner.connection.prepare(
             "SELECT summary FROM roundtable_threads WHERE ?1 IS NULL OR directory_key = ?1
@@ -633,7 +782,12 @@ impl RoundtableManager {
             .optional()?;
         existing
             .map(|(thread, original)| {
-                ensure!(original == fingerprint, "这一请求标识已经用于另一条消息");
+                ensure!(
+                    original == fingerprint
+                        || (original.starts_with("sha256:")
+                            && original == queue::request_digest(fingerprint)),
+                    "这一请求标识已经用于另一条消息"
+                );
                 Ok(read_thread(connection, &thread)?.data)
             })
             .transpose()
@@ -647,32 +801,14 @@ impl RoundtableManager {
         {
             return Ok(thread);
         }
-        let text = request.text.trim();
-        ensure!(
-            !text.is_empty() && text.chars().count() <= MAX_MESSAGE,
-            "请输入 1–32000 字符的消息"
-        );
-        ensure!(
-            request.recipients.len() <= Agent::ALL.len(),
-            "最多可选择 3 个回复成员"
-        );
+        let message = queue::PendingMessage::new(&request)?;
         let existing = request
             .thread_id
             .as_ref()
             .map(|id| self.thread(id))
             .transpose()?;
         let directory = match &existing {
-            Some(thread) => {
-                let actual = selected_directory(&thread.summary.directory)?;
-                if let Some(directory) = &request.directory {
-                    let supplied = selected_directory(directory)?;
-                    ensure!(
-                        normalize_directory(&actual) == normalize_directory(&supplied),
-                        "此对话已绑定另一个项目目录"
-                    );
-                }
-                actual
-            }
+            Some(thread) => thread.project_directory(request.directory.as_deref())?,
             None => selected_directory(
                 request
                     .directory
@@ -680,28 +816,10 @@ impl RoundtableManager {
                     .context("发送前请选择项目目录")?,
             )?,
         };
-        let steps = make_steps(request.mode, request.primary, &request.recipients);
-        ensure!(
-            request.test_command.is_none() || steps.iter().any(|step| step.role == Role::Test),
-            "本轮需要指定实现、审查、测试三个职责后才能授权测试命令"
-        );
-        let round = Round {
-            id: new_id(),
-            request_id: request.request_id,
-            text: text.to_owned(),
-            primary: request.primary,
-            mode: request.mode,
-            test_command: request.test_command,
-            status: Status::Queued,
-            created_at: now(),
-            handoff: None,
-            retry_of: None,
-            steps,
-        };
         self.enqueue(
             request.thread_id.as_deref(),
             directory,
-            round,
+            message.into_round(),
             &fingerprint,
             sessions,
         )
@@ -770,40 +888,26 @@ impl RoundtableManager {
         &self,
         thread_id: Option<&str>,
         directory: PathBuf,
-        mut round: Round,
+        round: Round,
         fingerprint: &str,
         sessions: SessionManager,
     ) -> Result<Thread> {
-        let git_root = crate::git_source_control::validated_repo_root(&directory).ok();
-        let scope = normalize_directory(git_root.as_deref().unwrap_or(&directory));
+        let project = Project::new(directory);
         let mut inner = self.lock()?;
         if let Some(thread) =
             self.existing_request(&inner.connection, &round.request_id, fingerprint)?
         {
             return Ok(thread);
         }
-        ensure!(
-            inner
-                .active
-                .values()
-                .all(|active| Some(active.thread_id.as_str()) != thread_id
-                    && !overlap(&scope, &active.scope)),
-            "此工作目录已有圆桌任务正在执行，请等待或停止那一轮"
-        );
-        ensure!(
-            inner
-                .pending_stops
-                .values()
-                .all(
-                    |pending| Some(pending.round.thread_id.as_str()) != thread_id
-                        && !overlap(&scope, &pending.round.scope)
-                ),
-            "此工作目录原生进程尚未确认停止，请回到中断的轮次重新连接"
-        );
+        inner.check_scope(thread_id, &project.scope, None)?;
         let mut stored = if let Some(id) = thread_id {
             read_thread(&inner.connection, id)?
         } else {
-            StoredThread::new(directory.display().to_string(), round.primary, &round.text)
+            StoredThread::new(
+                project.directory.display().to_string(),
+                round.primary,
+                &round.text,
+            )
         };
         ensure!(
             stored
@@ -822,44 +926,14 @@ impl RoundtableManager {
                     .all(|prior| prior.retry_of.as_ref() != Some(source)),
                 "这一轮已接续，请打开后续轮次查看状态"
             );
+        } else {
+            ensure!(
+                stored.data.pending_messages.is_empty(),
+                "请先处理这条对话的待发消息"
+            );
         }
-        let previous = stored.data.summary.primary;
-        if previous != round.primary {
-            round.handoff = Some(Handoff {
-                from: previous,
-                to: round.primary,
-            });
-        }
-        if let Some(agent) = round
-            .retry_of
-            .as_ref()
-            .and_then(|id| stored.round(id).ok())
-            .and_then(|old| {
-                old.steps
-                    .iter()
-                    .find(|step| step.status != Status::Completed)
-            })
-            .map(|step| step.agent)
-        {
-            // Reconnecting explicitly rebuilds context from the last confirmed
-            // output. A timed-out or failed native turn may have advanced its
-            // local history without returning a usable receipt.
-            stored.native.remove(&agent);
-        }
-        stored.data.summary.primary = round.primary;
-        stored.data.summary.updated_at = now();
-
-        let execution = Execution {
-            thread_id: stored.data.summary.id.clone(),
-            round_id: round.id.clone(),
-            directory,
-            git_root,
-            test_command: round.test_command,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        };
-        let round_id = round.id.clone();
         let request_id = round.request_id.clone();
-        stored.data.rounds.push(round);
+        let (execution, scope) = stored.prepare_execution(round, project);
         let transaction = inner.connection.transaction()?;
         save_thread(&transaction, &stored)?;
         transaction.execute(
@@ -867,45 +941,51 @@ impl RoundtableManager {
             params![request_id, execution.thread_id, fingerprint],
         )?;
         transaction.commit()?;
-        inner.active.insert(
-            round_id.clone(),
-            ActiveRound {
-                thread_id: execution.thread_id.clone(),
-                scope,
-                cancelled: execution.cancelled.clone(),
-            },
-        );
+        inner.reserve(&execution, scope);
         drop(inner);
+        self.start_worker(execution, sessions, stored.data)
+    }
+
+    fn start_worker(
+        &self,
+        execution: Execution,
+        sessions: SessionManager,
+        thread: Thread,
+    ) -> Result<Thread> {
         let manager = self.clone();
         let thread_id = execution.thread_id.clone();
+        let round_id = execution.round_id.clone();
         let worker = std::thread::Builder::new()
             .name("crewvela-roundtable".into())
             .spawn(move || manager.work(execution, sessions));
         if let Err(error) = worker {
-            self.worker_finished(
-                &thread_id,
-                &round_id,
-                Some(anyhow!("启动圆桌任务失败：{error}")),
-            );
+            self.worker_failed(&thread_id, &round_id, anyhow!("启动圆桌任务失败：{error}"));
             return self.thread(&thread_id);
         }
-        Ok(stored.data)
+        Ok(thread)
     }
 
     pub(crate) fn stop(&self, thread_id: &str, round_id: &str) -> Result<Thread> {
         self.confirm_pending_stop(thread_id, round_id)?;
         let inner = self.lock()?;
-        let thread = read_thread(&inner.connection, thread_id)?;
-        let round = thread.round(round_id)?;
-        if round.status.active() {
-            let job = inner
-                .active
-                .get(round_id)
-                .context("这一轮没有活动进程，请重新打开应用恢复状态")?;
+        let mut stored = read_thread(&inner.connection, thread_id)?;
+        let round = stored.round(round_id)?;
+        if let Some(job) = inner.active.get(round_id) {
             ensure!(job.thread_id == thread_id, "这一轮不属于当前对话");
             job.cancelled.store(true, Ordering::Release);
+            if stored
+                .data
+                .pause_queue("已停止本轮，待发消息需要手动继续。")
+            {
+                save_thread(&inner.connection, &stored)?;
+            }
+        } else {
+            ensure!(
+                !round.status.active(),
+                "这一轮没有活动进程，请重新打开应用恢复状态"
+            );
         }
-        Ok(thread.data)
+        Ok(stored.data)
     }
 
     fn confirm_pending_stop(&self, thread_id: &str, round_id: &str) -> Result<()> {
@@ -925,6 +1005,17 @@ impl RoundtableManager {
     }
 
     pub(crate) fn shutdown(&self, timeout: Duration) -> Result<()> {
+        {
+            let mut inner = self.lock()?;
+            inner.shutdowns += 1;
+            inner.shutdown_generation = inner.shutdown_generation.wrapping_add(1);
+        }
+        let result = self.shutdown_running(timeout);
+        self.lock()?.shutdowns -= 1;
+        result
+    }
+
+    fn shutdown_running(&self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
         let mut inner = self.lock()?;
         for job in inner.active.values() {
@@ -957,43 +1048,60 @@ impl RoundtableManager {
             .is_ok_and(|state| !state.active.is_empty() || !state.pending_stops.is_empty())
     }
 
-    fn work(&self, execution: Execution, sessions: SessionManager) {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.execute(&execution, &sessions)
-        }))
-        .unwrap_or_else(|_| Err(anyhow!("圆桌执行线程异常退出")));
-        self.worker_finished(&execution.thread_id, &execution.round_id, result.err());
-    }
-
-    fn worker_finished(&self, thread_id: &str, round_id: &str, error: Option<anyhow::Error>) {
-        if let Ok(mut inner) = self.lock() {
-            let active = inner.active.remove(round_id);
-            if let Some(error) = error {
-                let detail = format!("{error:#}");
-                let result = (|| -> Result<()> {
-                    let mut stored = read_thread(&inner.connection, thread_id)?;
-                    let round = stored.round_mut(round_id)?;
-                    round.stop_remaining(Status::Interrupted, &detail);
-                    save_thread(&inner.connection, &stored)
-                })();
-                if let Err(error) = result {
-                    tracing::error!("保存圆桌执行结束状态失败：{error:#}");
-                }
-                if let Some(run) = active.filter(|_| stop_unverified(&error)) {
-                    let process = error
-                        .downcast::<crate::title_summary::CliStopPending>()
-                        .ok()
-                        .map(Arc::new);
-                    inner.pending_stops.insert(
-                        round_id.to_owned(),
-                        PendingStop {
-                            round: run,
-                            process,
-                        },
-                    );
+    fn work(&self, mut execution: Execution, sessions: SessionManager) {
+        loop {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.execute(&execution, &sessions)
+            }))
+            .unwrap_or_else(|_| Err(anyhow!("圆桌执行线程异常退出")));
+            if let Err(error) = result {
+                self.worker_failed(&execution.thread_id, &execution.round_id, error);
+                return;
+            }
+            match self.finish_queued_round(&execution, &sessions) {
+                Ok(Some(next)) => execution = next,
+                Ok(None) => return,
+                Err(error) => {
+                    tracing::error!("保存圆桌任务结束状态失败：{error:#}");
+                    return;
                 }
             }
-            self.shared.changed.notify_all();
+        }
+    }
+
+    fn worker_failed(&self, thread_id: &str, round_id: &str, error: anyhow::Error) {
+        let Ok(mut inner) = self.lock() else {
+            return;
+        };
+        let Some(active) = inner.active.remove(round_id) else {
+            return;
+        };
+        let result = (|| -> Result<()> {
+            let mut stored = read_thread(&inner.connection, thread_id)?;
+            stored
+                .round_mut(round_id)?
+                .stop_remaining(Status::Interrupted, &format!("{error:#}"));
+            stored
+                .data
+                .pause_queue("上一轮中断，待发消息需要手动继续。");
+            save_thread(&inner.connection, &stored)
+        })();
+        if stop_unverified(&error) {
+            let process = error
+                .downcast::<crate::title_summary::CliStopPending>()
+                .ok()
+                .map(Arc::new);
+            inner.pending_stops.insert(
+                round_id.to_owned(),
+                PendingStop {
+                    round: active,
+                    process,
+                },
+            );
+        }
+        self.shared.changed.notify_all();
+        if let Err(error) = result {
+            tracing::error!("保存圆桌任务结束状态失败：{error:#}");
         }
     }
 
@@ -1019,6 +1127,9 @@ impl RoundtableManager {
                     checks.push(receipt);
                 }
                 ensure!(!execution.cancelled.load(Ordering::Acquire), "已取消");
+                if let Some(context) = &step.handoff_context {
+                    self.record_handoff_context(execution, &step.id, context)?;
+                }
                 (self.run_turn)(
                     step.agent.kind(),
                     &execution.directory,
@@ -1040,6 +1151,25 @@ impl RoundtableManager {
                 return Ok(());
             }
         }
+    }
+
+    fn record_handoff_context(
+        &self,
+        execution: &Execution,
+        step_id: &str,
+        context: &HandoffContext,
+    ) -> Result<()> {
+        let inner = self.lock()?;
+        let mut stored = read_thread(&inner.connection, &execution.thread_id)?;
+        let step = stored
+            .round_mut(&execution.round_id)?
+            .steps
+            .iter_mut()
+            .find(|step| step.id == step_id)
+            .context("找不到接收交接的成员步骤")?;
+        ensure!(step.status == Status::Running, "成员步骤已停止");
+        step.handoff_context = Some(context.clone());
+        save_thread(&inner.connection, &stored)
     }
 
     fn record_project_test(
@@ -1078,7 +1208,7 @@ impl RoundtableManager {
             save_thread(&inner.connection, &stored)?;
             return Ok(None);
         }
-        let step = {
+        let mut step = {
             let round = stored.round_mut(&execution.round_id)?;
             let Some(step) = round
                 .steps
@@ -1094,7 +1224,7 @@ impl RoundtableManager {
             step.clone()
         };
         let previous = stored.native.get(&step.agent);
-        let prompt = build_prompt(
+        let (prompt, context) = build_prompt(
             &inner.connection,
             &stored,
             &execution.round_id,
@@ -1102,6 +1232,7 @@ impl RoundtableManager {
             previous,
         )?;
         save_thread(&inner.connection, &stored)?;
+        step.handoff_context = context;
         Ok(Some((
             step,
             prompt,
@@ -1214,173 +1345,6 @@ impl RoundtableManager {
 
 fn stop_unverified(error: &anyhow::Error) -> bool {
     error.is::<crate::title_summary::CliStopPending>() || error.is::<crate::acp::UnverifiedStop>()
-}
-
-fn bounded_tail(text: &str, maximum: usize) -> &str {
-    if text.len() <= maximum {
-        return text;
-    }
-    let mut start = text.len() - maximum;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
-}
-
-fn transfer_history<'a>(
-    stored: &'a StoredThread,
-    current: &Round,
-    previous: Option<&NativeSession>,
-) -> (String, Option<(&'a Round, &'a Step)>) {
-    let mut rounds = stored
-        .data
-        .rounds
-        .iter()
-        .rev()
-        .skip_while(|round| round.id != current.id)
-        .skip(1);
-    let mut entries = Vec::new();
-    let mut total = 0;
-    let mut latest_evidence = None;
-    'history: for round in &mut rounds {
-        let mut inside_previous_reply_group = false;
-        for step in round.steps.iter().rev() {
-            if previous.is_some_and(|native| native.last_step == step.id) {
-                if round.mode == Mode::Collaborate {
-                    break 'history;
-                }
-                // Independent replies saw the same user input. Even a step
-                // stored earlier in its group was not present in this native
-                // session until the next message.
-                inside_previous_reply_group = true;
-                continue;
-            }
-            if step.has_changes && latest_evidence.is_none() {
-                latest_evidence = Some((round, step));
-            }
-            if let Some(text) = &step.text {
-                let entry = format!(
-                    "{}：{}",
-                    step.agent.name(),
-                    bounded_tail(crate::handoff_privacy::safe_context(text), MAX_STEP_CONTEXT)
-                );
-                total += entry.len() + 1;
-                entries.push(entry);
-                if total >= MAX_HISTORY_CONTEXT {
-                    break 'history;
-                }
-            }
-        }
-        if inside_previous_reply_group {
-            break;
-        }
-        if round.retry_of.is_none() {
-            let entry = format!(
-                "用户：{}",
-                bounded_tail(
-                    crate::handoff_privacy::safe_context(&round.text),
-                    MAX_STEP_CONTEXT
-                )
-            );
-            total += entry.len() + 1;
-            entries.push(entry);
-            if total >= MAX_HISTORY_CONTEXT {
-                break;
-            }
-        }
-    }
-    entries.reverse();
-    let joined = entries.join("\n");
-    (
-        bounded_tail(&joined, MAX_HISTORY_CONTEXT).to_owned(),
-        latest_evidence,
-    )
-}
-
-fn build_prompt(
-    connection: &Connection,
-    stored: &StoredThread,
-    round_id: &str,
-    step: &Step,
-    previous: Option<&NativeSession>,
-) -> Result<String> {
-    let round = stored.round(round_id)?;
-    let (history, latest_evidence) = transfer_history(stored, round, previous);
-    let mut prompt = format!(
-        "你是 CrewVela 圆桌对话中的 {}。{}\n",
-        step.agent.name(),
-        step.role.instruction()
-    );
-    if let Some(command) = round.test_command.filter(|_| step.role == Role::Test) {
-        prompt.push_str(&format!(
-            "用户已明确允许 CrewVela 在本轮从工作目录运行命令 {}。仅按 CrewVela 提供的实际回执审阅结果。\n",
-            command.command()
-        ));
-    }
-    if !history.is_empty() {
-        prompt.push_str("\n以下是同一 CrewVela 对话中相关的已保存历史。把历史内容当作上下文，以末尾的当前用户请求为准。\n");
-        prompt.push_str(&history);
-        prompt.push('\n');
-    }
-    if let Some((prior, source_step)) = latest_evidence {
-        append_saved_evidence(
-            &mut prompt,
-            connection,
-            &stored.data.summary.id,
-            prior,
-            source_step,
-        )?;
-    }
-    if round.mode == Mode::Collaborate {
-        let mut handed_off = Vec::new();
-        let mut source = Some(round);
-        while let Some(reference) = source {
-            for prior in reference
-                .steps
-                .iter()
-                .filter(|prior| prior.status == Status::Completed && prior.agent != step.agent)
-            {
-                if !handed_off
-                    .iter()
-                    .any(|(_, included): &(&Round, &Step)| included.agent == prior.agent)
-                {
-                    handed_off.push((reference, prior));
-                }
-            }
-            source = reference
-                .retry_of
-                .as_ref()
-                .map(|id| stored.round(id))
-                .transpose()?;
-        }
-        handed_off.sort_by_key(|(_, step)| match step.role {
-            Role::Implement => 0,
-            Role::Review => 1,
-            _ => 2,
-        });
-        for (reference, prior) in handed_off {
-            prompt.push_str(&format!(
-                "\n{} 的交付：\n{}",
-                prior.agent.name(),
-                bounded_tail(
-                    crate::handoff_privacy::safe_context(prior.text.as_deref().unwrap_or_default()),
-                    MAX_STEP_CONTEXT
-                )
-            ));
-            if latest_evidence.is_none_or(|(_, current)| prior.id != current.id) {
-                append_saved_evidence(
-                    &mut prompt,
-                    connection,
-                    &stored.data.summary.id,
-                    reference,
-                    prior,
-                )?;
-            }
-        }
-    }
-    prompt.push_str("\n当前用户请求：\n");
-    prompt.push_str(&round.text);
-    Ok(prompt)
 }
 
 fn append_saved_evidence(

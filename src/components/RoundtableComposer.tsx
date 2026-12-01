@@ -1,4 +1,4 @@
-import { CaretDown, ChatCircleDots, GitBranch, PaperPlaneTilt, Terminal, UsersThree } from "@phosphor-icons/react";
+import { CaretDown, ChatCircleDots, GitBranch, ListPlus, PaperPlaneTilt, Terminal, UsersThree } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { RUNTIME_LOGOS } from "../runtimeLogos";
 import {
@@ -31,6 +31,7 @@ interface Props {
   available: Partial<Record<RoundtableAgent, RoundtableAgentStatus>>;
   sending: boolean;
   blocked: boolean;
+  queued: boolean;
   directory?: string;
   inputRef: RefObject<HTMLTextAreaElement>;
   membersRequest: number;
@@ -39,7 +40,7 @@ interface Props {
 }
 
 export function RoundtableComposer({
-  t, draft, primary, onChange, onSend, available, sending, blocked, directory, inputRef, membersRequest,
+  t, draft, primary, onChange, onSend, available, sending, blocked, queued, directory, inputRef, membersRequest,
   testCommand, onTestCommandChange,
 }: Props) {
   const listId = useId();
@@ -65,6 +66,7 @@ export function RoundtableComposer({
   const mention = !inputFocused || cursor === null ? null : mentionAtCursor(draft.text, cursor);
   const suggestions = mention?.agents.filter(agent => available[agent]?.available !== false) ?? [];
   const activeSuggestion = suggestions[suggestionIndex] ?? suggestions[0];
+  const sendLabel = t(queued ? "加入队列" : "发送");
   const disabled = !draft.text.trim() || !directory || !!unavailable || blocked || sending
     || (draft.mode === "collaborate" && collaborators.length === 0);
 
@@ -202,10 +204,12 @@ export function RoundtableComposer({
         </select>
         <CaretDown size={12} />
       </label>}
-      <button type="submit" className="roundtable-send" aria-label={t("发送")} title={t("发送")} disabled={disabled}><PaperPlaneTilt size={22} weight="fill" /></button>
+      <button type="submit" className="roundtable-send" data-queued={queued || undefined} aria-label={sendLabel} title={sendLabel} disabled={disabled}>
+        {queued ? <><ListPlus size={17} weight="bold" /><span>{sendLabel}</span></> : <PaperPlaneTilt size={22} weight="fill" />}
+      </button>
     </div>
     {testCommand && directory && <p id={testCommandHintId} className="roundtable-composer-note">
-      {t("本轮由 CrewVela 在当前项目目录运行一次。")} <code>{directory}</code>
+      {t(queued ? "此条排到时由 CrewVela 在当前项目目录运行一次。" : "本轮由 CrewVela 在当前项目目录运行一次。")} <code>{directory}</code>
     </p>}
     {!directory && draft.text.trim() && <p className="roundtable-composer-note">{t("选择工作目录后发送首条消息")}</p>}
     {unavailable && <p className="roundtable-composer-note" role="status">{ROUNDTABLE_LABELS[unavailable]} · {t("运行时不可用")}{available[unavailable]?.detail ? ` · ${available[unavailable]?.detail}` : ""}</p>}

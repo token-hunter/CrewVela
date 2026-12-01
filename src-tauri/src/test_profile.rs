@@ -354,6 +354,8 @@ mod tests {
         }
         for command in ["test_profile_info","list_sessions","list_projects","list_providers","get_key_state","general_settings_get","session_snapshot"] { assert!(allowed_command(command)); }
         assert!(!allowed_command("roundtable_send"));
+        assert!(!allowed_command("roundtable_queue_message"));
+        assert!(!allowed_command("roundtable_resume_queue"));
         assert!(!allowed_command("roundtable_retry"));
         assert!(allowed_command("roundtable_list"));
         assert!(allowed_command("roundtable_thread"));
