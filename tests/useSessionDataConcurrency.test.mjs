@@ -7,15 +7,17 @@ const require = createRequire(import.meta.url);
 const code = ts.transpileModule(readFileSync(new URL("../src/hooks/useSessionData.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 function harness() {
   const pending = [], effects = [], state = {}, setters = {};
+  let snapshotRevision = 0;
   for (const key of ["Providers", "KeyStates", "Sessions", "ArchivedSessions", "Projects", "Presets", "ControlDetached", "ControlSurface", "LastRightSidebarTab", "FilesOpen", "ControlOpen"]) setters[`set${key}`] = value => { state[key] = typeof value === "function" ? value(state[key] ?? []) : value; };
   const module = { exports: {} };
   const invoke = (command, args) => new Promise((resolve, reject) => pending.push({ command, args, resolve, reject }));
   const load = name => name === "react" ? { useCallback: fn => fn, useRef: value => ({ current: value }), useState: initial => [initial, value => { state.Ready = value; }], useEffect: effect => effects.push(effect) }
-    : name === "@tauri-apps/api/core" ? { invoke } : name === "../sessionSnapshot" ? { sameSessionSnapshot: () => false }
+    : name === "@tauri-apps/api/core" ? { invoke } : name === "../sessionSnapshot"
+      ? { sameSessionSnapshot: () => false, sessionSnapshotRevision: () => snapshotRevision }
     : name === "../controlSurface" ? { loadControlSurface: () => "quick" } : require(name);
   new Function("require", "module", "exports", "window", code)(load, module, module.exports, { setTimeout: () => 1, clearTimeout() {} });
   const api = module.exports.useSessionData({ uiPreview: false, ...setters });
-  return { api, pending, state, effects };
+  return { api, pending, state, effects, completeLaunch() { ++snapshotRevision; } };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -73,6 +75,21 @@ test("an older poll snapshot cannot roll back a newer explicit session refresh",
   h.pending.find(item => item.command === "session_snapshot").resolve([{ id: "stale" }]);
   await tick(); dispose();
   assert.deepEqual(h.state.Sessions, [{ id: "fresh" }]);
+});
+
+test("a session list requested before a terminal launch cannot overwrite it", async () => {
+  const h = harness();
+  const before = h.api.refreshSessions();
+  h.completeLaunch();
+  h.pending.find(item => item.command === "list_sessions").resolve([{ id: "old" }]);
+  h.pending.find(item => item.command === "list_archived_sessions").resolve([]);
+  await before;
+  assert.equal(h.state.Sessions, undefined);
+  const after = h.api.refreshSessions();
+  h.pending.filter(item => item.command === "list_sessions")[1].resolve([{ id: "launched" }]);
+  h.pending.filter(item => item.command === "list_archived_sessions")[1].resolve([]);
+  await after;
+  assert.deepEqual(h.state.Sessions, [{ id: "launched" }]);
 });
 
 test("unmount invalidates outstanding explicit reads", async () => {

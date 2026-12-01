@@ -36,7 +36,7 @@ import { terminalPaneHeaderPresentation } from "./terminalPaneHeader";
 import { installTerminalFileLinks } from "./terminalFileLinks";
 import { launchModeLabel } from "../runtimeLaunch";
 import { resolveTerminalTheme } from "../terminalPalette";
-import { useCliPtyWorking } from "../ptyPolling";
+import { recentPtyOutput, useCliPtyWorking } from "../ptyPolling";
 
 interface Props {
   sessionId: number;
@@ -274,6 +274,8 @@ export function TerminalPane({
         }
       };
       window.addEventListener("pty:chunk", onChunk as EventListener);
+      const replay = recentPtyOutput(sessionId);
+      if (replay) term.write(replay);
 
       let appearanceRevision = 0;
       const updateAppearance = (next: { fontFamily: string; fontSize: number }) => {

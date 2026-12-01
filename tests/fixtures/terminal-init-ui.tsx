@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import { TerminalPane } from "../../src/components/TerminalPane";
@@ -8,13 +8,15 @@ import { DEFAULT_APPEARANCE } from "../../src/appearance";
 import { DEFAULT_PET_SETTINGS } from "../../src/petSettings";
 import { DEFAULT_NOTIFICATION_SETTINGS } from "../../src/notificationSettings";
 import { DEFAULT_GENERAL_SETTINGS, type GeneralSettings } from "../../src/generalSettings";
-import type { SessionRecord } from "../../src/types";
+import type { PtyChunk, SessionRecord } from "../../src/types";
+import { usePtyPolling } from "../../src/ptyPolling";
 import "../../src/styles.css";
 
 const callbacks = new Map<number, (event: any) => void>();
 let callbackId = 0;
 const listeners = new Map<string, number>();
 const fontSettings = new URLSearchParams(location.search).has("fonts");
+const replayFixture = new URLSearchParams(location.search).has("replay");
 const initialSettings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontFamily: "Consolas, monospace" };
 const installedFonts = [
   { family: "Arial", aliases: [], monospace: false },
@@ -24,13 +26,18 @@ const installedFonts = [
 ];
 const fixture = { terminal: null as Terminal | null, pending: null as null | ((value: any) => void), rejectInput: true,
   preview: null as Terminal | null, fontReads: 0, failFontRead: false, saves: [] as GeneralSettings[],
+  replayTerminals: [] as Terminal[], replayPolls: 0,
+  replayChunks: [{ appSessionId: "shared", data: "BEFORE_MOUNT\r\n", running: true, code: null }] as PtyChunk[],
   emitAppearance(settings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 24 }) { callbacks.get(listeners.get("general-settings-changed")!)?.({ payload: settings }); },
   release() { fixture.pending?.({ settings: { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 10 } }); },
 };
 const originalOpen = Terminal.prototype.open;
 Terminal.prototype.open = function(element) {
   if (element.closest(".terminal-font-preview")) fixture.preview = this;
-  else fixture.terminal = this;
+  else {
+    fixture.terminal = this;
+    if (replayFixture) fixture.replayTerminals.push(this);
+  }
   return originalOpen.call(this, element);
 };
 Object.assign(window, { terminalMock: fixture, __TAURI_INTERNALS__: {
@@ -48,6 +55,11 @@ Object.assign(window, { terminalMock: fixture, __TAURI_INTERNALS__: {
       return Promise.resolve({ settings: args.settings, proxyEnvActive: false, keepAwakeActive: null, warning: null });
     }
     if (command === "general_settings_get") return new Promise(resolve => { fixture.pending = resolve; });
+    if (command === "pty_poll_all" && replayFixture) {
+      const chunk = fixture.replayChunks.shift();
+      if (chunk) ++fixture.replayPolls;
+      return Promise.resolve({ sessions: [], chunks: chunk ? { 99: chunk } : {} });
+    }
     if (command === "plugin:event|listen") { listeners.set(args.event, args.handler); return Promise.resolve(1); }
     if (command === "pty_input" && fixture.rejectInput) return Promise.reject(Error("fixture input refused"));
     return Promise.resolve(null);
@@ -68,6 +80,21 @@ function Fixture() {
     ? <div className="unified-right-sidebar-content"><div className="right-sidebar-panel right-sidebar-terminal active">{pane}</div></div>
     : pane}</>;
 }
+function ReplayFixture() {
+  const [mounted, setMounted] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  usePtyPolling(ignoreSnapshot, true);
+  return <>
+    <button onClick={() => setMounted(value => !value)}>切换两个终端</button>
+    <button onClick={() => setHidden(value => !value)}>切换第一个终端的可见性</button>
+    {mounted && ["第一个面板", "第二个面板"].map((title, index) => <TerminalPane key={title}
+      sessionId={99} title={title} providerName="fixture" kind="terminal" shell="powershell"
+      cwd="/fixture" status="running" theme="dark" hidden={hidden && index === 0} />)}
+  </>;
+}
+function ignoreSnapshot() {}
 document.body.style.cssText = "margin:0;background:#202020;color:#eee;font-family:system-ui";
 document.getElementById("root")!.style.cssText = "height:90vh;display:flex;flex-direction:column";
-createRoot(document.getElementById("root")!).render(<Fixture />);
+createRoot(document.getElementById("root")!).render(replayFixture
+  ? <StrictMode><ReplayFixture /></StrictMode>
+  : <Fixture />);

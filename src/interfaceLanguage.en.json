@@ -1365,6 +1365,7 @@
   "待开始": "To do",
   "推理级别": "Reasoning level",
   "正在读取可用选项…": "Loading available options…",
+  "正在读取模型选项，可直接使用 Agent 默认值启动。": "Loading model options. You can start with the agent defaults.",
   "无法读取模型选项": "Could not load model options",
   "跟随 Agent 默认": "Agent default",
   "无法读取模型选项，可跟随 Agent 默认启动。": "Could not load model options. You can start with the agent defaults.",

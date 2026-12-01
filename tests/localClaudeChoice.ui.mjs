@@ -86,6 +86,7 @@ try {
   await empty.close();
   const page=await browser.newPage(); page.setDefaultTimeout(15000); page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`${base}/?ui-preview=1&sessions=empty`);
+  await page.getByRole('button', { name: '独立会话与终端', exact: true }).click();
   for (const runtime of ['claude_chat','codex_chat','kimi_chat','pi_chat','opencode_chat','deepseek_harness','zcode']) {
     await page.getByRole('button', { name: '项目操作 · crewvela', exact: true }).click();
     await page.getByTitle('在「crewvela」下新建会话').click();

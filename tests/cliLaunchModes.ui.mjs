@@ -6,6 +6,7 @@ const base = process.env.CREWVELA_UI_URL || 'http://127.0.0.1:1420';
 const output = '.scratch/cli-launch-modes-20261116/ui'; mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome' });
 const errors = [];
+const currentWorkspace = () => JSON.parse(localStorage.getItem('crewvela-workspace-tabs'));
 async function choose(page, kind) {
   await page.getByRole('button', {name:'新建',exact:true}).first().click();
   const labels = {
@@ -18,6 +19,167 @@ async function choose(page, kind) {
   await dialog.waitFor(); return dialog;
 }
 try {
+  for (const kind of ['claude_code', 'codex', 'antigravity']) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    page.setDefaultTimeout(8000);
+    await page.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch&cli-project-owner`);
+    if (kind === 'claude_code') {
+      await page.evaluate(() => {
+        const host = window.__TAURI_INTERNALS__;
+        const invoke = host.invoke.bind(host);
+        host.invoke = (name, args) => name === 'cli_session_model_options' ? new Promise(() => {}) : invoke(name, args);
+      });
+    }
+    const dialog = await choose(page, kind);
+    const directory = dialog.getByRole('combobox', { name: '工作目录' });
+    await directory.selectOption('fixture-project');
+    if (kind === 'claude_code') {
+      await dialog.getByRole('status').filter({ hasText: '可直接使用 Agent 默认值启动' }).waitFor();
+    }
+    await dialog.getByRole('button', { name: '启动', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    const launched = await page.evaluate(runtime => window.appSessionMock.bulkSessions()
+      .find(session => session.agentRuntimeKind === runtime), kind);
+    assert.ok(launched?.ptyId, `${kind} returned a terminal process`);
+    assert.equal(launched.projectId, 'fixture-project');
+    await page.locator('.main-terminal-host .pane:not(.pane-hidden) .xterm').waitFor();
+    const tabs = await page.evaluate(currentWorkspace);
+    assert.equal(tabs.activeTabId, 'a');
+    assert.equal(tabs.assignments[launched.id], 'a', 'the launch belongs to the workspace where it was requested');
+    await page.close();
+  }
+  for (const command of ['pty_poll_all', 'session_snapshot']) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(`${base}/tests/fixtures/app-session-async-ui.html?terminal-files&cli-launch&cli-project-owner`);
+    await page.locator('.pane .xterm').first().waitFor({ state: 'attached' });
+    await page.evaluate(command => {
+      const host = window.__TAURI_INTERNALS__;
+      const invoke = host.invoke.bind(host);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const probe = window.heldLaunchSnapshot = { held: false, release, fresh: 0 };
+      host.invoke = async (name, args) => {
+        const response = await invoke(name, args);
+        if (name !== command) return response;
+        if (probe.held) {
+          ++probe.fresh;
+          return response;
+        }
+        const stale = structuredClone(response);
+        (command === 'pty_poll_all' ? stale.sessions : stale)[0].updatedAt -= 1;
+        probe.held = true;
+        await gate;
+        return stale;
+      };
+    }, command);
+    await page.waitForFunction(() => window.heldLaunchSnapshot?.held);
+    const dialog = await choose(page, 'claude_code');
+    await dialog.getByRole('combobox', { name: '工作目录' }).selectOption('fixture-project');
+    await dialog.getByRole('button', { name: '启动', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    const launched = await page.evaluate(() => window.appSessionMock.bulkSessions()
+      .find(session => session.id.startsWith('cli-')));
+    assert.equal((await page.evaluate(currentWorkspace)).assignments[launched.id], 'a');
+    await page.evaluate(() => window.heldLaunchSnapshot.release());
+    await page.waitForFunction(() => window.heldLaunchSnapshot.fresh >= 2);
+    assert.equal((await page.evaluate(currentWorkspace)).assignments[launched.id], 'a',
+      `${command} issued before the launch cannot erase the new assignment`);
+    await page.locator('.desk-session-heading').filter({ hasText: 'claude_code' }).waitFor();
+    await page.close();
+  }
+  const closedOwner = await browser.newPage();
+  await closedOwner.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch&cli-background-launch`);
+  await closedOwner.evaluate(() => { window.appSessionMock.cliLaunch.hold = true; });
+  const pendingDialog = await choose(closedOwner, 'codex');
+  await pendingDialog.getByRole('button', { name: '启动', exact: true }).click();
+  await closedOwner.waitForFunction(() => window.appSessionMock.cliLaunch.pending.length === 1);
+  // Drive the same workspace-close action while the launch IPC is in flight.
+  await closedOwner.getByRole('button', { name: '关闭页签 工作区 A', exact: true }).dispatchEvent('click');
+  await closedOwner.waitForFunction(() => JSON.parse(localStorage.getItem('crewvela-workspace-tabs')).tabs.length === 1);
+  await closedOwner.evaluate(() => window.appSessionMock.cliLaunch.release());
+  await pendingDialog.waitFor({ state: 'detached' });
+  const saved = await closedOwner.evaluate(currentWorkspace);
+  const launched = await closedOwner.evaluate(() => window.appSessionMock.bulkSessions()
+    .find(session => session.id.startsWith('cli-')));
+  assert.equal(saved.activeTabId, 'b');
+  assert.equal(saved.assignments[launched.id], 'b', 'the running session remains reachable');
+  assert.equal(saved.tabs[0].surface, 'roundtable', 'the reply does not replace the remaining workspace view');
+  await closedOwner.getByRole('button', { name: '独立会话与终端', exact: true }).click();
+  await closedOwner.locator('.session-item').filter({ hasText: 'codex' }).click();
+  await closedOwner.locator('.desk-session-heading').filter({ hasText: 'codex' }).waitFor();
+  await closedOwner.close();
+
+  const panelCover = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await panelCover.goto(`${base}/?ui-preview=1&sessions=empty`);
+  await panelCover.getByRole('button', { name: '独立会话与终端', exact: true }).click();
+  await panelCover.getByRole('button', { name: '切换右侧栏', exact: true }).click();
+  await panelCover.locator('.right-sidebar-start-tools > button').filter({ hasText: 'Git' }).click();
+  await panelCover.getByRole('button', { name: '最大化工作面板' }).click();
+  await panelCover.locator('.unified-right-sidebar.is-maximized').waitFor();
+  const panelDialog = await choose(panelCover, 'codex');
+  await panelDialog.getByRole('combobox', { name: '工作目录' }).selectOption({
+    label: 'crewvela · C:\\example\\crewvela',
+  });
+  await panelDialog.getByRole('button', { name: '启动', exact: true }).click();
+  await panelDialog.waitFor({ state: 'detached' });
+  const pane = panelCover.locator('.main-terminal-host .pane:not(.pane-hidden)');
+  await pane.waitFor();
+  assert.ok(await pane.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the launched terminal can receive clicks even when Git was maximized');
+  await panelCover.getByRole('tab', { name: 'Git', selected: true }).waitFor();
+  await panelCover.getByRole('button', { name: '最大化工作面板' }).waitFor();
+  await panelCover.close();
+
+  const earlyOutput = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  earlyOutput.setDefaultTimeout(8000);
+  await earlyOutput.goto(`${base}/tests/fixtures/app-session-async-ui.html?terminal-files&cli-launch`);
+  await earlyOutput.locator('.pane .xterm').first().waitFor({ state: 'attached' });
+  await earlyOutput.evaluate(() => {
+    const host = window.__TAURI_INTERNALS__;
+    const invoke = host.invoke.bind(host);
+    const proof = window.startupOutput = { first: false, live: false, liveSent: false };
+    const gate = new Promise(resolve => { proof.release = resolve; });
+    const before = window.appSessionMock.bulkSessions();
+    window.addEventListener('pty:chunk', event => {
+      if (event.detail?.[999]?.data.includes('CLI_FIRST_TRUST_PROMPT')) proof.first = true;
+    });
+    host.invoke = async (name, args) => {
+      const response = await invoke(name, args);
+      if (name === 'launch_runtime_session') {
+        proof.launched = response;
+        await gate;
+      }
+      if (name === 'session_snapshot' && proof.launched && !proof.first) return before;
+      if (name === 'pty_poll_all' && proof.launched && (!proof.first || (proof.live && !proof.liveSent))) {
+        const initial = !proof.first;
+        if (!initial) proof.liveSent = true;
+        return { ...response, chunks: { 999: { appSessionId: proof.launched.id, running: true, code: null,
+          data: initial ? 'CLI_FIRST_TRUST_PROMPT\r\n' : 'CLI_LIVE_OUTPUT\r\n' } } };
+      }
+      return response;
+    };
+  });
+  const earlyDialog = await choose(earlyOutput, 'codex');
+  await earlyDialog.getByRole('button', { name: '启动', exact: true }).click();
+  await earlyOutput.waitForFunction(() => window.startupOutput.first);
+  await earlyOutput.evaluate(() => window.startupOutput.release());
+  await earlyDialog.waitFor({ state: 'detached' });
+  await earlyOutput.locator('.desk-session-heading').filter({ hasText: 'codex' }).waitFor();
+  await earlyOutput.evaluate(() => { window.startupOutput.live = true; });
+  await earlyOutput.waitForFunction(() => {
+    const element = document.querySelector('.main-terminal-host .pane:not(.pane-hidden) .xterm');
+    const terminal = window.terminalFiles.terminals.find(item => item.element === element);
+    if (!terminal) return false;
+    const lines = Array.from({ length: terminal.buffer.active.length }, (_, index) =>
+      terminal.buffer.active.getLine(index)?.translateToString() ?? '');
+    return lines.filter(line => line.includes('CLI_FIRST_TRUST_PROMPT')).length === 1
+      && lines.filter(line => line.includes('CLI_LIVE_OUTPUT')).length === 1;
+  });
+  await earlyOutput.close();
+
   for (const theme of ['dark', 'light']) {
     const page = await browser.newPage({viewport:{width:1440,height:1000}}); page.setDefaultTimeout(12000);
     page.on('pageerror', error => errors.push(error.message));
@@ -166,6 +328,7 @@ try {
     await page.evaluate(()=>window.appSessionMock.cliLaunch.failLaunch=false);
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     await page.getByRole('button',{name:'新增页签',exact:true}).click();
+    await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
     await page.locator('.ews-card').waitFor();
     await page.locator('.ews-card .ews-row').filter({hasText:'Fixture project'}).click();
     await page.getByRole('button',{name:'选择 Agent',exact:true}).click();

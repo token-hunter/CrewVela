@@ -32,6 +32,35 @@ try {
   await panes.nth(1).dispatchEvent("drop", { dataTransfer: data });
   assert.match(await panes.first().innerText(), /ordinary/);
   assert.equal(await page.locator(".pane-dragging").count(), 0);
+
+  await page.goto(new URL("?replay=1", url).href);
+  await page.waitForFunction(() => window.terminalMock.replayPolls === 1);
+  const mount = page.getByRole("button", { name: "切换两个终端" });
+  const checkBoth = markers => page.waitForFunction(values => {
+    const active = window.terminalMock.replayTerminals.filter(term => term.element?.isConnected);
+    if (active.length !== 2) return false;
+    return active.every(term => {
+      const lines = Array.from({ length: term.buffer.active.length }, (_, index) =>
+        term.buffer.active.getLine(index)?.translateToString() ?? "");
+      return values.every(marker => lines.filter(line => line.includes(marker)).length === 1);
+    });
+  }, markers);
+  await mount.click();
+  await checkBoth(["BEFORE_MOUNT"]);
+  await page.getByRole("button", { name: "切换第一个终端的可见性" }).click();
+  await page.locator(".pane.pane-hidden").waitFor({ state: "attached" });
+  await page.evaluate(() => window.terminalMock.replayChunks.push({
+    appSessionId: "shared", data: "WHILE_HIDDEN\r\n", running: true, code: null,
+  }));
+  await checkBoth(["BEFORE_MOUNT", "WHILE_HIDDEN"]);
+  await mount.click();
+  await page.locator(".xterm").first().waitFor({ state: "detached" });
+  await mount.click();
+  await checkBoth(["BEFORE_MOUNT", "WHILE_HIDDEN"]);
+  await page.evaluate(() => window.terminalMock.replayChunks.push({
+    appSessionId: "shared", data: "ON_EXIT\r\n", running: false, code: 0,
+  }));
+  await checkBoth(["BEFORE_MOUNT", "WHILE_HIDDEN", "ON_EXIT"]);
   assert.deepEqual(errors, []);
-  console.log("Terminal UI: early output, newer font settings, input errors, cleanup and session pane drag passed");
+  console.log("Terminal UI: early and exit output, replay in two panes across mount and visibility changes, font settings, input, drag and cleanup passed");
 } finally { await browser.close(); }

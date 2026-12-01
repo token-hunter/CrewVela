@@ -4384,6 +4384,9 @@ fn setup_tray(app: &tauri::App) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, windows))]
+mod terminal_launch_acceptance;
+
 #[cfg(test)]
 mod tests {
 

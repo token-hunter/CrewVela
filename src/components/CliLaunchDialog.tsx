@@ -157,7 +157,9 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
             {modelStatus === "ready" && modelOptions?.reasoning.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></label>}
         </div>
-        {modelStatus === "loading" && <small role="status">{t("正在读取可用选项…")}</small>}
+        {modelStatus === "loading" && <small role="status">{customModels
+          ? t("正在读取可用选项…")
+          : t("正在读取模型选项，可直接使用 Agent 默认值启动。")}</small>}
         {modelStatus === "error" && <div className="cli-launch-model-feedback" role="status">
           <small>{t("无法读取模型选项，可跟随 Agent 默认启动。")}</small>
           <button type="button" className="cli-launch-manage" disabled={busy} onClick={() => {

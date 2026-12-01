@@ -15,6 +15,7 @@ import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
 import { sidebarTabKind } from "./components/RightSidebarActivityBar";
 import "./components/native-chat-tab-sort.css";
 import { useRuntimeAvailability, setRuntimeLaunchDefault } from "./runtimeAvailability";
+import { invalidateSessionSnapshots } from "./sessionSnapshot";
 import { CliLaunchDialog } from "./components/CliLaunchDialog";
 import { isCliRuntime, type RuntimeLaunchSelection } from "./runtimeLaunch";
 import { resolveSessionDirectory } from "./sessionDirectory";
@@ -1300,8 +1301,34 @@ export default function App() {
     await refreshSessions();
   }, [refreshSessions, showError, tabSessions]);
 
+  const showLaunchedTerminal = useCallback((session: SessionRecord, originTabId: string) => {
+    const { tabs, activeTabId } = workspaceRef.current;
+    const originIsOpen = tabs.some(tab => tab.id === originTabId);
+    if (originIsOpen) selectedSessionByWorkspace.current[originTabId] = session.id;
+    invalidateSessionSnapshots();
+    // Record the launch destination before the discovery effect can infer
+    // another owner from the chosen project's ID.
+    setWorkspace(current => {
+      const origin = current.tabs.find(tab => tab.id === originTabId);
+      return {
+        ...current,
+        tabs: origin ? current.tabs.map(tab => tab === origin
+          ? { ...tab, surface: "sessions", lastSessionId: session.id }
+          : tab) : current.tabs,
+        assignments: { ...current.assignments, [session.id]: origin?.id ?? current.activeTabId },
+      };
+    });
+    setSessions(items => [session, ...items.filter(item => item.id !== session.id)]);
+    if (originIsOpen && originTabId === activeTabId) {
+      setSidebarMaximized(false);
+      setSessionTypeFilter("all");
+      setSelectedSessionId(session.id);
+    }
+  }, []);
+
   const launchTerminal = useCallback(async (shell: TerminalShell) => {
     if (UI_PREVIEW) return;
+    const originTabId = workspaceRef.current.activeTabId;
     const current = sessions.find(
       (session) => session.id === selectedSessionId,
     );
@@ -1319,17 +1346,12 @@ export default function App() {
         cwd: picked,
         ...(directory.id && { projectId: directory.id }),
       });
-      setSessions((items) => [
-        launched,
-        ...items.filter((item) => item.id !== launched.id),
-      ]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(null);
+      showLaunchedTerminal(launched, originTabId);
     } catch (error) {
       showError(`启动终端失败：${String(error)}`);
       await refreshSessions();
     }
-  }, [activeProjects, refreshSessions, selectedSessionId, sessions, showError, workspaceProject]);
+  }, [activeProjects, refreshSessions, selectedSessionId, sessions, showError, showLaunchedTerminal, workspaceProject]);
 
   const launchRuntimeSession = useCallback(async (
     runtimeKind: Extract<
@@ -1346,6 +1368,7 @@ export default function App() {
     selection?: RuntimeLaunchSelection,
   ) => {
     if (!isRuntimeEnabled(runtimeKind)) { showError("该 Runtime 未启用或配置尚未加载"); return false; }
+    const originTabId = workspaceRef.current.activeTabId;
     const current = sessions.find(
       (session) => session.id === selectedSessionId,
     );
@@ -1361,9 +1384,7 @@ export default function App() {
     if (UI_PREVIEW) {
       if (selection?.saveAsDefault) await setRuntimeLaunchDefault(runtimeKind, selection.mode);
       const launched: SessionRecord = { ...PREVIEW_SESSIONS[0], id: `preview-${runtimeKind}-${Date.now()}`, kind: "terminal", shell: null, agentRuntimeKind: runtimeKind, claudeSessionId: "", providerId: `local-runtime-${runtimeKind}`, providerName: runtimeLabel, title: `${runtimeLabel}${project ? ` · ${project.name}` : ""}`, cwd: project?.path ?? current?.cwd ?? PREVIEW_SESSIONS[0].cwd, projectId: project?.id ?? null, ptyId: 999, status: "running", yolo: false, autoMode: false, worktree: null, cliLaunchMode: selection?.mode ?? "cli_default" };
-      setSessions(items => [launched, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(null);
+      showLaunchedTerminal(launched, originTabId);
       return true;
     }
     const picked = project?.path ?? await open({
@@ -1383,19 +1404,14 @@ export default function App() {
         ...(selection?.models && { launchModels: selection.models }),
         ...(selection?.worktreeOptions && { worktreeOptions: selection.worktreeOptions }),
       });
-      setSessions((items) => [
-        launched,
-        ...items.filter((item) => item.id !== launched.id),
-      ]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(null);
+      showLaunchedTerminal(launched, originTabId);
       return true;
     } catch (error) {
       showError(`启动 ${runtimeLabel} 失败：${String(error)}`);
       await refreshSessions();
       throw error;
     }
-  }, [refreshSessions, selectedSessionId, sessions, showError]);
+  }, [isRuntimeEnabled, refreshSessions, selectedSessionId, sessions, showError, showLaunchedTerminal]);
 
   const openDeepSeekHarness = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
     if (!isRuntimeEnabled("deepseek_harness")) { showError("DeepSeek Harness 未启用或配置尚未加载"); return false; }

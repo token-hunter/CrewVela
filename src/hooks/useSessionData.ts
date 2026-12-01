@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { sameSessionSnapshot } from "../sessionSnapshot";
+import { sameSessionSnapshot, sessionSnapshotRevision } from "../sessionSnapshot";
 import type {
   LaunchPreset,
   Project,
@@ -46,13 +46,17 @@ export function useSessionData({
 
   const refreshSessions = useCallback(async () => {
     const request = ++requests.current.sessions;
+    const revision = sessionSnapshotRevision();
     const archivedRequest = ++requests.current.archivedSessions;
     try {
       const [active, archived] = await Promise.all([
         invoke<SessionRecord[]>("list_sessions"),
         invoke<SessionRecord[]>("list_archived_sessions"),
       ]);
-      if (request === requests.current.sessions) { setSessions(active); setSessionsReady(true); }
+      if (request === requests.current.sessions && revision === sessionSnapshotRevision()) {
+        setSessions(active);
+        setSessionsReady(true);
+      }
       if (archivedRequest === requests.current.archivedSessions) setArchivedSessions(archived);
     } catch (e) {
       console.error("加载会话失败:", e);
@@ -100,11 +104,12 @@ export function useSessionData({
 
     const pollSessions = async () => {
       const request = ++requests.current.sessions;
+      const revision = sessionSnapshotRevision();
       try {
         const snapshot = await invoke<SessionRecord[]>("session_snapshot");
         if (disposed) return;
 
-        if (request === requests.current.sessions) {
+        if (request === requests.current.sessions && revision === sessionSnapshotRevision()) {
           setSessions((current) => sameSessionSnapshot(current, snapshot) ? current : snapshot);
           setSessionsReady(true);
         }

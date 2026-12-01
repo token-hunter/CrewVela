@@ -1,5 +1,16 @@
 import type { SessionRecord } from "./types";
 
+let revision = 0;
+
+export function sessionSnapshotRevision(): number {
+  return revision;
+}
+
+/** A completed launch makes earlier session-list requests obsolete. */
+export function invalidateSessionSnapshots(): void {
+  ++revision;
+}
+
 export function sameSessionSnapshot(
   current: SessionRecord[],
   next: SessionRecord[],

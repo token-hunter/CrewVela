@@ -17,6 +17,7 @@ const bulkFixture = new URLSearchParams(location.search).get("bulk-actions");
 const appUpdateFixture = new URLSearchParams(location.search).has("app-update-notice");
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
 const terminalFilesFixture = new URLSearchParams(location.search).has("terminal-files");
+const backgroundLaunchFixture = new URLSearchParams(location.search).has("cli-background-launch");
 const terminalFiles = {
   terminals: [] as Terminal[],
   calls: [] as Array<{ command: string; args: Record<string, unknown> | undefined }>,
@@ -341,10 +342,12 @@ if (!coldRestore || !localStorage.getItem("crewvela-workspace-tabs")) {
   localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
     tabs: [
       { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}) },
-      { id: "b", title: "工作区 B", surface: "sessions" },
+      { id: "b", title: "工作区 B", surface: backgroundLaunchFixture ? "roundtable" : "sessions",
+        ...(new URLSearchParams(location.search).has("cli-project-owner") ? { projectId: "fixture-project" } : {}) },
     ],
     activeTabId: "a",
-    assignments: { one: "a", two: "a", ...(bulkFixture ? { three: "a", four: "a", other: "b" } : {}) },
+    assignments: { one: backgroundLaunchFixture ? "b" : "a", two: backgroundLaunchFixture ? "b" : "a",
+      ...(bulkFixture ? { three: "a", four: "a", other: "b" } : {}) },
   }));
 }
 createRoot(document.getElementById("root")!).render(<App />);
