@@ -40,6 +40,12 @@ try {
     }
     const metaSize = await page.locator(".unified-sidebar .session-meta").first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(metaSize >= 12, `session metadata readable: ${size.name}`);
+    const rows = [".sidebar-new-session-button", ".sidebar-search-trigger", ".session-filter-trigger"];
+    for (const part of ["svg", ":scope > span:nth-child(2)"]) {
+      const leftEdges = await Promise.all(rows.map(row =>
+        page.locator(row).locator(part).evaluate(el => el.getBoundingClientRect().left)));
+      assert.ok(Math.max(...leftEdges) - Math.min(...leftEdges) < 1, `${size.name}: sidebar ${part} left edges ${leftEdges}`);
+    }
     await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-main.png` });
 
     await direct.click();

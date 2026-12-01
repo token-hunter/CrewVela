@@ -2,6 +2,7 @@
 .session-desk-shell {
   --desk-mark: var(--accent);
   --desk-selection: color-mix(in srgb, var(--desk-mark) 13%, var(--bg-sidebar));
+  --sidebar-action-inset: var(--space-12);
 }
 
 :root[data-appearance-theme="aurora"][data-appearance-accent="purple"] .session-desk-shell {
@@ -28,7 +29,7 @@
 
 .session-desk-shell .unified-sidebar-header-actions { width: auto; }
 .session-desk-shell .unified-sidebar-view-switch { display: inline-flex; }
-.session-desk-shell .sidebar-new-session-row { padding: 16px 12px 8px; }
+.session-desk-shell .sidebar-new-session-row { padding: 16px var(--sidebar-action-inset) 8px; }
 .session-desk-shell .sidebar-new-session-button {
   min-height: 36px;
   padding-inline: 12px;

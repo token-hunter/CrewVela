@@ -166,7 +166,7 @@ body {
 }
 
 .unified-sidebar .session-filter-select {
-  margin: 0 8px 6px;
+  margin: 0 var(--sidebar-action-inset, 8px) 6px;
 }
 
 .unified-sidebar .session-filter-trigger-wrap {
