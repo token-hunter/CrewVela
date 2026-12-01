@@ -48,7 +48,7 @@ try{
  assert.deepEqual(readOnlyBroadcast.participantAgentIds, ['claude', 'codex']);
  assert.equal(readOnlyBroadcast.nativeCapabilities, false);
  await mixedTeam.close();
- for(const [body,ids,intent,mode] of [['hi',['claude','codex'],'chat','discussion'],['@Codex 解释这个函数',['codex'],'chat','discussion'],['@Codex 修复这个 bug',['codex'],'chat','execution_plan'],['@Claude Code @Codex 你们聊一下这个方案',['claude','codex'],'exchange','discussion'],['你们分工实现这个项目',['codex'],'chat','execution_plan']]){
+ for(const [body,ids,intent,mode] of [['hi',['claude','codex'],'chat','discussion'],['@Codex 解释这个函数',['codex'],'chat','discussion'],['@Codex 修复这个 bug',['codex'],'chat','discussion'],['@Claude Code @Codex 你们聊一下这个方案',['claude','codex'],'exchange','discussion'],['你们分工实现这个项目',['codex'],'chat','execution_plan']]){
   const p=await fresh('empty=1&natural=1&unsupported=1');await send(p,body);
   await p.waitForFunction(()=>window.conversationMock.calls.some(c=>c.command==='ma_conversation_send'));
   const input=(await call(p,'ma_conversation_send'))[0].args.input;

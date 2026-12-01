@@ -28,6 +28,7 @@ import { CollaborationTemplateShortcuts } from "./CollaborationTemplateShortcuts
 import { conversationMemberActivity } from "../conversationActivity";
 import { ConversationPlanCard } from "./ConversationPlanCard";
 import { CollaborationWorkspaceTools, type CollaborationWorkspaceTool } from "./CollaborationWorkspaceTools";
+import { FileExplorerPanel, type WorkspaceFileEntry } from "./FileExplorerPanel";
 import "../styles/collaboration-workspace.css";
 import { ConversationHistoryDialog, conversationTitle } from "./ConversationHistoryDialog";
 import { ConversationSwitcher, ConversationTopicStrip } from "./ConversationSwitcher";
@@ -130,6 +131,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState<boolean | null>(null);
   const [skillCatalog, setSkillCatalog] = useState<{ project: string; items: ConversationSkillOption[]; error: string }>();
   const [inspectedCommit, setInspectedCommit] = useState<{ conversationId: string; artifact: ArtifactRecord }>();
+  const [openedArtifact, setOpenedArtifact] = useState<{ conversationId: string; root: string; entry: WorkspaceFileEntry }>();
+  const artifactRequest = useRef(0);
   const [workTarget, setWorkTarget] = useState<CollaborationWorkItem | null>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const workLayout = useRef<HTMLDivElement>(null);
@@ -239,6 +242,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const adoptConversation = useCallback((value: ConversationSnapshot) => {
     const { projectId, id } = value.conversation;
     if (currentConversation.current !== id) {
+      artifactRequest.current++;
+      setOpenedArtifact(undefined);
       loginContext.current++;
       planAfterLogin.current = null;
       setBlockedPlanId(null);
@@ -554,7 +559,8 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     currentSkillCatalog?.items.some(option => option.name === name && option.runtime === agent.runtimeKind));
   const planHasMentions = planIssues.length > 0 && mentionTokens.some(token => hasMentionToken(draft, token));
   const discussing = conversationIsActive(round);
-  const activityTicking = discussing || !!conversation?.messages.some(message=>message.senderType === "agent" && message.status === "needs_decision" && snapshot?.runs.some(run=>run.id === message.runId && ["starting","running","waiting_input","waiting_approval"].includes(run.status)));
+  const activityTicking = discussing || !!conversation?.executionPlans.some(plan => plan.managed?.target.isolatedDelivery && plan.managed.status === "running")
+    || !!conversation?.messages.some(message=>message.senderType === "agent" && message.status === "needs_decision" && snapshot?.runs.some(run=>run.id === message.runId && ["starting","running","waiting_input","waiting_approval"].includes(run.status)));
   useEffect(() => {
     setActivityNow(Date.now());
     if (!active || !activityTicking) return;
@@ -767,8 +773,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     try {
       const skill = teamConversationSkill(body, mentionTokens);
       const intent = releaseSkillIntent(body);
-      const managed = intent === "automatic";
-      const runningPlan = managed ? conversation.executionPlans.find(plan => plan.managed?.target.isolatedDelivery && plan.managed.status === "running") : undefined;
+      const currentPlan = conversation.executionPlans.find(plan => plan.managed?.target.isolatedDelivery && plan.managed.status === "running");
+      const managed = intent === "automatic" || (intent === "chat" && !skill && !!currentPlan && redirectsTeamWork(body));
+      const runningPlan = managed ? currentPlan : undefined;
       if (runningPlan && !redirectsTeamWork(body)) throw Error("团队正在处理本轮任务。你可以先提问，或用「本轮改成…」调整方向。");
       const mode = managed || intent === "plan" ? "execution_plan" : "discussion";
       const rule = archivedRuleId ? conversation?.archivedTaskRules?.find(value => value.id === archivedRuleId) : undefined;
@@ -1224,8 +1231,11 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     for (const message of matching) groupedFormalMessages.add(message.id);
     formalPlanMessages.set(plan.id, matching);
   }
-  const renderPlan = (plan: ConversationExecutionPlan, rawReply?: string) => <><ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot}
+  const renderPlan = (plan: ConversationExecutionPlan, rawReply?: string) => <><ConversationPlanCard key={plan.id} plan={plan} snapshot={snapshot} now={activityNow}
+    onOpenArtifact={active && conversation ? openConversationArtifact : undefined}
     onShowDiff={projectOverview && active && workView === "chat" && conversation ? artifact => {
+      artifactRequest.current++;
+      setOpenedArtifact(current => current?.root === artifact.uri ? current : undefined);
       setInspectedCommit({ conversationId: conversation.conversation.id, artifact });
       setWorkspaceTool("changes");
       setWorkspaceToolsOpen(true);
@@ -1308,6 +1318,23 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     artifact.projectId === projectId && artifact.taskId === lastDelivery.finalTaskId
     && artifact.artifactType === "git_commit" && artifact.contentHash === lastDelivery.commit));
   const workspaceRoot = snapshot?.project.id === projectId ? snapshot?.project.rootPath ?? null : null;
+  const artifactFile = openedArtifact?.conversationId === conversation?.conversation.id ? openedArtifact : undefined;
+  async function openConversationArtifact(root: string, path: string, download: boolean) {
+    const topic = conversation?.conversation.id;
+    if (!active || !topic || currentConversation.current !== topic) return;
+    if (download) {
+      await invoke("workspace_save_file_copy", { root, path });
+      return;
+    }
+    const sequence = ++artifactRequest.current;
+    const entry = await invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root, path });
+    if (!mounted.current || currentProject.current !== projectId || currentConversation.current !== topic || artifactRequest.current !== sequence) return;
+    setOpenedArtifact({ conversationId: topic, root, entry });
+    setWorkspaceTool("files");
+    setWorkspaceToolsOpen(true);
+    setRailPreference(false);
+    setExecDrawerOpen(false);
+  }
   const sourceItem = active && sourceId ? workItems.find(item => item.id === sourceId && item.projectId === projectId) : undefined;
   const workToggle = workView === "chat" && !delegation && <button type="button" className="conversation-icon collab-work-toggle"
     aria-label={t(showWorkRail ? "收起任务队列" : "展开任务队列")} title={t("任务队列")} aria-expanded={showWorkRail}
@@ -1571,7 +1598,9 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
                 {attachments}
               </div>;
             })() : <>
-              {activity && <ConversationMemberActivity agentName={agent?.name ?? "历史成员"} activity={activity} now={activityNow} onOpen={message.runId ? openOriginal : undefined} onStop={message.roundId === round?.id && discussing && ["running","waiting_approval"].includes(message.status) ? ()=>void control("cancel") : undefined} stopDisabled={busy || !active || !healthy || round?.status === "stopping"} completedLabel={handledTurn ? t("已处理") : planReplyRound ? "规划成员已回复" : undefined} compactHeading={compactReply ? memberHeading : undefined} compactActions={compactReply ? copyAction : undefined}>{message.body && !generatingPlan && !rawPlanReply ? <ConversationMarkdown body={message.body}/> : null}</ConversationMemberActivity>}
+              {activity && <ConversationMemberActivity agentName={agent?.name ?? "历史成员"} activity={activity} now={activityNow} onOpen={message.runId ? openOriginal : undefined} onStop={message.roundId === round?.id && discussing && ["running","waiting_approval"].includes(message.status) ? ()=>void control("cancel") : undefined} stopDisabled={busy || !active || !healthy || round?.status === "stopping"} completedLabel={handledTurn ? t("已处理") : planReplyRound ? "规划成员已回复" : undefined} compactHeading={compactReply ? memberHeading : undefined} compactActions={compactReply ? copyAction : undefined}>{message.body && !generatingPlan && !rawPlanReply
+                ? <ConversationMarkdown body={message.body} onOpenArtifact={active && workspaceRoot ? (path, download) =>
+                    openConversationArtifact(workspaceRoot, path, download) : undefined} /> : null}</ConversationMemberActivity>}
               {attachments}
             </>}
             {fromUser && conversation?.deliveryReceipts?.[message.id]?.length ? <ConversationDeliveryStatus
@@ -1838,8 +1867,16 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     </Modal>, document.body)}
     </section>
     {projectOverview && <CollaborationWorkspaceTools active={active} visible={showWorkspaceTools} tab={workspaceTool}
-      root={workspaceArtifact?.uri ?? workspaceRoot} artifact={workspaceArtifact} onTab={setWorkspaceTool}
+      root={workspaceArtifact?.uri ?? workspaceRoot} artifact={workspaceArtifact} file={artifactFile} onTab={setWorkspaceTool}
       commitHeadingRef={commitHeading} onClose={() => setWorkspaceToolsOpen(false)} />}
+    {!projectOverview && active && artifactFile && createPortal(
+      <Modal className="conversation-image-dialog conversation-artifact-dialog" ariaLabel={t("文件预览")}
+        onClose={() => setOpenedArtifact(undefined)}>
+        <header><strong>{artifactFile.entry.name}</strong>
+          <button type="button" className="conversation-image-close" aria-label={t("关闭")} onClick={() => setOpenedArtifact(undefined)}><X size={19} /></button>
+        </header>
+        <FileExplorerPanel key={artifactFile.root} root={artifactFile.root} active openFile={artifactFile.entry} />
+      </Modal>, document.body)}
     {showWorkRail && conversation && projectId && <CollaborationWorkRail id={workRailId} items={workItems}
       agents={snapshot?.agents ?? []} currentId={conversation.conversation.id} compact={!wideWorkArea} disabled={busy || !healthy}
       onOpen={item => void openWork(item)} onClose={() => {

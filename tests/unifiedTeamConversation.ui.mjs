@@ -8,7 +8,7 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1432";
-  const url = new URL("/tests/fixtures/collaboration-conversation-ui.html?empty=1&natural=1&team-auto=ready&project-overview=1", base);
+  const url = new URL("/tests/fixtures/collaboration-conversation-ui.html?empty=1&natural=1&team-auto=ready&project-overview=1&artifacts=all", base);
   await page.goto(url.href);
   const editor = page.locator(".conversation-editor textarea");
   const send = page.getByRole("button", { name: "发送消息", exact: true });
@@ -43,7 +43,8 @@ try {
   await editor.fill("先分析，别改代码");
   await send.click();
   await transcript.getByText("这是只读分析，未修改文件。", { exact: true }).waitFor();
-  await editor.fill("把设置页的搜索做成支持拼音首字母");
+  const teamRequest = "把设置页的搜索做成支持拼音首字母，完成后安排另一位成员独立审查";
+  await editor.fill(teamRequest);
   await send.click();
   const delivery = transcript.getByRole("region", { name: "团队协作进度" });
   await delivery.getByText("已完成 · 测试通过", { exact: true }).waitFor();
@@ -52,6 +53,31 @@ try {
   await delivery.getByText(/独立只读审查通过/).waitFor();
   await delivery.getByText("npm test", { exact: true }).waitFor();
   assert.equal(await delivery.getByText("开发成员称候选提交未生成", { exact: true }).isVisible(), false);
+  const artifactRows = delivery.locator(".conversation-artifacts .conversation-artifact-link");
+  assert.deepEqual(await artifactRows.evaluateAll(rows => rows.map(row => row.dataset.kind)), ["spreadsheet", "file", "image", "video"]);
+  const rowBoxes = await artifactRows.evaluateAll(rows => rows.map(row => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    return { x, y, width, height, background: getComputedStyle(row.querySelector("button")).backgroundColor };
+  }));
+  assert.ok(rowBoxes.every((row, index) => row.x === rowBoxes[0].x && row.height === rowBoxes[0].height
+    && (!index || row.y > rowBoxes[index - 1].y) && row.width < 220 && row.background === "rgba(0, 0, 0, 0)"));
+  assert.equal(await delivery.locator(".conversation-artifacts img, .conversation-artifacts video").count(), 0);
+  await artifactRows.getByRole("button", { name: "下载完整筛选清单 CSV", exact: true }).click();
+  await artifactRows.getByRole("button", { name: "交付说明.md", exact: true }).click();
+  await tools.getByText("内容来自交付工作树。", { exact: true }).waitFor();
+  await artifactRows.getByRole("button", { name: "筛选结果.png", exact: true }).click();
+  await tools.getByRole("img", { name: "筛选结果.png" }).waitFor();
+  await artifactRows.getByRole("button", { name: "操作演示.mp4", exact: true }).click();
+  await tools.locator("video[controls]").waitFor();
+  const artifactCalls = await page.evaluate(() => window.conversationMock.calls
+    .filter(call => ["workspace_save_file_copy", "workspace_resolve_terminal_file"].includes(call.command)));
+  assert.deepEqual(artifactCalls.map(call => [call.command, call.args.root, call.args.path]), [
+    ["workspace_save_file_copy", "/fixture/team-worktree", "reports/筛选 清单.csv"],
+    ["workspace_resolve_terminal_file", "/fixture/team-worktree", "reports/交付说明.md"],
+    ["workspace_resolve_terminal_file", "/fixture/team-worktree", "reports/筛选结果.png"],
+    ["workspace_resolve_terminal_file", "/fixture/team-worktree", "/fixture/team-worktree/reports/操作演示.mp4"],
+  ]);
+  await delivery.getByText("查看改动", { exact: true }).click();
   await tools.getByRole("button", { name: "改动", exact: true }).waitFor();
   const commit = tools.getByText(/提交 a{12}/);
   await commit.waitFor();
@@ -88,6 +114,7 @@ try {
   await tools.getByRole("button", { name: "文件", exact: true }).click();
   await page.waitForFunction(() => window.conversationMock.calls.some(call =>
     call.command === "workspace_list_directory" && call.args.root === "/fixture/team-worktree"));
+  await tools.getByRole("button", { name: "关闭文件", exact: true }).click();
   await tools.getByRole("button", { name: /search\.ts/ }).click();
   await tools.getByText("matchPinyin(query);", { exact: true }).waitFor();
   assert.equal(await tools.getByRole("complementary", { name: "项目文件树" }).isVisible(), false);
@@ -99,7 +126,7 @@ try {
   await tools.waitFor();
   assert.equal(await commit.evaluate(element => element === document.activeElement), true);
   await page.goto(url.href.replace("team-auto=ready", "team-auto=running"));
-  await editor.fill("修复导航");
+  await editor.fill("修复导航，完成后独立审查");
   await send.click();
   await transcript.getByText("团队正在处理", { exact: true }).waitFor();
   await editor.fill("本轮改成处理设置页搜索");
@@ -116,7 +143,7 @@ try {
   await page.getByRole("button", { name: "使用默认团队", exact: true }).click();
   await page.getByRole("button", { name: "使用默认团队", exact: true }).waitFor({ state: "detached" });
   await page.goto(url.href.replace("team-auto=ready", "team-auto=approval-rejected"));
-  await editor.fill("修复导航，写入前需要审批");
+  await editor.fill("修复导航，写入前需要审批，完成后独立审查");
   await send.click();
   const rejected = transcript.getByRole("region", { name: "团队协作进度" });
   await rejected.getByText(/审批请求被拒.*无法在执行中新增审批/).waitFor();
@@ -173,7 +200,7 @@ try {
   await topics.getByRole("button", { name: "快捷入口恢复话题验证" }).waitFor();
   assert.equal(await page.locator(".collaboration-project-host").count(), 1);
   assert.equal(await page.evaluate(() => window.conversationMock.calls.filter(call => call.command === "ma_conversation_new").length), 1);
-  await editor.fill("把设置页的搜索做成支持拼音首字母");
+  await editor.fill(teamRequest);
   await send.click();
   await delivery.getByText("查看改动", { exact: true }).click();
   await tools.getByText(/\+matchPinyin\(query\)/).waitFor();
@@ -189,6 +216,44 @@ try {
   await tools.locator(".pane-id").getByText("/fixture/team-worktree", { exact: false }).waitFor();
   await tools.getByTitle("停止会话").click();
   await tools.getByRole("button", { name: "打开终端", exact: true }).waitFor();
+  const single = new URL(url);
+  single.searchParams.set("artifacts", "single");
+  await page.goto(single.href);
+  await editor.fill("创建筛选清单 CSV，完成后独立审查");
+  await send.click();
+  await delivery.getByRole("button", { name: "下载完整筛选清单 CSV", exact: true }).waitFor();
+  assert.equal(await artifactRows.count(), 1);
+  await page.screenshot({ path: "output/playwright/unified-team-single-artifact.png" });
+  const reviewing = new URL(url);
+  reviewing.searchParams.set("team-auto", "reviewing");
+  await page.goto(reviewing.href);
+  await editor.fill(teamRequest);
+  await send.click();
+  await delivery.getByText("独立审查中", { exact: true }).waitFor();
+  assert.equal(await artifactRows.count(), 4);
+  assert.equal(await delivery.getByText("已完成 · 测试通过", { exact: true }).count(), 0);
+  await artifactRows.getByRole("button", { name: "交付说明.md", exact: true }).click();
+  await tools.getByText("内容来自交付工作树。", { exact: true }).waitFor();
+  const direct = new URL(url);
+  direct.searchParams.set("artifacts", "direct");
+  await page.goto(direct.href);
+  await editor.fill("创建四个测试产物：一份两行数据的筛选清单.csv、一份简短的交付说明.md、一张筛选结果.png，以及一段 2 秒的操作演示.mp4。全部放在 artifact-demo/ 目录，完成后在原话题用 Markdown 相对路径链接逐个交付，每项一行。");
+  await send.click();
+  const directArtifact = transcript.getByRole("button", { name: "筛选清单.csv", exact: true });
+  await directArtifact.waitFor();
+  assert.equal(await transcript.locator(".conversation-artifact-link").count(), 4);
+  assert.equal(await directArtifact.evaluate(button => getComputedStyle(button).color), "rgb(101, 177, 255)");
+  assert.equal(await delivery.count(), 0);
+  const directCalls = await page.evaluate(() => window.conversationMock.calls);
+  const directSend = directCalls.find(call => call.command === "ma_conversation_send").args.input;
+  assert.equal(directSend.mode, "discussion");
+  assert.equal(directSend.nativeCapabilities, true);
+  assert.equal(directSend.chatDispatch?.kind === "assigned" || directSend.participantAgentIds.length === 1, true);
+  assert.ok(!directCalls.some(call => call.command === "ma_conversation_plan_preflight"));
+  await page.screenshot({ path: "output/playwright/team-single-agent-artifacts.png" });
+  await directArtifact.click();
+  await page.waitForFunction(() => window.conversationMock.calls.some(call =>
+    call.command === "workspace_save_file_copy" && call.args.path === "artifact-demo/筛选清单.csv"));
   assert.deepEqual(errors, []);
   console.log("Single composer, readonly request, automatic pair delivery, scoped stop and default team passed");
 } finally {

@@ -64,11 +64,21 @@
 }
 .collaboration-project-host[data-surface="bot"] .member-activity[data-work-summary] .member-activity-toggle {
   display: inline-flex;
+  inline-size: auto;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   gap: 6px;
   align-items: center;
   padding-inline: 5px;
   color: var(--text-dim);
   white-space: nowrap;
+}
+.collaboration-project-host[data-surface="bot"] .member-activity[data-work-summary] .member-activity-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.collaboration-project-host[data-surface="bot"] .member-activity[data-work-summary] .member-activity-toggle > svg {
+  flex: none;
 }
 .conversation-code-block { margin-block: 10px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
 .conversation-code-heading {

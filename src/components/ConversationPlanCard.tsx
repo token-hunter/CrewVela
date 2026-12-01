@@ -3,19 +3,22 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { useState } from "react";
 import { CaretDown, Check, Copy, GitBranch } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
-import { ConversationMarkdown } from "./ConversationMarkdown";
+import { ConversationDeliveryArtifacts, ConversationMarkdown } from "./ConversationMarkdown";
 import { ManagedDeliveryMembers } from "./ManagedDeliveryMembers";
 import { ProjectPreviewActions } from "./ProjectPreviewActions";
 import { CommitDiff, FormalConversationPlan, type FormalPlanProps } from "./FormalConversationPlan";
+import { orderedTaskRuns } from "../collaborationTasks";
+import { activityDuration, secondsSince } from "../conversationActivity";
+import { TASK_STATUS } from "../collaborationConversation";
 
-type PlanCardProps = FormalPlanProps & { paused: boolean; onStop?: () => void };
+type PlanCardProps = FormalPlanProps & { paused: boolean; onStop?: () => void; now?: number };
 
 export function ConversationPlanCard(props: PlanCardProps) {
   if (props.plan.managed?.target.isolatedDelivery) return <TeamDeliveryCard {...props} />;
   return props.plan.managed ? <ManagedConversationPlan {...props} /> : <FormalConversationPlan {...props} />;
 }
 
-function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords, onStop, onShowDiff }: PlanCardProps) {
+function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords, onStop, onShowDiff, onOpenArtifact, now = Date.now() }: PlanCardProps) {
   const t = useTranslation();
   const managed = plan.managed!;
   const done = managed.status === "completed";
@@ -24,26 +27,53 @@ function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords
   const waiting = managed.status === "waiting_login";
   const project = snapshot?.project.id === plan.projectId ? snapshot : null;
   const work = project?.tasks.filter(task => plan.taskIds.includes(task.id)) ?? [];
-  const pending = work.filter(task => ["running", "claimed", "waiting_approval", "in_review"].includes(task.status));
-  const activeNames = [...new Set(pending.map(task => snapshot?.agents.find(agent => agent.id === task.assigneeAgentId)?.name).filter(Boolean))];
+  const activeWork = work.filter(task => ["running", "claimed", "waiting_approval", "in_review"].includes(task.status));
+  const activeApprovals = activeWork.some(task => task.status === "waiting_approval");
+  const activeReview = activeWork.some(task => task.workspaceMode === "read_only" && task.status === "running");
   const receipt = done && managed.finalAcceptance?.commit === managed.commit ? managed.finalAcceptance : undefined;
   const finalCommit = done && managed.commit
     ? project?.artifacts.find(artifact => artifact.taskId === managed.finalTaskId
       && (!receipt || artifact.id === receipt.artifactId)
       && artifact.artifactType === "git_commit" && artifact.contentHash === managed.commit)
     : undefined;
+  const finalTask = work.find(task => task.id === managed.finalTaskId);
+  const deliveryRuns = orderedTaskRuns(project, finalTask?.id);
+  const deliveryRun = deliveryRuns[deliveryRuns.length - 1];
+  const candidate = managed.status === "running" && finalTask?.status === "done" && deliveryRun?.status === "succeeded"
+    ? project?.artifacts.find(artifact => artifact.projectId === plan.projectId && artifact.taskId === finalTask.id
+      && artifact.runId === deliveryRun.id && artifact.artifactType === "git_commit"
+      && !!artifact.contentHash && artifact.createdAt === deliveryRun.finishedAt)
+    : undefined;
+  const outputCommit = finalCommit ?? candidate;
   const verification = done ? receipt?.verificationCommand ?? managed.verificationCommand : undefined;
   const review = receipt?.reviewRunId ? project?.reviewDecisions.find(decision =>
     decision.reviewRunId === receipt.reviewRunId && decision.targetTaskId === receipt.taskId && decision.verdict === "approved") : undefined;
   const reviewer = review && project?.agents.find(agent => agent.id === review.reviewerAgentId);
-  const workerReport = receipt && project?.runs.find(run => run.id === receipt.runId && run.taskId === receipt.taskId)?.outputSummary;
+  const reportSource = receipt ?? outputCommit;
+  const workerReport = reportSource && project?.runs.find(run => run.id === reportSource.runId && run.taskId === reportSource.taskId)?.outputSummary;
   const heading = done ? (verification ? "已完成 · 测试通过" : "已完成") : stopped ? "本轮已停止" : failed ? "协作未完成"
-    : waiting ? "等待登录" : "团队正在处理";
+    : waiting ? "等待登录" : activeApprovals ? "等待你处理" : activeReview ? "独立审查中"
+      : candidate ? "产物已生成 · 等待审查" : "团队正在处理";
+  const activeStatuses = managed.status === "running" ? activeWork.map(task => {
+    const runs = orderedTaskRuns(project, task.id);
+    const run = runs[runs.length - 1];
+    const agent = project?.agents.find(member => member.id === task.assigneeAgentId);
+    const lastProgressAt = run && (project?.runtimeEvents ?? []).reduce((last, event) =>
+      event.runId === run.id && event.taskId === task.id && event.agentId === run.agentId
+        && ["tool_protocol", "assistant_delta", "output"].includes(event.eventType)
+        ? Math.max(last, event.createdAt) : last, run.startedAt ?? run.createdAt);
+    const noProgress = run?.status === "running" && task.status === "running" && lastProgressAt !== undefined
+      ? secondsSince(now, lastProgressAt) : 0;
+    return <p key={task.id}>{agent?.name && <>{agent.name} · </>}
+      {t(task.status === "running" ? task.workspaceMode === "read_only" ? "正在审查" : "正在执行" : TASK_STATUS[task.status])}
+      {noProgress >= 90 && <span className="member-activity-recency"> · {t("已过 {duration}，尚无新的工具或回复进展", { duration: activityDuration(noProgress) })}</span>}
+    </p>;
+  }) : [];
   return <section className="conversation-plan team-plan-card grok-plan-wrap" aria-label={t("团队协作进度")}
     data-tone={failed ? "fail" : waiting ? "warn" : "running"}>
     <div className="grok-fold-body">
       <strong>{t(heading)}</strong>
-      {activeNames.length > 0 && !done && !failed && !stopped && <p>{activeNames.join(t("、"))}</p>}
+      {activeStatuses}
       {!done && managed.summary && <p><LocalizedErrorText source={managed.summary} /></p>}
       {done && managed.commit && <p>{t("交付已保存在独立工作树")} · <code title={managed.commit}>{managed.commit.slice(0, 12)}</code></p>}
       {done && <div className="grok-check-pills">
@@ -55,6 +85,7 @@ function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords
         </span>}
       </div>}
       {verification && <div className="grok-cmd-box grok-delivery-cmd"><code title={verification}>{verification}</code></div>}
+      {outputCommit && <ConversationDeliveryArtifacts body={workerReport ?? undefined} root={outputCommit.uri} onOpen={onOpenArtifact} />}
       {finalCommit && <CommitDiff key={finalCommit.id} artifact={finalCommit} onShowDiff={onShowDiff} />}
       {onCodexLogin && waiting && <button type="button" className="grok-pill-btn primary" disabled={blocked} onClick={onCodexLogin}>{t("登录 Codex")}</button>}
       {onStop && <button type="button" className="conversation-text-button" disabled={blocked} onClick={onStop}>{t("停止本轮")}</button>}
@@ -68,7 +99,7 @@ function TeamDeliveryCard({ plan, snapshot, blocked, onCodexLogin, onTaskRecords
   </section>;
 }
 
-function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin, onTasks, onTaskRecords }: FormalPlanProps & { paused: boolean }) {
+function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin, onTasks, onTaskRecords, onOpenArtifact }: FormalPlanProps & { paused: boolean }) {
   const t = useTranslation();
   const [foldOpen, setFoldOpen] = useState(true);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
@@ -93,6 +124,9 @@ function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin
       .slice(0, 3);
     if (managed.status === "completed") {
       const hasReceipt = Boolean(receipt && receipt.commit === managed.commit);
+      const finalCommit = hasReceipt && snapshot?.artifacts.find(item => item.projectId === plan.projectId
+        && item.id === receipt?.artifactId && item.artifactType === "git_commit");
+      const report = finalCommit && snapshot?.runs.find(run => run.id === finalCommit.runId && run.taskId === finalCommit.taskId)?.outputSummary;
       return <section className="conversation-plan team-plan-card team-delivery-card grok-delivery-card" aria-label={t("全自动托管结果")}>
         <ProjectPreviewActions key={plan.id} projectId={plan.projectId} planId={plan.id} config={managed.preview} demo={managed.demo} root={managed.target.root}
           subtitle={hasReceipt ? "已通过验收并合入仓库" : undefined}
@@ -136,6 +170,7 @@ function ManagedConversationPlan({ plan, snapshot, blocked, paused, onCodexLogin
                 {copiedCommand === receipt.commit ? <Check size={13} /> : <Copy size={13} />}
               </button>
             </div>
+            {finalCommit && <ConversationDeliveryArtifacts body={report || undefined} root={finalCommit.uri} onOpen={onOpenArtifact} />}
           </div>}
         </ProjectPreviewActions>
       </section>;

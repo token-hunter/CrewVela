@@ -4,7 +4,7 @@ export type ActivityPhase = "queued" | "waiting" | "analysis" | "reply" | "read"
 export interface ActivityStep { id: string; at: number; label: string; status: "completed" | "running" | "pending" | "failed" | "stopped" }
 export interface MemberActivity {
   phase: ActivityPhase; label: string; elapsed: number; lastActivityAt: number | null;
-  stale: boolean; heartbeat: "normal" | "stale" | "unknown"; live: boolean; steps: ActivityStep[];
+  stale: boolean; noProgressFor: number | null; heartbeat: "normal" | "stale" | "unknown"; live: boolean; steps: ActivityStep[];
 }
 const LABELS: Record<ActivityPhase, string> = { queued: "等待发起", waiting: "等待响应", analysis: "正在分析", reply: "正在生成回复", read: "正在读取文件", search: "正在检索", web: "正在检索网页", command: "正在运行命令", edit: "正在编辑文件", tool: "正在调用工具", tool_pending: "等待工具执行", approval: "等待你确认", stopping: "正在停止", unconfirmed: "停止状态待核实", completed: "已完成", failed: "回复失败", cancelled: "已取消", paused:"已暂停" };
 const TOOL_LABELS: Record<string,string> = {read:"读取",search:"检索",web:"检索网页",command:"运行命令",edit:"编辑",tool:"调用工具"};
@@ -26,6 +26,7 @@ export function conversationMemberActivity(message: ConversationMessage, candida
   let phase: ActivityPhase = message.status === "queued" ? "queued" : "waiting";
   const steps: ActivityStep[] = [{id:"sent",at:start,label:message.status === "queued" && !run ? "等待发起请求" : "请求已发送",status:message.status === "queued" && !run ? "pending" : "completed"}];
   let lastActivityAt: number | null = null;
+  let lastProgressAt = start;
   const tools = new Map<string, ActivityStep & { operation: ActivityPhase; path?: string }>();
   for (const event of own) {
     const payload = event.payload;
@@ -46,12 +47,14 @@ export function conversationMemberActivity(message: ConversationMessage, candida
       const activeTool = [...tools.values()].reverse().find(item => ["running","pending"].includes(item.status));
       phase = activeTool?.status === "pending" ? "tool_pending" : activeTool?.operation ?? "waiting";
       lastActivityAt = event.createdAt;
+      lastProgressAt = event.createdAt;
     } else if (payload.kind === "analysis" || payload.kind === "reply") {
       phase = payload.kind;
       const id = `${payload.kind}:${event.seq}`;
       const label = phase === "analysis" ? "收到分析活动信号" : "正在生成回复";
       if (steps[steps.length-1]?.label !== label) steps.push({id,at:event.createdAt,label,status:"completed"});
       lastActivityAt = event.createdAt;
+      if (payload.kind === "reply") lastProgressAt = event.createdAt;
     }
   }
   if (run?.status === "waiting_approval" || run?.status === "waiting_input" || ["waiting_approval","needs_decision"].includes(message.status) || approvals.some(item => item.projectId === message.projectId && item.runId === message.runId && item.status === "pending" && !!message.runId)) phase = "approval";
@@ -64,5 +67,7 @@ export function conversationMemberActivity(message: ConversationMessage, candida
   }
   const stale = live && !["queued","approval","stopping","unconfirmed"].includes(phase) && secondsSince(now,lastActivityAt ?? start) >= 45;
   const heartbeat = run?.lastHeartbeatAt == null ? "unknown" : secondsSince(now,run.lastHeartbeatAt) <= 45 ? "normal" : "stale";
-  return {phase,label:LABELS[phase],elapsed:secondsSince(end,start),lastActivityAt,stale,heartbeat,live,steps:steps.slice(-14)};
+  const elapsedWithoutProgress = secondsSince(now, lastProgressAt);
+  const noProgressFor = live && phase === "analysis" && !stale && elapsedWithoutProgress >= 90 ? elapsedWithoutProgress : null;
+  return {phase,label:LABELS[phase],elapsed:secondsSince(end,start),lastActivityAt,stale,noProgressFor,heartbeat,live,steps:steps.slice(-14)};
 }

@@ -31,13 +31,18 @@ test('跨成员工程请求进入分工，普通开发请求直接发送', () =>
  assert.equal(conversationRequestMode('开发一个小游戏需要多久？'), 'discussion');
 });
 test('统一入口按文字意图决定执行边界', () => {
-  for (const text of ['把设置页的搜索做成支持拼音首字母', '把这个问题修掉，测一下', 'Fix the navigation bug']) {
-    assert.equal(teamConversationRequest(text), 'automatic', text);
+  for (const text of ['把设置页的搜索做成支持拼音首字母', '把这个问题修掉，测一下', 'Fix the navigation bug',
+    '创建四个测试产物：一份 CSV、一份 Markdown、一张 PNG、一段 MP4。完成后逐个交付。',
+    '修复协作中心的功能', '修复独立审查页面的按钮', 'Fix the independent review screen', '实现这个导出功能，无需独立审查']) {
+    assert.equal(teamConversationRequest(text), 'chat', text);
   }
   for (const text of ['先分析，别改代码', '解释这个函数怎么实现', '修复导航，先只分析', '实现这个页面要多久？', 'Do not edit files, analyze the code']) {
     assert.equal(teamConversationRequest(text), 'read_only', text);
   }
-  assert.equal(teamConversationRequest('@Claude 修复导航', ['@Claude']), 'automatic');
+  assert.equal(teamConversationRequest('@Claude 修复导航', ['@Claude']), 'chat');
+  assert.equal(teamConversationRequest('修复导航，完成后安排另一位成员独立审查'), 'automatic');
+  assert.equal(teamConversationRequest('@Codex 实现导出，@Claude 审查改动', ['@Claude', '@Codex']), 'automatic');
+  assert.equal(teamConversationRequest('请团队分工实现导出功能'), 'automatic');
   assert.equal(teamConversationRequest('@Claude Code @Codex 开发一个贪吃蛇小游戏。前后端分别开发，交叉审查后再由集成成员联调。', ['@Claude Code', '@Codex']), 'automatic');
   assert.equal(teamConversationRequest('请生成一份正式分工，确认后再执行'), 'plan');
   assert.equal(teamConversationRequest('你好'), 'chat');

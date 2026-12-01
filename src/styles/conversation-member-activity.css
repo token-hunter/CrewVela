@@ -9,10 +9,10 @@
 .member-activity-divider { width:1px; height:17px; background:var(--text-dim); opacity:.7; }
 .member-activity-recency { color:var(--text-dim); }
 .member-activity[data-stale="true"] .member-activity-recency { color:var(--activity-amber); }
-.member-activity button { border:0; background:none; padding:3px 0; font:inherit; color:inherit; cursor:pointer; display:inline-flex; gap:9px; align-items:center; }
-.member-activity button:hover:not(:disabled) { color:var(--accent); }
-.member-activity button:focus-visible { outline:2px solid var(--accent); outline-offset:4px; border-radius:3px; }
-.member-activity button:disabled { opacity:.45; cursor:default; }
+.member-activity button:where(:not(.conversation-artifact-button)) { border:0; background:none; padding:3px 0; font:inherit; color:inherit; cursor:pointer; display:inline-flex; gap:9px; align-items:center; }
+.member-activity button:where(:not(.conversation-artifact-button)):hover:not(:disabled) { color:var(--accent); }
+.member-activity button:where(:not(.conversation-artifact-button)):focus-visible { outline:2px solid var(--accent); outline-offset:4px; border-radius:3px; }
+.member-activity button:where(:not(.conversation-artifact-button)):disabled { opacity:.45; cursor:default; }
 .member-activity-toggle { margin-left:auto; flex:none; font-size:14px !important; }
 .member-activity + .conversation-message-body,.member-activity > .conversation-message-body { margin-top:10px; }
 .member-activity-details { margin-top:14px; }

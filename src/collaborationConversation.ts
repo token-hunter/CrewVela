@@ -69,16 +69,31 @@ export function teamSkillTrigger(body: string, cursor: number, mentionTokens: re
 
 export function teamConversationRequest(body: string, mentionTokens: readonly string[] = []): "chat" | "read_only" | "plan" | "automatic" {
   const all = hasTeamAllMention(body);
-  const request = withoutTeamAllMention(withoutMentionTokens(conversationRoutingText(body), mentionTokens)).trim();
-  if (/(?:^|[，。！？；,;\n])\s*(?:请|麻烦|帮我|本轮)?\s*(?:先\s*)?(?:只\s*|仅\s*)?(?:分析|调研|评估|解释|说明|讨论|复核|审查|看看|给我讲|告诉我|总结|只读)|(?:不要|(?<!分)别|先不|暂不|不允许|不需要)\s*(?:实际|直接|开始)?\s*(?:执行|动手|开发|改(?:动|写)?代码|修改|写入|写代码)|\b(?:read[ -]only|analy[sz]e|explain|how (?:to|do)|do not (?:execute|edit|change|write)|don't (?:execute|edit|change|write))\b/iu.test(request)) return "read_only";
+  const text = conversationRoutingText(body);
+  const request = withoutTeamAllMention(withoutMentionTokens(text, mentionTokens)).trim();
+  const readOnlyOpening = /^(?:请|麻烦|帮我|本轮)?\s*(?:先\s*)?(?:只\s*|仅\s*)?(?:分析|调研|评估|解释|说明|讨论|复核|(?:独立|只读)?审查|看看|给我讲|告诉我|总结|只读)/u;
+  if (readOnlyOpening.test(request)
+    || /(?:^|[，。！？；,;\n])\s*(?:请|麻烦|帮我|本轮)?\s*(?:先\s*(?:只|仅)?|只|仅)\s*(?:分析|调研|评估|解释|说明|讨论|复核|审查|看看|总结|读)|(?:不要|(?<!分)别|先不|暂不|不允许|不需要)\s*(?:实际|直接|开始)?\s*(?:执行|动手|开发|改(?:动|写)?代码|修改|写入|写代码)|\b(?:read[ -]only|analy[sz]e|explain|how (?:to|do)|do not (?:execute|edit|change|write)|don't (?:execute|edit|change|write))\b/iu.test(request)) return "read_only";
   if (/(?:生成|列出|制定|安排|调整|更新)(?:一下|一份|个)?(?:正式)?分工|先(?:出|给(?:出|我)?|写|列出)(?:一份)?(?:方案|计划|分工)|(?:等|待)(?:我|用户|界面)?确认(?:后|再)(?:执行|开始|动手)|\b(?:plan only|wait for approval)\b/iu.test(request)) return all ? "read_only" : "plan";
+  const coordinatedWork = /^(?:请|帮我|麻烦)?(?:让|请)?(?:团队|大家|你们|两位成员)?\s*(?:分工|协作|并行|分别|共同)(?:来)?\s*(?:开发|实现|修复|完成|处理|交付|执行)/u;
   if (/^(?:(?:请|麻烦|帮我|可以|你们|大家|团队|直接|马上|先|一起|分工|协作)[，,：:\s]*)*(?:(?:把|将|给)[^。！？?\n]{0,80}?)?(?:修复|修掉|修好|修一下|修改|改成|做成|做一个|做个|做一套|处理一下|加上|加个|增加|新增|添加|实现|开发|编写|写入|写一个|构建|创建|新建|重构|优化|删除|移除|补齐|完成|执行)(?:[^。！？?\n]+|$)/u.test(request)
-    || redirectsTeamWork(request)
     || /^(?:请)?按(?:照)?(?:这个|上面(?:的)?|刚才(?:的)?|已经确认的)(?:方案|计划|建议|分工)?(?:来|先)?(?:执行|落实|做|动手)[。！!\s]*$/u.test(request)
     || /^(?:(?:please|let's|together)\s+)*(?:fix|implement|add|build|create|refactor|remove|update)\s+\S/iu.test(request)
-    || conversationRequestMode(body, "discussion", mentionTokens) === "execution_plan") {
+    || coordinatedWork.test(request)
+    || /\b(?:work together|collaborate|split the work)\b/i.test(request)) {
     if (/(?:怎么|如何|能否|是否|多久|什么|为什么|可不可以|能不能|\?|？)/u.test(request.split(/[。！!\n]/u, 1)[0])) return "read_only";
-    return all ? "read_only" : "automatic";
+    if (all) return "read_only";
+    const asksForTeam = request.split(/[，。！？；,;\n]/u).some(part => {
+      if (/(?:无需|不用|不必|不要|不需要|别|先不).{0,12}(?:分工|协作|审查|评审|并行)|\b(?:don't|do not|no need to|without)\b/i.test(part)) return false;
+      const clause = part.trim();
+      return coordinatedWork.test(clause)
+        || /^(?:前端和后端|前后端|各成员|两位成员)\s*(?:分工|分别|并行)(?:开发|实现|处理)/u.test(clause)
+        || /(?:^|完成后|交付后|然后|再|最后)(?:请|进行|做|安排)?\s*(?:交叉|独立)(?:只读)?(?:审查|评审)/u.test(clause)
+        || /(?:由|让|安排)(?:另(?:一|个)|其他).{0,12}(?:审查|评审)/u.test(clause)
+        || /\b(?:work together|collaborate|split the work)\b|(?:^|\b(?:with|then|followed by)\s+)(?:an?\s+)?(?:independent review|cross.review)\b/iu.test(clause);
+    });
+    const rolesAssigned = mentionTokens.filter(token => hasMentionToken(text, token)).length > 1;
+    if (asksForTeam || rolesAssigned) return "automatic";
   }
   return "chat";
 }

@@ -9,7 +9,7 @@ import { RUNTIME_LABELS } from "../runtimeLogos";
 import { useTranslation } from "../useInterfaceLanguage";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConversationApprovalRequests } from "./ConversationApprovalRequests";
-import { ConversationMarkdown } from "./ConversationMarkdown";
+import { ConversationDeliveryArtifacts, ConversationMarkdown } from "./ConversationMarkdown";
 import { ConversationMessageCopy } from "./ConversationMessageCopy";
 import "../styles/formal-conversation-plan.css";
 
@@ -29,6 +29,7 @@ export interface FormalPlanProps {
   onTasks: () => void;
   onTaskRecords: (taskId: string) => void;
   onShowDiff?: (artifact: ArtifactRecord) => void;
+  onOpenArtifact?: (root: string, path: string, download: boolean) => Promise<void>;
 }
 
 type ProcessEntry = {
@@ -52,7 +53,7 @@ export function CommitDiff({ artifact, onShowDiff }: { artifact: ArtifactRecord;
 
 export function FormalConversationPlan({
   plan, snapshot, blocked, paused, approvalsDisabled, timelineMessages = [], rawReply, onChanged,
-  onConfirm, onCodexLogin, onAdjust, onTasks, onTaskRecords, onOpenExecution, onShowDiff,
+  onConfirm, onCodexLogin, onAdjust, onTasks, onTaskRecords, onOpenExecution, onShowDiff, onOpenArtifact,
 }: FormalPlanProps) {
   const t = useTranslation();
   const [processOpen, setProcessOpen] = useState(false);
@@ -78,7 +79,7 @@ export function FormalConversationPlan({
     const artifact = project?.artifacts.find(item => item.projectId === plan.projectId && item.taskId === task.id
       && item.runId === latest.id && ["git_commit", "review"].includes(item.artifactType)
       && (artifactId ? item.id === artifactId : item.createdAt === latest.finishedAt));
-    return artifact ? [{ task, artifact }] : [];
+    return artifact ? [{ task, artifact, report: latest.outputSummary }] : [];
   });
   const hasPermission = approvals.some(item => item.status === "pending" && item.approvalType !== "task_review");
   const hasAcceptance = approvals.some(item => item.status === "pending" && item.approvalType === "task_review");
@@ -160,10 +161,11 @@ export function FormalConversationPlan({
         })}
       </ul>
       {!!deliveries.length && <ul className="formal-plan-deliveries" aria-label={t("本轮交付")}>
-        {deliveries.map(({ task, artifact }) => <li key={artifact.id}>
+        {deliveries.map(({ task, artifact, report }) => <li key={artifact.id}>
           <span><GitCommit size={16} aria-hidden="true" />{task.title}</span>
           {artifact.contentHash && <code title={artifact.contentHash}>{artifact.contentHash.slice(0, 12)}</code>}
           {artifact.artifactType === "git_commit" && artifact.contentHash && <CommitDiff artifact={artifact} onShowDiff={onShowDiff} />}
+          {artifact.artifactType === "git_commit" && <ConversationDeliveryArtifacts body={report ?? undefined} root={artifact.uri} onOpen={onOpenArtifact} />}
           {artifact.artifactType === "review" && <details><summary>{t("查看审查结果")}</summary><ConversationMarkdown body={artifact.summary} /></details>}
         </li>)}
       </ul>}

@@ -2,6 +2,7 @@ import { useId } from "react";
 import { CaretRight, User } from "@phosphor-icons/react";
 import { AgentAvatar } from "./AgentAvatar";
 import { orderedTaskRuns, TASK_RUN_STATUS } from "../collaborationTasks";
+import { TASK_STATUS } from "../collaborationConversation";
 import { taskMember } from "../taskMember";
 import type { AgentRun, ConversationExecutionPlan, MultiAgentSnapshot, MultiAgentTask } from "../types";
 
@@ -15,7 +16,7 @@ function acceptance(task: MultiAgentTask | undefined, plan: ConversationExecutio
     case "failed":
     case "changes_requested": return "未通过验收";
     case "cancelled": return "已取消";
-    default: return "待验收";
+    default: return TASK_STATUS[task.status] ?? "等待执行";
   }
 }
 

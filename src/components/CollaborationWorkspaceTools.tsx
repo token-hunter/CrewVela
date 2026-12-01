@@ -3,6 +3,7 @@ import { SidebarSimple } from "@phosphor-icons/react";
 import type { ArtifactRecord } from "../types";
 import { useTranslation } from "../useInterfaceLanguage";
 import { WorkspaceToolPanel, workspaceTools, type WorkspaceTool } from "./WorkspaceToolPanel";
+import type { WorkspaceFileEntry } from "./FileExplorerPanel";
 export type CollaborationWorkspaceTool = WorkspaceTool;
 
 const WIDTH_KEY = "crewvela-collaboration-tools-width";
@@ -20,12 +21,13 @@ function widthRange(panel: HTMLElement) {
   return { min: Math.min(MIN_WIDTH, max), max };
 }
 
-export function CollaborationWorkspaceTools({ active, visible, tab, root, artifact, onTab, onClose, commitHeadingRef }: {
+export function CollaborationWorkspaceTools({ active, visible, tab, root, artifact, file, onTab, onClose, commitHeadingRef }: {
   active: boolean;
   visible: boolean;
   tab: CollaborationWorkspaceTool;
   root: string | null;
   artifact?: ArtifactRecord;
+  file?: { root: string; entry: WorkspaceFileEntry };
   commitHeadingRef: Ref<HTMLHeadingElement>;
   onTab: (value: CollaborationWorkspaceTool) => void;
   onClose: () => void;
@@ -112,8 +114,8 @@ export function CollaborationWorkspaceTools({ active, visible, tab, root, artifa
     </div>
     {workspaceTools.filter(({ id }) => tab === id || (id !== "changes" && visitedTools.has(id))).map(({ id }) =>
       <div className={`team-workspace-tool-content team-workspace-tool-${id}`} key={id} hidden={tab !== id}>
-        <WorkspaceToolPanel tool={id} root={root} scoped active={active && visible && tab === id}
-          artifact={artifact} browserId={browserId} commitHeadingRef={commitHeadingRef} />
+        <WorkspaceToolPanel tool={id} root={id === "files" && file ? file.root : root} scoped active={active && visible && tab === id}
+          openFile={id === "files" ? file?.entry : undefined} artifact={artifact} browserId={browserId} commitHeadingRef={commitHeadingRef} />
       </div>)}
   </aside>;
 }

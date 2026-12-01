@@ -58,6 +58,24 @@ pub fn resolve_path(root: &str, relative_path: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+pub fn save_file_copy(root: &str, relative_path: &str, destination: &Path) -> Result<()> {
+    let source = resolve_path(root, relative_path)?;
+    anyhow::ensure!(source.is_file(), "目标不是文件: {relative_path}");
+    if fs::canonicalize(destination).is_ok_and(|path| path == source) {
+        return Ok(());
+    }
+    let temp = destination.with_file_name(format!(".crewvela-{}.tmp", uuid::Uuid::new_v4()));
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let copied = std::io::copy(&mut input, &mut output);
+    drop(output);
+    if let Err(error) = copied.and_then(|_| fs::rename(&temp, destination)) {
+        let _ = fs::remove_file(&temp);
+        return Err(error).context("保存产物失败");
+    }
+    Ok(())
+}
+
 fn relative_string(root: &Path, path: &Path) -> Result<String> {
     Ok(path
         .strip_prefix(root)?
@@ -310,6 +328,24 @@ mod tests {
         let root = workspace();
         assert!(resolve_path(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
         assert!(read_text(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saves_exact_file_bytes_and_preserves_source() {
+        let root = workspace();
+        let workspace = root.to_str().unwrap();
+        let source = root.join("筛选清单.csv");
+        let destination = root.join("saved.csv");
+        let bytes = "\u{feff}名称,结果\n测试,通过\n".as_bytes();
+        fs::write(&source, bytes).unwrap();
+        fs::write(&destination, "old contents").unwrap();
+        save_file_copy(workspace, "筛选清单.csv", &destination).unwrap();
+        save_file_copy(workspace, "筛选清单.csv", &source).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(fs::read(&destination).unwrap(), bytes);
+        assert!(save_file_copy(workspace, "../external.csv", &destination).is_err());
+        assert_eq!(fs::read(&destination).unwrap(), bytes);
         let _ = fs::remove_dir_all(root);
     }
 

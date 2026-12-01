@@ -17,6 +17,14 @@ test('analysis requires a correlated real signal; unrelated attempts/projects ar
  assert.equal(activity(message,run,events,[],now).phase,'waiting');
  assert.equal(activity(message,run,[event(5,{kind:'analysis'})],[],now).phase,'analysis');
 });
+test('repeated thought events keep showing activity without resetting the progress timer',()=>{
+ const later=now+60000;
+ const signals=[event(1,{kind:'analysis'},later-1000)];
+ assert.equal(activity(message,{...run,lastHeartbeatAt:later},signals,[],later).noProgressFor,112);
+ const tool=event(2,{kind:'tool',toolId:'edit',operation:'edit',status:'completed'},later-2000);
+ assert.equal(activity(message,run,[...signals,tool],[],later).noProgressFor,null);
+ assert.equal(activity(message,run,signals,[{projectId:'A',runId:'r',status:'pending'}],later).noProgressFor,null);
+});
 test('tool updates retain paths and simultaneous tools; late completion does not erase active work',()=>{
  const events=[event(1,{kind:'tool',toolId:'one',operation:'read',path:'src/auth.ts',status:'running'},now-5000),event(2,{kind:'tool',toolId:'two',operation:'search',status:'running'},now-4000),event(3,{kind:'tool',toolId:'one',status:'completed'},now-2000)];
  const state=activity(message,run,events,[],now);assert.equal(state.phase,'search');assert.equal(state.steps.find(x=>x.id==='tool:one').label,'读取 src/auth.ts');assert.equal(state.steps.find(x=>x.id==='tool:one').status,'completed');assert.equal(state.lastActivityAt,now-2000);

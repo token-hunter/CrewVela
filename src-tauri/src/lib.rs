@@ -1640,6 +1640,23 @@ async fn workspace_resolve_terminal_file(
 }
 
 #[tauri::command]
+async fn workspace_save_file_copy(window: tauri::WebviewWindow, root: String, path: String) -> Result<(), String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let entry = blocking_command({
+        let root = root.clone();
+        move || workspace_files::resolve_terminal_file(&root, &path).map_err(to_err)
+    }).await?;
+    let (selected, selection) = tokio::sync::oneshot::channel();
+    window.dialog().file().set_parent(&window)
+        .set_file_name(entry.name)
+        .save_file(move |path| { let _ = selected.send(path); });
+    let Some(destination) = selection.await.map_err(|_| "无法打开保存窗口")? else { return Ok(()); };
+    let destination = destination.into_path().map_err(to_err)?;
+    blocking_command(move || workspace_files::save_file_copy(&root, &entry.relative_path, &destination).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn workspace_search_files(
     root: String,
     query: String,
@@ -6760,6 +6777,7 @@ pub fn run() {
             workspace_list_directory,
             workspace_read_text,
             workspace_resolve_terminal_file,
+            workspace_save_file_copy,
             workspace_search_files,
             workspace_media_path,
             workspace_open_path,

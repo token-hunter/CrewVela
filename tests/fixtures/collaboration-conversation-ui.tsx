@@ -319,12 +319,23 @@ const mock = {
       result.tasks = running || done ? result.tasks.filter((task: any) => task.id !== "t-design").map((task: any) => ({
         ...task, assigneeAgentId: task.id === "t-review" ? "claude" : "codex", status: done ? "done" : task.status,
       })) : [];
-      if (done) {
+      const reviewing = running && params.get("team-auto") === "reviewing";
+      if (reviewing) result.tasks = result.tasks.map((task: any) => ({ ...task, status: task.id === "t-build" ? "done" : "running" }));
+      if (done || reviewing) {
         result.artifacts = [{ id: "team-delivery-artifact", projectId: args.projectId, taskId: "t-build", runId: "team-build-run",
           artifactType: "git_commit", uri: "/fixture/team-worktree", summary: "拼音搜索", contentHash: "a".repeat(40), createdAt: clock }];
+        const outputs = ["开发成员称候选提交未生成"];
+        if (params.has("artifacts")) outputs.push("[下载完整筛选清单 CSV](./reports/%E7%AD%9B%E9%80%89%20%E6%B8%85%E5%8D%95.csv)");
+        if (params.get("artifacts") === "all") outputs.push(
+          "[交付说明.md](reports/交付说明.md)",
+          "![筛选结果.png](reports/筛选结果.png)",
+          "[操作演示.mp4](file:///fixture/team-worktree/reports/操作演示.mp4)",
+          "[重复](reports/交付说明.md)", "[网站](https://example.com/demo.csv)", "[越界](../secret.csv)",
+          "[失效文件.md](reports/失效文件.md#anchor)",
+        );
         result.runs = [{ id: "team-build-run", projectId: args.projectId, taskId: "t-build", agentId: "codex", attempt: 1,
-          status: "succeeded", createdAt: clock, outputSummary: "开发成员称候选提交未生成" }];
-        result.reviewDecisions = [{ reviewRunId: "team-review-run", targetTaskId: "t-build", reviewerAgentId: "claude",
+          status: "succeeded", createdAt: clock, finishedAt: clock, outputSummary: outputs.join("\n\n") }];
+        result.reviewDecisions = reviewing ? [] : [{ reviewRunId: "team-review-run", targetTaskId: "t-build", reviewerAgentId: "claude",
           verdict: "approved", summary: "已核对最终候选提交。" }];
       }
       return structuredClone(result);
@@ -343,6 +354,15 @@ const mock = {
     if (command === "workspace_list_directory" && params.has("team-auto")) return [
       { name: "search.ts", relativePath: "search.ts", directory: false, size: 22, modifiedAt: clock, extension: "ts" },
     ];
+    if (command === "workspace_save_file_copy" && params.has("artifacts")) return null;
+    if (command === "workspace_resolve_terminal_file" && params.has("artifacts")) {
+      const name = args.path.split("/").at(-1);
+      return { name, relativePath: `reports/${name}`, directory: false, size: 22, extension: name.split(".").at(-1) };
+    }
+    if (command === "workspace_media_path" && params.has("artifacts")) return args.relativePath.endsWith(".png")
+      ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYxkAAAAASUVORK5CYII="
+      : "/fixture/media/demo.mp4";
+    if (command === "workspace_read_text" && args.relativePath === "reports/交付说明.md") return "# 交付说明\n\n内容来自交付工作树。";
     if (command === "workspace_read_text" && params.has("team-auto")) return "matchPinyin(query);";
     if (command === "ma_conversation_skills") return [
       { runtime: "codex", name: "team-check", description: "核对协作交付" },
@@ -541,7 +561,7 @@ const mock = {
         const roundId=`round-${input.clientMessageId}`;
         chat.rounds.push({id:roundId,projectId:input.projectId,conversationId:chat.conversation.id,userMessageId:user.id,participantAgentIds:input.participantAgentIds,chatDispatch:input.chatDispatch,mode:input.mode,intent:input.intent,status:"completed",phase:input.mode==="execution_plan"?"plan":input.intent==="exchange"?"exchange":"chat",maxRounds:input.maxRounds,currentRound:0,deadlineAt:clock+600000,stopReason:null,createdAt:clock+50000,updatedAt:clock+50000});
         if (params.has("team-auto") && input.isolatedDelivery) {
-          const running = params.get("team-auto") === "running";
+          const running = ["running", "reviewing"].includes(params.get("team-auto") ?? "");
           const failed = params.get("team-auto") === "approval-rejected";
           const proposal = { ...message(`team-delivery-reply-${roundId}`, "agent", "", "codex", "completed", "plan"),
             roundId, phase: "plan", replyToMessageId: user.id, createdAt: clock + 50001 };
@@ -587,7 +607,9 @@ const mock = {
           return structuredClone(chat);
         }
         const responding = input.chatDispatch?.kind === "assigned" ? [input.chatDispatch.agentId] : input.participantAgentIds;
-        for(const [index,agentId] of responding.entries()) chat.messages.push({...message(`natural-${chat.messages.length}`,"agent",input.intent==="exchange"?(index===0?"@Codex 我建议先核对接口，你觉得呢？":"我看到了前面的建议，接口一致，可以开始下一步。"):"你好！有什么需要我帮忙？",agentId),roundId,phase:"chat",replyToMessageId:input.intent==="exchange"&&index?chat.messages.at(-1).id:user.id,createdAt:clock+50001+index});
+        const artifactReply = params.get("artifacts") === "direct" && input.nativeCapabilities
+          ? "[筛选清单.csv](artifact-demo/筛选清单.csv)\n\n[交付说明.md](artifact-demo/交付说明.md)\n\n[筛选结果.png](artifact-demo/筛选结果.png)\n\n[操作演示.mp4](artifact-demo/操作演示.mp4)" : undefined;
+        for(const [index,agentId] of responding.entries()) chat.messages.push({...message(`natural-${chat.messages.length}`,"agent",artifactReply ?? (input.intent==="exchange"?(index===0?"@Codex 我建议先核对接口，你觉得呢？":"我看到了前面的建议，接口一致，可以开始下一步。"):"你好！有什么需要我帮忙？"),agentId),roundId,phase:"chat",replyToMessageId:input.intent==="exchange"&&index?chat.messages.at(-1).id:user.id,createdAt:clock+50001+index});
         return structuredClone(chat);
       }
       if (failBeforeSave) { failBeforeSave = false; throw Error("隔离测试：响应丢失，发送结果未确认"); }

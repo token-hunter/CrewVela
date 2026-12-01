@@ -2648,6 +2648,7 @@ fn execute_background_acp(
     let event_store = request.store.clone();
     let event_run = request.run_id.clone();
     let mut receipt_saved = false;
+    let mut last_analysis = None::<Instant>;
     let update_handler: Option<Box<dyn FnMut(&serde_json::Value) + Send>> = if discussion || task_scoped { Some(Box::new(move |update| {
         if update["sessionUpdate"] == "user_message_chunk" && !receipt_saved {
             match event_store.append_runtime_event(super::AppendRuntimeEventInput {
@@ -2664,10 +2665,14 @@ fn execute_background_acp(
             }
         } else if update.get("sessionUpdate").and_then(serde_json::Value::as_str) == Some("agent_thought_chunk")
             && update.pointer("/content/text").and_then(serde_json::Value::as_str).is_some_and(|text| !text.is_empty()) {
-            if let Err(error) = event_store.append_runtime_event(super::AppendRuntimeEventInput {run_id:event_run.clone(),event_type:"analysis_activity".into(),payload:serde_json::json!({})}) {
-                eprintln!("[crewvela] 分析活动状态持久化失败：{error:#}");
+            if last_analysis.is_none_or(|time| time.elapsed() >= Duration::from_secs(2)) {
+                last_analysis = Some(Instant::now());
+                if let Err(error) = event_store.append_runtime_event(super::AppendRuntimeEventInput {run_id:event_run.clone(),event_type:"analysis_activity".into(),payload:serde_json::json!({})}) {
+                    eprintln!("[crewvela] 分析活动状态持久化失败：{error:#}");
+                }
             }
         } else if matches!(update.get("sessionUpdate").and_then(serde_json::Value::as_str), Some("tool_call" | "tool_call_update")) {
+            last_analysis = None;
             if let Err(error) = event_store.append_runtime_event(super::AppendRuntimeEventInput {run_id:event_run.clone(),event_type:"tool_protocol".into(),payload:update.clone()}) {
                 eprintln!("[crewvela] 研究工具协议事件持久化失败：{error:#}");
             }
@@ -4696,6 +4701,8 @@ fn session_cli_prompt(project_id: &str) -> String {
     format!("会话通信必须使用 crewvela Skill。当前 projectId：{project_id}。先查 sessions，并按同 projectId、agentId/成员身份选择完整会话 ID；明确的本项目后台成员可用 scheduled_turn，不能改发同 Runtime 的其他项目或交互会话。保留 CREWVELA_SESSION_ID，不伪造来源。\nPowerShell（Windows；分别运行）：\n```powershell\n& {ps} sessions\n& {ps} send --to '<目标完整会话ID>' --body '完整消息'\n```\n读取环境必须用 $env:CREWVELA_CLI，不能用 Bash 的 $CREWVELA_CLI。\nBash（分别运行）：\n```bash\n{bash} sessions\n{bash} send --to '<目标完整会话ID>' --body '完整消息'\n```\n按实际 shell 选择一条命令，替换目标占位符；不要单独执行程序路径，不要把 send 写到另一个 shell 命令。禁止写 /app/outbox 或手工回复文件模拟通信。成功只代表排队，不同步轮询、不重复发送已排队消息。不对谢谢、收到或结束语再次回信。开发协作只交流接口、进度、阻塞及必要结果，并继续实际实现和验证。")
 }
 
+const ARTIFACT_REPLY_LINKS: &str = "\n如果本轮生成了应交给用户的文件（如表格、报告、图片或视频），在最终回复开头用 Markdown 链接逐个列出，例如 [下载筛选清单 CSV](./reports/results.csv)。使用当前工作目录下实际交付的相对路径，每项独占一行。";
+
 fn render_task_prompt(request: &RuntimeRequest) -> String {
     if super::conversation::is_conversation_task(&request.task.id) {
         let mut prompt = request.task.description.clone();
@@ -4703,6 +4710,9 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
             request.store.conversation_user_prompt(&request.project.id, &request.task.id)
         }) {
             prompt.push_str(&context);
+        }
+        if request.task.workspace_mode == WorkspaceMode::SharedWrite {
+            prompt.push_str(ARTIFACT_REPLY_LINKS);
         }
         return prompt;
     }
@@ -4855,6 +4865,9 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
     } else {
         format!("工作风格：{persona_text}\n")
     };
+    let artifact_links = if request.task.workspace_mode != WorkspaceMode::ReadOnly {
+        ARTIFACT_REPLY_LINKS
+    } else { "" };
     format!(
         "你是 CrewVela 项目协作中的 {role}。\n{persona_line}项目目标：{goal}\n当前任务：{title}\n本轮职责以当前任务说明为准，优先于成员名称或模板职责；不能因旧模板称为前端工程师就接管另一成员的前端任务。\n任务说明：{description}\n验收标准：{acceptance}\n工作目录：{cwd}\n工作区约束：{workspace_contract}\n\n前置 Agent 交付：\n{handoff}\n\n协作反馈：\n{feedback}\n\n已验证的共享记忆：\n{memories}\n\n人工补充指令：\n{instructions}\n\n{collaboration}{review_contract}\n\n只处理当前任务，不越过依赖或擅自合并其他分支。需要前置结果时以上述持久化交付为准。Review 任务必须检查实际代码、测试结果和前置交付哈希，并明确列出问题、严重级别和修复建议。重要发现可写入 memory.put，但只有本 Run 最终验收成功后才会晋升为共享记忆。完成后给出：变更摘要、验证结果、遗留风险。若无法完成，明确说明阻塞原因。",
         role = request.agent.description,
@@ -4870,7 +4883,7 @@ fn render_task_prompt(request: &RuntimeRequest) -> String {
         feedback = feedback,
         instructions = instructions,
         collaboration = format!("{collaboration}{managed_contract}"),
-        review_contract = review_contract,
+        review_contract = format!("{review_contract}{artifact_links}"),
     )
 }
 

@@ -34,7 +34,11 @@ try {
  await page.evaluate(()=>{const m=window.conversationMock;m.activityEvents.push({seq:6,projectId:'A',runId:'run-claude',taskId:'activity-task-claude',agentId:'claude',eventType:'agent_activity',payload:{kind:'reply'},createdAt:Date.now()});});
  await claude.getByText(/正在生成回复/).first().waitFor();
  assert.equal(await claude.getByRole('button',{name:'收起活动'}).count(),1);
- await page.evaluate(()=>{window.conversationMock.activityApprovals.push({id:'approval-1',projectId:'A',runId:'run-claude',status:'pending'});});
+ await page.evaluate(()=>{window.conversationMock.activityApprovals.push({
+   id:'approval-1',projectId:'A',taskId:'activity-task-claude',runId:'run-claude',
+   approvalType:'runtime_permission',summary:'Claude 请求运行命令：npm test',status:'pending',
+   createdAt:Date.now(),decidedAt:null,
+ });});
  await claude.getByText(/等待你确认/).waitFor();
  assert.equal(await claude.locator('.member-activity-state .member-activity-spin').count(),0);
  await page.evaluate(()=>{const m=window.conversationMock;m.activityApprovals.length=0;const message=m.chats.A.messages.find(x=>x.id==='a1');message.status='completed';message.updatedAt=Date.now();m.runHistory.find(x=>x.id==='run-claude').status='succeeded';m.runHistory.find(x=>x.id==='run-claude').finishedAt=Date.now();});
@@ -71,6 +75,40 @@ try {
    if(width===640)await light.screenshot({path:`${output}/light.png`});
    await light.close();
  }
+ const overview=await browser.newPage({viewport:{width:1600,height:950}});
+ overview.on('pageerror',e=>errors.push(e.message));
+ await overview.goto(`${base}/tests/fixtures/collaboration-conversation-ui.html?activity=1&project-overview=1`);
+ const completed=overview.locator('[data-message-id="a3"] .member-activity[data-work-summary]');
+ const toggle=completed.getByRole('button',{name:'查看活动',exact:true});
+ const copy=completed.getByRole('button',{name:'复制消息',exact:true});
+ const quote=completed.getByRole('button',{name:'复制为话题引用',exact:true});
+ await toggle.waitFor();
+ await overview.evaluate(()=>{
+   const fixture=window.conversationMock;
+   const finished=fixture.runHistory.find(run=>run.id==='run-kimi').finishedAt;
+   for(let index=0;index<6;index++) fixture.activityEvents.push({
+     seq:100+index,projectId:'A',runId:'run-kimi',taskId:'activity-task-kimi',agentId:'kimi',eventType:'agent_activity',
+     payload:{kind:'tool',toolId:`completed-${index}`,operation:'read',status:'completed'},createdAt:finished-6000+index*1000,
+   });
+ });
+ await toggle.getByText(/6 个步骤/).waitFor();
+ for (const width of [1600,740,480,320]) {
+   await overview.setViewportSize({width,height:950});
+   const [button,label,caret,copyButton,quoteButton]=await Promise.all([
+     toggle.boundingBox(),toggle.locator('span').boundingBox(),toggle.locator('svg').boundingBox(),copy.boundingBox(),quote.boundingBox(),
+   ]);
+   assert.ok(label.x>=button.x && label.x+label.width<=caret.x && caret.width>0 && caret.x+caret.width<=button.x+button.width,
+     `Elapsed text and caret stay inside the activity button at ${width}px`);
+   assert.ok(button.x+button.width<copyButton.x && copyButton.x+copyButton.width<quoteButton.x,
+     `Activity, copy and quote have separate click areas at ${width}px`);
+ }
+ await toggle.click();
+ await completed.getByRole('list',{name:'成员活动时间线'}).waitFor();
+ await copy.click();
+ await completed.getByText('已复制',{exact:true}).first().waitFor();
+ await quote.click();
+ assert.match(await overview.evaluate(()=>window.conversationMock.clipboardWrites.at(-1)),/^> 引用自.*· Pi\n> 我已列出空态、加载和失败状态。$/);
+ await overview.close();
  assert.deepEqual(errors,[]);
  console.log('PASS activity UI: real event stages, timeline, original session, terminal, stop scope, keyboard, reduced motion, narrow viewport');
 } finally {await browser.close();}
