@@ -32,13 +32,11 @@ mod launcher;
 mod mcp;
 mod runtime;
 mod native_cli_history;
+mod retired_chat_history;
+mod pi_model_catalog;
 mod project_preview;
 mod project_launch;
-mod native_acp_sessions;
-mod native_pi_sessions;
 mod native_session_titles;
-mod native_zcode_sessions;
-mod harness_control;
 mod notification_history;
 mod presets;
 mod projects;
@@ -79,7 +77,6 @@ use tauri::{
     WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
-use acp::{AcpManager, AcpPromptResult, AcpStatus};
 use approvals::{collect_approval_cards, ApprovalAutoResponder, ApprovalCard, ApprovalDecision};
 use automation::{
     Automation, AutomationAction, AutomationManager, NewAutomation, SessionEventKind,
@@ -89,9 +86,6 @@ use codex_quota::{
     MonitorStatus as CodexQuotaMonitorStatus, StoredQuotaNotification,
 };
 use session_input::{QueuedMessage, SessionActionQueue};
-use native_acp_sessions::{HarnessSessionSnapshot, NativeAcpSessions, NativeChatFlavor, NativeClaudeSessions, NativeCodexChatSessions, NativeKimiSessions, NativeOpenCodeChatSessions};
-use native_pi_sessions::NativePiSessions;
-use native_zcode_sessions::{NativeZCodeSessions, ZCodeSnapshot};
 use git_source_control::{GitActionReceipt, GitBranchOption, GitSettings, GitStatusSnapshot};
 use runtime::{check_runtime_updates, probe_all_runtimes, upgrade_runtime, AgentRuntimeKind, RuntimeProbe, RuntimeUpgradeReceipt};
 use notification_history::{NotificationHistoryRecord, NotificationHistoryStore};
@@ -227,7 +221,7 @@ fn flush_title_summaries(app: &AppHandle, session_state: &SessionManager) {
 fn summarize_title_request(request: &sessions::SummaryRequest) -> anyhow::Result<String> {
     if let Some(kind) = request.runtime_kind.as_deref() {
         if let Ok(Some(title)) = native_session_titles::read(request) { return Ok(title); }
-        if matches!(kind, "opencode" | "opencode_chat") {
+        if kind == "opencode" {
             // 原生标题任务异步落盘，不另开 Agent，也不把输入截断冒充摘要。
             for _ in 0..30 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -747,8 +741,6 @@ async fn runtime_install_environment(kind: AgentRuntimeKind) -> Result<runtime_i
 async fn runtime_set_zcode_cli_path(path: Option<std::path::PathBuf>) -> Result<runtime_installation::Environment, String> {
     blocking_command(move || runtime_installation::zcode_cli::configure(path).map_err(to_err)).await
 }
-#[tauri::command]
-async fn runtime_chat_dependencies() -> Result<HashMap<String, runtime_installation::ChatDependencySummary>, String> { runtime_installation::chat_dependencies().await }
 #[tauri::command]
 async fn runtime_install_latest_version(kind: AgentRuntimeKind) -> Result<String, String> { runtime_installation::latest_version(kind).await }
 #[tauri::command]
@@ -1525,9 +1517,7 @@ fn standalone_runtime_kind(record: &SessionRecord) -> Result<AgentRuntimeKind, S
         Some("pi") => Ok(AgentRuntimeKind::Pi),
         Some("oh_my_pi") => Err("该 CLI 已移除，历史会话不能启动或恢复".to_string()),
         Some("opencode") => Ok(AgentRuntimeKind::OpenCode),
-        Some("deepseek_harness") => Ok(AgentRuntimeKind::DeepSeekHarness),
-        Some("zcode") => Ok(AgentRuntimeKind::ZCode),
-        Some("zcode_cli") => Ok(AgentRuntimeKind::ZCodeCli),
+        Some("zcode_cli" | "z_code_cli") => Ok(AgentRuntimeKind::ZCodeCli),
         Some("antigravity") => Ok(AgentRuntimeKind::Antigravity),
         Some(value) => Err(format!("暂不支持交互式 Runtime 会话: {value}")),
         None => Err("Runtime 会话缺少 Runtime 类型".to_string()),
@@ -1546,11 +1536,6 @@ fn configure_yolo_runtime_command(
                 .args(["--permission-mode", "bypassPermissions"])
                 .arg("--dangerously-skip-permissions");
         }
-        AgentRuntimeKind::ClaudeChat => {}
-        AgentRuntimeKind::KimiChat => {}
-        AgentRuntimeKind::PiChat => {}
-        AgentRuntimeKind::CodexChat => {}
-        AgentRuntimeKind::OpenCodeChat => {}
         AgentRuntimeKind::Codex => {
             let notify = session_state
                 .agent_turn_hook_command(&record.id)
@@ -1568,27 +1553,17 @@ fn configure_yolo_runtime_command(
         AgentRuntimeKind::KimiCode => {
             command.arg("--yolo");
         }
-        AgentRuntimeKind::Unsupported => return Err("该 Runtime 已移除或不受支持，不能启动或恢复".into()),
-        AgentRuntimeKind::MiniMaxCode => return Err("MiniMax CLI 已移除，历史会话不能启动或恢复".into()),
         AgentRuntimeKind::Pi => {}
-        AgentRuntimeKind::OhMyPi => {
-            return Err("该 CLI 已移除，历史会话不能启动或恢复".to_string())
-        }
         AgentRuntimeKind::OpenCode => {
             command
                 .arg("--dangerously-skip-permissions")
                 .arg("--dir")
                 .arg(&record.cwd);
         }
-        AgentRuntimeKind::ZCode => {
-            return Err("ZCode Desktop 使用原生聊天视图".into())
-        }
         // zcode CLI TUI 在会话内自行管理权限模式，启动无需附加参数。
         AgentRuntimeKind::ZCodeCli => {}
         AgentRuntimeKind::Antigravity => return Err("Antigravity CLI 请在原生会话内管理权限".into()),
-        AgentRuntimeKind::DeepSeekHarness => {
-            return Err("DeepSeek Harness 使用原生聊天视图".into())
-        }
+        _ => return Err("该运行环境已移除，不能启动或恢复".into()),
     }
     Ok(())
 }
@@ -1645,9 +1620,6 @@ fn open_runtime_session_checked(
     worktree_management::verify_start(record, session_state).map_err(to_err)?;
     let kind = standalone_runtime_kind(record)?;
     kind.ensure_available().map_err(to_err)?;
-    if matches!(kind, AgentRuntimeKind::DeepSeekHarness | AgentRuntimeKind::ZCode) {
-        return Err("此运行时使用原生聊天视图".into());
-    }
     if let Some(pty_id) = record.pty_id {
         if pty_state.is_running(pty_id) {
             return Ok(record.clone());
@@ -1894,725 +1866,6 @@ fn launch_runtime_session(
     }
 }
 
-#[tauri::command(async)]
-fn create_zcode_session(cwd: String, project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>, session_state: State<'_, SessionManager>, native_zcode: State<'_, NativeZCodeSessions>) -> Result<SessionRecord,String> {
-    let _lease = runtime_preferences::acquire(AgentRuntimeKind::ZCode).map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "zcode", cwd, project_id, worktree_options, source_session_id,
-        |record| native_zcode.register(&record.id, &record.cwd))
-}
-#[tauri::command]
-fn zcode_snapshot(session_id:String,native_zcode:State<'_,NativeZCodeSessions>)->Result<ZCodeSnapshot,String> { native_zcode.snapshot(&session_id).map_err(to_err) }
-#[tauri::command]
-async fn start_zcode_session(app:AppHandle,session_id:String,session_state:State<'_,SessionManager>,native_zcode:State<'_,NativeZCodeSessions>)->Result<ZCodeSnapshot,String> {
-    let record=session_state.get(&session_id).ok_or_else(||format!("未找到会话: {session_id}"))?;
-    let manager=native_zcode.inner().clone();let sessions=session_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {let lock=sessions.lifecycle_lock(&record.id);let _guard=lock.lock().unwrap();manager.start(app,&sessions,&record)}).await.map_err(to_err)?.map_err(to_err)
-}
-fn zcode_input_admission(
-    sessions: &SessionManager,
-    id: &str,
-    admit: impl FnOnce() -> anyhow::Result<native_zcode_sessions::PendingZCodeInput>,
-) -> anyhow::Result<native_zcode_sessions::PendingZCodeInput> {
-    let lifecycle = sessions.lifecycle_lock(id);
-    let _guard = lifecycle.lock().unwrap();
-
-    admit()
-}
-
-fn send_zcode_message_blocking(sessions: &SessionManager, manager: &NativeZCodeSessions, id: &str, text: &str, attachments: &[String], plan_enabled: bool) -> anyhow::Result<String> {
-    let pending = zcode_input_admission(sessions, id, || manager.admit_input(id, text, attachments, plan_enabled))?;
-    pending.wait()
-}
-
-#[tauri::command]
-async fn send_zcode_message(
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    plan_enabled: Option<bool>,
-    session_state: State<'_, SessionManager>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-) -> Result<String, String> {
-    let manager = native_zcode.inner().clone();
-    let sessions = session_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        send_zcode_message_blocking(&sessions, &manager, &session_id, &message, &attachments.unwrap_or_default(), plan_enabled.unwrap_or(false))
-    })
-    .await
-    .map_err(to_err)?
-    .map_err(to_err)
-}
-#[tauri::command]
-async fn edit_zcode_message(session_id: String, row_id: u64, entity_id: String, message: String, session_state: State<'_, SessionManager>, native_zcode: State<'_, NativeZCodeSessions>) -> Result<String, String> {
-    let manager = native_zcode.inner().clone();
-    let sessions = session_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let pending = zcode_input_admission(&sessions, &session_id, || manager.admit_edit(&session_id, row_id, &entity_id, &message))?;
-        pending.wait()
-    }).await.map_err(to_err)?.map_err(to_err)
-}
-#[tauri::command]
-async fn zcode_slash_command(
-    session_id: String,
-    kind: String,
-    text: Option<String>,
-    display_text: Option<String>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-) -> Result<(), String> {
-    let manager = native_zcode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        manager.slash_command(&session_id, &kind, text.as_deref(), display_text.as_deref())
-    })
-    .await
-    .map_err(to_err)?
-    .map_err(to_err)
-}
-
-#[tauri::command]
-async fn zcode_composer_catalog(session_id:String,native_zcode:State<'_,NativeZCodeSessions>)->Result<serde_json::Value,String> {
-    let manager=native_zcode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.composer_catalog(&session_id)).await.map_err(to_err)?.map_err(to_err)
-}
-#[tauri::command]
-fn zcode_attachment_info(session_id:String,paths:Vec<String>,native_zcode:State<'_,NativeZCodeSessions>)->Result<Vec<serde_json::Value>,String> {native_zcode.attachment_info(&session_id,&paths).map_err(to_err)}
-#[tauri::command]
-async fn set_zcode_model(session_id:String,model_id:String,native_zcode:State<'_,NativeZCodeSessions>)->Result<ZCodeSnapshot,String> {
-    let manager=native_zcode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.set_model(&session_id,&model_id)).await.map_err(to_err)?.map_err(to_err)
-}
-#[tauri::command]
-async fn set_zcode_permission_mode(session_id:String,mode:String,native_zcode:State<'_,NativeZCodeSessions>)->Result<ZCodeSnapshot,String> {
-    let manager=native_zcode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.set_permission_mode(&session_id,&mode)).await.map_err(to_err)?.map_err(to_err)
-}
-#[tauri::command]
-async fn zcode_queue_action(
-    session_id: String,
-    queue_item_id: Option<String>,
-    op: Option<String>,
-    new_text: Option<String>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-) -> Result<ZCodeSnapshot, String> {
-    let manager = native_zcode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        manager.queue_action_op(&session_id, queue_item_id.as_deref(), op.as_deref(), new_text.as_deref())
-    })
-    .await
-    .map_err(to_err)?
-    .map_err(to_err)
-}
-
-#[tauri::command]
-fn recover_zcode_queue_input(
-    session_id: String,
-    queue_item_id: String,
-    discard: Option<bool>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-) -> Result<serde_json::Value, String> {
-    native_zcode
-        .recover_queue_input(&session_id, &queue_item_id, discard.unwrap_or(false))
-        .map_err(to_err)
-}
-#[tauri::command]
-fn answer_zcode_permission(session_id:String,request_id:String,allow:bool,native_zcode:State<'_,NativeZCodeSessions>)->Result<(),String> {native_zcode.answer(&session_id,&request_id,allow).map_err(to_err)}
-#[tauri::command]
-fn cancel_zcode_turn(session_id:String,native_zcode:State<'_,NativeZCodeSessions>)->Result<bool,String> {native_zcode.cancel(&session_id).map_err(to_err)}
-
-#[tauri::command(async)]
-fn create_deepseek_harness_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<SessionRecord, String> {
-    AgentRuntimeKind::DeepSeekHarness.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "deepseek_harness", cwd, project_id, worktree_options, source_session_id,
-        |record| native_acp.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn deepseek_harness_snapshot(
-    session_id: String,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_acp.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_deepseek_harness_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_deepseek_harness(&record) {
-        return Err("会话不是独立 DeepSeek Harness ACP 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_acp = native_acp.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_acp.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_deepseek_harness_model(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_acp = native_acp.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_acp.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn control_deepseek_harness_session(
-    app: AppHandle, session_id: String, action: String, value: String,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_acp = native_acp.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_acp.control(&app, &session_id, &action, &value))
-        .await.map_err(to_err)?.map_err(to_err)
-}
-
-#[tauri::command]
-fn send_deepseek_harness_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<(), String> {
-    let lifecycle = session_state.lifecycle_lock(&session_id);
-    let _guard = lifecycle.lock().unwrap();
-
-    native_acp
-        .send_message_with_attachments(app, &session_state, &session_id, &message, &attachments.unwrap_or_default())
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_deepseek_harness_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<(), String> {
-    native_acp
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_deepseek_harness_turn(
-    session_id: String,
-    native_acp: State<'_, NativeAcpSessions>,
-) -> Result<bool, String> {
-    native_acp.cancel_turn(&session_id).map_err(to_err)
-}
-
-#[tauri::command(async)]
-fn create_claude_chat_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<SessionRecord, String> {
-    AgentRuntimeKind::ClaudeChat.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "claude_chat", cwd, project_id, worktree_options, source_session_id,
-        |record| native_claude.0.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn claude_chat_snapshot(
-    session_id: String,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_claude.0.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_claude_chat_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_claude_chat(&record) {
-        return Err("会话不是独立 Claude Code Chat ACP 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_claude = native_claude.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_claude.0.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_claude_chat_config(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_claude = native_claude.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_claude.0.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn send_claude_chat_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<(), String> {
-    let lifecycle = session_state.lifecycle_lock(&session_id);
-    let _guard = lifecycle.lock().unwrap();
-
-    native_claude
-        .0
-        .send_message_with_attachments(app, &session_state, &session_id, &message, &attachments.unwrap_or_default())
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_claude_chat_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<(), String> {
-    native_claude
-        .0
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_claude_chat_turn(
-    session_id: String,
-    native_claude: State<'_, NativeClaudeSessions>,
-) -> Result<bool, String> {
-    native_claude.0.cancel_turn(&session_id).map_err(to_err)
-}
-
-#[tauri::command(async)]
-fn create_kimi_chat_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<SessionRecord, String> {
-    // kimi_chat 原生聊天持独立启停开关；探测/升级仍复用 kimi_code CLI。
-    AgentRuntimeKind::KimiChat.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "kimi_chat", cwd, project_id, worktree_options, source_session_id,
-        |record| native_kimi.0.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn kimi_chat_snapshot(
-    session_id: String,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_kimi.0.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_kimi_chat_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_kimi_chat(&record) {
-        return Err("会话不是独立 Kimi Code Chat ACP 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_kimi = native_kimi.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_kimi.0.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_kimi_chat_config(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_kimi = native_kimi.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_kimi.0.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn send_kimi_chat_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<(), String> {
-    let lifecycle = session_state.lifecycle_lock(&session_id);
-    let _guard = lifecycle.lock().unwrap();
-
-    native_kimi
-        .0
-        .send_message_with_attachments(app, &session_state, &session_id, &message, &attachments.unwrap_or_default())
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_kimi_chat_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<(), String> {
-    native_kimi
-        .0
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_kimi_chat_turn(
-    session_id: String,
-    native_kimi: State<'_, NativeKimiSessions>,
-) -> Result<bool, String> {
-    native_kimi.0.cancel_turn(&session_id).map_err(to_err)
-}
-
-#[tauri::command(async)]
-fn create_opencode_chat_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<SessionRecord, String> {
-    // opencode_chat 原生聊天持独立启停开关；探测/升级仍复用 opencode CLI。
-    AgentRuntimeKind::OpenCodeChat.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "opencode_chat", cwd, project_id, worktree_options, source_session_id,
-        |record| native_opencode.0.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn opencode_chat_snapshot(
-    session_id: String,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_opencode.0.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_opencode_chat_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_opencode_chat(&record) {
-        return Err("会话不是独立 OpenCode Chat ACP 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_opencode = native_opencode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_opencode.0.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_opencode_chat_config(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_opencode = native_opencode.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_opencode.0.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn send_opencode_chat_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<(), String> {
-    let lifecycle = session_state.lifecycle_lock(&session_id);
-    let _guard = lifecycle.lock().unwrap();
-
-    native_opencode
-        .0
-        .send_message_with_attachments(app, &session_state, &session_id, &message, &attachments.unwrap_or_default())
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_opencode_chat_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<(), String> {
-    native_opencode
-        .0
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_opencode_chat_turn(
-    session_id: String,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-) -> Result<bool, String> {
-    native_opencode.0.cancel_turn(&session_id).map_err(to_err)
-}
-
-#[tauri::command(async)]
-fn create_codex_chat_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<SessionRecord, String> {
-    // codex_chat 原生聊天持独立启停开关；适配器仍需本机 codex CLI 已登录。
-    AgentRuntimeKind::CodexChat.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "codex_chat", cwd, project_id, worktree_options, source_session_id,
-        |record| native_codex.0.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn codex_chat_snapshot(
-    session_id: String,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_codex.0.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_codex_chat_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_codex_chat(&record) {
-        return Err("会话不是独立 Codex Chat ACP 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_codex = native_codex.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_codex.0.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_codex_chat_config(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_codex = native_codex.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_codex.0.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn send_codex_chat_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    plugins: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<(), String> {
-    let manager = native_codex.0.clone();
-    let sessions = session_state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = sessions.lifecycle_lock(&session_id); let _guard = lifecycle.lock().unwrap();  manager.send_codex_message_with_plugins(app, &sessions, &session_id, &message, &attachments.unwrap_or_default(), &plugins.unwrap_or_default()) })
-        .await.map_err(to_err)?.map_err(to_err)
-}
-
-#[tauri::command]
-async fn get_codex_chat_plugins(session_id: String, native_codex: State<'_, NativeCodexChatSessions>) -> Result<serde_json::Value, String> {
-    let manager = native_codex.0.clone();
-    tauri::async_runtime::spawn_blocking(move || manager.codex_plugins(&session_id)).await.map_err(to_err)?.map_err(to_err)
-}
-
-#[tauri::command]
-fn control_codex_chat_goal(
-    app: AppHandle,
-    session_id: String,
-    action: String,
-    objective: Option<String>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<(), String> {
-    native_codex.0.control_codex_goal(app, &session_id, &action, objective.as_deref()).map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_codex_chat_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<(), String> {
-    native_codex
-        .0
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_codex_chat_turn(
-    session_id: String,
-    native_codex: State<'_, NativeCodexChatSessions>,
-) -> Result<bool, String> {
-    native_codex.0.cancel_turn(&session_id).map_err(to_err)
-}
-
-#[tauri::command(async)]
-fn create_pi_chat_session(
-    cwd: String,
-    project_id: Option<String>, worktree_options: Option<worktree::WorktreeOptions>, source_session_id: Option<String>,
-    session_state: State<'_, SessionManager>,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<SessionRecord, String> {
-    // pi_chat 原生聊天持独立启停开关；探测/升级仍复用 pi CLI。
-    AgentRuntimeKind::PiChat.ensure_available().map_err(to_err)?;
-    worktree_management::create_chat(&session_state, "pi_chat", cwd, project_id, worktree_options, source_session_id,
-        |record| native_pi.register(&record.id, &record.cwd))
-}
-
-#[tauri::command]
-fn pi_chat_snapshot(
-    session_id: String,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    native_pi.snapshot(&session_id).map_err(to_err)
-}
-
-#[tauri::command]
-async fn start_pi_chat_session(
-    app: AppHandle,
-    session_id: String,
-    session_state: State<'_, SessionManager>,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let record = session_state
-        .get(&session_id)
-        .ok_or_else(|| format!("未找到会话: {session_id}"))?;
-    if !sessions::is_standalone_pi_chat(&record) {
-        return Err("会话不是独立 Pi Chat 会话".into());
-    }
-    let app = app.clone();
-    let session_state = session_state.inner().clone();
-    let native_pi = native_pi.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || { let lifecycle = session_state.lifecycle_lock(&record.id); let _guard = lifecycle.lock().unwrap();  native_pi.start(app, &session_state, &record) })
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-async fn set_pi_chat_config(
-    session_id: String,
-    value: String,
-    config_id: Option<String>,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<HarnessSessionSnapshot, String> {
-    let native_pi = native_pi.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || native_pi.set_config(&session_id, config_id.as_deref().unwrap_or("model"), &value))
-        .await
-        .map_err(to_err)?
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn send_pi_chat_message(
-    app: AppHandle,
-    session_id: String,
-    message: String,
-    attachments: Option<Vec<String>>,
-    session_state: State<'_, SessionManager>,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<(), String> {
-    let lifecycle = session_state.lifecycle_lock(&session_id);
-    let _guard = lifecycle.lock().unwrap();
-
-    native_pi
-        .send_message_with_attachments(app, &session_state, &session_id, &message, &attachments.unwrap_or_default())
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn answer_pi_chat_permission(
-    session_id: String,
-    request_id: String,
-    allow: bool,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<(), String> {
-    native_pi
-        .answer_permission(&session_id, &request_id, allow)
-        .map_err(to_err)
-}
-
-#[tauri::command]
-fn cancel_pi_chat_turn(
-    session_id: String,
-    native_pi: State<'_, NativePiSessions>,
-) -> Result<bool, String> {
-    native_pi.cancel_turn(&session_id).map_err(to_err)
-}
-
 #[tauri::command]
 async fn list_sessions(
     app: AppHandle,
@@ -2692,7 +1945,6 @@ async fn session_telemetry(
 /// 历史会话内容回看：transcript 尾部 200 条消息（user/assistant/tool 摘要）。
 #[tauri::command]
 async fn session_transcript(
-    app: AppHandle,
     session_id: String,
     session_state: State<'_, SessionManager>,
 ) -> Result<Vec<TranscriptMessage>, String> {
@@ -2701,45 +1953,23 @@ async fn session_transcript(
         .ok_or_else(|| format!("未找到会话: {session_id}"))?;
     let sessions = session_state.inner().clone();
     blocking_command(move || {
-        let result = match record.agent_runtime_kind.as_deref() {
-            Some("claude_chat") => app.state::<NativeClaudeSessions>().0.history(&record.id),
-            Some("kimi_chat") => app.state::<NativeKimiSessions>().0.history(&record.id),
-            Some("codex_chat") => app.state::<NativeCodexChatSessions>().0.history(&record.id),
-            Some("opencode_chat") => app.state::<NativeOpenCodeChatSessions>().0.history(&record.id),
-            Some("deepseek_harness") => app.state::<NativeAcpSessions>().history(&record.id),
-            Some("pi_chat") => app.state::<NativePiSessions>().history(&record.id),
-            Some("zcode") => app.state::<NativeZCodeSessions>().history(&record.id),
-            Some("zcode_cli") if record.native_zcode_cli => app.state::<NativeZCodeSessions>().history(&record.id),
-            _ => native_cli_history::read(&record, &sessions),
-        };
-        result.map_err(to_err)
+        retired_chat_history::read(&record)
+            .and_then(|history| match history {
+                Some(history) => Ok(history),
+                None => native_cli_history::read(&record, &sessions),
+            }).map_err(to_err)
     }).await
 }
 
 #[tauri::command]
 async fn resume_session(
-    app: AppHandle,
     session_id: String,
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
 ) -> Result<SessionRecord, String> {
     let pty_state = pty_state.inner().clone();
     let session_state = session_state.inner().clone();
-    let native_acp = native_acp.inner().clone();
-    let native_zcode = native_zcode.inner().clone();
-    let native_claude = native_claude.inner().clone();
-    let native_kimi = native_kimi.inner().clone();
-    let native_codex = native_codex.inner().clone();
-    let native_pi = native_pi.inner().clone();
-    let native_opencode = native_opencode.inner().clone();
-    // ACP 初始化和恢复可能等待子进程；不得阻塞 Tauri 窗口线程。
+    // CLI 初始化和恢复可能等待子进程；不得阻塞 Tauri 窗口线程。
     tauri::async_runtime::spawn_blocking(move || {
         let lifecycle = session_state.lifecycle_lock(&session_id);
         let _lifecycle = lifecycle.lock().unwrap();
@@ -2750,73 +1980,6 @@ async fn resume_session(
 
         if record.retired_agent_runtime {
             return Err("该历史会话的运行时已退役".into());
-        }
-        if sessions::is_standalone_zcode(&record) {
-            native_zcode.start(app, &session_state, &record).map_err(to_err)?;
-            return session_state.get(&session_id).ok_or_else(|| "ZCode Desktop 会话已删除".into());
-        }
-        if sessions::is_standalone_deepseek_harness(&record) {
-            return match native_acp.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if sessions::is_standalone_claude_chat(&record) {
-            return match native_claude.0.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if sessions::is_standalone_kimi_chat(&record) {
-            return match native_kimi.0.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if sessions::is_standalone_codex_chat(&record) {
-            return match native_codex.0.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if sessions::is_standalone_opencode_chat(&record) {
-            return match native_opencode.0.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if sessions::is_standalone_pi_chat(&record) {
-            return match native_pi.start(app, &session_state, &record) {
-                Ok(_) => session_state.get(&session_id).ok_or_else(|| format!("未找到会话: {session_id}")),
-                Err(error) => {
-                    let message = to_err(error);
-                    let _ = session_state.mark_error(&record.id, message.clone());
-                    Err(message)
-                }
-            };
-        }
-        if matches!(record.agent_runtime_kind.as_deref(), Some("oh_my_pi" | "minimax_code")) {
-            return Err("该 CLI 已移除，历史会话不能启动或恢复".to_string());
         }
         if record.kind == SessionKind::Terminal {
             let opened = if record.agent_runtime_kind.is_some() {
@@ -2855,55 +2018,15 @@ fn rename_session(
     state.rename(&session_id, &title).map_err(to_err)
 }
 
-fn stop_zcode_session_blocking<R: tauri::Runtime>(app: &AppHandle<R>, id: &str, sessions: &SessionManager, manager: &NativeZCodeSessions) -> Result<SessionRecord, String> {
-    let lifecycle = sessions.lifecycle_lock(id);
-    let _guard = lifecycle.lock().unwrap();
-    let record = sessions.get(id).ok_or_else(|| "会话已删除".to_string())?;
-    if !sessions::is_standalone_zcode(&record) { return Err("会话 Runtime 已变化".into()); }
-    manager.stop(id, sessions, app).map_err(to_err)
-}
-
 #[tauri::command]
 fn stop_session(
     session_id: String,
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-    app: AppHandle,
 ) -> Result<SessionRecord, String> {
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_zcode(&record)) {
-        return stop_zcode_session_blocking(&app, &session_id, &session_state, &native_zcode);
-    }
     let lifecycle = session_state.lifecycle_lock(&session_id);
     let _lifecycle = lifecycle.lock().unwrap();
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_deepseek_harness(&record)) {
-        return native_acp.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_zcode(&record)) {
-        return native_zcode.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_claude_chat(&record)) {
-        return native_claude.0.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_kimi_chat(&record)) {
-        return native_kimi.0.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_codex_chat(&record)) {
-        return native_codex.0.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_opencode_chat(&record)) {
-        return native_opencode.0.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if session_state.get(&session_id).is_some_and(|record| sessions::is_standalone_pi_chat(&record)) {
-        return native_pi.stop(&session_id, &session_state, &app).map_err(to_err);
-    }
     detach_session_runtime(&session_id, &pty_state, &session_state, &action_queue)?;
     session_state.mark_stopped(&session_id).map_err(to_err)
 }
@@ -2914,39 +2037,12 @@ fn archive_session(
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
     app: AppHandle,
 ) -> Result<SessionRecord, String> {
     let lifecycle = session_state.lifecycle_lock(&session_id);
     let _lifecycle = lifecycle.lock().unwrap();
     let archived = (|| -> Result<SessionRecord, String> {
     let record = detach_session_runtime(&session_id, &pty_state, &session_state, &action_queue)?;
-    if sessions::is_standalone_zcode(&record) { native_zcode.stop(&session_id,&session_state,&app).map_err(to_err)?; return session_state.archive(&session_id).map_err(to_err); }
-    if sessions::is_standalone_deepseek_harness(&record) {
-        return native_acp.archive(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if sessions::is_standalone_claude_chat(&record) {
-        return native_claude.0.archive(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if sessions::is_standalone_kimi_chat(&record) {
-        return native_kimi.0.archive(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if sessions::is_standalone_codex_chat(&record) {
-        return native_codex.0.archive(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if sessions::is_standalone_opencode_chat(&record) {
-        return native_opencode.0.archive(&session_id, &session_state, &app).map_err(to_err);
-    }
-    if sessions::is_standalone_pi_chat(&record) {
-        native_pi.stop(&session_id, &session_state, &app).map_err(to_err)?;
-        return session_state.archive(&session_id).map_err(to_err);
-    }
     if record.pty_id.is_some() {
         session_state.mark_stopped(&session_id).map_err(to_err)?;
     }
@@ -2972,13 +2068,6 @@ fn archive_project_sessions(
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
     app: AppHandle,
 ) -> Result<usize, String> {
     let sessions = session_state
@@ -2989,16 +2078,8 @@ fn archive_project_sessions(
     for session in &sessions {
         let lifecycle = session_state.lifecycle_lock(&session.id);
         let _lifecycle = lifecycle.lock().unwrap();
-        detach_session_runtime(&session.id, &pty_state, &session_state, &action_queue)?;
-        if sessions::is_standalone_zcode(session) { native_zcode.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_claude_chat(session) { native_claude.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_kimi_chat(session) { native_kimi.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_codex_chat(session) { native_codex.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_opencode_chat(session) { native_opencode.0.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_pi_chat(session) { native_pi.stop(&session.id,&session_state,&app).map_err(to_err)?; }
-        if sessions::is_standalone_deepseek_harness(session) {
-            native_acp.archive(&session.id, &session_state, &app).map_err(to_err)?;
-        } else if session.pty_id.is_some() {
+        let record = detach_session_runtime(&session.id, &pty_state, &session_state, &action_queue)?;
+        if record.pty_id.is_some() {
             session_state.mark_stopped(&session.id).map_err(to_err)?;
         }
     }
@@ -3035,30 +2116,18 @@ fn detach_session_runtime(
 
 #[tauri::command(async)]
 fn delete_session(
-    app: AppHandle,
     session_id: String,
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
     usage_state: State<'_, UsageTracker>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
 ) -> Result<(), String> {
-    delete_session_inner(&app, &session_id, &pty_state, &session_state, &action_queue, Some(&usage_state), &native_acp, &native_zcode, &native_claude, &native_kimi, &native_codex, &native_pi, &native_opencode)
+    delete_session_inner(&session_id, &pty_state, &session_state, &action_queue, Some(&usage_state))
 }
 
-fn delete_session_inner<R: tauri::Runtime>(
-    app: &AppHandle<R>, session_id: &str, pty_state: &PtyManager, session_state: &SessionManager,
+fn delete_session_inner(
+    session_id: &str, pty_state: &PtyManager, session_state: &SessionManager,
     action_queue: &SessionActionQueue, usage_state: Option<&UsageTracker>,
-    native_acp: &NativeAcpSessions, native_zcode: &NativeZCodeSessions,
-    native_claude: &NativeClaudeSessions, native_kimi: &NativeKimiSessions,
-    native_codex: &NativeCodexChatSessions, native_pi: &NativePiSessions,
-    native_opencode: &NativeOpenCodeChatSessions,
 ) -> Result<(), String> {
     let lifecycle = session_state.lifecycle_lock(&session_id);
     let _lifecycle = lifecycle.lock().unwrap();
@@ -3067,15 +2136,6 @@ fn delete_session_inner<R: tauri::Runtime>(
         worktree_management::verify_process_owner(&record).map_err(to_err)?;
     }
     let record = detach_session_runtime(&session_id, &pty_state, &session_state, &action_queue)?;
-    if sessions::is_standalone_deepseek_harness(&record) {
-        native_acp.stop(&session_id, &session_state, &app).map_err(to_err)?;
-    }
-    if sessions::is_standalone_claude_chat(&record) { native_claude.0.stop(&session_id,&session_state,&app).map_err(to_err)?; }
-    if sessions::is_standalone_kimi_chat(&record) { native_kimi.0.stop(&session_id,&session_state,&app).map_err(to_err)?; }
-    if sessions::is_standalone_codex_chat(&record) { native_codex.0.stop(&session_id,&session_state,&app).map_err(to_err)?; }
-    if sessions::is_standalone_opencode_chat(&record) { native_opencode.0.stop(&session_id,&session_state,&app).map_err(to_err)?; }
-    if sessions::is_standalone_pi_chat(&record) { native_pi.stop(&session_id,&session_state,&app).map_err(to_err)?; }
-    if sessions::is_standalone_zcode(&record) { native_zcode.stop(&session_id,&session_state,&app).map_err(to_err)?; }
     // Worktree 有未提交改动时拒绝删除会话，避免静默丢掉 Agent 写入的代码。
     if let Some(worktree) = &record.worktree {
         if std::path::Path::new(&worktree.path).try_exists().map_err(to_err)? {
@@ -3088,24 +2148,7 @@ fn delete_session_inner<R: tauri::Runtime>(
         }
     }
     if let Some(usage) = usage_state { usage.drop_session(session_id); }
-    let deleted = if sessions::is_standalone_deepseek_harness(&record) {
-        native_acp.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_claude_chat(&record) {
-        native_claude.0.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_kimi_chat(&record) {
-        native_kimi.0.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_codex_chat(&record) {
-        native_codex.0.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_opencode_chat(&record) {
-        native_opencode.0.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_zcode(&record) {
-        native_zcode.delete_with(session_id, || session_state.delete(session_id))
-    } else if sessions::is_standalone_pi_chat(&record) {
-        native_pi.delete_with(session_id, || session_state.delete(session_id))
-    } else {
-        session_state.delete(session_id)
-    };
-    deleted.map_err(to_err)?;
+    session_state.delete(session_id).map_err(to_err)?;
     if action_queue.has_pending_work(session_id) { action_queue.discard(session_id); }
     Ok(())
 }
@@ -3130,69 +2173,14 @@ fn delete_all_sessions(
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-    app: AppHandle,
 ) -> Result<usize, String> {
     // Fixed batch: sessions attached/created after this snapshot belong to the
     // next user action. Each old record uses exactly the single-delete guard.
     let batch = session_state.list();
     let result = delete_session_batch(batch, |id| {
-        delete_session_inner(&app, id, &pty_state, &session_state, &action_queue, None, &native_acp, &native_zcode, &native_claude, &native_kimi, &native_codex, &native_pi, &native_opencode)
+        delete_session_inner(id, &pty_state, &session_state, &action_queue, None)
     });
     result
-}
-
-fn start_legacy_acp(manager: &AcpManager, admission: &runtime_admission::RuntimeAdmission, cwd: &str, session_id: Option<&str>, new_session: bool) -> Result<AcpStatus, String> {
-    let _admission = admission.admit().map_err(to_err)?;
-    if new_session { manager.new_session(cwd) } else { manager.start(cwd, session_id) }.map_err(to_err)
-}
-
-#[tauri::command]
-async fn acp_start(
-    cwd: String,
-    session_id: Option<String>,
-    state: State<'_, AcpManager>,
-    admission: State<'_, runtime_admission::RuntimeAdmission>,
-) -> Result<AcpStatus, String> {
-    let manager = state.inner().clone();
-    let admission = admission.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        start_legacy_acp(&manager, &admission, &cwd, session_id.as_deref(), false)
-    })
-    .await
-    .map_err(to_err)?
-}
-
-#[tauri::command]
-async fn acp_new_session(cwd: String, state: State<'_, AcpManager>, admission: State<'_, runtime_admission::RuntimeAdmission>) -> Result<AcpStatus, String> {
-    let manager = state.inner().clone();
-    let admission = admission.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || start_legacy_acp(&manager, &admission, &cwd, None, true))
-        .await
-        .map_err(to_err)?
-}
-
-#[tauri::command]
-async fn acp_prompt(
-    cwd: String,
-    message: String,
-    state: State<'_, AcpManager>,
-) -> Result<AcpPromptResult, String> {
-    let manager = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.prompt(&cwd, &message).map_err(to_err))
-        .await
-        .map_err(to_err)?
-}
-
-#[tauri::command]
-fn acp_cancel(state: State<'_, AcpManager>) -> Result<bool, String> {
-    state.cancel_prompt().map_err(to_err)
 }
 
 fn ensure_session_message_target(target: &SessionRecord) -> Result<(), String> {
@@ -3810,23 +2798,8 @@ fn pty_kill_all(
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
     action_queue: State<'_, SessionActionQueue>,
-    native_acp: State<'_, NativeAcpSessions>,
-    native_zcode: State<'_, NativeZCodeSessions>,
-    native_claude: State<'_, NativeClaudeSessions>,
-    native_kimi: State<'_, NativeKimiSessions>,
-    native_codex: State<'_, NativeCodexChatSessions>,
-    native_pi: State<'_, native_pi_sessions::NativePiSessions>,
-    native_opencode: State<'_, NativeOpenCodeChatSessions>,
-    app: AppHandle,
 ) -> Result<(), String> {
     pty_state.kill_all().map_err(to_err)?;
-    native_acp.stop_all(&session_state, &app).map_err(to_err)?;
-    native_zcode.stop_all(&session_state, &app).map_err(to_err)?;
-    native_claude.0.stop_all(&session_state, &app).map_err(to_err)?;
-    native_kimi.0.stop_all(&session_state, &app).map_err(to_err)?;
-    native_codex.0.stop_all(&session_state, &app).map_err(to_err)?;
-    native_pi.stop_all(&session_state, &app).map_err(to_err)?;
-    native_opencode.0.stop_all(&session_state, &app).map_err(to_err)?;
     action_queue.clear();
     session_state.mark_all_stopped().map_err(to_err)
 }
@@ -3897,7 +2870,6 @@ pub fn run() {
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
             );
             app.manage(NotificationOverlayState::default());
-            app.manage(AcpManager::default());
             app.manage(
                 CodexQuotaMonitor::new()
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
@@ -3916,43 +2888,6 @@ pub fn run() {
             app.manage(project_preview::LocalProjectServices::default());
             let session_manager = SessionManager::new()
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-            let native_acp = NativeAcpSessions::open_at(config_dir.join("deepseek-harness-sessions.json"))
-                .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-            let native_claude = NativeClaudeSessions(
-                NativeAcpSessions::open_at_flavor(config_dir.join("claude-chat-sessions.json"), NativeChatFlavor::ClaudeChat)
-                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
-            );
-            let native_kimi = NativeKimiSessions(
-                NativeAcpSessions::open_at_flavor(config_dir.join("kimi-chat-sessions.json"), NativeChatFlavor::KimiChat)
-                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
-            );
-            let native_codex = NativeCodexChatSessions(
-                NativeAcpSessions::open_at_flavor(config_dir.join("codex-chat-sessions.json"), NativeChatFlavor::CodexChat)
-                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
-            );
-            let native_opencode = NativeOpenCodeChatSessions(
-                NativeAcpSessions::open_at_flavor(config_dir.join("opencode-chat-sessions.json"), NativeChatFlavor::OpenCodeChat)
-                    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
-            );
-            let native_pi = native_pi_sessions::NativePiSessions::open_at(config_dir.join("pi-chat-sessions.json"))
-                .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-            for record in session_manager.list() {
-                if (sessions::is_standalone_deepseek_harness(&record) || sessions::is_standalone_zcode(&record) || sessions::is_standalone_claude_chat(&record) || sessions::is_standalone_kimi_chat(&record) || sessions::is_standalone_codex_chat(&record) || sessions::is_standalone_pi_chat(&record) || sessions::is_standalone_opencode_chat(&record))
-                    && matches!(record.status, SessionStatus::Pending | SessionStatus::Running | SessionStatus::Waiting)
-                {
-                    session_manager
-                        .mark_stopped(&record.id)
-                        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-                }
-            }
-            app.manage(NativeZCodeSessions::open_at(config_dir.join("zcode-sessions.json"))
-                .map_err(|error| -> Box<dyn std::error::Error> {error.into()})?);
-            app.manage(native_acp);
-            app.manage(native_claude);
-            app.manage(native_kimi);
-            app.manage(native_codex);
-            app.manage(native_opencode);
-            app.manage(native_pi);
             app.manage(session_manager);
             general_settings::apply_process_env(&general_settings::load_cached());
             keep_awake::start(app.handle().clone());
@@ -4104,7 +3039,6 @@ pub fn run() {
             runtime_upgrade,
             runtime_install_environment,
             runtime_set_zcode_cli_path,
-            runtime_chat_dependencies,
             runtime_install_latest_version,
             runtime_install_start,
             runtime_install_status,
@@ -4115,52 +3049,6 @@ pub fn run() {
             launch_terminal,
             launch_runtime_session,
             cli_session_model_options,
-            create_zcode_session, zcode_snapshot, start_zcode_session, send_zcode_message, edit_zcode_message, zcode_slash_command,  zcode_composer_catalog, zcode_attachment_info, set_zcode_model, set_zcode_permission_mode, zcode_queue_action,  recover_zcode_queue_input, answer_zcode_permission, cancel_zcode_turn,
-            create_deepseek_harness_session,
-            deepseek_harness_snapshot,
-            start_deepseek_harness_session,
-            set_deepseek_harness_model,
-            control_deepseek_harness_session,
-            send_deepseek_harness_message,
-            answer_deepseek_harness_permission,
-            cancel_deepseek_harness_turn,
-            create_claude_chat_session,
-            claude_chat_snapshot,
-            start_claude_chat_session,
-            set_claude_chat_config,
-            send_claude_chat_message,
-            answer_claude_chat_permission,
-            cancel_claude_chat_turn,
-            create_kimi_chat_session,
-            kimi_chat_snapshot,
-            start_kimi_chat_session,
-            set_kimi_chat_config,
-            send_kimi_chat_message,
-            answer_kimi_chat_permission,
-            cancel_kimi_chat_turn,
-            create_opencode_chat_session,
-            opencode_chat_snapshot,
-            start_opencode_chat_session,
-            set_opencode_chat_config,
-            send_opencode_chat_message,
-            answer_opencode_chat_permission,
-            cancel_opencode_chat_turn,
-            create_codex_chat_session,
-            codex_chat_snapshot,
-            start_codex_chat_session,
-            set_codex_chat_config,
-            control_codex_chat_goal,
-            send_codex_chat_message,
-            get_codex_chat_plugins,
-            answer_codex_chat_permission,
-            cancel_codex_chat_turn,
-            create_pi_chat_session,
-            pi_chat_snapshot,
-            start_pi_chat_session,
-            set_pi_chat_config,
-            send_pi_chat_message,
-            answer_pi_chat_permission,
-            cancel_pi_chat_turn,
             list_sessions,
             list_archived_sessions,
             list_approval_cards,
@@ -4178,10 +3066,6 @@ pub fn run() {
             archive_project_sessions,
             delete_session,
             delete_all_sessions,
-            acp_start,
-            acp_new_session,
-            acp_prompt,
-            acp_cancel,
             list_automations,
             run_automation_now,
             stop_automation_run,
@@ -4263,60 +3147,9 @@ fn shutdown_all_sessions<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
             return report_shutdown_failure(app, format!("开发服务停止未确认，未退出应用：{error:#}"));
         }
     }
-    if let (Some(m), Some(sessions)) = (
-        app.try_state::<NativeAcpSessions>(),
-        app.try_state::<SessionManager>(),
-    ) {
-        if let Err(error) = m.stop_all(&sessions, app) {
-            let _ = app.emit("deepseek-harness-error", format!("停止 DeepSeek Harness 会话失败，未退出应用：{error}"));
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<NativeZCodeSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.stop_all(&sessions, app) {
-            let _ = app.emit("zcode-session-error", error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<NativeClaudeSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.0.stop_all(&sessions, app) {
-            let _ = app.emit(NativeChatFlavor::ClaudeChat.error_event_name(), error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<NativeKimiSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.0.stop_all(&sessions, app) {
-            let _ = app.emit(NativeChatFlavor::KimiChat.error_event_name(), error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<NativeCodexChatSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.0.stop_all(&sessions, app) {
-            let _ = app.emit(NativeChatFlavor::CodexChat.error_event_name(), error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<NativeOpenCodeChatSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.0.stop_all(&sessions, app) {
-            let _ = app.emit(NativeChatFlavor::OpenCodeChat.error_event_name(), error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let (Some(m), Some(sessions)) = (app.try_state::<native_pi_sessions::NativePiSessions>(), app.try_state::<SessionManager>()) {
-        if let Err(error) = m.stop_all(&sessions, app) {
-            let _ = app.emit("pi-chat-error", error.to_string());
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
     if let Some(m) = app.try_state::<PtyManager>() {
         if let Err(error) = m.kill_all() {
             let _ = app.emit("pty-stop-error", format!("终端停止未确认，保留窗口和队列：{error}"));
-            return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
-        }
-    }
-    if let Some(m) = app.try_state::<AcpManager>() {
-        if let Err(error) = m.stop() {
-            let _ = app.emit("acp-error", format!("ACP 停止未确认，未退出应用：{error}"));
             return report_shutdown_failure(app, format!("停止会话失败，未退出应用：{error}"));
         }
     }
@@ -4604,18 +3437,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn lifecycle_closed_runtime_admission_rejects_legacy_acp_entry_points() {
-        let admission = runtime_admission::RuntimeAdmission::default();
-        admission.begin_shutdown(std::time::Duration::from_secs(1)).unwrap().commit();
-        let manager = AcpManager::default();
-        for new_session in [false, true] {
-            let error = start_legacy_acp(&manager, &admission, "unused-before-spawn", None, new_session).unwrap_err();
-            assert!(error.contains("正在退出"));
-        }
-        manager.stop().unwrap();
-    }
-
     #[cfg(windows)]
     #[test]
     fn lifecycle_real_pty_exit_poll_preserves_trailing_output_marker() {
@@ -4679,42 +3500,6 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_delete_failed_native_launches_without_locators() {
-        let (root, sessions) = lifecycle_fixture();
-        let app = tauri::test::mock_app();
-        let ptys = PtyManager::new();
-        let queue = SessionActionQueue::new();
-        let deepseek = NativeAcpSessions::open_at(root.join("deepseek.json")).unwrap();
-        let claude = NativeClaudeSessions(NativeAcpSessions::open_at_flavor(root.join("claude.json"), NativeChatFlavor::ClaudeChat).unwrap());
-        let kimi = NativeKimiSessions(NativeAcpSessions::open_at_flavor(root.join("kimi.json"), NativeChatFlavor::KimiChat).unwrap());
-        let codex = NativeCodexChatSessions(NativeAcpSessions::open_at_flavor(root.join("codex.json"), NativeChatFlavor::CodexChat).unwrap());
-        let opencode = NativeOpenCodeChatSessions(NativeAcpSessions::open_at_flavor(root.join("opencode.json"), NativeChatFlavor::OpenCodeChat).unwrap());
-        let pi = NativePiSessions::open_at(root.join("pi.json")).unwrap();
-        let zcode = NativeZCodeSessions::open_at(root.join("zcode.json")).unwrap();
-        let retained = sessions.create_runtime(NewRuntimeSession {
-            runtime_kind: "deepseek_harness".into(), cwd: root.display().to_string(), project_id: None,
-        }).unwrap();
-        deepseek.register(&retained.id, &retained.cwd).unwrap();
-        let retained_history = std::fs::read(root.join("deepseek.json")).unwrap();
-        let mut failures = Vec::new();
-        for kind in ["deepseek_harness", "claude_chat", "kimi_chat", "codex_chat", "opencode_chat", "pi_chat"] {
-            // A failed launch can persist the outer record before registration.
-            let record = sessions.create_runtime(NewRuntimeSession {
-                runtime_kind: kind.into(), cwd: root.display().to_string(), project_id: None,
-            }).unwrap();
-            let result = delete_session_inner(app.handle(), &record.id, &ptys, &sessions, &queue, None,
-                    &deepseek, &zcode, &claude, &kimi, &codex, &pi, &opencode);
-            if let Err(error) = result { failures.push(format!("{kind}: {error}")); }
-            else { assert!(sessions.get(&record.id).is_none(), "{kind}"); }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("; "));
-        assert!(sessions.get(&retained.id).is_some());
-        assert!(deepseek.contains(&retained.id));
-        assert_eq!(std::fs::read(root.join("deepseek.json")).unwrap(), retained_history);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn lifecycle_automation_direct_target_rechecks_retired_and_archived_at_creation_and_execution() {
         let (root, sessions) = lifecycle_fixture();
         let automations = AutomationManager::new();
@@ -4766,56 +3551,6 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_zcode_ui_wrapper_releases_lifecycle_while_waiting_for_native_queue_ack() {
-        let (root, sessions) = lifecycle_fixture();
-        let record = sessions.create_runtime(NewRuntimeSession { runtime_kind:"zcode".into(), cwd:root.display().to_string(), project_id:None }).unwrap();
-        let mut manager = NativeZCodeSessions::open_at(root.join("zcode.json")).unwrap();
-        manager.test_peer = Some((std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/native-zcode-agent.mjs"), "queue_slow".into()));
-        manager.register(&record.id, &record.cwd).unwrap();
-        let app = tauri::test::mock_app();
-        manager.start(app.handle().clone(), &sessions, &record).unwrap();
-        send_zcode_message_blocking(&sessions, &manager, &record.id, "current", &[], false).unwrap();
-        std::thread::scope(|scope| {
-            let pending = scope.spawn(|| send_zcode_message_blocking(&sessions, &manager, &record.id, "delayed", &[], false));
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !manager.snapshot(&record.id).unwrap().recoverable_inputs.iter().any(|input| input["text"] == "delayed") {
-                assert!(std::time::Instant::now() < deadline); std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            assert!(!pending.is_finished());
-            let started = std::time::Instant::now();
-            stop_zcode_session_blocking(app.handle(), &record.id, &sessions, &manager).unwrap();
-            assert!(started.elapsed() < std::time::Duration::from_secs(2), "UI stop must not wait for the native ACK lifecycle lock");
-            let error = pending.join().unwrap().unwrap_err();
-            assert!(error.to_string().starts_with("ZCODE_INPUT_UNCERTAIN:"), "{error:#}");
-        });
-        let recovered = NativeZCodeSessions::open_at(root.join("zcode.json")).unwrap().snapshot(&record.id).unwrap().recoverable_inputs;
-        assert_eq!(recovered.len(), 1); assert_eq!(recovered[0]["text"], "delayed");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn lifecycle_zcode_input_admission_holds_the_session_lock() {
-        let (root, sessions) = lifecycle_fixture();
-        let record = sessions.create_runtime(NewRuntimeSession { runtime_kind:"zcode".into(), cwd:root.display().to_string(), project_id:None }).unwrap();
-        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            let (sessions_ref, id) = (&sessions, &record.id);
-            let admitting = scope.spawn(move || zcode_input_admission(sessions_ref, id, || {
-                entered_tx.send(()).unwrap(); release_rx.recv().unwrap();
-                Err(anyhow::anyhow!("fixture admission refused before any send"))
-            }));
-            entered_rx.recv().unwrap();
-            let lifecycle = sessions.lifecycle_lock(&record.id);
-            assert!(lifecycle.try_lock().is_err(), "delete must not cross admission");
-            release_tx.send(()).unwrap();
-            assert!(admitting.join().unwrap().is_err());
-            assert!(lifecycle.try_lock().is_ok());
-        });
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn project_runtime_location_rejects_unknown_project_and_other_directory() {
         let root = std::env::temp_dir().join(format!("crewvela-project-runtime-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("project")).unwrap();
@@ -4832,7 +3567,7 @@ mod tests {
         let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
         let legacy = sessions.create_runtime(NewRuntimeSession { runtime_kind: "codex".into(), cwd, project_id: None }).unwrap();
         assert!(legacy.project_id.is_none());
-        for runtime in ["codex", "kimi_code", "pi", "opencode", "deepseek_harness"] {
+        for runtime in ["claude_code", "codex", "kimi_code", "pi", "opencode", "antigravity", "zcode_cli"] {
             let record = sessions.create_runtime(NewRuntimeSession { runtime_kind: runtime.into(), cwd: project.path.clone(), project_id: Some(project.id.clone()) }).unwrap();
             assert_eq!(record.project_id.as_deref(), Some("project"));
             assert_eq!(record.cwd, project.path);

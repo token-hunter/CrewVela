@@ -57,5 +57,5 @@ test("预览数据与覆盖说明可用（ui-preview 模式渲染依赖）", () 
   assert.ok(BROWSER_CONTROL_PREVIEW.resolvedBrowser.includes("Chrome"));
   assert.ok(BROWSER_CONTROL_PREVIEW.engine.includes("@playwright/mcp"));
   assert.ok(BROWSER_CONTROL_PREVIEW.panel.includes("内置面板"));
-  assert.ok(BROWSER_CONTROL_COVERAGE.includes("原生聊天"));
+  assert.match(BROWSER_CONTROL_COVERAGE, /Claude Code 和 Codex 终端/);
 });

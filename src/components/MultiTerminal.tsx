@@ -5,6 +5,7 @@ import { TerminalPane } from "./TerminalPane";
 import type { AppTheme, SessionRecord } from "../types";
 import { isPtySession } from "../sessionCapabilities";
 import { isCliRuntime } from "../runtimeLaunch";
+import { canonicalRuntimeKind } from "../runtimeTaxonomy";
 
 interface Props {
   sessions: SessionRecord[];
@@ -98,8 +99,9 @@ export function MultiTerminal({
         if (!session || !isPtySession(session) || session.ptyId === null) {
           return <div key={id} className={`pane pane-vacant${hidden ? " pane-hidden" : ""}`} />;
         }
-        const interactiveCli = !session.runtimeCommandHost && !session.retiredAgentRuntime
-          && (session.kind === "claude" || isCliRuntime(session.agentRuntimeKind ?? ""));
+        const runtimeKind = canonicalRuntimeKind(session.agentRuntimeKind);
+        const interactiveCli = !session.runtimeCommandHost
+          && (session.kind === "claude" || isCliRuntime(runtimeKind ?? ""));
         return (
           <TerminalPane
             key={`${session.id}:${session.ptyId}`}
@@ -108,7 +110,7 @@ export function MultiTerminal({
             providerName={sessionDisplayProvider(session)}
             kind={session.kind}
             shell={session.shell}
-            agentRuntimeKind={session.agentRuntimeKind ?? null}
+            agentRuntimeKind={runtimeKind}
             cliLaunchMode={session.cliLaunchMode}
             cwd={session.cwd}
             status={session.status}

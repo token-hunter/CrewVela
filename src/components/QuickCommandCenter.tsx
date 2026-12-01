@@ -34,7 +34,7 @@ export interface QuickCommandCenterProps {
   onOpenSettings?: () => void;
 }
 const receiptLabels: Record<QuickReceipt["state"], string> = {
-  queued: "已排队", submitted: "已提交", started: "已启动", stopped: "已停止", removed: "已从列表删除", failed: "失败",
+  queued: "已排队", started: "已启动", stopped: "已停止", removed: "已从列表删除", failed: "失败",
 };
 const displayPath = (p?: string | null) =>
   !p ? "" : p.startsWith("\\\\?\\UNC\\") ? `\\\\${p.slice(8)}` : p.startsWith("\\\\?\\") && /^[A-Za-z]:[\\/]/.test(p.slice(4)) ? p.slice(4) : p;

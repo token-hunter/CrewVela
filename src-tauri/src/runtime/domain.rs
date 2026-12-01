@@ -36,7 +36,9 @@ pub enum AgentRuntimeKind {
 }
 impl AgentRuntimeKind {
     pub fn is_retired(self) -> bool {
-        matches!(self, Self::OhMyPi | Self::MiniMaxCode | Self::Unsupported)
+        matches!(self, Self::OhMyPi | Self::MiniMaxCode | Self::Unsupported
+            | Self::ClaudeChat | Self::KimiChat | Self::PiChat | Self::CodexChat
+            | Self::OpenCodeChat | Self::DeepSeekHarness | Self::ZCode)
     }
 
     pub fn ensure_available(self) -> anyhow::Result<()> {

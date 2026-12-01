@@ -10,6 +10,8 @@ test("主页设置按钮进入常规设置，移除的设置入口不再可达",
   assert.match(app, /onOpenSettings=\{openGeneralSettings\}/);
   assert.match(app, /const openGeneralSettings = useCallback\(\s*\(\) => openSettingsSection\("generalSettings"\)/);
   assert.doesNotMatch(app, /openSettingsSection\("providers"\)/);
+  assert.doesNotMatch(app, /openSettingsSection\("runtimes"\)/);
+  assert.doesNotMatch(settings, /RuntimeSettingsSection|label: "运行环境"/);
   assert.match(settings, /initialSection = "generalSettings"/);
 });
 

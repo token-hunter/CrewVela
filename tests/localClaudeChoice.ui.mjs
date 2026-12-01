@@ -33,10 +33,8 @@ try {
     await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).click();
     await page.getByTitle('在「Fixture project」下新建会话').click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
-    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),14);
+    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),7);
     assert.equal(await dialog.getByRole('combobox',{name:'工作目录',exact:true}).inputValue(),'fixture-project');
-    await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('codex_chat');
-    assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).count(),0,'native Chat does not inherit CLI flags');
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('codex');
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).inputValue(),'read_only');
     const browse=()=>dialog.getByRole('button',{name:'浏览其他目录…',exact:true});
@@ -84,18 +82,6 @@ try {
   await form.locator('form').dispatchEvent('submit'); assert.equal(await form.count(),1);
   await empty.keyboard.press('Escape'); await form.waitFor({state:'detached'});
   await empty.close();
-  const page=await browser.newPage(); page.setDefaultTimeout(15000); page.on('pageerror',error=>errors.push(error.message));
-  await page.goto(`${base}/?ui-preview=1&sessions=empty`);
-  await page.getByRole('button', { name: '独立会话与终端', exact: true }).click();
-  for (const runtime of ['claude_chat','codex_chat','kimi_chat','pi_chat','opencode_chat','deepseek_harness','zcode']) {
-    await page.getByRole('button', { name: '项目操作 · crewvela', exact: true }).click();
-    await page.getByTitle('在「crewvela」下新建会话').click();
-    const dialog=page.getByRole('dialog',{name:'新建会话',exact:true});
-    await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption(runtime);
-    await dialog.getByRole('button',{name:'启动',exact:true}).click(); await dialog.waitFor({state:'detached'});
-    await page.locator(`.native-chat-tab img[data-runtime="${runtime}"]`).waitFor();
-  }
-  await page.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: direct Claude/project entry, 14 independent runtimes, project/temp mapping, cancel/error/pending retention, no repeated folder picker, native creation routes, dark/light/narrow UI');
+  console.log('PASS: direct Claude/project entry, seven CLI terminals, project/temp mapping, cancel/error/pending retention, no repeated folder picker, dark/light/narrow UI');
 } finally {await browser.close();}

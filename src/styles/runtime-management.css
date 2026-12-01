@@ -59,9 +59,7 @@
 .runtime-management-list img { width: 24px; height: 24px; object-fit: contain; }
 .runtime-management-list span { flex: 1; }
 .runtime-management-list small { color: var(--text-dim, #aaa); }
-.runtime-management-list .runtime-scope { display: block; margin-top: 4px; font-size: 12px; }
 .runtime-management-list input { accent-color: var(--accent, #a78bfa); }
-.runtime-management-empty { align-self: center; color: var(--text-secondary, #aaa); }
 .runtime-management-group {
   margin: 0 0 2px;
   font-size: 12px;
@@ -70,10 +68,5 @@
   text-transform: uppercase;
   color: var(--text-secondary, #aaa);
 }
-.runtime-management-group-section + .runtime-management-group-section {
-  margin-top: 16px;
-}
-
-.runtime-settings-section { width: 100%; max-height: none; border: 0; padding: 0; background: transparent; }
 .runtime-update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .runtime-settings-error { color: var(--danger); }

@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export const RUNTIME_PREFERENCES_STORAGE_KEY = "crewvela-runtime-preferences.v1";
 export const NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY = "crewvela-new-session-terminal-order.v1";
-export const NEW_SESSION_CHAT_ORDER_STORAGE_KEY = "crewvela-new-session-chat-order.v1";
+const RUNTIME_ORDER_CHANGED = "crewvela-runtime-order-changed";
 
 type RuntimePreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 export type RuntimeDropPosition = "before" | "after";
@@ -110,6 +110,22 @@ export function useRuntimeOrder<T extends string>(
   });
   const orderRef = useRef(state.order);
 
+  useEffect(() => {
+    const synchronize = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== storageKey) return;
+      try {
+        const next = loadRuntimeOrder(availableOrder, window.localStorage, storageKey);
+        if (next.length === orderRef.current.length && next.every((item, index) => item === orderRef.current[index])) return;
+        orderRef.current = next;
+        setState({ order: next, error: null });
+      } catch (reason) {
+        setState(current => ({ ...current, error: `读取 Runtime 排序失败：${String(reason)}` }));
+      }
+    };
+    window.addEventListener(RUNTIME_ORDER_CHANGED, synchronize);
+    return () => window.removeEventListener(RUNTIME_ORDER_CHANGED, synchronize);
+  }, [availableOrder, storageKey]);
+
   const commit = useCallback((next: T[]) => {
     if (next.every((item, index) => item === orderRef.current[index])) return;
     try {
@@ -123,6 +139,7 @@ export function useRuntimeOrder<T extends string>(
     }
     orderRef.current = next;
     setState({ order: next, error: null });
+    window.dispatchEvent(new CustomEvent(RUNTIME_ORDER_CHANGED, { detail: storageKey }));
   }, [storageKey]);
 
   const move = useCallback((runtime: T, direction: RuntimeOrderDirection) => {

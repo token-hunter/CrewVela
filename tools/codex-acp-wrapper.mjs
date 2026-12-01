@@ -36,92 +36,6 @@ export function patchAdapter(source, originalUrl) {
   } else if (codexPath) {`);
   replaceOnce('function startCodexConnection(codexPath, env) {', `${crewvelaStartIsolatedAppServer.toString()}
 function startCodexConnection(codexPath, env) {`);
-  replaceOnce('return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };',
-    'if (block.uri?.startsWith("crewvela-skill://")) { if (!nativeSkill || block.uri !== "crewvela-skill://" + nativeSkill.name) throw new Error("Unresolved skill"); return nativeSkill; } if (block.uri?.startsWith("plugin://")) { if (!/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(block.uri)) throw new Error("Invalid plugin reference"); return { type: "mention", name: block.name, path: block.uri }; } return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };');
-  replaceOnce('function buildPromptItems(prompt) {', 'function buildPromptItems(prompt, nativeSkill) {');
-  replaceOnce('    await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],', '    return await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],');
-  replaceOnce('    const input = buildPromptItems(request.prompt);\n    const effort = modelId.effort;\n    await this.refreshSkills(cwd, additionalDirectories);',
-    `    const effort = modelId.effort;
-    const skillCatalog = await this.refreshSkills(cwd, additionalDirectories);
-    const skillRefs = request.prompt.filter(block => block.type === "resource_link" && block.uri?.startsWith("crewvela-skill://"));
-    let nativeSkill;
-    if (skillRefs.length) {
-      const name = skillRefs[0].uri.slice("crewvela-skill://".length);
-      if (skillRefs.length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
-        throw new Error("Invalid skill reference");
-      }
-      const options = (skillCatalog?.data ?? []).flatMap(entry => entry.cwd === cwd ? entry.skills : [])
-        .filter(skill => skill.enabled === true && skill.name === name && typeof skill.path === "string" && skill.path.length > 0);
-      const selected = options.find(skill => skill.scope === "repo") ?? options[0];
-      if (!selected) throw new Error("Codex skill /" + name + " is unavailable or disabled in this project");
-      nativeSkill = { type: "skill", name, path: selected.path };
-    }
-    const input = buildPromptItems(request.prompt, nativeSkill);`);
-  replaceOnce('goal: {\n          version: GOAL_EXTENSION_VERSION,', 'crewvelaPlugins: { version: 1, catalogMethod: "_crewvela/plugins", nativeMentions: true },\n        crewvelaSkills: { nativeMentions: true },\n        crewvelaGoal: { version: 1, nativeSubscriptions: true },\n        crewvelaSteering: { version: 1, activeTurnOnly: true },\n        goal: {\n          version: GOAL_EXTENSION_VERSION,');
-  replaceOnce('.onRequest(methods.agent.session.prompt, (ctx) => getAgent().prompt(ctx.params, ctx.signal))',
-    '.onRequest(methods.agent.session.prompt, async (ctx) => { await crewvelaValidatePlugins(ctx.params); return getAgent().prompt(ctx.params, ctx.signal); })');
-  // Goal set/resume in 1.11.0 can cause native turns before any session event
-  // subscription exists. Enter its existing prompt/command pipeline FIRST so
-  // messages, approvals, goal state and later autonomous turns use that pipe.
-  replaceOnce('.onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent().extMethod(GOAL_CONTROL_METHOD, ctx.params))',
-    '.onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => crewvelaGoalControl(ctx.params, ctx.signal))');
-  replaceOnce('const commandPromise = this.availableCommands.tryHandleCommand(params.prompt, sessionState, {',
-    'const commandPromise = this.availableCommands.tryHandleCommand(params.prompt, sessionState, { crewvelaGoal: params._meta?.crewvelaGoal, crewvelaGoalSync: () => crewvelaSyncGoalSettings(this, sessionState), crewvelaGoalIsCurrent: () => (this.goalControlGenerations.get(params.sessionId) ?? 0) === (params._meta?.crewvelaGoal?.controlGeneration ?? crewvelaGoalGeneration) && this.getSessionGeneration(params.sessionId) === (params._meta?.crewvelaGoal?.sessionGeneration ?? crewvelaSessionGeneration) && !this.sessionIsClosing(params.sessionId),');
-  replaceOnce('const activePrompt = this.trackActivePrompt(params.sessionId);', 'const activePrompt = this.trackActivePrompt(params.sessionId); const crewvelaGoalGeneration = this.goalControlGenerations.get(params.sessionId) ?? 0; const crewvelaSessionGeneration = this.getSessionGeneration(params.sessionId);');
-  replaceOnce('async runGoalCommand(sessionState, rest, options) {',
-    'async runGoalCommand(sessionState, rest, options) { if (!options.crewvelaGoalIsCurrent()) return { handled: true }; if (options.crewvelaGoal?.action === "set" || (rest.trim() && !["pause", "clear"].includes(rest.trim().toLowerCase()))) { await options.crewvelaGoalSync(); if (!options.crewvelaGoalIsCurrent()) return { handled: true }; }');
-  replaceOnce('switch (argument.toLowerCase()) {', 'switch (options.crewvelaGoal?.action === "set" ? "__set_objective__" : argument.toLowerCase()) {');
-  replaceOnce('.connect(acpJsonStream);', '.onRequest("_crewvela/plugins", emptyExtensionParamsParser, (ctx) => crewvelaPluginCatalog(ctx.params.sessionId)).onRequest("_crewvela/steerActive", sessionSteerParamsParser, (ctx) => crewvelaSteerActive(ctx.params)).connect(acpJsonStream);');
-  replaceOnce('  agent({ name: package_default.name }).onConnect', `
-  async function crewvelaSteerActive(params) {
-    const agent = getAgent();
-    const state = agent.getSessionState(params.sessionId);
-    const turnId = state.currentTurnId;
-    if (!turnId || !agent.activePrompts.has(params.sessionId) || agent.sessionIsClosing(params.sessionId)) return { injected: false };
-    agent.assertSteerInputSupported(params, state);
-    return { injected: await agent.injectSteerIntoActiveTurn(params, turnId, state) };
-  }
-  async function crewvelaGoalControl(p, signal) {
-    const a = getAgent();
-    if (p.action !== "set" && p.action !== "resume") {
-      const result = await a.extMethod(GOAL_CONTROL_METHOD, p);
-      const native = await a.runWithProcessCheck(() => a.codexAcpClient.codexClient.threadRead({ threadId: p.sessionId, includeTurns: false }));
-      const session = new ACPSessionConnection(a.connection, p.sessionId);
-      await session.update({ sessionUpdate: "session_info_update", _meta: { codex: { threadStatus: native.thread.status } } });
-      return result;
-    }
-    const s = a.getSessionState(p.sessionId);
-    const g = a.bumpGoalControlGeneration(p.sessionId);
-    return a.prompt({ sessionId: p.sessionId, prompt: [{ type: "text", text: "/goal " + (p.action === "resume" ? "resume" : p.objective) }], _meta: { crewvelaGoal: { ...p, controlGeneration: g, sessionGeneration: a.getSessionGeneration(p.sessionId) } } }, signal);
-  }
-  async function crewvelaSyncGoalSettings(a, s) {
-    const model = ModelId.fromString(s.currentModelId);
-    await a.runWithProcessCheck(() => a.codexAcpClient.codexClient.threadSettingsUpdate({
-      threadId: s.sessionId,
-      model: model.model,
-      effort: model.effort,
-      collaborationMode: createCodexCollaborationMode(s.collaborationMode, s.currentModelId),
-      approvalPolicy: s.agentMode.approvalPolicy,
-      approvalsReviewer: s.agentMode.approvalsReviewer,
-      sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(s.agentMode.sandboxPolicy, s.additionalDirectories),
-      summary: s.account?.type === "apiKey" || (s.supportedReasoningEfforts.length > 0 && s.supportedReasoningEfforts.every(e => e.reasoningEffort === "none")) ? "none" : "auto",
-      serviceTier: resolveFastServiceTier(s.fastModeEnabled, s.currentModelSupportsFast)
-    }));
-  }
-  async function crewvelaPluginCatalog(sessionId) {
-    const agent = getAgent();
-    const session = agent.sessions.get(sessionId);
-    if (!session) throw RequestError.invalidParams("Unknown session");
-    return await agent.codexAcpClient.codexClient.connection.sendRequest("plugin/installed", { cwds: [session.cwd] });
-  }
-  async function crewvelaValidatePlugins(params) {
-    const refs = (params.prompt ?? []).filter(block => block.type === "resource_link" && block.uri?.startsWith("plugin://"));
-    if (!refs.length) return;
-    const catalog = await crewvelaPluginCatalog(params.sessionId);
-    const allowed = new Set((catalog.marketplaces ?? []).flatMap(m => (m.plugins ?? []).filter(p => p.installed === true && p.enabled === true && p.availability === "AVAILABLE").map(p => "plugin://" + p.id)));
-    if (refs.some(ref => !/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(ref.uri) || !allowed.has(ref.uri))) throw RequestError.invalidParams("Plugin unavailable or disabled; refresh the plugin list");
-  }
-  agent({ name: package_default.name }).onConnect`);
   return source.replaceAll('import.meta.url', JSON.stringify(originalUrl));
 }
 
@@ -146,22 +60,13 @@ function crewvelaStartIsolatedAppServer(codexPath, home, inherited) {
 async function main() {
   const entry = process.argv[2] ?? await resolveAdapterEntry();
   const originalUrl = pathToFileURL(entry).href;
+  if (process.env.CREWVELA_CODEX_SQLITE_HOME === undefined) {
+    await import(originalUrl);
+    return;
+  }
   const pkg = JSON.parse(await readFile(new URL('../package.json', originalUrl), 'utf8'));
-  const isolated = process.env.CREWVELA_CODEX_SQLITE_HOME !== undefined;
-  if (pkg.version !== '1.11.0') {
-    if (isolated) throw new Error('CrewVela Codex isolation requires codex-acp 1.11.0');
-    process.stderr.write('CrewVela plugin bridge unavailable: unsupported codex-acp version; using native adapter.\n');
-    await import(originalUrl);
-    return;
-  }
-  let patched;
-  try { patched = patchAdapter((await readFile(entry, 'utf8')).replaceAll('\r\n', '\n'), originalUrl); }
-  catch (error) {
-    if (isolated) throw error;
-    process.stderr.write(`CrewVela plugin bridge unavailable: ${error.message}; using native adapter.\n`);
-    await import(originalUrl);
-    return;
-  }
+  if (pkg.version !== '1.11.0') throw new Error('CrewVela Codex isolation requires codex-acp 1.11.0');
+  const patched = patchAdapter((await readFile(entry, 'utf8')).replaceAll('\r\n', '\n'), originalUrl);
   await import('data:text/javascript;base64,' + Buffer.from(patched).toString('base64'));
 }
 if (process.env.CREWVELA_CODEX_ACP_BRIDGE === '1') await main();

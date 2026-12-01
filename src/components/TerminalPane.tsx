@@ -457,7 +457,7 @@ export function TerminalPane({
           </button>
         </div>
       </div>
-      {terminalError && <p role="alert" className="harness-chat-error">{terminalError}</p>}
+      {terminalError && <p role="alert" className="pane-terminal-error">{terminalError}</p>}
       <div className="pane-term" onClick={() => termRef.current?.focus()}>
         {preview ? (
           <div className="terminal-preview" aria-label={`${title} 终端预览`}>

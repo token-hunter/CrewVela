@@ -430,59 +430,6 @@ pub struct SessionRecord {
     pub updated_at: u64,
 }
 
-pub(crate) fn is_standalone_deepseek_harness(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("deepseek_harness")
-        && session.provider_id == "local-runtime-deepseek_harness"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_claude_chat(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("claude_chat")
-        && session.provider_id == "local-runtime-claude_chat"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_kimi_chat(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("kimi_chat")
-        && session.provider_id == "local-runtime-kimi_chat"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_opencode_chat(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("opencode_chat")
-        && session.provider_id == "local-runtime-opencode_chat"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_codex_chat(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("codex_chat")
-        && session.provider_id == "local-runtime-codex_chat"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_pi_chat(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("pi_chat")
-        && session.provider_id == "local-runtime-pi_chat"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-}
-
-pub(crate) fn is_standalone_zcode(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal && (session.agent_runtime_kind.as_deref() == Some("zcode") || (session.agent_runtime_kind.as_deref() == Some("zcode_cli") && session.native_zcode_cli))
-        && matches!(session.provider_id.as_str(), "local-runtime-zcode" | "local-runtime-zcode_cli") && session.multi_agent_project_id.is_none() && session.multi_agent_agent_id.is_none()
-}
-
 pub struct NewSession {
     pub provider_id: String,
     pub provider_name: String,
@@ -528,21 +475,44 @@ pub fn load_records(path: &std::path::Path) -> Result<Vec<SessionRecord>> {
         .with_context(|| format!("读取会话配置失败: {}", path.display()))?;
     let mut file: SessionsFile = serde_json::from_str(&raw)
         .with_context(|| format!("解析会话配置失败: {}", path.display()))?;
-    for record in &mut file.sessions { retire_removed_runtime(record); }
+    let native_zcode_ids = retired_chat_history_ids(path, &file.sessions);
+    for record in &mut file.sessions {
+        flag_native_zcode_history(record, &native_zcode_ids);
+        retire_removed_runtime(record);
+    }
     Ok(file.sessions)
+}
+
+fn retired_chat_history_ids(path: &std::path::Path, records: &[SessionRecord]) -> HashSet<String> {
+    if !records.iter().any(|record| matches!(record.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli")) && !record.native_zcode_cli) {
+        return HashSet::new();
+    }
+    let Ok(bytes) = fs::read(path.with_file_name("zcode-sessions.json")) else { return HashSet::new(); };
+    let Ok(store) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return HashSet::new(); };
+    store["sessions"].as_object().into_iter().flat_map(|sessions| sessions.keys().cloned()).collect()
+}
+
+fn flag_native_zcode_history(record: &mut SessionRecord, ids: &HashSet<String>) -> bool {
+    if matches!(record.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli")) && !record.native_zcode_cli && ids.contains(&record.id) {
+        record.native_zcode_cli = true;
+        return true;
+    }
+    false
 }
 
 fn retire_removed_runtime(record: &mut SessionRecord) -> bool {
     let Some(runtime) = record.agent_runtime_kind.as_deref() else { return false; };
     let kind: crate::runtime::AgentRuntimeKind = serde_json::from_value(serde_json::json!(runtime))
         .unwrap_or(crate::runtime::AgentRuntimeKind::Unsupported);
-    if !kind.is_retired() { return false; }
+    if !(kind.is_retired() || kind == crate::runtime::AgentRuntimeKind::ZCodeCli && record.native_zcode_cli) {
+        return false;
+    }
     let changed = !record.retired_agent_runtime || record.pty_id.is_some() || record.status != SessionStatus::Stopped;
     record.retired_agent_runtime = true;
     record.pty_id = None;
 
     record.status = SessionStatus::Stopped;
-    record.last_error = Some("该 CLI 已移除；历史记录保留，请使用其他 Runtime 新建会话".into());
+    record.last_error.get_or_insert_with(|| "该会话的运行环境已移除，可继续查看历史".into());
     changed
 }
 
@@ -614,7 +584,6 @@ struct AutomationTurnEvidence {
     session_id: String,
     prompt: String,
     bound_at: u64,
-    native: bool,
     stage: String,
     detail: String,
 }
@@ -697,17 +666,10 @@ impl SessionManager {
         } else {
             SessionsFile::default()
         };
-        let native_file = path.with_file_name("zcode-sessions.json");
-        let native_zcode_ids: HashSet<String> = if native_file.is_file() && data.sessions.iter().any(|s| s.agent_runtime_kind.as_deref() == Some("zcode_cli")) {
-            let raw: serde_json::Value = serde_json::from_slice(&fs::read(native_file)?)?;
-            raw["sessions"].as_object().into_iter().flat_map(|sessions| sessions.keys().cloned()).collect()
-        } else { HashSet::new() };
+        let native_zcode_ids = retired_chat_history_ids(&path, &data.sessions);
         let mut recovered = false;
         for session in &mut data.sessions {
-            if session.agent_runtime_kind.as_deref() == Some("zcode_cli") && native_zcode_ids.contains(&session.id) && !session.native_zcode_cli {
-                session.native_zcode_cli = true;
-                recovered = true;
-            }
+            recovered |= flag_native_zcode_history(session, &native_zcode_ids);
             if (session.multi_agent_project_id.is_some() || session.multi_agent_agent_id.is_some()) && !session.retired_agent_runtime {
                 session.retired_agent_runtime = true;
 
@@ -898,13 +860,6 @@ impl SessionManager {
             "pi" => ("pi", "Pi Agent"),
             "oh_my_pi" => return Err(anyhow!("Oh My Pi 已移除，不能新建会话")),
             "opencode" => ("opencode", "OpenCode"),
-            "claude_chat" => ("claude_chat", "Claude Code Chat"),
-            "kimi_chat" => ("kimi_chat", "Kimi Code Chat"),
-            "opencode_chat" => ("opencode_chat", "OpenCode Chat"),
-            "pi_chat" => ("pi_chat", "Pi Chat"),
-            "codex_chat" => ("codex_chat", "Codex Chat"),
-            "deepseek_harness" => ("deepseek_harness", "DeepSeek Harness"),
-            "zcode" => ("zcode", "ZCode Desktop"),
             "zcode_cli" => ("zcode_cli", "ZCode CLI"),
             "antigravity" => ("antigravity", "Antigravity CLI"),
             value => return Err(anyhow!("暂不支持新建 Runtime 会话: {value}")),
@@ -1212,7 +1167,7 @@ impl SessionManager {
         let Some(record) = data.sessions.iter().find(|record| record.id == id) else { return; };
         if record.title_locked || record.retired_agent_runtime
             || data.generated_titles.contains(id) || record.archived_at.is_some()
-            || matches!(record.agent_runtime_kind.as_deref(), Some("zcode" | "zcode_cli")) { return; }
+            || matches!(record.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli")) { return; }
         if !self.summarized_sessions.lock().unwrap().insert(id.to_string()) { return; }
         self.summary_requests.lock().unwrap().push(SummaryRequest {
             session_id: id.to_string(), provider_id: record.provider_id.clone(),
@@ -1371,48 +1326,6 @@ impl SessionManager {
         self.save(&data)?;
         self.record_transition(&updated.id, previous_status, updated.status);
         Ok(Some(updated))
-    }
-
-    pub(crate) fn mark_native_runtime_status(
-        &self,
-        id: &str,
-        status: SessionStatus,
-        waiting_reason: Option<String>,
-        error: Option<String>,
-    ) -> Result<SessionRecord> {
-        let _approval_registry = self.approval_registry.read().unwrap();
-        let approval_gate = self.approval_lock(id);
-        let _approval_gate = approval_gate.lock().unwrap();
-        let mut data = self.data.lock().unwrap();
-        let session = data
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == id)
-            .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
-        let zcode_cli_projection = session.agent_runtime_kind.as_deref() == Some("zcode_cli") && session.provider_id == "local-runtime-zcode_cli" && session.multi_agent_project_id.is_none() && session.multi_agent_agent_id.is_none() && session.pty_id.is_none();
-        if !is_standalone_deepseek_harness(session) && !is_standalone_zcode(session) && !zcode_cli_projection && !is_standalone_claude_chat(session) && !is_standalone_kimi_chat(session) && !is_standalone_codex_chat(session) && !is_standalone_pi_chat(session) && !is_standalone_opencode_chat(session) {
-            return Err(anyhow!("会话不是独立原生 Agent 会话: {id}"));
-        }
-        let previous = session.clone();
-        session.pty_id = None;
-        session.status = status;
-        session.waiting_reason = waiting_reason;
-        session.waiting_since = if status == SessionStatus::Waiting {
-            Some(now_millis())
-        } else {
-            None
-        };
-        session.last_error = error;
-        session.updated_at = now_millis();
-        let updated = session.clone();
-        if let Err(error) = self.save(&data) {
-            if let Some(session) = data.sessions.iter_mut().find(|session| session.id == id) {
-                *session = previous;
-            }
-            return Err(error);
-        }
-        self.record_transition(id, previous.status, updated.status);
-        Ok(updated)
     }
 
     pub fn mark_stopped(&self, id: &str) -> Result<SessionRecord> {
@@ -2316,7 +2229,7 @@ impl SessionManager {
             let working = match kind {
                 Some("pi") => bridge.get(&session.id).is_some_and(|(_, _, working)| *working),
                 Some("opencode") => buffers.get(&session.id).is_some_and(|state| state.opencode_working),
-                Some("codex" | "kimi_code" | "zcode_cli") => {
+                Some("codex" | "kimi_code" | "zcode_cli" | "z_code_cli") => {
                     blockers.get(&session.id) == Some(&RuntimePromptBlocker::Busy)
                 }
                 _ => false,
@@ -2437,7 +2350,7 @@ impl SessionManager {
         if data.is_empty() {
             return false;
         }
-        if self.get(id).is_some_and(|session| session.agent_runtime_kind.as_deref() == Some("zcode_cli")) {
+        if self.get(id).is_some_and(|session| matches!(session.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli"))) {
             // OpenTUI repaints cells out of reading order. Inspect the visible
             // screen, not concatenated historical help/permission text.
             let mut buffers = self.runtime_prompt_buffers.lock().unwrap();
@@ -2575,7 +2488,7 @@ impl SessionManager {
     pub(crate) fn resize_runtime_prompt(&self, id: &str, rows: u16, cols: u16) {
         let kind = self.get(id).and_then(|session| session.agent_runtime_kind);
         let screen: fn(&mut RuntimePromptBuffer) -> &mut vt100::Parser = match kind.as_deref() {
-            Some("zcode_cli") => RuntimePromptBuffer::zcode_screen,
+            Some("zcode_cli" | "z_code_cli") => RuntimePromptBuffer::zcode_screen,
             Some("opencode") => RuntimePromptBuffer::opencode_screen,
             _ => return,
         };
@@ -2608,11 +2521,11 @@ impl SessionManager {
     pub(crate) fn bind_automation_message(&self, session: &str, message: &str, prompt: &str) {
         if !message.starts_with("automation-") { return; }
         let mut turns = self.automation_turns.lock().unwrap();
-        for previous in turns.values_mut().filter(|t| !t.native && t.session_id == session && matches!(t.stage.as_str(), "submitted" | "running")) {
+        for previous in turns.values_mut().filter(|t| t.session_id == session && matches!(t.stage.as_str(), "submitted" | "running")) {
             previous.stage = "unconfirmed".into(); previous.detail = "原会话已收到后续输入，上一轮结果未确认".into();
         }
         if turns.len() >= 1000 { turns.retain(|_, t| matches!(t.stage.as_str(), "submitted" | "running")); }
-        turns.entry(message.into()).or_insert_with(|| AutomationTurnEvidence { session_id:session.into(), prompt:prompt.into(), bound_at:now_nanos(), native:false, stage:"submitted".into(), detail:"文本已写入，等待 CLI 回执".into() });
+        turns.entry(message.into()).or_insert_with(|| AutomationTurnEvidence { session_id:session.into(), prompt:prompt.into(), bound_at:now_nanos(), stage:"submitted".into(), detail:"文本已写入，等待 CLI 回执".into() });
     }
 
     fn observe_automation_hook(&self, session: &str, name: &str, event: &serde_json::Value) {
@@ -2621,7 +2534,7 @@ impl SessionManager {
             event["prompt"].as_str().map(|p| claude_pasted_transcript_text(p).to_string())
         } else { event_prompt(event) };
         let mut turns = self.automation_turns.lock().unwrap();
-        for turn in turns.values_mut().filter(|t| !t.native && t.session_id == session && t.bound_at < at && matches!(t.stage.as_str(), "submitted" | "running")) {
+        for turn in turns.values_mut().filter(|t| t.session_id == session && t.bound_at < at && matches!(t.stage.as_str(), "submitted" | "running")) {
             if name == "UserPromptSubmit" {
                 if prompt.as_deref() == Some(turn.prompt.as_str()) && turn.stage == "submitted" {
                     turn.stage = "running".into(); turn.detail = "CLI 已确认收到本轮消息，正在执行".into();
@@ -2635,27 +2548,6 @@ impl SessionManager {
 
     pub(crate) fn automation_message_evidence(&self, message: &str) -> Option<(String, String)> {
         self.automation_turns.lock().unwrap().get(message).map(|t| (t.stage.clone(), t.detail.clone()))
-    }
-
-    pub(crate) fn start_native_automation_turn(&self, session: &str, turn: &str) {
-        let mut evidence = self.automation_turns.lock().unwrap();
-        if evidence.len() >= 1000 { evidence.retain(|_, t| matches!(t.stage.as_str(), "submitted" | "running")); }
-        evidence.insert(turn.into(), AutomationTurnEvidence {
-            session_id: session.into(), prompt: String::new(), bound_at: now_nanos(), native: true,
-            stage: "running".into(), detail: "Bot 已接手本轮计划".into(),
-        });
-    }
-
-    pub(crate) fn settle_native_automation_turn(&self, session: &str, turn: &str, outcome: SessionStatus) {
-        let mut evidence = self.automation_turns.lock().unwrap();
-        let Some(entry) = evidence.get_mut(turn).filter(|target| target.native && target.session_id == session) else { return; };
-        let (stage, detail) = match outcome {
-            SessionStatus::Completed => ("completed", "Bot 已完成本轮计划"),
-            SessionStatus::Stopped => ("cancelled", "Bot 本轮计划已取消"),
-            _ => ("failed", "Bot 本轮计划失败，详见原对话"),
-        };
-        entry.stage = stage.into();
-        entry.detail = detail.into();
     }
 
     pub fn agent_turn_summary_after(
@@ -2960,7 +2852,7 @@ mod tests {
     fn runtime_title_requests_persist_success_and_respect_manual_deleted_and_stale_sessions() {
         let (path, events_dir) = test_paths("runtime-titles");
         let manager = SessionManager::open_at(path.clone(), events_dir.clone()).unwrap();
-        for kind in ["claude_chat", "codex_chat", "kimi_chat", "opencode_chat", "pi_chat", "deepseek_harness", "claude_code", "codex", "kimi_code", "pi", "opencode"] {
+        for kind in ["claude_code", "codex", "kimi_code", "pi", "opencode"] {
             let record = manager.create_runtime(NewRuntimeSession { runtime_kind: kind.into(), cwd: "F:\\project\\demo".into(), project_id: None }).unwrap();
             manager.queue_title_summary_for_model(&record.id, "修复登录接口超时", Some("native-id".into()), Some("selected-model".into()));
             manager.queue_title_summary_for_model(&record.id, "第二条消息不应重复派发", None, None);
@@ -3049,6 +2941,9 @@ mod tests {
         let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         for row in saved["sessions"].as_array_mut().unwrap() {
             row.as_object_mut().unwrap().remove("nativeZcodeCli");
+            if row["id"] == structured.id || row["id"] == terminal.id {
+                row["agentRuntimeKind"] = "z_code_cli".into();
+            }
             if row["id"] == legacy.id {
                 row["multiAgentAgentId"] = "former-member".into();
                 row["multiAgentProjectId"] = "former-project".into();
@@ -3061,12 +2956,89 @@ mod tests {
         let retired = reopened.get(&legacy.id).unwrap();
         assert!(retired.retired_agent_runtime);
         assert!(crate::worktree_management::verify_start(&retired, &reopened).is_err());
-        let native = crate::native_zcode_sessions::NativeZCodeSessions::open_at(native_path.clone()).unwrap();
-        assert_eq!(native.history(&structured.id).unwrap()[0].text, "preserved text");
-        assert!(native.history(&terminal.id).is_err());
+        let structured = reopened.get(&structured.id).unwrap();
+        assert!(structured.retired_agent_runtime);
+        assert_eq!(crate::retired_chat_history::read_at(root, &structured).unwrap().unwrap()[0].text, "preserved text");
+        let terminal = reopened.get(&terminal.id).unwrap();
+        assert!(!terminal.retired_agent_runtime);
+        assert_eq!(crate::standalone_runtime_kind(&terminal).unwrap(), crate::runtime::AgentRuntimeKind::ZCodeCli);
+        assert!(crate::retired_chat_history::read_at(root, &terminal).unwrap().is_none());
         assert_eq!(std::fs::read(&native_path).unwrap(), serde_json::to_vec(&historical).unwrap());
-        drop(reopened); drop(native);
+        drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_retired_chat_remains_readable_and_cannot_start() {
+        let (path, events) = test_paths("retired-chat-history");
+        let root = path.parent().unwrap();
+        let retired = [
+            ("claude_chat", "claude-chat-sessions.json"),
+            ("codex_chat", "codex-chat-sessions.json"),
+            ("kimi_chat", "kimi-chat-sessions.json"),
+            ("opencode_chat", "opencode-chat-sessions.json"),
+            ("pi_chat", "pi-chat-sessions.json"),
+            ("deep_seek_harness", "deepseek-harness-sessions.json"),
+            ("z_code", "zcode-sessions.json"),
+        ];
+        let initial = SessionManager::open_at(path.clone(), events.clone()).unwrap();
+        let ids: Vec<String> = retired.iter().map(|_| initial.create_runtime(NewRuntimeSession {
+            runtime_kind: "codex".into(),
+            cwd: root.display().to_string(),
+            project_id: None,
+        }).unwrap().id).collect();
+        drop(initial);
+
+        let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut originals = Vec::new();
+        for ((kind, file), id) in retired.iter().zip(&ids) {
+            let row = data["sessions"].as_array_mut().unwrap().iter_mut()
+                .find(|row| row["id"] == *id).unwrap();
+            row["agentRuntimeKind"] = serde_json::json!(kind);
+            row["providerId"] = serde_json::json!(format!("local-runtime-{kind}"));
+            row["status"] = serde_json::json!("running");
+            row["ptyId"] = serde_json::json!(42);
+            row["lastError"] = serde_json::json!("历史诊断");
+            let rows = if *kind == "z_code" {
+                serde_json::json!({"rows":[{"kind":"assistantMessage","text":"历史"}]})
+            } else {
+                serde_json::json!({"history":[{"role":"assistant","text":"历史","createdAt":1234,
+                    "attachments":[{"name":"report.md"}]}]})
+            };
+            let bytes = serde_json::to_vec(&serde_json::json!({"version":1,"sessions":{id:rows}})).unwrap();
+            fs::write(root.join(file), &bytes).unwrap();
+            originals.push(bytes);
+        }
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let read_only = load_records(&path).unwrap();
+        assert!(read_only.iter().all(|record| record.retired_agent_runtime && record.pty_id.is_none()));
+
+        let manager = SessionManager::open_at(path.clone(), events).unwrap();
+        for (((kind, file), id), original) in retired.iter().zip(&ids).zip(originals) {
+            let record = manager.get(id).unwrap();
+            assert_eq!(record.agent_runtime_kind.as_deref(), Some(*kind));
+            assert_eq!(record.status, SessionStatus::Stopped);
+            assert!(record.pty_id.is_none());
+            assert!(record.retired_agent_runtime);
+            assert_eq!(record.last_error.as_deref(), Some("历史诊断"));
+            assert!(manager.begin_runtime_start(id).is_err());
+            assert!(manager.create_runtime(NewRuntimeSession {
+                runtime_kind: (*kind).into(), cwd: root.display().to_string(), project_id: None,
+            }).is_err());
+            manager.archive(id).unwrap();
+            let record = manager.get(id).unwrap();
+            let history = crate::retired_chat_history::read_at(root, &record).unwrap().unwrap();
+            assert_eq!(history[0].role, "assistant");
+            if *kind == "z_code" {
+                assert_eq!(history[0].text, "历史");
+            } else {
+                assert_eq!(history[0].text, "历史\n[附件：report.md]");
+                assert!(history[0].at.is_some());
+            }
+            assert_eq!(fs::read(root.join(file)).unwrap(), original);
+        }
+        drop(manager);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

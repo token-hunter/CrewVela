@@ -2,8 +2,6 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(test)]
-use serde_json::json;
 
 use super::AgentRuntimeKind;
 use crate::acp::ManagedAcpKind;
@@ -42,7 +40,6 @@ fn acp_kind(runtime: AgentRuntimeKind) -> Option<ManagedAcpKind> {
         AgentRuntimeKind::Codex => Some(ManagedAcpKind::Codex),
         AgentRuntimeKind::KimiCode => Some(ManagedAcpKind::Kimi),
         AgentRuntimeKind::OpenCode => Some(ManagedAcpKind::OpenCode),
-        AgentRuntimeKind::DeepSeekHarness => Some(ManagedAcpKind::DeepSeekHarness),
         AgentRuntimeKind::Antigravity => Some(ManagedAcpKind::Antigravity),
         _ => None,
     }
@@ -122,7 +119,7 @@ fn discover_model_options_with_storage(runtime: AgentRuntimeKind, saved_model: O
     std::fs::create_dir(&directory).context("无法创建模型目录读取所需的临时目录")?;
     let cwd = directory.to_string_lossy();
     let result = if runtime == AgentRuntimeKind::Pi {
-        crate::native_pi_sessions::conversation_config_options(&cwd, saved_model, None)
+        crate::pi_model_catalog::conversation_config_options(&cwd, saved_model, None)
     } else {
         acp_kind(runtime).context("此 Runtime 未提供模型选项")
             .and_then(|kind| crate::acp::conversation_model_catalog(kind, &cwd, saved_model, codex_storage))
@@ -150,7 +147,7 @@ pub(crate) fn apply_acp(connection: &mut crate::acp::AcpConnection, selection: &
 mod tests {
     use super::*;
     use crate::acp::AcpConnection;
-    use std::{path::Path, process::Command, sync::{Arc, atomic::AtomicU32}};
+    use std::{path::Path, process::Command};
 
     #[test]
     #[ignore = "Requires locally installed runtimes and their adapters. Reads catalogs only, sends no prompt."]
@@ -264,19 +261,19 @@ mod tests {
     }
 
     #[test]
-    fn member_model_protocol_requires_confirmation_from_adapter() {
+    fn cli_model_catalog_requires_confirmation_from_adapter() {
         let cwd = env!("CARGO_MANIFEST_DIR");
         let mut command = Command::new(which::which("node").unwrap());
-        command.arg(Path::new(cwd).join("../tests/fixtures/native-harness-acp.mjs")).arg("--provider-effort");
-        let mut connection = AcpConnection::spawn_native_deepseek_harness(
-            cwd, None, vec![], Box::new(|_, _| Ok(false)),
-            Arc::new(AtomicU32::new(0)), Some(command),
-        ).unwrap();
+        command.arg(Path::new(cwd).join("../tests/fixtures/native-harness-acp.mjs"))
+            .args(["--provider-effort", "--catalog-only"])
+            .env("DSH_PERMISSION_MODE", "read-only");
+        let mut connection = AcpConnection::start_catalog(ManagedAcpKind::Kimi, cwd, command).unwrap();
         apply_acp(&mut connection, &Selection {model:Some("model-b".into()), reasoning:Some("high".into())}).unwrap();
         assert_eq!(option(connection.config_options(), true).unwrap()["currentValue"], "model-b");
         assert_eq!(option(connection.config_options(), false).unwrap()["currentValue"], "high");
         assert!(apply_acp(&mut connection, &Selection {model:None, reasoning:Some("max".into())})
             .unwrap_err().to_string().contains("未确认"));
+        connection.stop().unwrap();
     }
 
 }

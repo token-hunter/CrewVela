@@ -11,8 +11,6 @@ async function choose(page, kind) {
   await page.getByRole('button', {name:'新建',exact:true}).first().click();
   const labels = {
     claude_code:'Claude Code', codex:'Codex CLI', kimi_code:'Kimi Code', opencode:'OpenCode', pi:'Pi Agent', zcode_cli:'ZCode CLI', antigravity:'Antigravity CLI',
-    claude_chat:'Claude Code Chat', codex_chat:'Codex Chat', kimi_chat:'Kimi Code Chat', opencode_chat:'OpenCode Chat',
-    pi_chat:'Pi Chat', deepseek_harness:'DeepSeek Harness', zcode:'ZCode Desktop',
   };
   await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:labels[kind],exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'新建会话',exact:true});
@@ -258,7 +256,7 @@ try {
     await dialog.getByRole('button',{name:'取消',exact:true}).click();
     await dialog.waitFor({state:'detached'});
     dialog=await choose(page,'claude_code');
-    await dialog.getByRole('button',{name:'管理默认模式'}).click();
+    await dialog.getByRole('button',{name:'管理 Agent'}).click();
     const management=page.getByRole('dialog',{name:'管理 Runtime',exact:true});
     assert.equal(await management.locator('.runtime-default-mode').count(),7);
     await management.getByRole('combobox',{name:'默认启动模式 · Claude Code'}).selectOption('manual');
@@ -276,11 +274,9 @@ try {
     await page.evaluate(()=>window.appSessionMock.cliLaunch.failSave=false);
     await management.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).inputValue(),'manual');
-    await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('claude_chat');
-    assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).count(),0);
-    assert.equal(await dialog.getByRole('button',{name:'管理默认模式'}).count(),0);
+    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(), 7);
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('pi');
-    assert.equal(await dialog.getByRole('button',{name:'管理默认模式'}).isVisible(),true);
+    assert.equal(await dialog.getByRole('button',{name:'管理 Agent'}).isVisible(),true);
     assert.equal(await dialog.locator('option[value="yolo"]').count(),0);
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('kimi_code');
     await dialog.getByRole('combobox',{name:'本次启动模式'}).selectOption('yolo');
@@ -338,69 +334,8 @@ try {
     const projectLaunch=await page.evaluate(()=>window.appSessionMock.cliLaunch.calls.filter(item=>item.command==='launch_runtime_session').at(-1).args);
     assert.equal(projectLaunch.projectId,'fixture-project');assert.equal(projectLaunch.cwd,'C:\\fixture');assert.equal(projectLaunch.launchMode,'read_only');
 
-    const chatCommands = {
-      claude_chat:'create_claude_chat_session', codex_chat:'create_codex_chat_session', kimi_chat:'create_kimi_chat_session',
-      opencode_chat:'create_opencode_chat_session', pi_chat:'create_pi_chat_session',
-      deepseek_harness:'create_deepseek_harness_session', zcode:'create_zcode_session',
-    };
-    const chatActivity = () => page.evaluate(() => ({
-      launches: window.appSessionMock.cliLaunch.calls.filter(item => item.command.startsWith('create_')),
-      picks: window.appSessionMock.cliLaunch.pickerCalls.length,
-    }));
-    const initial = await chatActivity();
-    let expectedPicks = initial.picks;
-    let expectedLaunches = initial.launches.length;
-    for (const [kind, command] of Object.entries(chatCommands)) {
-      dialog = await choose(page,kind);
-      assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).inputValue(),kind);
-      assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).count(),0);
-      assert.equal(await dialog.getByRole('button',{name:'管理默认模式'}).count(),0);
-      const activity = await chatActivity();
-      assert.equal(activity.picks,expectedPicks,`${kind}: no automatic directory picker`);
-      assert.equal(activity.launches.length,expectedLaunches,`${kind}: no creation before confirmation`);
-
-      if (kind === 'claude_chat') {
-        await dialog.getByRole('button',{name:'取消',exact:true}).click();
-        await dialog.waitFor({state:'detached'});
-        assert.deepEqual(await chatActivity(),activity);
-        await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).click();
-        await page.getByTitle('在「Fixture project」下新建会话').click();
-        await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption(kind);
-        assert.equal(await dialog.getByRole('combobox',{name:'工作目录'}).inputValue(),'fixture-project');
-        await dialog.screenshot({path:`${output}/chat-launch-${theme}.png`});
-        await page.setViewportSize({width:390,height:850});
-        assert.equal(await dialog.evaluate(el=>el.scrollWidth>el.clientWidth),false);
-        await dialog.screenshot({path:`${output}/chat-launch-narrow-${theme}.png`});
-        await page.setViewportSize({width:1440,height:1000});
-      }
-      await dialog.getByRole('combobox',{name:'工作目录'}).selectOption('second-project');
-      let expected = { cwd:'D:\\Second 项目', projectId:'second-project' };
-      if (kind === 'pi_chat') {
-        expected = { cwd:'G:\\临时目录', projectId:null };
-        await page.evaluate(path => window.appSessionMock.cliLaunch.pickerValue = path,expected.cwd);
-        await dialog.getByRole('button',{name:'浏览其他目录…'}).click();
-        await dialog.getByText('临时使用此目录，会话归入未分组').waitFor();
-        expectedPicks++;
-      }
-      await dialog.getByRole('button',{name:'启动',exact:true}).click();
-      await dialog.waitFor({state:'detached'});
-      const after = await chatActivity();
-      assert.equal(after.picks,expectedPicks);
-      assert.equal(after.launches.length,++expectedLaunches);
-      assert.deepEqual(after.launches.at(-1),{command,args:expected});
-    }
     await page.close();
   }
-  const firstRun = await browser.newPage();
-  await firstRun.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch=1&chat-setup=1`);
-  const launch = await choose(firstRun, 'claude_chat');
-  await launch.getByText('缺少兼容的 Node.js', { exact: true }).waitFor();
-  await launch.getByRole('button', { name: '安装与版本', exact: true }).click();
-  const setup = firstRun.getByRole('dialog', { name: '管理 Runtime', exact: true });
-  await setup.getByRole('heading', { name: '管理 Claude Code Chat', exact: true }).waitFor();
-  await setup.getByRole('button', { name: '关闭', exact: true }).click();
-  assert.equal(await launch.getByRole('combobox', { name: '启动 Agent' }).inputValue(), 'claude_chat');
-  await firstRun.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: real App launch routes for seven CLIs and seven Chats, directory selection, mode controls, pending dedup/close guard, saved defaults, dark/light and narrow layouts');
+  console.log('PASS: real App launch routes for seven CLI terminals, directory selection, mode controls, pending dedup/close guard, saved defaults, dark/light and narrow layouts');
 } finally { await browser.close(); }

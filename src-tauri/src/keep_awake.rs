@@ -31,10 +31,6 @@ fn evaluate(app: &AppHandle) -> bool {
         .try_state::<crate::sessions::SessionManager>()
         .map(|manager| manager.list().iter().any(|record| is_active_status(&record.status)))
         .unwrap_or(false);
-    let control_plane_active = app
-        .try_state::<crate::acp::AcpManager>()
-        .map(|manager| manager.is_running())
-        .unwrap_or(false);
     let automation_armed = app
         .try_state::<crate::automation::AutomationManager>()
         .map(|manager| manager.list().iter().any(|automation| automation.enabled))
@@ -42,7 +38,7 @@ fn evaluate(app: &AppHandle) -> bool {
     let roundtable_active = app
         .try_state::<crate::roundtable::RoundtableState>()
         .is_some_and(|state| state.manager().is_ok_and(|manager| manager.has_active()));
-    sessions_active || control_plane_active || automation_armed || roundtable_active
+    sessions_active || automation_armed || roundtable_active
 }
 
 #[cfg(target_os = "windows")]

@@ -1,5 +1,7 @@
 import type { AgentRuntimeKind, Project, ProviderConfig, RuntimeProbe, SessionRecord } from "./types";
-import { TERMINAL_RUNTIMES, CHAT_RUNTIMES } from "./runtimeTaxonomy.ts";
+import { canonicalRuntimeKind, TERMINAL_RUNTIMES } from "./runtimeTaxonomy.ts";
+import { isCliRuntime } from "./runtimeLaunch.ts";
+import { isPtySession, isReadOnlySession } from "./sessionCapabilities.ts";
 
 export type QuickAction = "send" | "launch" | "stop" | "delete";
 export type QuickScope = "workspace" | "project" | "all" | "selected";
@@ -47,7 +49,7 @@ export function validateQuickCommand(value: unknown): QuickCommand {
     typeof c.title !== "string" || !c.title.trim() || c.title.length > 100 ||
     !Object.prototype.hasOwnProperty.call(ACTION_LABELS, c.action) || !Object.prototype.hasOwnProperty.call(SCOPE_LABELS, c.scope) ||
     typeof c.body !== "string" || Array.from(c.body).length > 32000 ||
-    (c.runtimeKind !== undefined && !TERMINAL_RUNTIMES.includes(c.runtimeKind)) ||
+    (c.runtimeKind !== undefined && !isCliRuntime(c.runtimeKind)) ||
     (c.providerId !== undefined && (typeof c.providerId !== "string" || !c.providerId || c.providerId.length > 160)) ||
     (c.providerId !== undefined && c.runtimeKind !== "claude_code") ||
     (c.cwd !== undefined && (typeof c.cwd !== "string" || c.cwd.length > 4096)) ||
@@ -75,18 +77,14 @@ export function writeQuickSettings(storage: Pick<Storage, "setItem">, data: Quic
   storage.setItem(QUICK_COMMAND_STORAGE_KEY, JSON.stringify(clean));
 }
 export function sessionRuntime(s: SessionRecord): AgentRuntimeKind | null {
-  return s.agentRuntimeKind ?? (s.kind === "claude" ? "claude_code" : null);
+  return canonicalRuntimeKind(s.agentRuntimeKind) ?? (s.kind === "claude" ? "claude_code" : null);
 }
 export function isQuickAgentSession(s: SessionRecord): boolean {
   const kind = sessionRuntime(s);
-  return !s.archivedAt && !s.retiredAgentRuntime && !s.runtimeCommandHost && kind !== null &&
-    [...TERMINAL_RUNTIMES, ...CHAT_RUNTIMES].includes(kind);
+  return !s.archivedAt && !isReadOnlySession(s) && !s.runtimeCommandHost && kind !== null && isCliRuntime(kind);
 }
 export function isQuickSessionLive(s: SessionRecord): boolean {
-  // Native chat processes use no PTY. Completed means idle, not stopped.
-  return isQuickAgentSession(s) && s.status !== "stopped" && s.status !== "error" &&
-    (s.ptyId !== null || ((CHAT_RUNTIMES.includes(sessionRuntime(s)!) || s.nativeZcodeCli === true)
-      && ["running", "completed", "waiting"].includes(s.status)));
+  return isQuickAgentSession(s) && isPtySession(s) && s.status !== "stopped" && s.status !== "error";
 }
 export function scopeSessions(sessions: readonly SessionRecord[], scope: QuickScope, context: QuickContext, action: QuickAction): SessionRecord[] {
   const candidates = sessions.filter(action === "delete" ? isQuickAgentSession : isQuickSessionLive);

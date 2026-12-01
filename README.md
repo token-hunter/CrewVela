@@ -15,7 +15,7 @@
 
 </div>
 
-CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续原生聊天或终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
+CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续圆桌对话或独立终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
 
 本分支默认打开圆桌对话。先写任务、选目录和主 Agent，即可在同一段历史里切换 Claude Code、Codex 与 Google Antigravity。用 `@` 指定回复成员，或选「协作开发」让成员依次实现、审查、测试。点某轮回复的「查看本轮改动」查看已保存的代码差异。左侧「独立会话与终端」保留原生工具入口。[圆桌操作说明](docs/user-guide.md#圆桌对话)
 
@@ -23,20 +23,9 @@ CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本�
 
 ## 接入你已经在用的 Agent
 
-当前提供 8 个 Agent 系列的接入。实际可用性取决于 CLI、适配器、账号与模型配置。
+可在独立终端启动 Claude Code、Codex、Antigravity CLI、ZCode CLI、Kimi Code、OpenCode 和 Pi。圆桌支持其中的 Claude Code、Codex 和 Antigravity。每个 CLI 沿用本机账号、订阅和模型配置。
 
-| Agent | CLI 终端入口 | 原生聊天入口 |
-| --- | --- | --- |
-| Claude Code | Claude Code | Claude Code Chat |
-| Codex | Codex CLI | Codex Chat |
-| Antigravity | Antigravity CLI | — |
-| ZCode | ZCode CLI | ZCode Desktop |
-| Kimi | Kimi Code CLI | Kimi Code Chat |
-| DeepSeek Harness | — | DeepSeek Harness |
-| OpenCode | OpenCode | OpenCode Chat |
-| Pi | Pi Agent | Pi Chat |
-
-CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。「设置 → 运行环境」可管理 Antigravity CLI 等受支持的官方安装，也可检测或选择本机已有的 ZCode CLI。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
+打开「选择 Agent → 管理 Agent」可管理七种 CLI 的启用状态、默认启动模式、排序、安装和版本。[CLI 安装与版本管理](docs/runtime-installation.md)
 
 ## 开始使用
 
@@ -99,7 +88,7 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 ## 常见问题
 
-**CLI 终端和原生聊天有什么区别？** 终端入口保留对应 CLI 的交互方式；原生聊天将受支持协议的会话放进统一聊天界面。具体能力随 Agent 和适配器而异。
+**何时用独立终端，何时用圆桌？** 想直接操作某款 CLI 时打开独立终端。想在同一条对话里切换 CLI 或分工协作时打开圆桌。
 
 
 **模型请求在哪里运行？** 请求发送到你为对应 Agent 配置的模型服务。CrewVela 是本机桌面工作台，不代表模型离线推理。

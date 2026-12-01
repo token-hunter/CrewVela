@@ -9,13 +9,7 @@ const agents = new Map([
   ["zcode_cli", "launch_runtime_session"],
   ["opencode", "launch_runtime_session"],
   ["pi", "launch_runtime_session"],
-  ["claude_chat", "create_claude_chat_session"],
-  ["codex_chat", "create_codex_chat_session"],
-  ["kimi_chat", "create_kimi_chat_session"],
-  ["zcode", "create_zcode_session"],
-  ["opencode_chat", "create_opencode_chat_session"],
-  ["pi_chat", "create_pi_chat_session"],
-  ["deepseek_harness", "create_deepseek_harness_session"],
+  ["antigravity", "launch_runtime_session"],
 ]);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 
@@ -78,7 +72,7 @@ try {
   }
 
   await page.setViewportSize({ width: 390, height: 800 });
-  const narrow = await openLauncher("pi_chat");
+  const narrow = await openLauncher("pi");
   await narrow.getByRole("checkbox", { name: "使用独立工作树" }).check();
   const branch = narrow.getByRole("combobox", { name: "基准分支" });
   await branch.selectOption("refs/heads/main");
@@ -179,7 +173,7 @@ try {
   assert.deepEqual(calls.filter(call => call.command === "worktree_lifecycle_prepare").map(call => call.args), [{ sessionId: "archived" }, { sessionId: "archived" }]);
   assert.deepEqual(calls.filter(call => call.command === "worktree_clean").map(call => call.args), [{ sessionId: "archived" }]);
   assert.deepEqual(errors, []);
-  console.log("PASS: all 13 CLI and Chat launch requests, branch switching, root selection, preparation retry, protected cleanup and restoration");
+  console.log("PASS: all seven CLI launch requests, branch switching, root selection, preparation retry, protected cleanup and restoration");
 } finally {
   await browser.close();
 }

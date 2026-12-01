@@ -134,7 +134,7 @@ function Fixture() {
       onEdit={() => {}} onNew={() => {}} onDelete={() => {}} onSetHidden={() => {}}
       onRestoreDefault={() => {}} onReorder={async () => {}} onRestoreArchivedSession={() => {}}
       onDeleteArchivedSession={() => {}} onViewArchivedTranscript={() => {}} onClose={() => setOpen(false)}
-      initialSection={params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
+      initialSection={params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "runtimes" ? ("runtimes" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
   </>;
 }
 

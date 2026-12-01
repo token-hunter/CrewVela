@@ -42,12 +42,12 @@ pub(crate) fn read(request: &SummaryRequest) -> Result<Option<String>> {
         return Ok(None);
     };
     let value = match request.runtime_kind.as_deref() {
-        Some("codex" | "codex_chat") => {
+        Some("codex") => {
             let root = home("CODEX_HOME", ".codex")?;
             exact_jsonl(&root.join("session_index.jsonl"), id, "id")?
                 .and_then(|value| value["thread_name"].as_str().map(str::to_string))
         }
-        Some("kimi_code" | "kimi_chat") => {
+        Some("kimi_code") => {
             let root = home("KIMI_CODE_HOME", ".kimi-code")?;
             let Some(index) = exact_jsonl(&root.join("session_index.jsonl"), id, "sessionId")?
             else {
@@ -75,7 +75,7 @@ pub(crate) fn read(request: &SummaryRequest) -> Result<Option<String>> {
             }
             state["title"].as_str().map(str::to_string)
         }
-        Some("opencode" | "opencode_chat") => {
+        Some("opencode") => {
             let root = home("XDG_DATA_HOME", ".local/share")?.join("opencode");
             let path = std::env::var_os("OPENCODE_DB")
                 .map(PathBuf::from)

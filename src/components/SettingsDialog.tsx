@@ -55,7 +55,6 @@ import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
-import { RuntimeSettingsSection } from "./RuntimeManagementDialog";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { PrivacySettingsPanel } from "./PrivacySettingsPanel";
 import {
@@ -90,7 +89,6 @@ interface Props {
 }
 
 export type SettingsSection =
-  | "runtimes"
   | "generalSettings"
   | "projectManagement"
   | "automation"
@@ -139,8 +137,8 @@ export function SettingsDialog({
       : [...pinnedShortcuts, id];
     saveSidebarShortcuts(next);
   };
-  const [activeSection, setActiveSection] = useState<SettingsSection>(
-    String(initialSection) === "mcp" ? "generalSettings" : initialSection,
+  const [activeSection, setActiveSection] = useState<SettingsSection>(() =>
+    ["mcp", "runtimes"].includes(initialSection) ? "generalSettings" : initialSection,
   );
   const [automationEditing, setAutomationEditing] = useState<"create" | "edit" | null>(null);
   const [navQuery, setNavQuery] = useState("");
@@ -194,12 +192,6 @@ export function SettingsDialog({
           label: "常规",
           keywords: "通用 常规 general 语言 language 代理 proxy 网络 network 托盘 tray 休眠 keep awake 终端 字体 font 硬件加速 gpu 证书",
           icon: <GearSixIcon size={16} weight="regular" />,
-        },
-        {
-          id: "runtimes" as const,
-          label: "运行环境",
-          keywords: "运行环境 管理 Runtime CLI Chat 安装 升级 runtime install update",
-          icon: <TerminalIcon size={16} />,
         },
         {
           id: "git" as const,
@@ -292,7 +284,6 @@ export function SettingsDialog({
   const selectableProviders: ProviderConfig[] = [];
 
   const sectionCopy = {
-    runtimes: { eyebrow: "", title: "运行环境", description: "选择可用于新会话的 CLI 和聊天运行环境。", note: "" },
     generalSettings: {
       eyebrow: "GENERAL",
       title: "常规",
@@ -647,9 +638,7 @@ export function SettingsDialog({
                 }
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
-              ) : activeSection === "runtimes" ? (
-                <RuntimeSettingsSection />
-              ) : activeSection === "generalSettings" ? (
+            ) : activeSection === "generalSettings" ? (
               <GeneralSettingsPanel
                 focusFont={focusFont}
                 theme={resolveBaseTheme(resolvedAppearanceTheme)}

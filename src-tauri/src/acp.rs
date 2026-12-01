@@ -1,12 +1,14 @@
+//! Shared process ownership and ACP model menu discovery.
 use anyhow::{anyhow, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+#[cfg(all(test, windows))]
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
     mpsc, Arc, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -29,13 +31,12 @@ const ACP_ADAPTER_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.63.0"
 const CODEX_ACP_ADAPTER_PACKAGE: &str = "@agentclientprotocol/codex-acp@1.11.0";
 const CODEX_ACP_NPX_BOOTSTRAP: &str = "node --eval \"import(require('node:url').pathToFileURL(process.env.CREWVELA_CODEX_ACP_WRAPPER).href)\"";
 const START_TIMEOUT: Duration = Duration::from_secs(45);
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ManagedAcpKind {
     ClaudeCode,
     Codex,
-    DeepSeekHarness,
     Kimi,
     OpenCode,
     Antigravity,
@@ -46,7 +47,6 @@ impl ManagedAcpKind {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
-            Self::DeepSeekHarness => "DeepSeek Harness",
             Self::Kimi => "Kimi Code",
             Self::OpenCode => "OpenCode",
             Self::Antigravity => "Antigravity CLI",
@@ -57,7 +57,6 @@ impl ManagedAcpKind {
         match self {
             Self::ClaudeCode => "claude-agent-acp",
             Self::Codex => "codex-acp",
-            Self::DeepSeekHarness => "dsh",
             Self::Kimi => "kimi",
             Self::OpenCode => "opencode",
             Self::Antigravity => "agy",
@@ -68,7 +67,6 @@ impl ManagedAcpKind {
         match self {
             Self::ClaudeCode => Some(ACP_ADAPTER_PACKAGE),
             Self::Codex => Some(CODEX_ACP_ADAPTER_PACKAGE),
-            Self::DeepSeekHarness => Some("@deepseek-ai/dsh"),
             Self::Kimi => Some("@moonshot-ai/kimi-code"),
             Self::OpenCode => Some("opencode-ai"),
             Self::Antigravity => None,
@@ -76,1221 +74,209 @@ impl ManagedAcpKind {
     }
 }
 
-/// A conversation uses only the host's authenticated research gateway. Native tools,
-/// user MCPs and executable configuration are not part of this permission ceiling.
-#[derive(Clone, Copy)]
-pub(crate) struct ManagedResearchPolicy {
-    pub tools_enabled: bool,
-}
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpCommand {
-    pub name: String,
-    pub description: String,
-    pub input_hint: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpStatus {
-    pub connected: bool,
-    pub session_id: String,
-    pub cwd: String,
-    pub agent_name: String,
-    pub agent_version: String,
-    pub full_permissions: bool,
-    pub resumed: bool,
-    pub commands: Vec<AcpCommand>,
-    pub config_options: Vec<Value>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpPromptResult {
-    pub text: String,
-    pub commands: Vec<AcpCommand>,
-    pub cancelled: bool,
-    #[serde(skip)]
-    pub(crate) stop_reason: Option<String>,
-}
-
-/// ACP usage_update reports the latest context occupancy, not cumulative billing.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct AcpContextUsage {
-    pub used: u64,
-    pub size: u64,
-}
-
-pub(crate) fn parse_context_usage(update: &Value) -> Option<AcpContextUsage> {
-    let used = update.get("used")?.as_u64()?;
-    let size = update.get("size")?.as_u64()?;
-    // JavaScript cannot faithfully represent larger integer token counts.
-    (size > 0 && size <= 9_007_199_254_740_991 && used <= 9_007_199_254_740_991)
-        .then_some(AcpContextUsage { used, size })
-}
-
-pub(crate) fn context_model(options: &[Value]) -> Option<&str> {
-    options.iter().find(|option| option["id"] == "model")?.get("currentValue")?.as_str()
-}
-
-const CODEX_GOAL_METHOD: &str = "_session/goal";
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexGoal {
-    pub objective: String,
-    pub status: String,
-    pub token_budget: Option<u64>,
-    pub tokens_used: u64,
-    pub time_used_seconds: u64,
-    pub created_at: u64,
-    pub updated_at: u64,
-}
-
-pub(crate) fn parse_codex_goal(value: &Value) -> Option<CodexGoal> {
-    let goal: CodexGoal = serde_json::from_value(value.clone()).ok()?;
-    (!goal.objective.trim().is_empty() && matches!(goal.status.as_str(), "active" | "paused" | "blocked" | "complete" | "limited"))
-        .then_some(goal)
-}
-
-type GoalReplies = Arc<Mutex<HashMap<String, mpsc::SyncSender<Value>>>>;
-
-#[derive(Default)]
-struct PromptCollector {
-    text: String,
-}
-
-impl PromptCollector {
-    fn push_text(&mut self, text: &str) {
-        self.text.push_str(text);
-    }
-}
-
+/// A short-lived ACP client for reading the model catalog of an installed CLI.
 pub(crate) struct AcpConnection {
     child: Child,
-    _process_identity: ProcessIdentityGuard,
-    stdin: Arc<Mutex<ChildStdin>>,
-    messages: mpsc::Receiver<String>,
+    identity: ProcessIdentityGuard,
+    stdin: ChildStdin,
+    messages: mpsc::Receiver<Result<Value>>,
     stderr: Arc<Mutex<String>>,
     next_id: u64,
     session_id: String,
-    cwd: String,
-    agent_name: String,
-    agent_version: String,
-    full_permissions: bool,
-    auto_approve_permissions: bool,
-    last_start_resumed: bool,
-    commands: Vec<AcpCommand>,
-    process_id: Arc<AtomicU32>,
-    permission_handler: Option<ManagedPermissionHandler>,
     config_options: Vec<Value>,
-    context_usage: Option<AcpContextUsage>,
-    context_usage_reported: bool,
-    goal_supported: bool,
-    plugin_supported: bool,
-    prompt_images_supported: bool,
-    goal_reported: bool,
-    goal: Option<CodexGoal>,
-    goal_replies: GoalReplies,
-    adapter_kind: ManagedAcpKind,
     _runtime_lease: crate::runtime_preferences::RuntimeLease,
-    tool_calls: HashMap<String, Value>,
-    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
-    native_control: Option<crate::harness_control::HarnessControl>,
 }
-
-static QUARANTINED_ACP: std::sync::LazyLock<Mutex<Vec<AcpConnection>>> = std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
 
 fn quarantine_acp_connection(connection: AcpConnection) {
-    match QUARANTINED_ACP.lock() {
-        Ok(mut owners) => owners.push(connection),
-        Err(_) => std::mem::forget(connection), // Never run unverified Drop cleanup.
-    }
-}
-
-pub(crate) type ManagedPermissionHandler =
-    Box<dyn FnMut(&Value, Option<&AtomicBool>) -> Result<bool> + Send>;
-
-impl Drop for AcpConnection {
-    fn drop(&mut self) {
-        if let Ok(mut replies) = self.goal_replies.lock() { replies.clear(); }
-        if let Err(error) = self.stop_checked() {
-            // Keep Atomic PID and the registered original identity on failure.
-            eprintln!("[crewvela] ACP cleanup未确停，保留原始进程身份：{error:#}");
-        }
-    }
+    static OWNED: std::sync::LazyLock<Mutex<Vec<AcpConnection>>> =
+        std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
+    OWNED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(connection);
 }
 
 impl AcpConnection {
-    fn spawn(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        process_id: Arc<AtomicU32>,
-    ) -> Result<Self> {
-        Self::spawn_for(
-            ManagedAcpKind::ClaudeCode,
-            cwd,
-            resume_session_id,
-            Vec::new(),
-            &["bypassPermissions"],
-            true,
-            false,
-            process_id,
-        )
-    }
-
-    fn spawn_for(
-        adapter: ManagedAcpKind,
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        mode_candidates: &[&str],
-        auto_approve_permissions: bool,
-        strict_mode: bool,
-        process_id: Arc<AtomicU32>,
-    ) -> Result<Self> {
-        Self::spawn_adapter(
-            adapter,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            mode_candidates,
-            auto_approve_permissions,
-            strict_mode,
-            process_id,
-            None,
-            None,
-        )
-    }
-
-    /// 原生 Claude Code 聊天会话：标准 ACP 适配器 + default 权限模式（审批卡片）。
-    /// 未协商到 mode 时容忍受限模式继续（strict=false），与交互式会话语义一致。
-    pub(crate) fn spawn_native_claude_chat(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let mut connection = Self::spawn_adapter(
-            ManagedAcpKind::ClaudeCode,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            &["default"],
-            false,
-            false,
-            process_id,
-            command_override,
-            Some(crate::runtime::AgentRuntimeKind::ClaudeChat),
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        Ok(connection)
-    }
-
-    /// 原生 Kimi Code 聊天会话：kimi CLI 自带 ACP server（`kimi acp` 子命令），
-    /// 无需任何适配器；default 权限模式（审批卡片），未协商到 mode 时容忍受限继续。
-    pub(crate) fn spawn_native_kimi_chat(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let command = match command_override {
-            Some(command) => command,
-            None => kimi_acp_command()?,
+    pub(crate) fn start_catalog(adapter: ManagedAcpKind, cwd: &str, mut command: Command) -> Result<Self> {
+        use crate::runtime::AgentRuntimeKind;
+        let kind = match adapter {
+            ManagedAcpKind::ClaudeCode => AgentRuntimeKind::ClaudeCode,
+            ManagedAcpKind::Codex => AgentRuntimeKind::Codex,
+            ManagedAcpKind::Kimi => AgentRuntimeKind::KimiCode,
+            ManagedAcpKind::OpenCode => AgentRuntimeKind::OpenCode,
+            ManagedAcpKind::Antigravity => AgentRuntimeKind::Antigravity,
         };
-        let mut connection = Self::spawn_adapter(
-            ManagedAcpKind::Kimi,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            &["default"],
-            false,
-            false,
-            process_id,
-            Some(command),
-            Some(crate::runtime::AgentRuntimeKind::KimiChat),
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        Ok(connection)
-    }
-
-    /// 原生 Codex 聊天会话：codex-acp 适配器驱动本机 codex CLI（`codex app-server`）。
-    /// agent 权限模式（审批卡片），未协商到 mode 时容忍受限继续。
-    pub(crate) fn spawn_native_codex_chat(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let command = match command_override {
-            Some(command) => command,
-            None => {
-                let command = adapter_command(ManagedAcpKind::Codex)?;
-                command
-            }
-        };
-        let mut connection = Self::spawn_adapter(
-            ManagedAcpKind::Codex,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            &["agent"],
-            false,
-            false,
-            process_id,
-            Some(command),
-            Some(crate::runtime::AgentRuntimeKind::CodexChat),
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        Ok(connection)
-    }
-
-    /// 原生 OpenCode 聊天会话：opencode CLI 自带 ACP server（`opencode acp` 子命令），
-    /// 无需任何适配器；权限走 opencode 逐工具审批（审批卡片），mode 由其自身默认 agent 决定。
-    pub(crate) fn spawn_native_opencode_chat(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let command = match command_override {
-            Some(command) => command,
-            None => opencode_acp_command()?,
-        };
-        let mut connection = Self::spawn_adapter(
-            ManagedAcpKind::OpenCode,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            // opencode 的 mode 是其 agent 体系（build/plan 等），与 CrewVela 权限模式
-            // 候选不同名；传空跳过协商，保持 opencode 默认 agent + 逐工具审批。
-            &[],
-            false,
-            false,
-            process_id,
-            Some(command),
-            Some(crate::runtime::AgentRuntimeKind::OpenCodeChat),
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        Ok(connection)
-    }
-
-    pub(crate) fn spawn_native_deepseek_harness(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let mut command = match command_override { Some(command) => command, None => adapter_command(ManagedAcpKind::DeepSeekHarness)? };
-        let native_control = crate::harness_control::HarnessControl::configure(&mut command)?;
-        let mut connection = Self::spawn_adapter(
-            ManagedAcpKind::DeepSeekHarness,
-            cwd,
-            resume_session_id,
-            mcp_servers,
-            &["workspace-write"],
-            false,
-            true,
-            process_id,
-            Some(command),
-            None,
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        connection.native_control = Some(native_control);
-        Ok(connection)
-    }
-
-    pub(crate) fn spawn_adapter(
-        adapter: ManagedAcpKind,
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        mode_candidates: &[&str],
-        auto_approve_permissions: bool,
-        strict_mode: bool,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-        lease_kind_override: Option<crate::runtime::AgentRuntimeKind>,
-    ) -> Result<Self> {
-        Self::spawn_with_options(adapter, cwd, resume_session_id, mcp_servers,
-            mode_candidates, auto_approve_permissions, strict_mode, process_id, command_override, lease_kind_override, None, false)
-    }
-
-    fn spawn_with_options(
-        adapter: ManagedAcpKind,
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        mcp_servers: Vec<Value>,
-        mode_candidates: &[&str],
-        auto_approve_permissions: bool,
-        strict_mode: bool,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-        lease_kind_override: Option<crate::runtime::AgentRuntimeKind>,
-        research: Option<ManagedResearchPolicy>,
-        exact_resume: bool,
-    ) -> Result<Self> {
-        if research.is_some() && (adapter != ManagedAcpKind::ClaudeCode || resume_session_id.is_some()) {
-            return Err(anyhow!("读取模型目录需要一个无工具的独立 Claude ACP 会话"));
-        }
-        // 默认租约跟随适配器对应的 PTY Runtime（辅助进程语义）；四个原生聊天
-        // 持独立启停开关，由聊天包装显式传入 chat kind 覆盖。
-        let kind = lease_kind_override.unwrap_or(match adapter {
-            ManagedAcpKind::ClaudeCode => crate::runtime::AgentRuntimeKind::ClaudeCode,
-            ManagedAcpKind::Codex => crate::runtime::AgentRuntimeKind::Codex,
-            ManagedAcpKind::DeepSeekHarness => {
-                crate::runtime::AgentRuntimeKind::DeepSeekHarness
-            }
-            ManagedAcpKind::Kimi => crate::runtime::AgentRuntimeKind::KimiCode,
-            ManagedAcpKind::OpenCode => crate::runtime::AgentRuntimeKind::OpenCode,
-            ManagedAcpKind::Antigravity => crate::runtime::AgentRuntimeKind::Antigravity,
-        });
         let runtime_lease = crate::runtime_preferences::acquire(kind)?;
-        // Harness traverses workspace parents through Node realpath.native, which
-        // rejects a Windows verbatim drive root (e.g. \\?\G:\).
-        let harness_cwd;
-        let cwd = if adapter == ManagedAcpKind::DeepSeekHarness {
-            harness_cwd = canonical_harness_directory(cwd)?;
-            harness_cwd.as_str()
-        } else {
-            cwd
-        };
-        let work_dir = Path::new(cwd);
-        if !work_dir.is_dir() {
-            return Err(anyhow!("请选择存在的工作目录后再启动 ACP 会话"));
+        anyhow::ensure!(Path::new(cwd).is_dir(), "模型探测目录不存在");
+        let claude = adapter == ManagedAcpKind::ClaudeCode;
+        if claude {
+            load_claude_catalog_env(&mut command)?;
         }
 
-        let mut command = match command_override {
-            Some(command) => command,
-            None => adapter_command(adapter)?,
-        };
-        if research.is_some() {
-            // Isolation must not silently switch the user's existing model provider.
-            // Import only inert authentication/model environment values, never hooks,
-            // plugins, arbitrary settings or credential helper commands.
-            let directory = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|root| root.join(".claude")))
-                .context("无法找到 Claude 用户认证配置目录")?;
-            let path = directory.join("settings.json");
-            match std::fs::read_to_string(&path) {
-                Ok(source) => {
-                    let settings: Value = serde_json::from_str(source.trim_start_matches('\u{feff}')).context("Claude 用户配置不是有效JSON；未使用不同供应商兜底")?;
-                    command.envs(research_provider_env(&settings)?);
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-                Err(error) => return Err(error).context("读取 Claude 既有认证配置失败，未改变供应商"),
-            }
-        }
-        if adapter == ManagedAcpKind::DeepSeekHarness && !mode_candidates.is_empty() {
-            let mode = match mode_candidates.first().copied() {
-                Some("read-only") => "read-only",
-                Some("agent-full-access") if auto_approve_permissions => "danger-full-access",
-                _ => "workspace-write",
-            };
-            command.env("DSH_PERMISSION_MODE", mode);
-        }
-
-        command
-            .current_dir(work_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(target_os = "windows")]
+        command.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
+            command.creation_flags(0x0800_0000);
         }
-
-        terminate_acp_process_checked(&process_id)?;
-        let (mut child, process_identity) = spawn_owned_command(&mut command)
-            .with_context(|| format!("启动 {} ACP 适配器失败", adapter.label()))?;
-        process_id.store(child.id(), Ordering::Release);
-        let stdin = Arc::new(Mutex::new(
-            child.stdin.take().context("ACP 适配器没有可写入的 stdin")?,
-        ));
-        let stdout = child
-            .stdout
-            .take()
-            .context("ACP 适配器没有可读取的 stdout")?;
-        let stderr_pipe = child.stderr.take().context("ACP 适配器没有 stderr")?;
-        let (sender, messages) = mpsc::channel();
+        let (mut child, identity) = spawn_owned_command(&mut command)
+            .with_context(|| format!("启动 {} 模型探测适配器失败", adapter.label()))?;
+        let stdin = child.stdin.take().context("ACP 适配器未提供输入通道")?;
+        let stdout = child.stdout.take().context("ACP 适配器未提供输出通道")?;
+        let stderr = capture_stderr(child.stderr.take().context("ACP 适配器未提供诊断通道")?);
+        let (sender, messages) = mpsc::sync_channel(16);
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(line) if !line.trim().is_empty() => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                let frame = match (&mut reader).take(MAX_FRAME_BYTES + 1).read_until(b'\n', &mut line) {
+                    Ok(0) => return,
+                    Ok(size) if size as u64 > MAX_FRAME_BYTES => Err(anyhow!("ACP 输出超过单帧上限")),
+                    Ok(_) if line.iter().all(u8::is_ascii_whitespace) => continue,
+                    Ok(_) => serde_json::from_slice(&line).context("ACP 返回无效 JSON"),
+                    Err(error) => Err(error.into()),
+                };
+                let failed = frame.is_err();
+                if sender.send(frame).is_err() || failed { return; }
             }
         });
-        let stderr = capture_stderr(stderr_pipe);
-
-        let mut connection = Self {
-            child,
-            _process_identity: process_identity,
-            stdin,
-            messages,
-            stderr,
-            next_id: 0,
-            session_id: String::new(),
-            cwd: cwd.to_string(),
-            agent_name: format!("{} Agent", adapter.label()),
-            agent_version: String::new(),
-            full_permissions: false,
-            auto_approve_permissions,
-            last_start_resumed: false,
-            commands: Vec::new(),
-            process_id,
-            permission_handler: None,
-            config_options: Vec::new(),
-            context_usage: None,
-            context_usage_reported: false,
-            goal_supported: false,
-            plugin_supported: false,
-            prompt_images_supported: false,
-            goal_reported: false,
-            goal: None,
-            goal_replies: Arc::new(Mutex::new(HashMap::new())),
-            adapter_kind: adapter,
+        let mut client = Self {
+            child, identity, stdin, messages, stderr,
+            next_id: 0, session_id: String::new(), config_options: Vec::new(),
             _runtime_lease: runtime_lease,
-            tool_calls: HashMap::new(),
-            update_handler: None,
-            native_control: None,
         };
-
-        let configured = (|| -> Result<()> {
-        let initialized = connection.request(
-            "initialize",
-            json!({
+        let result = (|| {
+            let initialized = client.request("initialize", json!({
                 "protocolVersion": 1,
-                "clientCapabilities": if adapter == ManagedAcpKind::Codex {
-                    // codex-acp 1.11 otherwise renders provider failures as assistant text
-                    // and returns end_turn. Negotiate its versioned terminal result instead.
-                    json!({"_meta":{"jetbrains":{"air":{"version":1,"capabilities":["sessionFailure"]}}}})
-                } else { json!({}) },
-                "clientInfo": {
-                    "name": "crewvela",
-                    "title": "CrewVela",
-                    "version": env!("CARGO_PKG_VERSION")
-                }
-            }),
-            START_TIMEOUT,
-            None,
-        )?;
-        let supports_http_mcp = initialized
-            .pointer("/agentCapabilities/mcpCapabilities/http")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        connection.prompt_images_supported =
-            initialized.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool) == Some(true);
-        connection.goal_supported = adapter == ManagedAcpKind::Codex
-            && initialized.pointer("/_meta/crewvelaGoal/nativeSubscriptions").and_then(Value::as_bool) == Some(true)
-            && initialized.pointer("/_meta/goal/version").and_then(Value::as_u64) == Some(1)
-            && initialized.pointer("/_meta/goal/controlMethod").and_then(Value::as_str) == Some(CODEX_GOAL_METHOD)
-            && initialized.pointer("/_meta/goal/actions").and_then(Value::as_array).is_some_and(|actions| {
-                ["set", "pause", "resume", "clear"].iter().all(|action| actions.iter().any(|value| value.as_str() == Some(*action)))
-            });
-        connection.plugin_supported = adapter == ManagedAcpKind::Codex
-            && initialized.pointer("/_meta/crewvelaPlugins/version").and_then(Value::as_u64) == Some(1)
-            && initialized.pointer("/_meta/crewvelaPlugins/nativeMentions").and_then(Value::as_bool) == Some(true);
-        // 只有 http 条目（如 crewvela 控制面）需要能力协商；stdio 条目
-        // （浏览器控制等本地 server）由 Agent 直接 spawn，不受 http 能力限制。
-        let has_http_mcp_entries = mcp_servers
-            .iter()
-            .any(|server| server.get("type").and_then(Value::as_str) == Some("http"));
-        if has_http_mcp_entries && !supports_http_mcp {
-            return Err(anyhow!(
-                "{} ACP Adapter 不支持 HTTP MCP，无法连接 CrewVela 控制面",
-                adapter.label()
-            ));
-        }
-        let negotiated = initialized
-            .get("protocolVersion")
-            .and_then(Value::as_u64)
-            .unwrap_or_default();
-        if negotiated != 1 {
-            return Err(anyhow!("ACP 协议版本不兼容：Agent 返回版本 {negotiated}"));
-        }
-        if let Some(info) = initialized.get("agentInfo") {
-            connection.agent_name = info
-                .get("title")
-                .or_else(|| info.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| adapter.label())
-                .to_string();
-            connection.agent_version = info
-                .get("version")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-        }
-        if research.is_some() && connection.agent_version != "0.63.0" {
-            return Err(anyhow!("Claude ACP {} 尚未验证无工具模型目录接口（需要 0.63.0），拒绝扩大权限", connection.agent_version));
-        }
-
-        let can_load = initialized
-            .pointer("/agentCapabilities/loadSession")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let loaded_session = if matches!(adapter, ManagedAcpKind::DeepSeekHarness | ManagedAcpKind::Antigravity) {
-            match resume_session_id.filter(|id| !id.trim().is_empty()) {
-                Some(session_id) => {
-                    if initialized
-                        .pointer("/agentCapabilities/sessionCapabilities/resume")
-                        .is_none()
-                    {
-                        return Err(anyhow!(
-                            "{} 不支持 session/resume，不能恢复已有会话", adapter.label()
-                        ));
-                    }
-                    let mut session = connection.request("session/resume",
-                        json!({"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers.clone()}),
-                        START_TIMEOUT, None)?;
-                    let session_data = session
-                        .as_object_mut()
-                        .context("ACP resume 返回值不是对象")?;
-                    if adapter == ManagedAcpKind::Antigravity && session_data.get("sessionId").and_then(Value::as_str).is_some_and(|actual| actual != session_id) {
-                        return Err(anyhow!("Antigravity CLI 恢复返回了不同的原生会话 ID"));
-                    }
-                    session_data.insert("sessionId".into(), Value::String(session_id.into()));
-                    Some(session)
-                }
-                None => None,
+                "clientCapabilities": {},
+                "clientInfo": {"name": "crewvela", "title": "CrewVela", "version": env!("CARGO_PKG_VERSION")}
+            }))?;
+            anyhow::ensure!(initialized["protocolVersion"] == 1, "ACP 协议版本不兼容");
+            if claude {
+                anyhow::ensure!(initialized["agentInfo"]["version"] == "0.63.0",
+                    "Claude ACP 尚未验证该版本的受限模型目录接口（需要 0.63.0）");
             }
-        } else if let Some(session_id) = resume_session_id.filter(|value| !value.trim().is_empty()) {
-            if can_load {
-                let mut params = catalog_session_params(cwd, &mcp_servers, research);
-                params["sessionId"] = json!(session_id);
-                match connection.request("session/load", params, START_TIMEOUT, None) {
-                    Ok(mut session) => {
-                        if session.get("sessionId").and_then(Value::as_str).is_none() {
-                            if let Some(object) = session.as_object_mut() { object.insert("sessionId".into(), session_id.into()); }
-                        }
-                        Some(session)
-                    }
-                    Err(error) if exact_resume => return Err(error.context("无法恢复原会话")),
-                    Err(_) => None,
-                }
-            } else if exact_resume {
-                return Err(anyhow!("原生 ACP 未提供 session/load，无法恢复原会话"));
-            } else { None }
-        } else {
-            None
-        };
-        let resumed = loaded_session.is_some();
-        let session = match loaded_session {
-            Some(session) => session,
-            None => connection.request(
-                "session/new",
-                catalog_session_params(cwd, &mcp_servers, research),
-                START_TIMEOUT,
-                None,
-            )?,
-        };
-        connection.session_id = session
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .context("ACP Agent 未返回 sessionId")?
-            .to_string();
-        connection.config_options = session
-            .get("configOptions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        let available_modes = session
-            .pointer("/modes/availableModes")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let current_mode = session.pointer("/modes/currentModeId").and_then(Value::as_str);
-        let current_full_access = matches!(current_mode, Some("bypassPermissions" | "agent-full-access"));
-        let negotiated_mode =
-            if matches!(adapter, ManagedAcpKind::DeepSeekHarness | ManagedAcpKind::Antigravity) || mode_candidates.is_empty() {
-                None
-            } else {
-                let mode_id = mode_candidates
-                    .iter()
-                    .find(|candidate| {
-                        available_modes
-                            .iter()
-                            .any(|mode| mode.get("id").and_then(Value::as_str) == Some(**candidate))
-                    })
-                    .copied();
-                match (mode_id, strict_mode) {
-                    (Some(mode_id), _) => Some(mode_id),
-                    (None, true) => {
-                        return Err(anyhow!(
-                            "{} ACP Adapter 不支持所需权限模式",
-                            adapter.label()
-                        ));
-                    }
-                    // 交互式会话容忍模式缺失：保持受限模式继续，而不是启动失败
-                    (None, false) if current_full_access => {
-                        return Err(anyhow!("{} ACP Adapter 当前处于完全权限模式且不支持请求的受限模式，已拒绝继续", adapter.label()));
-                    }
-                    (None, false) => None,
-                }
-            };
-        if let Some(mode_id) = negotiated_mode {
-            if current_mode != Some(mode_id) {
-                let session_id = connection.session_id.clone();
-                let set_mode = connection.request(
-                    "session/set_mode",
-                    json!({ "sessionId": session_id, "modeId": mode_id }),
-                    START_TIMEOUT,
-                    None,
-                );
-                if strict_mode || current_full_access {
-                    set_mode.context("ACP 权限模式切换失败，无法确认已降权，已拒绝继续")?;
-                    connection.full_permissions =
-                        matches!(mode_id, "bypassPermissions" | "agent-full-access");
-                } else {
-                    // 仅已知当前非完全权限时允许交互会话保留原权限模式。
-                    connection.full_permissions = set_mode.is_ok()
-                        && matches!(mode_id, "bypassPermissions" | "agent-full-access");
-                }
-            } else {
-                connection.full_permissions =
-                    matches!(mode_id, "bypassPermissions" | "agent-full-access");
+            let mut params = json!({"cwd": cwd, "mcpServers": []});
+            if claude {
+                params["_meta"] = json!({"claudeCode":{"options":{
+                    "tools": [], "settingSources": [], "strictMcpConfig": true,
+                    "settings":{"disableAllHooks": true},
+                    "disallowedTools":["Bash","Edit","Write","NotebookEdit","Agent","Task","Skill","WebSearch","WebFetch","Read","Glob","Grep"],
+                    "extraArgs":{"disable-slash-commands":""}
+                }}});
             }
-        }
-        if adapter == ManagedAcpKind::Antigravity && !mode_candidates.is_empty() {
-            let option = connection.config_options.iter().find(|item| item["id"] == "mode")
-                .context("Antigravity CLI 未公开权限模式")?;
-            let desired = if mode_candidates.contains(&"auto") &&
-                option["options"].as_array().is_some_and(|choices| choices.iter().any(|choice| choice["value"] == "auto"))
-            { "auto" } else { "default" };
-            let is_selected = |options: &[Value]| {
-                options.iter().any(|item| item["id"] == "mode" && item["currentValue"] == desired)
-            };
-            if !is_selected(&connection.config_options) {
-                let options = connection.set_config_option("mode", desired)?;
-                anyhow::ensure!(is_selected(&options), "Antigravity CLI 未确认 {desired} 权限模式");
+            let session = client.request("session/new", params)?;
+            client.session_id = session["sessionId"].as_str().context("ACP Agent 未返回 sessionId")?.into();
+            if let Some(options) = session["configOptions"].as_array() {
+                client.config_options = options.clone();
             }
-        }
-        connection.drain_updates(Duration::from_millis(750), None)?;
-        connection.ensure_clear_command();
-        connection.last_start_resumed = resumed;
-        Ok(())
+            let deadline = Instant::now() + Duration::from_millis(750);
+            loop {
+                match client.messages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(frame) => client.handle_message(&frame?)?,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Err(client.disconnected()),
+                }
+                if Instant::now() >= deadline { break; }
+            }
+            Ok(())
         })();
-        if let Err(error) = configured {
-            if let Err(stop_error) = connection.stop_checked() {
-                // Keep the whole owner alive. The registry also retains its root
-                // identity, so cleanup failure cannot become a fallback launch.
-                quarantine_acp_connection(connection);
-                return Err(stop_error);
-            }
+        if let Err(error) = result {
+            client.stop()?;
             return Err(error);
         }
-        Ok(connection)
+        Ok(client)
     }
 
-    fn status(&mut self, resumed: bool) -> Result<AcpStatus> {
-        self.drain_updates(Duration::from_millis(20), None)?;
-        self.ensure_clear_command();
-        Ok(self.snapshot(resumed))
-    }
-
-    fn prompt(&mut self, message: &str) -> Result<AcpPromptResult> {
-        self.prompt_cancellable(message, None)
-    }
-
-    fn prompt_cancellable(
-        &mut self,
-        message: &str,
-        cancellation: Option<&AtomicBool>,
-    ) -> Result<AcpPromptResult> {
-        let message = message.trim();
-        if message.is_empty() {
-            return Err(anyhow!("ACP 消息不能为空"));
-        }
-        self.prompt_content_cancellable(vec![json!({"type":"text","text":message})], cancellation)
-    }
-
-    fn prompt_content_cancellable(
-        &mut self,
-        content: Vec<Value>,
-        cancellation: Option<&AtomicBool>,
-    ) -> Result<AcpPromptResult> {
-        let session_id = self.session_id.clone();
-        let mut collector = PromptCollector::default();
-        let response = self.request_cancellable(
-            "session/prompt",
-            json!({
-                "sessionId": session_id,
-                "prompt": content
-            }),
-            PROMPT_TIMEOUT,
-            Some(&mut collector),
-            cancellation,
-        )?;
-        let cancelled = response.get("stopReason").and_then(Value::as_str) == Some("cancelled");
-        self.drain_updates(Duration::from_millis(120), Some(&mut collector))?;
-        self.ensure_clear_command();
-        if !cancelled && self.adapter_kind == ManagedAcpKind::Codex {
-            if let Some(failure) = response.pointer("/_meta/jetbrains/air/sessionFailure") {
-                if failure.get("severity").and_then(Value::as_str) == Some("error") {
-                    let title = failure.get("title").and_then(Value::as_str).unwrap_or("未返回失败详情");
-                    // Only decode a typed failure's title, never scan legitimate assistant text.
-                    let payload = serde_json::from_str::<Value>(title).ok();
-                    let detail = payload.as_ref().and_then(|value| value.pointer("/error/message"))
-                        .and_then(Value::as_str).unwrap_or(title);
-                    let code = payload.as_ref().and_then(|value| value.pointer("/error/code"))
-                        .and_then(Value::as_str).or_else(|| failure.get("category").and_then(Value::as_str))
-                        .unwrap_or("unknown");
-                    return Err(anyhow!("Codex 请求失败（{code}）：{detail}"));
-                }
-            }
-        }
-        Ok(AcpPromptResult {
-            text: collector.text.trim().to_string(),
-            commands: self.commands.clone(),
-            cancelled,
-            stop_reason: response.get("stopReason").and_then(Value::as_str).map(str::to_owned),
-        })
-    }
-
-    pub(crate) fn set_update_handler(&mut self, handler: Box<dyn FnMut(&Value) + Send>) {
-        self.update_handler = Some(handler);
-    }
-
-    pub(crate) fn config_options(&self) -> &[Value] {
-        &self.config_options
-    }
-
-    pub(crate) fn context_usage(&self) -> Option<Option<AcpContextUsage>> {
-        self.context_usage_reported.then(|| self.context_usage.clone())
-    }
-
-    pub(crate) fn goal(&self) -> Option<Option<CodexGoal>> {
-        self.goal_reported.then(|| self.goal.clone())
-    }
-
-    pub(crate) fn goal_handle(&self) -> Option<CodexGoalHandle> {
-        self.goal_supported.then(|| self.codex_control_handle())
-    }
-
-    fn codex_control_handle(&self) -> CodexGoalHandle {
-        CodexGoalHandle { stdin: Arc::clone(&self.stdin), session_id: self.session_id.clone(), replies: Arc::clone(&self.goal_replies) }
-    }
-
-    pub(crate) fn commands(&self) -> &[AcpCommand] {
-        &self.commands
-    }
-
-    /// 本次 spawn 是否通过 session/load 恢复了上游会话（而非回退 session/new）。
-    pub(crate) fn resumed(&self) -> bool {
-        self.last_start_resumed
-    }
-
-    pub(crate) fn cancel_handle(&self) -> AcpCancelHandle {
-        AcpCancelHandle {
-            stdin: Arc::clone(&self.stdin),
-            session_id: self.session_id.clone(),
-        }
-    }
-
-    pub(crate) fn set_deepseek_model(&mut self, value: &str) -> Result<Vec<Value>> {
-        let selected = resolve_deepseek_model(&self.config_options, value)?;
-        self.set_config_option("model", &selected)
-    }
+    pub(crate) fn config_options(&self) -> &[Value] { &self.config_options }
 
     pub(crate) fn set_config_option(&mut self, id: &str, value: &str) -> Result<Vec<Value>> {
-        let root = self.config_options.iter().find(|option| option["id"] == id).context("ACP Agent 未公开此配置选项")?;
-        fn contains(options: &Value, value: &str) -> bool {
-            options.as_array().is_some_and(|options| options.iter().any(|option| option["value"] == value || contains(&option["options"], value)))
-        }
-        if !contains(&root["options"], value) { return Err(anyhow!("ACP 配置值不在已公开选项中")); }
-        let result = self.request(
-            "session/set_config_option",
-            json!({"sessionId": self.session_id, "configId": id, "value": value}),
-            START_TIMEOUT,
-            None,
-        )?;
-        if let Some(options) = result.get("configOptions").and_then(Value::as_array) {
+        let response = self.request("session/set_config_option",
+            json!({"sessionId": self.session_id, "configId": id, "value": value}))?;
+        if let Some(options) = response["configOptions"].as_array() {
             self.config_options = options.clone();
         }
         Ok(self.config_options.clone())
     }
 
-    pub(crate) fn prompt_interactive(
-        &mut self,
-        message: &str,
-        cancellation: &AtomicBool,
-    ) -> Result<AcpPromptResult> {
-        self.prompt_cancellable(message, Some(cancellation))
+    pub(crate) fn stop(mut self) -> Result<()> {
+        let result = if self.identity.is_verified() { Ok(()) } else { stop_child_checked(&mut self.child) }
+            .and_then(|()| self.child.wait().map(|_| ()).map_err(|error| anyhow!(UnverifiedStop(format!("回收 ACP 探测进程失败：{error}")))));
+        if result.is_err() { quarantine_acp_connection(self); }
+        result
     }
 
-    pub(crate) fn native_control(&self, action: &str, value: &str) -> Result<Value> {
-        self.native_control.as_ref().context("Harness 控制插件未连接")?.request(&self.session_id, action, value)
+    fn disconnected(&self) -> anyhow::Error {
+        let diagnostics = self.stderr.lock().map(|tail| tail.clone()).unwrap_or_default();
+        anyhow!("ACP 模型探测进程已退出：{diagnostics}")
     }
 
-    pub(crate) fn native_control_handle(&self) -> Option<crate::harness_control::HarnessControl> { self.native_control.clone() }
-
-    pub(crate) fn poll_native_updates(&mut self) -> Result<()> {
-        self.drain_updates(Duration::from_millis(5), None)
-    }
-
-    pub(crate) fn codex_plugins(&mut self) -> Result<Value> {
-        if !self.plugin_supported { return Err(anyhow!("当前 Codex 适配器不支持原生插件引用；请使用 CrewVela 锁定的适配器")); }
-        self.request("_crewvela/plugins", json!({"sessionId": self.session_id}), Duration::from_secs(30), None)
-    }
-
-    pub(crate) fn prompt_content_interactive(
-        &mut self, content: Vec<Value>, cancellation: &AtomicBool,
-    ) -> Result<AcpPromptResult> {
-        self.prompt_content_cancellable(content, Some(cancellation))
-    }
-
-    pub(crate) fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
-    pub(crate) fn cwd(&self) -> &str {
-        &self.cwd
-    }
-
-    pub(crate) fn stop_checked(&mut self) -> Result<()> {
-        if !self._process_identity.is_verified() { stop_child_checked(&mut self.child)?; }
-        self.child.wait().map_err(|error| anyhow!(UnverifiedStop(format!("回收ACP首领失败：{error}"))))?;
-        let _ = self.process_id.compare_exchange(self.child.id(), 0, Ordering::AcqRel, Ordering::Acquire);
+    fn write(&mut self, message: Value) -> Result<()> {
+        serde_json::to_writer(&mut self.stdin, &message)?;
+        self.stdin.write_all(b"\n")?;
+        self.stdin.flush()?;
         Ok(())
     }
 
-    pub(crate) fn terminate(&self) {
-        terminate_acp_process(&self.process_id);
-    }
-
-    pub(crate) fn has_exited(&mut self) -> Result<bool> {
-        Ok(try_wait_child_preserving_identity(&mut self.child)?.is_some())
-    }
-    fn snapshot(&self, resumed: bool) -> AcpStatus {
-        AcpStatus {
-            connected: true,
-            session_id: self.session_id.clone(),
-            cwd: self.cwd.clone(),
-            agent_name: self.agent_name.clone(),
-            agent_version: self.agent_version.clone(),
-            full_permissions: self.full_permissions,
-            resumed,
-            commands: self.commands.clone(),
-            config_options: self.config_options.clone(),
-        }
-    }
-
-    fn request(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-        collector: Option<&mut PromptCollector>,
-    ) -> Result<Value> {
-        self.request_cancellable(method, params, timeout, collector, None)
-    }
-
-    fn request_cancellable(
-        &mut self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-        mut collector: Option<&mut PromptCollector>,
-        cancellation: Option<&AtomicBool>,
-    ) -> Result<Value> {
-        let watch_opencode_failure = self.adapter_kind == ManagedAcpKind::OpenCode && method == "session/prompt";
-        if watch_opencode_failure {
-            // Previous turns/startup diagnostics must not reject a fresh prompt.
-            self.stderr.lock().map_err(|_| anyhow!("OpenCode 错误状态锁损坏"))?.clear();
-        }
+    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
-        self.write(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params
-        }))?;
-        let started = Instant::now();
+        self.write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        let deadline = Instant::now() + START_TIMEOUT;
         loop {
-            if cancellation.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                if !self.session_id.is_empty() {
-                    self.write(cancel_notification(&self.session_id))?;
-                }
-                return Err(anyhow!("ACP Agent 任务已取消"));
-            }
-            if watch_opencode_failure {
-                let failure = opencode_terminal_prompt_failure(
-                    &self.stderr.lock().map_err(|_| anyhow!("OpenCode 错误状态锁损坏"))?, &self.session_id,
-                );
-                if let Some(message) = failure { return Err(anyhow!(message)); }
-            }
-            let remaining = timeout
-                .checked_sub(started.elapsed())
-                .ok_or_else(|| anyhow!("ACP 请求超时：{method}"))?;
-            let wait = if cancellation.is_some() || watch_opencode_failure {
-                remaining.min(Duration::from_millis(100))
-            } else {
-                remaining
+            let remaining = deadline.checked_duration_since(Instant::now())
+                .with_context(|| format!("ACP 模型探测请求超时：{method}"))?;
+            let message = match self.messages.recv_timeout(remaining) {
+                Ok(message) => message?,
+                Err(mpsc::RecvTimeoutError::Timeout) => return Err(anyhow!("ACP 模型探测请求超时：{method}")),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(self.disconnected()),
             };
-            let line = match self.messages.recv_timeout(wait) {
-                Ok(line) => line,
-                Err(mpsc::RecvTimeoutError::Timeout) if wait < remaining => continue,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    return Err(anyhow!("ACP 请求超时：{method}"));
+            if message.get("method").is_none() && message["id"] == id {
+                if let Some(error) = message.get("error") {
+                    return Err(anyhow!("ACP 模型探测请求失败：{error}"));
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(anyhow!("ACP 适配器已退出：{}", self.stderr_text()));
-                }
-            };
-            let value: Value = serde_json::from_str(&line)
-                .with_context(|| format!("ACP 返回了无效 JSON：{line}"))?;
-            // 双向 JSON-RPC 各自分配请求 ID；同号的 Agent 权限请求不是本次响应。
-            if value.get("method").is_none()
-                && (value.get("result").is_some() || value.get("error").is_some())
-                && value.get("id").and_then(Value::as_u64) == Some(id)
-            {
-                if let Some(error) = value.get("error") {
-                    if error.get("code").and_then(Value::as_i64) == Some(-32800) {
-                        return Ok(json!({ "stopReason": "cancelled" }));
-                    }
-                    return Err(anyhow!("ACP 请求失败：{error}"));
-                }
-                return Ok(value.get("result").cloned().unwrap_or(Value::Null));
+                return message.get("result").cloned().context("ACP 模型探测响应缺少结果");
             }
-            self.handle_message(&value, collector.as_deref_mut(), cancellation)?;
-        }
-    }
-    fn drain_updates(
-        &mut self,
-        idle: Duration,
-        mut collector: Option<&mut PromptCollector>,
-    ) -> Result<()> {
-        loop {
-            match self.messages.recv_timeout(idle) {
-                Ok(line) => {
-                    let value: Value = serde_json::from_str(&line)
-                        .with_context(|| format!("ACP 返回了无效 JSON：{line}"))?;
-                    self.handle_message(&value, collector.as_deref_mut(), None)?;
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => return Ok(()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(anyhow!("ACP 适配器已退出：{}", self.stderr_text()))
-                }
-            }
+            self.handle_message(&message)?;
         }
     }
 
-    fn handle_message(
-        &mut self,
-        value: &Value,
-        collector: Option<&mut PromptCollector>,
-        cancellation: Option<&AtomicBool>,
-    ) -> Result<()> {
-        if value.get("method").is_none() && (value.get("result").is_some() || value.get("error").is_some()) {
-            if let Some(id) = value.get("id").and_then(Value::as_str) {
-                if let Some(reply) = self.goal_replies.lock().map_err(|_| anyhow!("Codex 目标响应锁已损坏"))?.remove(id) {
-                    let _ = reply.send(value.clone());
-                    return Ok(());
-                }
-            }
-        }
-        if value.get("method").and_then(Value::as_str) == Some("session/request_permission")
-            && value.get("id").is_some()
-        {
-            let mut enriched = value.clone();
-            if let Some(id) = value
-                .pointer("/params/toolCall/toolCallId")
-                .and_then(Value::as_str)
-            {
-                if let Some(cached) = self.tool_calls.get(id).and_then(Value::as_object) {
-                    if let Some(tool_call) = enriched
-                        .pointer_mut("/params/toolCall")
-                        .and_then(Value::as_object_mut)
-                    {
-                        for (key, detail) in cached {
-                            tool_call
-                                .entry(key.clone())
-                                .or_insert_with(|| detail.clone());
-                        }
+    fn handle_message(&mut self, message: &Value) -> Result<()> {
+        match message["method"].as_str() {
+            Some("session/update") => {
+                let update = &message["params"]["update"];
+                if update["sessionUpdate"] == "config_option_update" {
+                    if let Some(options) = update["configOptions"].as_array() {
+                        self.config_options = options.clone();
                     }
                 }
             }
-            let allow = if let Some(handler) = self.permission_handler.as_mut() {
-                handler(&enriched, cancellation)?
-            } else {
-                self.auto_approve_permissions
-            };
-            let option = if allow && self.adapter_kind == ManagedAcpKind::DeepSeekHarness {
-                value
-                    .pointer("/params/options")
-                    .and_then(Value::as_array)
-                    .and_then(|options| {
-                        options.iter().find(|option| {
-                            option.get("kind").and_then(Value::as_str) == Some("allow_once")
-                        })
-                    })
-                    .and_then(|option| option.get("optionId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            } else {
-                choose_permission_option(value, allow)
-            };
-            let outcome = match option {
-                Some(option_id) => json!({ "outcome": "selected", "optionId": option_id }),
-                // 没有匹配选项时回 cancelled（拒绝语义），而不是让请求报错或误选 allow
-                None => json!({ "outcome": "cancelled" }),
-            };
-            return self.write(json!({
-                "jsonrpc": "2.0",
-                "id": value.get("id").cloned().unwrap_or(Value::Null),
-                "result": { "outcome": outcome }
-            }));
-        }
-        if value.get("method").and_then(Value::as_str) == Some("session/update") {
-            if let Some(update) = value.pointer("/params/update") {
-                let current_prompt_echo = update["sessionUpdate"] != "user_message_chunk"
-                    || (collector.is_some() && value.pointer("/params/sessionId").and_then(Value::as_str) == Some(self.session_id.as_str()));
-                self.apply_update(update, collector);
-                if let Some(handler) = self.update_handler.as_mut().filter(|_| current_prompt_echo) {
-                    handler(update);
-                }
+            Some("session/request_permission") if message.get("id").is_some() => {
+                self.write(json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": {"outcome": "cancelled"}}}))?;
             }
-            return Ok(());
-        }
-        if value.get("method").is_some() && value.get("id").is_some() {
-            self.write(json!({
-                "jsonrpc": "2.0",
-                "id": value.get("id").cloned().unwrap_or(Value::Null),
-                "error": { "code": -32601, "message": "CrewVela 不支持该 ACP Client 方法" }
-            }))?;
-        }
-        Ok(())
-    }
-
-    fn apply_update(&mut self, update: &Value, collector: Option<&mut PromptCollector>) {
-        if self.adapter_kind == ManagedAcpKind::DeepSeekHarness
-            && matches!(
-                update.get("sessionUpdate").and_then(Value::as_str),
-                Some("tool_call" | "tool_call_update")
-            )
-        {
-            if let (Some(id), Some(details)) = (
-                update.get("toolCallId").and_then(Value::as_str),
-                update.as_object(),
-            ) {
-                let cached = self
-                    .tool_calls
-                    .entry(id.into())
-                    .or_insert_with(|| json!({}));
-                if let Some(cached) = cached.as_object_mut() {
-                    cached.extend(details.clone());
-                }
-            }
-        }
-        if update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
-            && matches!(
-                update.get("status").and_then(Value::as_str),
-                Some("completed" | "failed")
-            )
-        {
-            if let Some(tool_call_id) = update.get("toolCallId").and_then(Value::as_str) {
-                self.tool_calls.remove(tool_call_id);
-            }
-        }
-        match update.get("sessionUpdate").and_then(Value::as_str) {
-            Some("session_info_update") if self.adapter_kind == ManagedAcpKind::Codex => {
-                if let Some(goal) = update.pointer("/_meta/goal") {
-                    self.goal_reported = true;
-                    self.goal = parse_codex_goal(goal);
-                }
-            }
-            Some("usage_update") if self.adapter_kind == ManagedAcpKind::Codex => {
-                self.context_usage_reported = true;
-                self.context_usage = parse_context_usage(update);
-            }
-            Some("available_commands_update") => {
-                self.commands = parse_commands(update);
-                self.ensure_clear_command();
-            }
-            Some("config_option_update") => {
-                if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
-                    if self.adapter_kind == ManagedAcpKind::Codex
-                        && context_model(&self.config_options) != context_model(options)
-                    {
-                        self.context_usage = None;
-                        self.context_usage_reported = true;
-                    }
-                    self.config_options = options.clone();
-                }
-            }
-            Some("agent_message_chunk") => {
-                if let (Some(collector), Some(text)) = (
-                    collector,
-                    update.pointer("/content/text").and_then(Value::as_str),
-                ) {
-                    collector.push_text(text);
-                }
+            Some(_) if message.get("id").is_some() => {
+                self.write(json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "Unsupported catalog client method"}}))?;
             }
             _ => {}
         }
+        Ok(())
     }
+}
 
-    fn ensure_clear_command(&mut self) {
-        if self.adapter_kind == ManagedAcpKind::DeepSeekHarness {
-            return;
+fn load_claude_catalog_env(command: &mut Command) -> Result<()> {
+    // Read existing inert provider/model settings, excluding hooks, extensions,
+    // credential helpers and executable configuration.
+    let directory = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|root| root.join(".claude")))
+        .context("无法找到 Claude 用户认证配置目录")?;
+    match std::fs::read_to_string(directory.join("settings.json")) {
+        Ok(source) => {
+            let settings: Value = serde_json::from_str(source.trim_start_matches('\u{feff}'))
+                .context("Claude 用户配置不是有效 JSON")?;
+            command.envs(research_provider_env(&settings)?);
         }
-        if self.commands.iter().any(|command| command.name == "clear") {
-            return;
-        }
-        self.commands.push(AcpCommand {
-            name: "clear".to_string(),
-            description: "清空当前 Claude Code 上下文并开始新会话".to_string(),
-            input_hint: None,
-        });
-        self.commands
-            .sort_by(|left, right| left.name.cmp(&right.name));
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("读取 Claude 既有认证配置失败"),
     }
-
-    fn write(&mut self, value: Value) -> Result<()> {
-        write_to_stdin(&self.stdin, value)
-    }
-
-    fn stderr_text(&mut self) -> String {
-        let status = try_wait_child_preserving_identity(&mut self.child).ok().flatten();
-        let log = self
-            .stderr
-            .lock()
-            .map(|value| value.trim().to_string())
-            .unwrap_or_default();
-        if self.adapter_kind == ManagedAcpKind::OpenCode {
-            // --print-logs can include provider headers and URLs. Expose only
-            // the classified failure, never the captured raw stderr buffer.
-            let reason = opencode_terminal_prompt_failure(&log, &self.session_id)
-                .unwrap_or("OpenCode ACP 连接已关闭，请检查本机 OpenCode 日志后恢复会话");
-            return status.map_or_else(|| reason.to_string(), |status| format!("进程 {status}；{reason}"));
-        }
-        match (status, log.is_empty()) {
-            (Some(status), false) => format!("进程 {status}；{log}"),
-            (Some(status), true) => format!("进程 {status}"),
-            (None, false) => log,
-            (None, true) => "连接已关闭".to_string(),
-        }
-    }
+    Ok(())
 }
 
 /// Transfer must retain process identity until its tree termination is verified.
@@ -1433,24 +419,6 @@ pub(crate) fn stop_child_checked(child: &mut Child) -> Result<()> {
 
 static PROCESS_STOP_GATES: std::sync::LazyLock<Mutex<HashMap<usize, std::sync::Weak<Mutex<()>>>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) fn terminate_acp_process_checked(process_id: &AtomicU32) -> Result<()> {
-    let gate = {
-        let mut gates = PROCESS_STOP_GATES.lock().map_err(|_| anyhow!(UnverifiedStop("停止状态锁异常".into())))?;
-        gates.retain(|_, gate| gate.strong_count() != 0);
-        let key = process_id as *const AtomicU32 as usize;
-        match gates.get(&key).and_then(std::sync::Weak::upgrade) {
-            Some(gate) => gate,
-            None => { let gate = Arc::new(Mutex::new(())); gates.insert(key, Arc::downgrade(&gate)); gate },
-        }
-    };
-    let _guard = gate.lock().map_err(|_| anyhow!(UnverifiedStop("停止状态锁异常".into())))?;
-    let pid = process_id.load(Ordering::Acquire);
-    if pid == 0 { return Ok(()); }
-    terminate_process_tree_checked(pid)?;
-    let _ = process_id.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire);
-    Ok(())
-}
-
 /// PID-only callers must resolve a spawn-time owned identity, never reopen a PID.
 pub(crate) fn terminate_process_tree_checked(pid: u32) -> Result<()> {
     #[cfg(windows)] {
@@ -1515,187 +483,6 @@ fn stop_process_handle_inner(root: std::os::windows::io::BorrowedHandle<'_>) -> 
     Ok(())
 }
 
-pub(crate) fn terminate_acp_process(process_id: &AtomicU32) {
-    if let Err(error) = terminate_acp_process_checked(process_id) {
-        eprintln!("[crewvela] 停止未确认，保留PID及spawn身份：{error:#}");
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct AcpCancelHandle {
-    stdin: Arc<Mutex<ChildStdin>>,
-    session_id: String,
-}
-
-/// Uses the connection's sole reader to route replies while prompt/permission
-/// processing continues. Control writes never wait on the connection mutex.
-#[derive(Clone)]
-pub(crate) struct CodexGoalHandle {
-    stdin: Arc<Mutex<ChildStdin>>,
-    session_id: String,
-    replies: GoalReplies,
-}
-
-impl CodexGoalHandle {
-    pub(crate) fn submit(&self, action: &str, objective: Option<&str>) -> Result<CodexGoalReply> {
-        if !matches!(action, "set" | "pause" | "resume" | "clear") { return Err(anyhow!("不支持的 Codex 目标操作")); }
-        let mut params = json!({ "sessionId": self.session_id, "action": action });
-        if let Some(objective) = objective { params["objective"] = json!(objective); }
-        self.submit_request(CODEX_GOAL_METHOD, params)
-    }
-
-    fn submit_request(&self, method: &str, params: Value) -> Result<CodexGoalReply> {
-        let id = format!("crewvela-codex-control-{}", uuid::Uuid::new_v4());
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.replies.lock().map_err(|_| anyhow!("Codex 请求响应锁已损坏"))?.insert(id.clone(), sender);
-        let reply = CodexGoalReply { id: id.clone(), receiver, replies: Arc::clone(&self.replies) };
-        write_to_stdin(&self.stdin, json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
-        Ok(reply)
-    }
-}
-
-pub(crate) struct CodexGoalReply {
-    id: String,
-    receiver: mpsc::Receiver<Value>,
-    replies: GoalReplies,
-}
-
-impl CodexGoalReply {
-    pub(crate) fn wait(self, timeout: Duration) -> Result<()> {
-        self.receiver.recv_timeout(timeout).map_err(|error| anyhow!("Codex 目标请求未完成：{error}")).and_then(|response| {
-            if let Some(error) = response.get("error") { Err(anyhow!("Codex 目标操作失败：{error}")) } else { Ok(()) }
-        })
-    }
-}
-
-impl Drop for CodexGoalReply {
-    fn drop(&mut self) { if let Ok(mut replies) = self.replies.lock() { replies.remove(&self.id); } }
-}
-
-impl AcpCancelHandle {
-    pub(crate) fn cancel(&self) -> Result<()> {
-        write_to_stdin(&self.stdin, cancel_notification(&self.session_id))
-    }
-}
-
-fn cancel_notification(session_id: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "method": "session/cancel",
-        "params": { "sessionId": session_id }
-    })
-}
-
-fn write_to_stdin(stdin: &Arc<Mutex<ChildStdin>>, value: Value) -> Result<()> {
-    let mut stdin = stdin.lock().map_err(|_| anyhow!("ACP stdin 锁已损坏"))?;
-    serde_json::to_writer(&mut *stdin, &value).context("写入 ACP 请求失败")?;
-    stdin.write_all(b"\n").context("写入 ACP 换行失败")?;
-    stdin.flush().context("刷新 ACP 请求失败")
-}
-
-#[derive(Clone, Default)]
-pub struct AcpManager {
-    inner: Arc<Mutex<Option<AcpConnection>>>,
-    process_id: Arc<AtomicU32>,
-    cancel_handle: Arc<Mutex<Option<AcpCancelHandle>>>,
-}
-
-impl AcpManager {
-    pub fn start(&self, cwd: &str, resume_session_id: Option<&str>) -> Result<AcpStatus> {
-        let mut state = self.inner.lock().map_err(|_| anyhow!("ACP 状态锁已损坏"))?;
-        if let Some(connection) = state.as_mut() {
-            if connection.cwd == cwd {
-                return connection.status(true);
-            }
-        }
-        let connection =
-            AcpConnection::spawn(cwd, resume_session_id, Arc::clone(&self.process_id))?;
-        let cancel_handle = AcpCancelHandle {
-            stdin: Arc::clone(&connection.stdin),
-            session_id: connection.session_id.clone(),
-        };
-        *state = Some(connection);
-        *self
-            .cancel_handle
-            .lock()
-            .map_err(|_| anyhow!("ACP 取消状态锁已损坏"))? = Some(cancel_handle);
-        let resumed = state
-            .as_ref()
-            .is_some_and(|connection| connection.last_start_resumed);
-        state.as_mut().context("ACP 会话启动失败")?.status(resumed)
-    }
-
-    pub fn new_session(&self, cwd: &str) -> Result<AcpStatus> {
-        let mut state = self.inner.lock().map_err(|_| anyhow!("ACP 状态锁已损坏"))?;
-        *state = None;
-        *self
-            .cancel_handle
-            .lock()
-            .map_err(|_| anyhow!("ACP 取消状态锁已损坏"))? = None;
-        let connection = AcpConnection::spawn(cwd, None, Arc::clone(&self.process_id))?;
-        let cancel_handle = AcpCancelHandle {
-            stdin: Arc::clone(&connection.stdin),
-            session_id: connection.session_id.clone(),
-        };
-        *state = Some(connection);
-        *self
-            .cancel_handle
-            .lock()
-            .map_err(|_| anyhow!("ACP 取消状态锁已损坏"))? = Some(cancel_handle);
-        state.as_mut().context("ACP 会话启动失败")?.status(false)
-    }
-
-    pub fn prompt(&self, cwd: &str, message: &str) -> Result<AcpPromptResult> {
-        let mut state = self.inner.lock().map_err(|_| anyhow!("ACP 状态锁已损坏"))?;
-        let connection = state
-            .as_mut()
-            .filter(|connection| connection.cwd == cwd)
-            .ok_or_else(|| anyhow!("ACP 会话尚未启动或工作目录已变化"))?;
-        connection.prompt(message)
-    }
-
-    pub fn cancel_prompt(&self) -> Result<bool> {
-        let handle = self
-            .cancel_handle
-            .lock()
-            .map_err(|_| anyhow!("ACP 取消状态锁已损坏"))?
-            .clone();
-        let Some(handle) = handle else {
-            return Ok(false);
-        };
-        handle.cancel()?;
-        Ok(true)
-    }
-
-    /// 多智能体控制面连接是否存活（keep-awake 活跃判定用）。
-    pub fn is_running(&self) -> bool {
-        self.inner
-            .lock()
-            .map(|state| state.is_some())
-            .unwrap_or(false)
-    }
-
-    pub fn stop(&self) -> Result<()> {
-        terminate_acp_process_checked(&self.process_id)?;
-        let mut state = self.inner.lock().map_err(|_| anyhow!("ACP状态锁异常"))?;
-        if let Some(connection) = state.as_mut() { connection.stop_checked()?; }
-        *state = None;
-        *self.cancel_handle.lock().map_err(|_| anyhow!("ACP取消状态锁异常"))? = None;
-        Ok(())
-    }
-}
-
-fn catalog_session_params(cwd: &str, servers: &[Value], research: Option<ManagedResearchPolicy>) -> Value {
-    let Some(policy) = research else { return json!({"cwd":cwd,"mcpServers":servers}); };
-    json!({"cwd":cwd,"mcpServers":if policy.tools_enabled { servers.to_vec() } else { Vec::new() },
-        "_meta":{"claudeCode":{"options":{
-            "tools":[], "settingSources":[], "strictMcpConfig":true,
-            "settings":{"disableAllHooks":true},
-            "disallowedTools":["Bash","Edit","Write","NotebookEdit","Agent","Task","Skill","WebSearch","WebFetch","Read","Glob","Grep"],
-            "extraArgs":{"disable-slash-commands":""}
-        }}}})
-}
-
 fn research_provider_env(settings: &Value) -> Result<HashMap<String, String>> {
     const KEYS: &[&str] = &["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
         "ANTHROPIC_REASONING_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_EFFORT_LEVEL",
@@ -1724,8 +511,9 @@ mod conversation_policy_tests {
         let cwd = env!("CARGO_MANIFEST_DIR");
         let mut command = Command::new(which::which("node").unwrap());
         command.arg(Path::new(cwd).join("../tests/fixtures/native-harness-acp.mjs"))
-            .args(["--provider-effort", "--catalog-only", "--model-dependent-reasoning"]);
-        let catalog = catalog_from_adapter(ManagedAcpKind::DeepSeekHarness, cwd, command, Some("model-b")).unwrap();
+            .args(["--provider-effort", "--catalog-only", "--model-dependent-reasoning"])
+            .env("DSH_PERMISSION_MODE", "read-only");
+        let catalog = catalog_from_adapter(ManagedAcpKind::Kimi, cwd, command, Some("model-b")).unwrap();
         assert_eq!(catalog[0]["id"], "model");
         assert_eq!(catalog[0]["currentValue"], "model-b");
         assert_eq!(catalog[1]["category"], "thought_level");
@@ -1748,7 +536,7 @@ mod conversation_policy_tests {
 /// member's live session or attach collaboration tools just to open settings.
 pub(crate) fn conversation_model_catalog(kind: ManagedAcpKind, cwd: &str, model: Option<&str>, codex_storage: crate::codex_storage::CodexStorage) -> Result<Vec<Value>> {
     if matches!(kind, ManagedAcpKind::ClaudeCode | ManagedAcpKind::Codex) {
-        anyhow::ensure!(chat_adapter_installed(kind), "{} 的 ACP 适配器尚未就绪，请先在运行时管理中检查", kind.label());
+        anyhow::ensure!(model_adapter_installed(kind), "{} 的模型探测适配器尚未就绪，可跟随 CLI 默认启动", kind.label());
     }
     let mut command = adapter_command(kind)?;
     if kind == ManagedAcpKind::Codex {
@@ -1759,12 +547,7 @@ pub(crate) fn conversation_model_catalog(kind: ManagedAcpKind, cwd: &str, model:
 }
 
 fn catalog_from_adapter(kind: ManagedAcpKind, cwd: &str, command: Command, model: Option<&str>) -> Result<Vec<Value>> {
-    let claude = (kind == ManagedAcpKind::ClaudeCode).then_some(ManagedResearchPolicy { tools_enabled: false });
-    let modes: &[&str] = if kind == ManagedAcpKind::DeepSeekHarness { &["read-only"] } else { &[] };
-    let mut connection = AcpConnection::spawn_with_options(
-        kind, cwd, None, Vec::new(), modes, false, false,
-        Arc::new(AtomicU32::new(0)), Some(command), None, claude, false,
-    )?;
+    let mut connection = AcpConnection::start_catalog(kind, cwd, command)?;
     let catalog = (|| {
         if let Some(model) = model {
             crate::runtime::models::apply_acp(&mut connection,
@@ -1772,95 +555,8 @@ fn catalog_from_adapter(kind: ManagedAcpKind, cwd: &str, command: Command, model
         }
         Ok(connection.config_options().to_vec())
     })();
-    if let Err(error) = connection.stop_checked() {
-        quarantine_acp_connection(connection);
-        return Err(error);
-    }
+    connection.stop()?;
     catalog
-}
-
-fn resolve_deepseek_model(config_options: &[Value], model: &str) -> Result<String> {
-    let mut matches = HashSet::new();
-    let options = config_options
-        .iter()
-        .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
-        .and_then(|option| option.get("options"))
-        .and_then(Value::as_array)
-        .context("DeepSeek Harness 未公布 model 选择项")?;
-    for group in options {
-        let leaves = group
-            .get("options")
-            .and_then(Value::as_array)
-            .map(|options| options.as_slice())
-            .unwrap_or(std::slice::from_ref(group));
-        for option in leaves {
-            let Some(value) = option.get("value").and_then(Value::as_str) else {
-                continue;
-            };
-            let route: Option<Vec<String>> = serde_json::from_str(value).ok();
-            let route_match = route.as_ref().is_some_and(|parts| {
-                parts.len() == 2
-                    && (parts[1] == model || format!("{}/{}", parts[0], parts[1]) == model)
-            });
-            if value == model
-                || option.get("name").and_then(Value::as_str) == Some(model)
-                || route_match
-            {
-                matches.insert(value.to_string());
-            }
-        }
-    }
-    if matches.len() != 1 {
-        return Err(anyhow!("DeepSeek Harness 模型选择无效或有歧义：{model}；请使用已配置的 provider/model 或完整 ACP value"));
-    }
-    Ok(matches.into_iter().next().unwrap())
-}
-
-pub(crate) fn canonical_harness_directory(path: &str) -> Result<String> {
-    let canonical = Path::new(path)
-        .canonicalize()
-        .with_context(|| format!("无法解析工作目录: {path}"))?;
-    if !canonical.is_dir() {
-        return Err(anyhow!("请选择存在的工作目录后再启动 DeepSeek Harness"));
-    }
-    normalize_harness_path(&canonical)
-}
-
-pub(crate) fn normalize_harness_path(canonical: &Path) -> Result<String> {
-    let raw = canonical.to_string_lossy();
-    #[cfg(target_os = "windows")]
-    let external = harness_windows_path(&raw);
-    #[cfg(not(target_os = "windows"))]
-    let external = raw.into_owned();
-    #[cfg(target_os = "windows")]
-    if external.starts_with(r"\\?\") {
-        return Err(anyhow!("DeepSeek Harness 不支持此 Windows 设备路径，请选择盘符或 UNC 工作目录"));
-    }
-    // Removing the prefix must not resolve a trailing-dot or device name to a
-    // different directory under normal Win32 path rules.
-    if Path::new(&external).canonicalize()? != canonical {
-        return Err(anyhow!("工作目录无法安全转换为 DeepSeek Harness 支持的路径"));
-    }
-    Ok(external)
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn harness_windows_path(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
-        // Only DOS drive paths may lose this prefix. Device paths remain intact.
-        if rest.as_bytes().get(1) == Some(&b':')
-            && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-            && rest.as_bytes().get(2) == Some(&b'\\')
-        {
-            rest.to_string()
-        } else {
-            path.to_string()
-        }
-    } else {
-        path.to_string()
-    }
 }
 
 pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
@@ -1872,11 +568,6 @@ pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
     }
     if adapter == ManagedAcpKind::Codex {
         return codex_adapter_command();
-    }
-    if adapter == ManagedAcpKind::DeepSeekHarness {
-        let mut command = deepseek_command()?;
-        command.args(["--profile", "acp"]);
-        return Ok(command);
     }
     // kimi / opencode CLI 原生自带 ACP server（非 npm 适配器），不走 npx 兜底。
     if adapter == ManagedAcpKind::Kimi {
@@ -1894,7 +585,7 @@ pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
         return Ok(command);
     }
     if let Some(entry) = managed_adapter_entry(adapter) {
-        let node = crate::runtime_dependencies::node_executable().context("Claude Code Chat 需要 Node.js 22+")?;
+        let node = crate::runtime_dependencies::node_executable().context("Claude 模型探测需要 Node.js 22+")?;
         return Ok(claude_adapter_entry_command(&node, &entry));
     }
     let binary = adapter.binary();
@@ -1926,7 +617,7 @@ pub(crate) fn managed_adapter_entry(adapter: ManagedAcpKind) -> Option<PathBuf> 
     crate::runtime_dependencies::active_component(&root, &PathBuf::from("node_modules").join(name).join("dist/index.js"))
 }
 
-pub(crate) fn chat_adapter_installed(adapter: ManagedAcpKind) -> bool {
+pub(crate) fn model_adapter_installed(adapter: ManagedAcpKind) -> bool {
     if managed_adapter_entry(adapter).is_some() { return true; }
     if adapter == ManagedAcpKind::Codex { return local_codex_adapter_entry().is_some(); }
     let binary = adapter.binary();
@@ -1971,8 +662,7 @@ fn codex_adapter_command() -> Result<Command> {
         codex_npx_command(&npx, &node, &wrapper)?
     };
     // codex-acp defaults to its bundled Codex when CODEX_PATH is absent.
-    // All entry points (native chat, group chat and managed tasks/resume) must
-    // use the same installed CLI without changing the user's model or provider.
+    // Read the installed CLI catalog without switching model or provider.
     pin_codex_executable(&mut command, crate::runtime::resolve_runtime_executable_checked(
         crate::runtime::AgentRuntimeKind::Codex,
     ))?;
@@ -1994,15 +684,6 @@ fn codex_adapter_entry_command(node: &Path, wrapper: &Path, entry: &Path) -> Com
     let mut command = Command::new(node);
     command.arg(wrapper).arg(entry);
     command
-}
-
-pub(crate) fn chat_adapter_probe_command(adapter: ManagedAcpKind, node: &Path, entry: &Path) -> Result<Command> {
-    if adapter == ManagedAcpKind::ClaudeCode { return Ok(claude_adapter_entry_command(node, entry)); }
-    let wrapper = materialize_codex_wrapper_at(&crate::brand::config_dir()?.join("adapters"))?;
-    let mut command = codex_adapter_entry_command(node, &wrapper, entry);
-    pin_codex_executable(&mut command, crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::Codex))?;
-    command.env("CREWVELA_CODEX_ACP_BRIDGE", "1");
-    Ok(command)
 }
 
 fn pin_codex_executable(command: &mut Command, executable: std::result::Result<PathBuf, String>) -> Result<()> {
@@ -2048,32 +729,6 @@ fn npx_command(path: &Path) -> Result<Command> {
     Ok(Command::new(path))
 }
 
-pub(crate) fn deepseek_entry() -> Result<PathBuf> {
-    if let Some(root) = std::env::var_os("CREWVELA_DSH_ROOT").filter(|root| !root.is_empty()) {
-        let root = PathBuf::from(root);
-        let entry = root.join("apps/cli/src/bin.ts");
-        if !root.is_absolute()
-            || !entry.is_file()
-            || !root.join("node_modules/tsx/dist/esm/index.mjs").is_file()
-        {
-            return Err(anyhow!(
-                "CREWVELA_DSH_ROOT 必须指向已安装依赖的 DeepSeek Harness 源码根目录"
-            ));
-        }
-        return Ok(entry);
-    }
-    which::which("dsh").context("未找到 dsh；请安装 DeepSeek Harness CLI，或配置 CREWVELA_DSH_ROOT")
-}
-
-pub(crate) fn deepseek_executable() -> Result<PathBuf> {
-    let path = deepseek_entry()?;
-    if path.extension().is_some_and(|ext| ext == "ts") {
-        crate::runtime_dependencies::node_executable().context("DeepSeek Harness 源码启动需要 Node.js")?;
-    }
-    Ok(path)
-}
-
-/// kimi CLI 原生 ACP server 启动命令：`kimi acp`（stdio JSON-RPC，无需适配器）。
 pub(crate) fn kimi_acp_command() -> Result<Command> {
     let executable = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::KimiCode)
         .map_err(anyhow::Error::msg)?;
@@ -2090,52 +745,6 @@ pub(crate) fn opencode_acp_command() -> Result<Command> {
     Ok(command)
 }
 
-fn opencode_terminal_prompt_failure(log: &str, session_id: &str) -> Option<&'static str> {
-    if session_id.is_empty() { return None; }
-    let session_field = format!("session.id={session_id}");
-    for line in log.lines().rev() {
-        let Some((header, error)) = line.split_once(" error.error=") else { continue; };
-        if !header.starts_with("timestamp=") || !header.contains("message=\"stream error\"") { continue; }
-        let fields = header.split_ascii_whitespace().collect::<Vec<_>>();
-        if !fields.contains(&"level=ERROR") || !fields.contains(&"small=false") || !fields.contains(&session_field.as_str()) { continue; }
-        let error = error.to_ascii_lowercase();
-        // Only unambiguous terminal failures. Generic errors/429s can be retried
-        // by OpenCode and must not abort an otherwise healthy streaming turn.
-        if error.contains("free usage limit reached") {
-            return Some("OpenCode 当前模型的免费额度已用尽，本轮未生成回复。可选择其他已有的可用模型，或等待额度恢复后重试。");
-        }
-        if ["invalid api key", "invalid_api_key", "incorrect api key", "authentication failed", "unauthorized"].iter().any(|value| error.contains(value)) {
-            return Some("OpenCode 当前模型认证失败，请检查对应服务的登录或密钥配置后重试。");
-        }
-        if ["providermodelnotfounderror", "model not found", "model does not exist"].iter().any(|value| error.contains(value)) {
-            return Some("OpenCode 当前模型不存在或不可用，请检查模型配置并选择你可用的模型。");
-        }
-        if ["insufficient_quota", "insufficient balance", "credit balance is too low"].iter().any(|value| error.contains(value)) {
-            return Some("OpenCode 当前模型的服务额度或余额不足，请检查对应服务后重试。");
-        }
-    }
-    None
-}
-
-pub(crate) fn deepseek_command() -> Result<Command> {
-    let executable = deepseek_entry()?;
-    if executable.extension().is_some_and(|ext| ext == "ts") {
-        let root = executable
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-            .context("DeepSeek Harness 源码入口路径无效")?;
-        let mut command = Command::new(crate::runtime_dependencies::node_executable().context("源码启动需要 Node.js")?);
-        command
-            .arg("--import")
-            .arg(root.join("node_modules/tsx/dist/esm/index.mjs"))
-            .arg(executable);
-        Ok(command)
-    } else {
-        Ok(command_for_script(&executable))
-    }
-}
 fn command_for_script(path: &Path) -> Command {
     if cfg!(target_os = "windows")
         && path.extension().is_some_and(|extension| {
@@ -2170,178 +779,9 @@ fn capture_stderr(stderr: impl std::io::Read + Send + 'static) -> Arc<Mutex<Stri
     captured
 }
 
-pub(crate) fn parse_commands(update: &Value) -> Vec<AcpCommand> {
-    let mut commands = update
-        .get("availableCommands")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|command| {
-            let name = command.get("name")?.as_str()?.trim();
-            if name.is_empty() {
-                return None;
-            }
-            Some(AcpCommand {
-                name: name.to_string(),
-                description: command
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                input_hint: command
-                    .pointer("/input/hint")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            })
-        })
-        .collect::<Vec<_>>();
-    // 上游可能同时报告同名命令（用户技能与内置撞名，如 code-review）；
-    // 保留首个出现，菜单端再按目录分类。重复项会导致前端列表 key 冲突。
-    let mut seen = std::collections::HashSet::new();
-    commands.retain(|command| seen.insert(command.name.clone()));
-    commands
-}
-
-fn choose_permission_option(request: &Value, allow: bool) -> Option<String> {
-    let options = request.pointer("/params/options")?.as_array()?;
-    let preferred: &[&str] = if allow {
-        &["allow_always", "allow_once"]
-    } else {
-        &["reject_once", "reject_always"]
-    };
-    for kind in preferred {
-        if let Some(option) = options.iter().find(|option| {
-            option.get("kind").and_then(Value::as_str) == Some(*kind)
-                && option.get("optionId").and_then(Value::as_str).is_some()
-        }) {
-            return option
-                .get("optionId")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-        }
-    }
-    if !allow {
-        // 拒绝时绝不回退到任意（可能是 allow_*）选项，避免只读/默认模式下误批
-        return None;
-    }
-    options
-        .first()
-        .and_then(|option| option.get("optionId"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-}
-
-#[cfg(test)]
-#[path = "acp_model_routing_tests.rs"]
-mod model_routing_tests;
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn codex_acp_terminal_failure_is_not_a_successful_reply() {
-        let root = std::env::temp_dir().join(format!("acp-codex-failure-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let script = root.join("adapter.cjs");
-        // Reproduce codex-acp's legacy text fallback and negotiated terminal result.
-        std::fs::write(&script, r#"
-const rl=require('readline').createInterface({input:process.stdin});
-let typed=false;
-const send=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');
-const failure={id:'turn:error',revision:1,severity:'error',category:'invalid_request',title:JSON.stringify({type:'error',status:400,error:{type:'invalid_request_error',message:"The 'gpt-6.1-terra' model is not supported when using Codex with a ChatGPT account.",code:'model_not_found'}}),actions:[]};
-const meta=f=>({jetbrains:{air:{version:1,sessionFailure:f}}});
-rl.on('line',line=>{
- const f=JSON.parse(line); if(f.id===undefined)return;
- if(f.method==='initialize') {typed=f.params.clientCapabilities?._meta?.jetbrains?.air?.capabilities?.includes('sessionFailure');send(f.id,{protocolVersion:1,agentCapabilities:{}});}
- else if(f.method==='session/new') send(f.id,{sessionId:'fixture',modes:{currentModeId:'plan',availableModes:[{id:'plan',name:'Plan'}]}});
- else if(f.method==='session/prompt') {
-  const input=f.params.prompt[0].text;
-  const failed=input==='failure', quoted=input==='quoted', warning=input==='warning';
-  const text=failed?(typed?'':'Warning: Model metadata unavailable\n\n'+failure.title):(quoted?'Example error JSON: '+failure.title:'Real reply');
-  if(text)process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})+'\n');
-  send(f.id,{stopReason:'end_turn',...(typed&&failed?{_meta:meta(failure)}:warning?{_meta:meta({...failure,severity:'warning'})}:{})});
- } else send(f.id,{});
-});
-setInterval(()=>{},1000);
-"#).unwrap();
-        let mut command = Command::new("node");
-        command.arg(&script);
-        let mut connection = AcpConnection::spawn_adapter(
-            ManagedAcpKind::Codex, root.to_str().unwrap(), None, Vec::new(), &["plan"],
-            false, false, Arc::new(AtomicU32::new(0)), Some(command), None,
-        ).unwrap();
-        let failure = connection.prompt("failure");
-        // Always reap the owned process, even when checking the pre-fix behavior.
-        let normal = connection.prompt("normal").unwrap();
-        let quoted = connection.prompt("quoted").unwrap();
-        let warning = connection.prompt("warning").unwrap();
-        connection.stop_checked().unwrap();
-        drop(connection);
-        std::fs::remove_dir_all(root).unwrap();
-        let error = failure.err().expect("provider HTTP 400 must not become a successful reply");
-        assert!(error.to_string().contains("gpt-6.1-terra"), "{error}");
-        assert!(error.to_string().contains("not supported"), "{error}");
-        assert!(error.to_string().contains("model_not_found"), "{error}");
-        assert_eq!(normal.text, "Real reply");
-        assert!(quoted.text.starts_with("Example error JSON:"));
-        assert_eq!(warning.text, "Real reply");
-    }
-
-    #[test]
-    #[ignore = "需要本机 OpenCode 和网络，使用当前账号验证免费模型回复或额度错误反馈，不使用工具"]
-    fn real_opencode_free_model_reports_reply_or_quota_promptly() {
-        let root = std::env::temp_dir().join(format!("crewvela-opencode-diagnostic-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let mut connection = super::AcpConnection::spawn_native_opencode_chat(
-            root.to_str().unwrap(), None, Vec::new(), Box::new(|_, _| Ok(false)),
-            std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)), None,
-        ).unwrap();
-        connection.set_config_option("model", "opencode/glm-5.3-flash-free").unwrap();
-        let done = std::sync::atomic::AtomicBool::new(false);
-        let cancelled = std::sync::atomic::AtomicBool::new(false);
-        let started = std::time::Instant::now();
-        let result = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !done.load(std::sync::atomic::Ordering::Acquire) {
-                    if started.elapsed() > std::time::Duration::from_secs(25) {
-                        cancelled.store(true, std::sync::atomic::Ordering::Release);
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            });
-            let result = connection.prompt_content_interactive(vec![serde_json::json!({"type":"text","text":"Reply with exactly OK. Do not use tools."})], &cancelled);
-            done.store(true, std::sync::atomic::Ordering::Release);
-            result
-        });
-        connection.stop_checked().unwrap();
-        drop(connection);
-        std::fs::remove_dir_all(root).unwrap();
-        match result {
-            Ok(reply) => { assert!(!reply.cancelled && !reply.text.trim().is_empty()); println!("OPENCODE_LIVE_RESULT reply_present=true"); }
-            Err(error) => { assert!(error.to_string().contains("免费额度"), "unexpected diagnostic: {error}"); println!("OPENCODE_LIVE_RESULT quota_error_visible=true"); }
-        }
-        assert!(started.elapsed() < std::time::Duration::from_secs(25));
-    }
-
-    #[test]
-    fn opencode_terminal_diagnostics_are_scoped_redacted_and_do_not_abort_retryable_errors() {
-        let line = |session: &str, small: bool, error: &str| format!(
-            "timestamp=2026-11-08T00:00:00Z level=ERROR run=test message=\"stream error\" session.id={session} small={small} error.error=\"{error}\""
-        );
-        let quota = line("target", false, "Free usage limit reached. apiKey=DO_NOT_DISPLAY");
-        let visible = super::opencode_terminal_prompt_failure(&quota, "target").unwrap();
-        assert!(visible.contains("免费额度"));
-        assert!(!visible.contains("apiKey") && !visible.contains("DO_NOT_DISPLAY"));
-        for ignored in [line("target-other", false, "Free usage limit reached"), line("other", false, "Free usage limit reached"), line("target", true, "Free usage limit reached"), line("target", false, "429 rate limit, retrying"), line("target", false, "temporary stream failure"), "tool output: Free usage limit reached".into()] {
-            assert!(super::opencode_terminal_prompt_failure(&ignored, "target").is_none());
-        }
-        assert!(super::opencode_terminal_prompt_failure(&quota, "").is_none());
-        for (error, expected) in [("invalid_api_key secret", "认证失败"), ("ProviderModelNotFoundError secret", "模型不存在"), ("insufficient_quota secret", "余额不足")] {
-            let message = super::opencode_terminal_prompt_failure(&line("target", false, error), "target").unwrap();
-            assert!(message.contains(expected));
-            assert!(!message.contains("secret"));
-        }
-    }
+    use super::*;
 
     #[test]
     fn process_parent_validation_rejects_pid_reuse_and_accepts_same_lifetime_children() {
@@ -2361,7 +801,6 @@ setInterval(()=>{},1000);
         assert!(child.try_wait().unwrap().is_none());
         child.kill().unwrap(); child.wait().unwrap();
     }
-    use super::*;
 
     #[test]
     fn codex_adapter_runtime_pin_preserves_user_settings_and_rejects_missing_cli() {
@@ -2385,7 +824,7 @@ setInterval(()=>{},1000);
 
     #[test]
     #[ignore = "requires installed Codex/Node; checks the production adapter command without a model request"]
-    fn codex_managed_adapter_pins_the_same_installed_cli_as_native_chat() {
+    fn codex_catalog_adapter_pins_the_installed_cli() {
         let expected = crate::runtime::resolve_runtime_executable(
             crate::runtime::AgentRuntimeKind::Codex,
         ).expect("installed Codex fixture is required");
@@ -2524,7 +963,7 @@ process.exit(result.status??1);
 
     #[test]
     #[cfg(target_os = "windows")]
-    fn codex_acp_npx_path_with_spaces_completes_new_and_resume_handshake() {
+    fn codex_acp_npx_path_with_spaces_completes_catalog_handshake() {
         let root = std::env::temp_dir().join(format!("CrewVela ACP (&) {}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::copy(
@@ -2540,16 +979,11 @@ process.exit(result.status??1);
             "const assert = require('node:assert/strict'); assert.deepEqual(process.argv.slice(2), ['--yes', {}]); import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '../../../peer.mjs')).href);",
             serde_json::to_string(CODEX_ACP_ADAPTER_PACKAGE).unwrap(),
         )).unwrap();
-        for resume in [None, Some("codex-fake")] {
-            let mut command = npx_command(&script).unwrap();
-            command.arg("--yes").arg(CODEX_ACP_ADAPTER_PACKAGE);
-            let connection = AcpConnection::spawn_native_codex_chat(
-                root.to_str().unwrap(), resume, Vec::new(), Box::new(|_, _| Ok(false)),
-                Arc::new(AtomicU32::new(0)), Some(command),
-            ).unwrap();
-            assert_eq!(connection.session_id(), "codex-fake");
-            assert_eq!(connection.last_start_resumed, resume.is_some());
-        }
+        let mut command = npx_command(&script).unwrap();
+        command.arg("--yes").arg(CODEX_ACP_ADAPTER_PACKAGE);
+        let connection = AcpConnection::start_catalog(ManagedAcpKind::Codex, root.to_str().unwrap(), command).unwrap();
+        assert_eq!(connection.session_id, "codex-fake");
+        connection.stop().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2562,468 +996,5 @@ process.exit(result.status??1);
         assert!(error.contains("未找到 npx 的 npm 入口"));
         assert!(error.contains("Node.js/npm"));
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn harness_paths_convert_drive_and_unc_without_changing_devices() {
-        assert_eq!(harness_windows_path(r"\\?\G:\tmp"), r"G:\tmp");
-        assert_eq!(harness_windows_path(r"\\?\G:\"), r"G:\");
-        assert_eq!(harness_windows_path(r"\\?\UNC\server\share\tmp"), r"\\server\share\tmp");
-        assert_eq!(harness_windows_path(r"\\?\UNC\server\share\"), r"\\server\share\");
-        assert_eq!(harness_windows_path(r"G:\tmp"), r"G:\tmp");
-        assert_eq!(harness_windows_path(r"\\?\Volume{123}\tmp"), r"\\?\Volume{123}\tmp");
-    }
-
-    #[test]
-    fn harness_canonical_directory_keeps_directory_validation() {
-        let root = std::env::temp_dir().join(format!("harness-path-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let canonical = canonical_harness_directory(root.to_str().unwrap()).unwrap();
-        assert_eq!(Path::new(&canonical).canonicalize().unwrap(), root.canonicalize().unwrap());
-        #[cfg(target_os = "windows")]
-        assert!(!canonical.starts_with(r"\\?\"));
-        std::fs::write(root.join("file"), "file").unwrap();
-        assert!(canonical_harness_directory(root.join("file").to_str().unwrap()).is_err());
-        assert!(canonical_harness_directory(root.join("missing").to_str().unwrap()).is_err());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    #[cfg(target_os = "windows")]
-    fn deepseek_acp_normalizes_verbatim_cwd_for_new_and_resume() {
-        let verbatim = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
-        let cwd = verbatim.to_str().unwrap();
-        assert!(cwd.starts_with(r"\\?\"));
-        for resume in [None, Some("native-fake")] {
-            let mut command = Command::new(which::which("node").unwrap());
-            command.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/native-harness-acp.mjs"));
-            let connection = AcpConnection::spawn_native_deepseek_harness(
-                cwd, resume, Vec::new(), Box::new(|_, _| Ok(false)),
-                Arc::new(AtomicU32::new(0)), Some(command),
-            ).unwrap();
-            assert_eq!(connection.cwd(), canonical_harness_directory(cwd).unwrap());
-            assert_eq!(connection.session_id(), "native-fake");
-            assert_eq!(connection.last_start_resumed, resume.is_some());
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "windows")]
-    fn native_chat_stdio_mcp_servers_pass_without_http_capability() {
-        // native-harness fixture 不声明 mcpCapabilities.http。旧门禁对任何非空
-        // mcp_servers 一刀切拒启；修正后 stdio-only 条目（浏览器控制形态）应放行。
-        let cwd = env!("CARGO_MANIFEST_DIR");
-        let mut command = Command::new(which::which("node").unwrap());
-        command.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/native-harness-acp.mjs"));
-        let connection = AcpConnection::spawn_native_deepseek_harness(
-            cwd, None,
-            vec![json!({ "name": "browser-control", "command": "node", "args": ["cli.js"] })],
-            Box::new(|_, _| Ok(false)),
-            Arc::new(AtomicU32::new(0)), Some(command),
-        ).unwrap();
-        assert_eq!(connection.session_id(), "native-fake");
-    }
-
-    fn fake_deepseek(resume: Option<&str>, mode: &str, approve: bool) -> Result<AcpConnection> {
-        let mut command = Command::new(which::which("node")?);
-        command
-            .arg(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .join("tests/fixtures/deepseek-acp-agent.mjs"),
-            )
-            .arg(mode);
-        AcpConnection::spawn_adapter(
-            ManagedAcpKind::DeepSeekHarness,
-            env!("CARGO_MANIFEST_DIR"),
-            resume,
-            vec![json!({"type":"http","name":"fixture-tools","url":"http://127.0.0.1/mcp","headers":[]})],
-            &[mode],
-            approve,
-            true,
-            Arc::new(AtomicU32::new(0)),
-            Some(command),
-            None,
-        )
-    }
-
-    #[test]
-    fn deepseek_keyless_acp_roundtrip_and_resume() {
-        let mut connection = fake_deepseek(None, "workspace-write", true).unwrap();
-        let model = resolve_deepseek_model(&connection.config_options, "model-a").unwrap();
-        assert_eq!(model, r#"["test","model-a"]"#);
-        connection
-            .request(
-                "session/set_config_option",
-                json!({"sessionId": "fake", "configId": "model", "value": model}),
-                START_TIMEOUT,
-                None,
-            )
-            .unwrap();
-        assert_eq!(connection.prompt("test").unwrap().text, "approved");
-        connection
-            .request(
-                "session/close",
-                json!({"sessionId": "fake"}),
-                START_TIMEOUT,
-                None,
-            )
-            .unwrap();
-        drop(connection);
-        let mut resumed = fake_deepseek(Some("fake"), "workspace-write", false).unwrap();
-        assert!(resumed.last_start_resumed);
-        assert_eq!(resumed.session_id, "fake");
-        resumed.permission_handler = Some(Box::new(|request, _| {
-            assert_eq!(
-                request
-                    .pointer("/params/toolCall/title")
-                    .and_then(Value::as_str),
-                Some("bash")
-            );
-            assert_eq!(
-                request
-                    .pointer("/params/toolCall/rawInput/command")
-                    .and_then(Value::as_str),
-                Some("touch example.txt")
-            );
-            Ok(true)
-        }));
-        assert_eq!(resumed.prompt("test").unwrap().text, "approved");
-        assert!(fake_deepseek(Some("missing"), "workspace-write", false).is_err());
-    }
-
-    #[test]
-    fn deepseek_readonly_rejects_and_prompt_cancels() {
-        let mut connection = fake_deepseek(None, "read-only", false).unwrap();
-        assert_eq!(connection.prompt("test").unwrap().text, "rejected");
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&cancelled);
-        let thread = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            flag.store(true, Ordering::Release);
-        });
-        assert!(connection
-            .prompt_cancellable("cancel", Some(&cancelled))
-            .unwrap_err()
-            .to_string()
-            .contains("取消"));
-        thread.join().unwrap();
-    }
-
-    #[test]
-    fn deepseek_model_selection_rejects_unknown_and_ambiguous() {
-        let options = vec![json!({"id": "model", "options": [{"options": [
-            {"name": "shared", "value": "[\"a\",\"shared\"]"},
-            {"name": "shared", "value": "[\"b\",\"shared\"]"}
-        ]}]})];
-        assert!(resolve_deepseek_model(&options, "unknown").is_err());
-        assert!(resolve_deepseek_model(&options, "shared").is_err());
-        assert_eq!(
-            resolve_deepseek_model(&options, "a/shared").unwrap(),
-            "[\"a\",\"shared\"]"
-        );
-    }
-
-    #[test]
-    #[ignore = "需要安装 dsh；只握手和选择当前模型，不提交 prompt，不调用模型"]
-    fn deepseek_installed_control_surface_without_model_call() {
-        let cwd = std::env::temp_dir();
-        let cwd = cwd.to_str().unwrap();
-        let create = |resume: Option<&str>| {
-            AcpConnection::spawn_for(
-                ManagedAcpKind::DeepSeekHarness,
-                cwd,
-                resume,
-                vec![],
-                &["read-only"],
-                false,
-                true,
-                Arc::new(AtomicU32::new(0)),
-            )
-        };
-        let mut connection = create(None).unwrap();
-        let session_id = connection.session_id.clone();
-        let current = connection
-            .config_options
-            .iter()
-            .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
-            .unwrap()
-            .get("currentValue")
-            .unwrap()
-            .clone();
-        connection
-            .request(
-                "session/set_config_option",
-                json!({"sessionId": session_id, "configId": "model", "value": current}),
-                START_TIMEOUT,
-                None,
-            )
-            .unwrap();
-        connection
-            .request(
-                "session/close",
-                json!({"sessionId": session_id}),
-                START_TIMEOUT,
-                None,
-            )
-            .unwrap();
-        drop(connection);
-        let mut connection = create(Some(&session_id)).unwrap();
-        assert!(connection.last_start_resumed);
-        assert_eq!(connection.session_id, session_id);
-        connection
-            .request(
-                "session/close",
-                json!({"sessionId": session_id}),
-                START_TIMEOUT,
-                None,
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn resumed_full_access_session_cannot_continue_after_failed_downgrade() {
-        let directory = std::env::temp_dir().join(format!("acp-mode-downgrade-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let script = directory.join("peer.mjs");
-        std::fs::write(&script, r#"import readline from 'node:readline';
-const send = (id,result) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');
-for await (const line of readline.createInterface({input:process.stdin})) {
- const frame=JSON.parse(line);
- if(frame.method==='initialize') send(frame.id,{protocolVersion:1,agentCapabilities:{loadSession:true},agentInfo:{name:'mode-fixture'}});
- else if(frame.method==='session/load'||frame.method==='session/new') send(frame.id,{sessionId:'fixture-mode',modes:{currentModeId:'bypassPermissions',availableModes:[{id:'plan',name:'Plan'},{id:'bypassPermissions',name:'Full'}]}});
- else if(frame.method==='session/set_mode') process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:frame.id,error:{code:-32603,message:'fixture rejects downgrade'}})+'\n');
- else if(frame.id!==undefined) send(frame.id,{});
-}
-"#).unwrap();
-        let mut command = Command::new(which::which("node").unwrap());
-        command.arg(&script);
-        let result = AcpConnection::spawn_adapter(ManagedAcpKind::ClaudeCode,
-            directory.to_str().unwrap(), Some("fixture-mode"), Vec::new(), &["plan"], false, false,
-            Arc::new(AtomicU32::new(0)), Some(command), None);
-        assert!(result.is_err(), "known unrestricted session must not masquerade as restricted");
-        assert!(format!("{:#}", result.err().unwrap()).contains("无法确认已降权"));
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn parses_available_commands() {
-        let commands = parse_commands(&json!({
-            "sessionUpdate": "available_commands_update",
-            "availableCommands": [{
-                "name": "model",
-                "description": "Switch model",
-                "input": { "hint": "model name" }
-            }, {
-                "name": "model",
-                "description": "duplicate skill shadowing the builtin",
-                "input": { "hint": "ignored" }
-            }]
-        }));
-        assert_eq!(
-            commands,
-            vec![AcpCommand {
-                name: "model".to_string(),
-                description: "Switch model".to_string(),
-                input_hint: Some("model name".to_string()),
-            }]
-        );
-    }
-
-    #[test]
-    fn prefers_persistent_permission() {
-        let request = json!({
-            "params": {
-                "options": [
-                    { "optionId": "once", "kind": "allow_once" },
-                    { "optionId": "always", "kind": "allow_always" }
-                ]
-            }
-        });
-        assert_eq!(
-            choose_permission_option(&request, true).as_deref(),
-            Some("always")
-        );
-    }
-
-    #[test]
-    fn rejects_permissions_when_auto_approval_is_disabled() {
-        let request = json!({
-            "params": {
-                "options": [
-                    { "optionId": "once", "kind": "allow_once" },
-                    { "optionId": "reject", "kind": "reject_once" }
-                ]
-            }
-        });
-
-        assert_eq!(
-            choose_permission_option(&request, false).as_deref(),
-            Some("reject"),
-        );
-    }
-
-    #[test]
-    fn deny_never_falls_back_to_allow_options() {
-        let request = json!({
-            "params": {
-                "options": [
-                    { "optionId": "once", "kind": "allow_once" },
-                    { "optionId": "always", "kind": "allow_always" }
-                ]
-            }
-        });
-
-        assert_eq!(choose_permission_option(&request, false), None);
-        assert_eq!(
-            choose_permission_option(&request, true).as_deref(),
-            Some("always")
-        );
-    }
-
-    #[test]
-    fn collects_agent_message_chunks() {
-        let mut collector = PromptCollector::default();
-        collector.push_text("hello ");
-        collector.push_text("world");
-        assert_eq!(collector.text, "hello world");
-    }
-
-    #[test]
-    fn builds_session_cancel_notification() {
-        assert_eq!(
-            cancel_notification("session-42"),
-            json!({
-                "jsonrpc": "2.0",
-                "method": "session/cancel",
-                "params": { "sessionId": "session-42" }
-            })
-        );
-    }
-
-    #[test]
-    #[ignore = "requires the installed Claude ACP adapter, login, and network"]
-    fn executes_real_claude_prompt_without_project_context() {
-        let cwd = std::env::temp_dir().join(format!(
-            "crewvela-claude-acp-prompt-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&cwd).unwrap();
-        let mut connection = AcpConnection::spawn_for(
-            ManagedAcpKind::ClaudeCode,
-            &cwd.display().to_string(),
-            None,
-            Vec::new(),
-            &["plan"],
-            false,
-            true,
-            Arc::new(AtomicU32::new(0)),
-        )
-        .expect("Claude ACP adapter should start");
-        let result = connection
-            .prompt("Reply with exactly CREWVELA_CLAUDE_ACP_OK and do not use tools.")
-            .expect("Claude ACP prompt should complete");
-        let _ = std::fs::remove_dir_all(cwd);
-
-        assert_eq!(result.text.trim(), "CREWVELA_CLAUDE_ACP_OK");
-    }
-
-    #[test]
-    #[ignore = "requires the installed Claude ACP adapter and login"]
-    fn starts_real_claude_adapter_without_prompt() {
-        let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("project root")
-            .display()
-            .to_string();
-        let connection = AcpConnection::spawn_for(
-            ManagedAcpKind::ClaudeCode,
-            &cwd,
-            None,
-            Vec::new(),
-            &["bypassPermissions"],
-            true,
-            true,
-            Arc::new(AtomicU32::new(0)),
-        )
-        .expect("Claude ACP adapter should start");
-
-        assert!(!connection.session_id.is_empty());
-        assert!(!connection.agent_name.is_empty());
-    }
-
-    #[test]
-    #[ignore = "requires the installed Codex ACP adapter, login, and network"]
-    fn executes_real_codex_prompt_without_project_context() {
-        let cwd = std::env::temp_dir().join(format!("crewvela-acp-prompt-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&cwd).unwrap();
-        let mut connection = AcpConnection::spawn_for(
-            ManagedAcpKind::Codex,
-            &cwd.display().to_string(),
-            None,
-            Vec::new(),
-            &["read-only"],
-            false,
-            true,
-            Arc::new(AtomicU32::new(0)),
-        )
-        .expect("Codex ACP adapter should start");
-        let result = connection
-            .prompt("Reply with exactly CREWVELA_ACP_OK and do not use tools.")
-            .expect("Codex ACP prompt should complete");
-        let _ = std::fs::remove_dir_all(cwd);
-
-        assert_eq!(result.text.trim(), "CREWVELA_ACP_OK");
-    }
-
-    #[test]
-    #[ignore = "requires the installed Codex ACP adapter and login"]
-    fn starts_real_codex_adapter() {
-        let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("project root")
-            .display()
-            .to_string();
-        let connection = AcpConnection::spawn_for(
-            ManagedAcpKind::Codex,
-            &cwd,
-            None,
-            Vec::new(),
-            &["agent"],
-            false,
-            true,
-            Arc::new(AtomicU32::new(0)),
-        )
-        .expect("Codex ACP adapter should start");
-
-        assert!(!connection.session_id.is_empty());
-        assert!(!connection.agent_name.is_empty());
-    }
-
-    #[test]
-    #[ignore = "requires the installed Node.js ACP adapter"]
-    fn starts_real_adapter_and_discovers_commands() {
-        let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("project root")
-            .display()
-            .to_string();
-        let mut connection = AcpConnection::spawn(&cwd, None, Arc::new(AtomicU32::new(0)))
-            .expect("ACP adapter should start");
-        assert!(!connection.session_id.is_empty());
-        assert!(connection
-            .commands
-            .iter()
-            .any(|command| command.name == "clear"));
-        assert!(connection
-            .commands
-            .iter()
-            .any(|command| command.name == "context"));
-        assert!(connection.commands.len() > 1);
-        let result = connection
-            .prompt("/context")
-            .expect("ACP should execute a built-in slash command");
-        assert!(!result.text.is_empty());
     }
 }

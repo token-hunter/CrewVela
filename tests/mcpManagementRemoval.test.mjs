@@ -19,6 +19,7 @@ test("removal retains internal MCP control planes and native CLI injection", () 
   const native = read("src-tauri/src/lib.rs");
   for (const module of ["mcp", "browser_control"]) assert.match(native, new RegExp(`mod ${module};`));
   assert.match(read("src-tauri/src/mcp.rs"), /pub fn enabled_claude_map\(/);
-  assert.match(read("src-tauri/src/mcp.rs"), /pub fn enabled_native_chat_servers\(/);
+  assert.match(read("src-tauri/src/mcp.rs"), /pub fn codex_cli_mcp_overrides\(/);
+  assert.doesNotMatch(read("src-tauri/src/mcp.rs"), /pub fn enabled_native_chat_servers\(/);
   assert.match(read("src-tauri/src/browser_control.rs"), /mcp::upsert_builtin_server_at/);
 });

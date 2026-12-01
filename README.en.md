@@ -15,26 +15,13 @@
 
 </div>
 
-CrewVela is a desktop workspace for local CLI and native chat sessions, built with Tauri 2, React and Rust. Open a project directory, choose an installed runtime and resume a session alongside its files, terminal and Git changes. Each session uses its runtime’s own account and permissions.
+CrewVela is a desktop workspace for local CLI terminals and Roundtable conversations, built with Tauri 2, React and Rust. Open a project directory, choose an installed runtime and resume a session alongside its files, terminal and Git changes. Each session uses its runtime’s own account and permissions.
 
 This branch opens on Roundtable. Draft a task, choose a directory and a primary agent, and continue the same conversation with Claude Code, Codex or Google Antigravity. Mention specific members for replies or choose collaborative development for implementation, review and testing. Each turn links to its saved changes when available. The left rail also opens standalone CLI sessions and terminals. Published installers correspond to their tagged source.
 
 ## Bring the agents you already use
 
-CrewVela connects to eight agent families. Availability depends on the installed CLI, adapter, account, and model configuration.
-
-| Agent | CLI terminal entry | Native chat entry |
-| --- | --- | --- |
-| Claude Code | Claude Code | Claude Code Chat |
-| Codex | Codex CLI | Codex Chat |
-| Antigravity | Antigravity CLI | — |
-| ZCode | ZCode CLI | ZCode Desktop |
-| Kimi | Kimi Code CLI | Kimi Code Chat |
-| DeepSeek Harness | — | DeepSeek Harness |
-| OpenCode | OpenCode | OpenCode Chat |
-| Pi | Pi Agent | Pi Chat |
-
-CrewVela uses your existing agent accounts, subscriptions, and model settings. The runtime manager can install supported official CLIs such as Antigravity CLI, and detect or select an existing ZCode CLI installation. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
+Standalone terminals support Claude Code, Codex, Antigravity CLI, ZCode CLI, Kimi Code, OpenCode and Pi. Roundtable supports Claude Code, Codex and Antigravity. Open **Select Agent → Manage Agents** to enable, reorder or configure your CLIs and manage their installations. [CLI installation and version management (Chinese)](docs/runtime-installation.md)
 
 ## Get started
 
@@ -97,7 +84,7 @@ Source commits and SHA-256 files for each installer are listed on the [download 
 
 ## Common questions
 
-**How do CLI and native chat differ?** Terminal entries preserve the CLI interaction. Native chat presents supported protocol sessions in a shared chat UI. Capabilities vary by agent and adapter.
+**When should I use a terminal or Roundtable?** Open a standalone terminal to interact directly with a CLI. Use Roundtable to switch CLIs or collaborate within one conversation.
 
 
 **Where do model requests run?** They go to the model service configured for that agent. A local desktop workspace does not imply offline inference.

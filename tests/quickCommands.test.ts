@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { emptyQuickSettings, isQuickSessionLive, quickCommandCatalog, readQuickSettings, scopeSessions, validateQuickCommand, writeQuickSettings, type QuickCommand } from "../src/quickCommands.ts";
 import { executeQuickPlan } from "../src/quickCommandExecution.ts";
 import type { RuntimeProbe, SessionRecord, ProviderConfig } from "../src/types.ts";
-const session = (id: string, changes: Partial<SessionRecord> = {}): SessionRecord => ({ id, title: id, kind: "terminal", agentRuntimeKind: "codex_chat", status: "completed", ptyId: null, cwd: "/fixture/project", providerId: "local", providerName: "Codex Chat", projectId: "project-a", ...changes } as SessionRecord);
+const session = (id: string, changes: Partial<SessionRecord> = {}): SessionRecord => ({ id, title: id, kind: "terminal", agentRuntimeKind: "codex", status: "running", ptyId: 4, cwd: "/fixture/project", providerId: "local", providerName: "Codex", projectId: "project-a", ...changes } as SessionRecord);
 const command: QuickCommand = { id: "builtin:send", title: "发送", action: "send", scope: "workspace", body: "检查当前项目并给出下一步建议" };
 test("范围依据工作区与项目身份筛选，不会把相同目录的其他会话算进来", () => {
   const rows = [session("a"), session("b", { projectId: "other" }), session("stopped", { status: "stopped", ptyId: 7 }), session("shell", { agentRuntimeKind: null }), session("archived", { archivedAt: 1 }), session("host", { runtimeCommandHost: true })];
@@ -14,9 +14,9 @@ test("范围依据工作区与项目身份筛选，不会把相同目录的其�
   assert.equal(scopeSessions(rows, "project", {}, "send").length, 0);
   assert.equal(scopeSessions(rows, "all", {}, "delete").length, 3);
 });
-test("原生空闲会话可以投递；失败、停止和退役会话不能伪装为运行中", () => {
+test("连接中的 CLI 可以投递；失败、停止和退役会话不能伪装为运行中", () => {
   assert.ok(isQuickSessionLive(session("native")));
-  for (const changes of [{ status: "error" }, { status: "stopped", ptyId: 2 }, { retiredAgentRuntime: true }, { agentRuntimeKind: "codex", status: "completed", ptyId: null }, { agentRuntimeKind: "minimax_code" }]) assert.equal(isQuickSessionLive(session("bad", changes as Partial<SessionRecord>)), false);
+  for (const changes of [{ agentRuntimeKind: "codex_chat" }, { status: "error" }, { status: "stopped", ptyId: 2 }, { retiredAgentRuntime: true }, { agentRuntimeKind: "codex", status: "completed", ptyId: null }, { agentRuntimeKind: "minimax_code" }]) assert.equal(isQuickSessionLive(session("bad", changes as Partial<SessionRecord>)), false);
 });
 test("目录只推荐本机已安装且启用的 CLI；Provider 还须配置凭据", () => {
   const probes = ["claude_code", "codex", "pi"].map(kind => ({ kind, installed: true, error: null })) as RuntimeProbe[];
@@ -50,9 +50,9 @@ test("发送只接受一个现有会话，所有会话筛选不会变成广播",
     enabled: () => true, progress: () => assert.fail("不应产生回执"),
   }), /请选择一个会话/);
 });
-test("向 PTY 或原生聊天提交完整指令文本，回执区分提交与完成", async () => {
-  for (const [runtime, method] of [["codex", "submit_session_prompt"], ["claude_chat", "send_claude_chat_message"], ["zcode", "send_zcode_message"]] as const) {
-    const target = session("selected", { agentRuntimeKind: runtime, status: "running", ptyId: runtime === "codex" ? 10 : null });
+test("向不同 CLI 的 PTY 提交完整指令文本，回执区分提交与完成", async () => {
+  for (const [runtime, method] of [["codex", "submit_session_prompt"], ["claude_code", "submit_session_prompt"], ["zcode_cli", "submit_session_prompt"]] as const) {
+    const target = session("selected", { agentRuntimeKind: runtime, status: "running", ptyId: 10 });
     const calls: string[] = [];
     const result = await executeQuickPlan({ command, targets: [target], cwd: "", count: 1 }, {
       invoke: async <T>(name: string, args?: Record<string, unknown>) => {
@@ -60,13 +60,13 @@ test("向 PTY 或原生聊天提交完整指令文本，回执区分提交与完
         if (name === "session_snapshot") return [target] as T;
         assert.equal(name, method);
         assert.equal(args?.sessionId, target.id);
-        assert.equal(args?.[runtime === "codex" ? "text" : "message"], command.body);
+        assert.equal(args?.text, command.body);
         return undefined as T;
       },
       enabled: () => true, progress: () => {},
     });
     assert.deepEqual(calls, ["session_snapshot", method]);
-    assert.deepEqual(result, [{ targetId: target.id, title: target.title, state: runtime === "codex" ? "queued" : "submitted" }]);
+    assert.deepEqual(result, [{ targetId: target.id, title: target.title, state: "queued" }]);
   }
 });
 test("执行时重新核对冻结目标，不扩大范围；身份变化、消失、禁用和停止均拒绝", async () => {

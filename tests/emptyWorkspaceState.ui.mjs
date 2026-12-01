@@ -18,6 +18,7 @@ try {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${base}${process.env.CREWVELA_UI_ENTRY || "/"}?ui-preview=1&sessions=empty`);
+  await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
     const empty = page.locator(".empty-state");
     await empty.waitFor();
     const card = empty.getByRole("region", { name: "新建会话" });
@@ -25,7 +26,7 @@ try {
 
     // 只保留目录卡片，移除吉祥物并收回其顶部空间。
     assert.equal(await empty.getByText("这个工作区还没有会话").count(), 0, `${size}: old heading removed`);
-    assert.equal(await empty.locator("h1, p, small").count(), 0, `${size}: no leftover copy blocks`);
+    assert.deepEqual(await empty.locator("h1, p, small").allTextContents(), ["新建会话"], `${size}: only the launcher heading is shown`);
     assert.equal(await card.locator("img.ews-mascot").count(), 0, `${size}: empty workspace mascot removed`);
     const topPadding = await empty.evaluate(element => parseFloat(getComputedStyle(element).paddingTop));
     assert.ok(Math.abs(topPadding - Math.min(188, Math.max(24, height * 0.26 - 52))) < 1, `${size}: mascot headroom reclaimed`);
@@ -58,17 +59,17 @@ try {
       `${size}: search row shows focus`,
     );
     await popover.getByRole("group", { name: "CLI 终端" }).waitFor();
-    await popover.getByRole("group", { name: "原生聊天" }).waitFor();
+    assert.equal(await popover.getByRole("group", { name: "原生聊天" }).count(), 0);
     assert.ok(inside(await popover.boundingBox(), area), `${size}: popover fits inside the empty state`);
 
     // 搜索过滤；Esc 关闭并把焦点还给按钮。
-    await page.keyboard.type("deep");
-    assert.deepEqual(await popover.locator("[data-agent-option]").allInnerTexts(), ["DeepSeek Harness"]);
+    await page.keyboard.type("codex");
+    assert.deepEqual(await popover.locator("[data-agent-option]").allInnerTexts(), ["Codex"]);
     await page.keyboard.press("Escape");
     await popover.waitFor({ state: "detached" });
     assert.equal(await pill.evaluate((element) => element === document.activeElement), true, `${size}: focus back on the pill`);
 
-    const newSession = page.getByRole("button", { name: "新建会话", exact: true });
+    const newSession = page.getByRole("button", { name: "新建", exact: true });
     const runtimeMenu = page.getByRole("menu", { name: "新建 Runtime 会话", exact: true });
     const clickNewSession = async () => {
       const bounds = await newSession.boundingBox();
@@ -155,20 +156,20 @@ try {
       assert.equal(await directLaunch.getByRole("combobox", { name: "启动 Agent" }).inputValue(), "claude_code");
       // 新流程明确展示当前目录，由用户在同一弹窗确认；切换 Agent 保留目录。
       assert.ok(await directLaunch.locator(".cli-launch-directory-path").innerText());
-      await directLaunch.getByRole("combobox", { name: "启动 Agent" }).selectOption("deepseek_harness");
+      await directLaunch.getByRole("combobox", { name: "启动 Agent" }).selectOption("codex");
       await directLaunch.getByRole("button", { name: "启动", exact: true }).click();
-      await page.locator(".harness-chat").waitFor();
+      await page.locator(".main-terminal-host:not([hidden]) .pane:not(.pane-hidden)").first().waitFor();
       await directLaunch.waitFor({ state: "detached" });
-      await page.getByText(`DeepSeek Harness · ${projectName}`, { exact: true }).first().waitFor();
+      await page.getByText(`Codex CLI · ${projectName}`, { exact: true }).first().waitFor();
     } else {
       // 回车选择第一个匹配的 Agent，再确认启动到勾选的项目。
       await pill.click();
       await popover.waitFor();
-      await page.keyboard.type("deep");
+      await page.keyboard.type("codex");
       await page.keyboard.press("Enter");
       await page.getByRole("dialog", { name: "新建会话", exact: true }).getByRole("button", { name: "启动", exact: true }).click();
-      await page.locator(".harness-chat").waitFor();
-      await page.getByText(`DeepSeek Harness · ${projectName}`).first().waitFor();
+      await page.locator(".main-terminal-host:not([hidden]) .pane:not(.pane-hidden)").first().waitFor();
+      await page.getByText(`Codex CLI · ${projectName}`).first().waitFor();
     }
     assert.deepEqual(pageErrors.filter((message) => !/transformCallback|__TAURI/.test(message)), []);
     await page.close();

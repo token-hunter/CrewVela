@@ -13,15 +13,15 @@ const theme = params.get("theme") === "light" ? "light" : "dark";
 document.documentElement.dataset.theme = theme;
 let sessions = [
   { id: "claude", title: "Claude · 实现", kind: "claude", agentRuntimeKind: "claude_code", status: "running", ptyId: 1, cwd: "/fixture/project", projectId: "project-a", providerId: "local", providerName: "Claude Code" },
-  { id: "codex", title: "Codex · 审查", kind: "terminal", agentRuntimeKind: "codex_chat", status: "completed", ptyId: null, cwd: "/fixture/project", projectId: "project-a", providerId: "local", providerName: "Codex Chat" },
+  { id: "codex", title: "Codex · 审查", kind: "terminal", agentRuntimeKind: "codex", status: "running", ptyId: 2, cwd: "/fixture/project", projectId: "project-a", providerId: "local", providerName: "Codex" },
   { id: "outside", title: "其他工作区 · Codex", kind: "terminal", agentRuntimeKind: "codex", status: "running", ptyId: 2, cwd: "/fixture/project", projectId: "other", providerId: "local", providerName: "Codex CLI" },
+  { id: "old-chat", title: "旧会话 · Codex Chat", kind: "terminal", agentRuntimeKind: "codex_chat", status: "running", ptyId: null, cwd: "/fixture/project", projectId: "project-a", providerId: "local-runtime-codex_chat", providerName: "Codex Chat" },
+  { id: "old-zcode", title: "旧会话 · ZCode 原生聊天", kind: "terminal", agentRuntimeKind: "zcode_cli", nativeZcodeCli: true, status: "running", ptyId: 7, cwd: "/fixture/project", projectId: "project-a", providerId: "local-runtime-zcode_cli", providerName: "ZCode CLI" },
 ] as SessionRecord[];
 if (params.get("design") === "1") {
   const entries = [
-    ["DeepSeek Harness", "deepseek_harness"], ["ZCode Desktop", "zcode"],
-    ["Claude Code Chat", "claude_chat"], ["Kimi Code Chat", "kimi_chat"],
-    ["Codex Chat", "codex_chat"], ["OpenCode Chat", "opencode_chat"],
-    ["Pi Chat", "pi_chat"], ["Claude Code", "claude_code"],
+    ["Antigravity CLI", "antigravity"], ["OpenCode", "opencode"], ["Pi", "pi"],
+    ["Kimi Code", "kimi_code"], ["Claude Code", "claude_code"],
     ["Codex CLI", "codex"], ["ZCode CLI", "zcode_cli"],
   ];
   sessions = entries.map(([title, agentRuntimeKind], index) => ({
@@ -45,7 +45,7 @@ let probeGate = params.has("holdProbe") ? new Promise<void>(resolve => { release
   }
   if (method === "session_snapshot") return structuredClone(sessions);
   if (method === "get_key_state") return false;
-  if (method === "submit_session_prompt" || (method.startsWith("send_") && method.endsWith("_message"))) {
+  if (method === "submit_session_prompt") {
     if (params.get("fail") === "1" && args.sessionId === "codex") throw Error("隔离测试：目标投递失败");
     return;
   }
@@ -54,7 +54,7 @@ let probeGate = params.has("holdProbe") ? new Promise<void>(resolve => { release
   if (method === "launch_runtime_session") { const row = { ...sessions[0], id: `created-${sessions.length}`, title: "新建会话", agentRuntimeKind: args.runtimeKind }; sessions.push(row); return row; }
   throw Error(`隔离页面拒绝未模拟的接口：${method}`);
 } };
-const context = { workspaceSessionIds: params.get("design") === "1" ? sessions.map(row => row.id) : ["claude", "codex"], projectId: "project-a", cwd: params.get("design") === "1" ? "G:\\tmp" : "/fixture/project" };
+const context = { workspaceSessionIds: params.get("design") === "1" ? sessions.map(row => row.id) : ["claude", "codex", "old-chat", "old-zcode"], projectId: "project-a", cwd: params.get("design") === "1" ? "G:\\tmp" : "/fixture/project" };
 function Fixture() {
   const [open, setOpen] = useState(params.get("open") !== "0");
   const [settings, setSettings] = useState(params.get("settings") === "1");

@@ -18,12 +18,11 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import {
-  NEW_SESSION_CHAT_ORDER_STORAGE_KEY,
   NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY,
   useRuntimeOrder,
 } from "../runtimePreferences";
 import type { Project, SessionDirectory } from "../types";
-import { CHAT_AGENTS, TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
+import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
 import { resolveSessionDirectory } from "../sessionDirectory";
 
 interface Props {
@@ -42,9 +41,7 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
   const { isRuntimeEnabled, ready, error } = useRuntimeAvailability();
   // 与启动弹窗和 Runtime 管理共用排序。
   const terminalPreferences = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
-  const chatPreferences = useRuntimeOrder(CHAT_AGENTS, NEW_SESSION_CHAT_ORDER_STORAGE_KEY);
   const terminalOrder = terminalPreferences.order;
-  const chatOrder = chatPreferences.order;
   const [managingAgents, setManagingAgents] = useState(false);
 
   const chosenId = directory?.id ?? null;
@@ -83,18 +80,10 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
   const searchRef = useRef<HTMLInputElement>(null);
 
   const keyword = query.trim().toLowerCase();
-  const groups = [
-    { title: "CLI 终端", items: terminalOrder },
-    { title: "原生聊天", items: chatOrder },
-  ]
-    .map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (runtime) => isRuntimeEnabled(runtime) && RUNTIME_LABELS[runtime].toLowerCase().includes(keyword),
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
-  const firstMatch = groups[0]?.items[0];
+  const matchingAgents = terminalOrder.filter(
+    runtime => isRuntimeEnabled(runtime) && RUNTIME_LABELS[runtime].toLowerCase().includes(keyword),
+  );
+  const firstMatch = matchingAgents[0];
 
   const close = (restoreFocus: boolean) => {
     setOpen(false);
@@ -128,7 +117,7 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
 
   // 下拉往下展开：列表高度跟随空状态区域里剩下的空间。放不下时在列表里滚动，
   // 并截在某一行的中间，让「下面还有」一眼可见（macOS 的滚动条默认隐藏）。
-  const optionCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const optionCount = matchingAgents.length;
   useLayoutEffect(() => {
     if (!open) return;
     const fit = () => {
@@ -253,11 +242,10 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
               />
             </label>
             <div ref={listRef} className="ews-popover-list" style={{ maxHeight: listMaxHeight ?? undefined }}>
-              {groups.length > 0 ? (
-                groups.map((group) => (
-                  <div key={group.title} className="ews-group" role="group" aria-label={group.title}>
-                    <div className="ews-group-label" aria-hidden="true">{group.title}</div>
-                    {group.items.map((runtime) => (
+              {matchingAgents.length > 0 ? (
+                <div className="ews-group" role="group" aria-label={t("CLI 终端")}>
+                  <div className="ews-group-label" aria-hidden="true">{t("CLI 终端")}</div>
+                  {matchingAgents.map(runtime => (
                       <button
                         key={runtime}
                         type="button"
@@ -268,9 +256,8 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
                         <img className="ews-logo" src={RUNTIME_LOGOS[runtime]} data-runtime={runtime} alt="" aria-hidden="true" />
                         <span className="ews-row-label">{RUNTIME_LABELS[runtime]}</span>
                       </button>
-                    ))}
-                  </div>
-                ))
+                  ))}
+                </div>
               ) : (
                 <div className="ews-popover-empty" role="status">{emptyMessage}</div>
               )}
@@ -292,14 +279,9 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
       </section>
       {managingAgents && createPortal(
         <RuntimeManagementDialog
-          order={[...terminalOrder, ...chatOrder]}
-          orderError={terminalPreferences.error || chatPreferences.error}
-          onReorder={(kind, target, position) => {
-            const preferences = terminalOrder.some(runtime => runtime === kind) ? terminalPreferences : chatPreferences;
-            const source = preferences.order.find(runtime => runtime === kind);
-            const destination = preferences.order.find(runtime => runtime === target);
-            if (source && destination) preferences.reorder(source, destination, position);
-          }}
+          order={terminalOrder}
+          orderError={terminalPreferences.error}
+          onReorder={terminalPreferences.reorder}
           onClose={() => { setManagingAgents(false); setOpen(true); }}
         />,
         document.body,

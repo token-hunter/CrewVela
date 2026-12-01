@@ -20,6 +20,8 @@ test("control search accepts localized names and specific English terms", () => 
   assert.equal(searchSettingControls("terminal size")[0].section, "generalSettings");
   assert.equal(searchSettingControls("accent color")[0].label, "强调色");
   assert.deepEqual(searchSettingControls("unrelated-word"), []);
+  assert.deepEqual(searchSettingControls("运行环境"), []);
+  assert.deepEqual(searchSettingControls("codex cli"), []);
 });
 
 test("panel preferences survive reopening each workspace and ignore retired tabs", () => {

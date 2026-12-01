@@ -9,7 +9,7 @@ function harness(invoke, sessionsReady = true) {
   let sessions = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }, { id: 'three', title: 'Three' }];
   let selection = 'one';
   const closingWorkspaceRef = { current: false }, workspaceRef = { current: workspace }, sessionsRef = { current: sessions };
-  const nativeViewLocation = { current: { tabId: 'a', tabIds: ['a', 'b'] } };
+  const workspaceLocation = { current: { tabId: 'a', tabIds: ['a', 'b'] } };
   const selectedSessionByWorkspace = { current: { a: 'one', b: 'three' } };
   const UI_PREVIEW = false, window = { confirm: () => true };
   const errors = [];
@@ -23,7 +23,7 @@ function harness(invoke, sessionsReady = true) {
   const setSelectedSessionId = id => { selection = id; };
   const js = ts.transpile(closeSource + '\nreturn closeTab;', { target: ts.ScriptTarget.ES2022 });
   const close = eval('(function(){' + js + '})')();
-  return { close, errors, state: () => ({ workspace, sessions, selection }), addSession: () => { setSessions(s => [...s, { id: 'new', title: 'New' }]); setWorkspace(w => ({ ...w, assignments: { ...w.assignments, new: 'a' } })); }, navigate: () => { nativeViewLocation.current.tabId = 'b'; setWorkspace(w => ({ ...w, activeTabId: 'b' })); selection = 'three'; } };
+  return { close, errors, state: () => ({ workspace, sessions, selection }), addSession: () => { setSessions(s => [...s, { id: 'new', title: 'New' }]); setWorkspace(w => ({ ...w, assignments: { ...w.assignments, new: 'a' } })); }, navigate: () => { workspaceLocation.current.tabId = 'b'; setWorkspace(w => ({ ...w, activeTabId: 'b' })); selection = 'three'; } };
 }
 
 test('workspace close failure preserves tab and surviving session assignments', async () => {

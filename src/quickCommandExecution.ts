@@ -1,26 +1,13 @@
 import type { SessionRecord } from "./types";
 import { isQuickAgentSession, isQuickSessionLive, sessionRuntime, targetIdentity, validateQuickCommand, type QuickCommand } from "./quickCommands.ts";
 
-export interface QuickReceipt { targetId: string; title: string; state: "queued" | "submitted" | "started" | "stopped" | "removed" | "failed"; detail?: string }
+export interface QuickReceipt { targetId: string; title: string; state: "queued" | "started" | "stopped" | "removed" | "failed"; detail?: string }
 export interface QuickExecutionPlan { command: QuickCommand; targets: SessionRecord[]; cwd: string; count: number; projectId?: string }
 export interface QuickExecutionDeps {
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
   enabled: (kind: NonNullable<SessionRecord["agentRuntimeKind"]>) => boolean;
   progress: (receipt: QuickReceipt) => void;
 }
-async function submitPrompt(session: SessionRecord, text: string, invoke: QuickExecutionDeps["invoke"]): Promise<"queued" | "submitted"> {
-  const runtime = sessionRuntime(session);
-  if (runtime === "zcode" || session.nativeZcodeCli) {
-    await invoke("send_zcode_message", { sessionId: session.id, message: text, attachments: [] });
-  } else if (runtime === "deepseek_harness" || runtime?.endsWith("_chat")) {
-    await invoke(`send_${runtime}_message`, { sessionId: session.id, message: text, attachments: [], plugins: [] });
-  } else {
-    await invoke("submit_session_prompt", { sessionId: session.id, text });
-    return "queued";
-  }
-  return "submitted";
-}
-
 export async function executeQuickPlan(plan: QuickExecutionPlan, deps: QuickExecutionDeps): Promise<QuickReceipt[]> {
   const command = validateQuickCommand(plan.command);
   if ((command.action === "send" || command.action === "launch") && Array.from(command.body).length > 32000) throw Error("消息不能超过 32000 个字符");
@@ -41,8 +28,8 @@ export async function executeQuickPlan(plan: QuickExecutionPlan, deps: QuickExec
           : await deps.invoke<SessionRecord>("launch_runtime_session", { runtimeKind: command.runtimeKind, cwd: plan.cwd, projectId: plan.projectId ?? null });
         if (!launched) throw Error("启动接口未返回会话");
         if (command.body.trim()) {
-          const state = await submitPrompt(launched, command.body, deps.invoke);
-          report({ targetId: launched.id, title: launched.title, state });
+          await deps.invoke("submit_session_prompt", { sessionId: launched.id, text: command.body });
+          report({ targetId: launched.id, title: launched.title, state: "queued" });
         } else report({ targetId: launched.id, title: launched.title, state: "started", detail: "会话已启动；未提交任务" });
       } catch (error) {
         report({ targetId: launched?.id ?? `launch:${i}`, title: launched?.title ?? `启动 ${i + 1}`, state: "failed", detail: `${launched ? "会话已启动，但指令提交失败；会话仍保留。" : ""}${String(error)}` });
@@ -60,8 +47,8 @@ export async function executeQuickPlan(plan: QuickExecutionPlan, deps: QuickExec
       if (!deps.enabled(kind)) throw Error("目标 Runtime 未启用");
       if (command.action !== "delete" && !isQuickSessionLive(latest)) throw Error("目标会话已停止，请先恢复");
       if (command.action === "send") {
-        const state = await submitPrompt(latest, command.body, deps.invoke);
-        report({ targetId: latest.id, title: latest.title, state });
+        await deps.invoke("submit_session_prompt", { sessionId: latest.id, text: command.body });
+        report({ targetId: latest.id, title: latest.title, state: "queued" });
       } else {
         await deps.invoke(command.action === "stop" ? "stop_session" : "delete_session", { sessionId: latest.id });
         report({ targetId: latest.id, title: latest.title, state: command.action === "stop" ? "stopped" : "removed" });

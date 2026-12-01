@@ -68,12 +68,12 @@ pub fn summarize_title(provider: &ProviderConfig, key: &str, prompt: &str) -> Re
 
 /// 本地运行时使用自己的登录和配置，绝不借用 Claude provider 凭据。
 pub fn summarize_runtime(kind: &str, prompt: &str, model: Option<&str>) -> Result<String> {
-    if matches!(kind, "kimi_code" | "kimi_chat") { return summarize_kimi(prompt, model); }
-    if matches!(kind, "codex" | "codex_chat") { return crate::codex_title_summary::summarize(prompt, model); }
+    if kind == "kimi_code" { return summarize_kimi(prompt, model); }
+    if kind == "codex" { return crate::codex_title_summary::summarize(prompt, model); }
     use crate::runtime::AgentRuntimeKind;
     let runtime = match kind {
-        "pi" | "pi_chat" => AgentRuntimeKind::Pi,
-        "claude_code" | "claude_chat" => AgentRuntimeKind::ClaudeCode,
+        "pi" => AgentRuntimeKind::Pi,
+        "claude_code" => AgentRuntimeKind::ClaudeCode,
         _ => return Err(anyhow!("{kind} 尚无安全临时摘要接口")),
     };
     let raw = answer_without_tools_with_options(runtime, SYSTEM_PROMPT, prompt, SUMMARY_TIMEOUT, "独立标题摘要", None)?;
@@ -639,7 +639,7 @@ mod tests {
     #[test]
     #[ignore = "requires configured Pi; one no-tools, no-session title-only model request"]
     fn pi_title_installed_account_generates_without_history() {
-        let title = summarize_runtime("pi_chat", "修复登录接口超时并补充重试回归测试", None).unwrap();
+        let title = summarize_runtime("pi", "修复登录接口超时并补充重试回归测试", None).unwrap();
         assert!(!title.is_empty());
         assert!(title.chars().count() <= MAX_SUMMARY_TITLE_CHARS);
     }

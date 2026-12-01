@@ -377,69 +377,10 @@ export interface PollResult {
   sessions: SessionRecord[];
 }
 
-export interface AcpCommand {
-  name: string;
-  description: string;
-  inputHint: string | null;
-}
-
-export interface AcpStatus {
-  connected: boolean;
-  sessionId: string;
-  cwd: string;
-  agentName: string;
-  agentVersion: string;
-  fullPermissions: boolean;
-  resumed: boolean;
-  commands: AcpCommand[];
-  configOptions: unknown[];
-}
-
-export interface HarnessChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  reasoning?: string;
-  streamStatus?: "streaming" | "completed" | "failed" | "interrupted" | "abandoned";
-  createdAt: number;
-  attachments?: { path: string; uri: string; name: string }[];
-}
-
-export interface HarnessSessionSnapshot {
-  turnChanges?: Array<[string, ChatTurnChanges]>;
-  codexGoal?: { objective: string; status: "active" | "paused" | "blocked" | "complete" | "limited"; tokenBudget?: number | null; tokensUsed: number; timeUsedSeconds: number; createdAt: number; updatedAt: number } | null;
-  codexGoalSupported?: boolean;
-  codexGoalAction?: string | null;
-  contextUsage?: { used: number; size: number } | null;
-  sessionId: string;
-  connected: boolean;
-  busy: boolean;
-  history: HarnessChatMessage[];
-  configOptions: unknown[];
-  commands?: { name: string; description?: string; inputHint?: string }[];
-  pendingPermission: unknown | null;
-  toolCalls: unknown[];
-  sequence: number;
-  controlState?: {
-    skills?: { name: string; description: string; invocation: { userInvocable: boolean; modelInvocable: boolean } }[];
-    commands?: { name: string; description: string; input?: { hint?: string } }[];
-    permission?: { currentValue: string; options: { value: string; name: string; description?: string }[] };
-    goal?: { objective: string; phase: string; activation?: string; roundsStarted?: number; maxGoalRounds?: number } | null;
-    agentStatus?: string;
-    execution?: { commandId: string; result: { kind: "success" | "error"; text?: string } } | null;
-  };
-}
-
 export interface ChatTurnChanges {
   files: { path: string; patch: string }[];
   checks: { command: string; exitCode: number | null }[];
   limited: boolean;
-}
-
-export interface AcpPromptResult {
-  text: string;
-  commands: AcpCommand[];
-  cancelled: boolean;
 }
 
 export type AgentRuntimeKind =

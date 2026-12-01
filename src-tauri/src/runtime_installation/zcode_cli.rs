@@ -100,7 +100,7 @@ pub(super) fn inspect() -> Result<Environment> {
         executable: executable.map(|path| path.display().to_string()), version, latest_version: None,
         source: source.into(), install_directory: directory.display().to_string(), auth: "unverified".into(),
         error: error.map(|error| error.to_string()), update_error: None, dependency_message: String::new(),
-        chat: None, local_cli: Some(Details { can_select, has_selection, diagnosis }) })
+        local_cli: Some(Details { can_select, has_selection, diagnosis }) })
 }
 
 fn save_selection(directory: &Path, path: Option<&Path>) -> Result<()> {

@@ -45,7 +45,7 @@ struct RuntimeDefinition {
     capabilities: &'static [&'static str],
 }
 
-const DEFINITIONS: [RuntimeDefinition; 9] = [
+const DEFINITIONS: [RuntimeDefinition; 7] = [
     RuntimeDefinition {
         kind: AgentRuntimeKind::Antigravity,
         command: "agy",
@@ -53,22 +53,10 @@ const DEFINITIONS: [RuntimeDefinition; 9] = [
         capabilities: &["resume", "interrupt", "approvals", "acp"],
     },
     RuntimeDefinition {
-        kind: AgentRuntimeKind::ZCode,
-        command: "zcode",
-        protocol: "zcode_v4_stdio",
-        capabilities: &["resume", "interrupt", "approvals", "mcp"],
-    },
-    RuntimeDefinition {
         kind: AgentRuntimeKind::ZCodeCli,
         command: "zcode",
         protocol: "zcode_v4_stdio",
         capabilities: &["resume", "interrupt", "approvals", "mcp"],
-    },
-    RuntimeDefinition {
-        kind: AgentRuntimeKind::DeepSeekHarness,
-        command: "dsh",
-        protocol: "acp_v1",
-        capabilities: &["resume", "interrupt", "approvals", "mcp", "acp"],
     },
     RuntimeDefinition {
         kind: AgentRuntimeKind::ClaudeCode,
@@ -233,21 +221,11 @@ fn probe_runtime(definition: &RuntimeDefinition) -> RuntimeProbe {
             protocol: definition.protocol.to_string(),
             capabilities: capabilities_for_runtime(definition.kind),
             error: Some(if let Some(error) = resolution_error { error }
-            else if definition.kind == AgentRuntimeKind::ZCode {
-                super::zcode::executable()
-                    .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_else(|| "ZCode Desktop Agent 启动入口不可用".into())
-            } else if definition.kind == AgentRuntimeKind::ZCodeCli {
+            else if definition.kind == AgentRuntimeKind::ZCodeCli {
                 super::zcode::cli_executable()
                     .err()
                     .map(|error| error.to_string())
                     .unwrap_or_else(|| "zcode CLI 启动入口不可用".into())
-            } else if definition.kind == AgentRuntimeKind::DeepSeekHarness {
-                crate::acp::deepseek_executable()
-                    .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_else(|| "DeepSeek Harness 启动入口不可用".into())
             } else {
                 format!("未找到 {} 命令", definition.command)
             }),
@@ -262,15 +240,7 @@ fn probe_runtime(definition: &RuntimeDefinition) -> RuntimeProbe {
 
     let (version, error) = match validated_version {
         Some(version) => (Some(version), None),
-        None if matches!(
-            definition.kind,
-            AgentRuntimeKind::DeepSeekHarness
-                | AgentRuntimeKind::ZCode
-                | AgentRuntimeKind::ZCodeCli
-        ) =>
-        {
-            (None, None)
-        }
+        None if definition.kind == AgentRuntimeKind::ZCodeCli => (None, None),
         None => read_version(&executable),
     };
     RuntimeProbe {
@@ -298,46 +268,10 @@ fn update_spec(kind: AgentRuntimeKind) -> UpdateSpec {
             display: "agy update",
             automatic: false,
         },
-        AgentRuntimeKind::ZCode => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "通过 ZCode Desktop 或原安装方式手动升级",
-            automatic: false,
-        },
         AgentRuntimeKind::ZCodeCli => UpdateSpec {
             package: None,
             args: &[],
             display: "通过 zcode CLI 官方渠道或原安装方式手动升级",
-            automatic: false,
-        },
-        AgentRuntimeKind::ClaudeChat => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "Claude Code Chat 适配器随 crewvela 内置，随应用更新",
-            automatic: false,
-        },
-        AgentRuntimeKind::KimiChat => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "直连本机 kimi CLI（原生 ACP），通过 kimi upgrade 手动升级",
-            automatic: false,
-        },
-        AgentRuntimeKind::PiChat => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "直连本机 pi CLI（pi --mode rpc 原生聊天），通过 pi update --self 手动升级",
-            automatic: false,
-        },
-        AgentRuntimeKind::CodexChat => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "codex-acp 适配器随 crewvela 内置并驱动本机 codex CLI，通过 codex 自身方式手动升级",
-            automatic: false,
-        },
-        AgentRuntimeKind::OpenCodeChat => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "直连本机 opencode CLI（原生 ACP），通过 opencode upgrade 手动升级",
             automatic: false,
         },
         AgentRuntimeKind::ClaudeCode => UpdateSpec {
@@ -358,26 +292,19 @@ fn update_spec(kind: AgentRuntimeKind) -> UpdateSpec {
             display: "kimi upgrade",
             automatic: false,
         },
-        AgentRuntimeKind::MiniMaxCode | AgentRuntimeKind::Unsupported => unreachable!("已移除的 CLI 不支持更新"),
         AgentRuntimeKind::Pi => UpdateSpec {
             package: Some("@earendil-works/pi-coding-agent"),
             args: &["update", "--self", "--approve"],
             display: "pi update --self",
             automatic: true,
         },
-        AgentRuntimeKind::OhMyPi => unreachable!("已移除的 Runtime 不在可用清单中"),
         AgentRuntimeKind::OpenCode => UpdateSpec {
             package: Some("opencode-ai"),
             args: &["upgrade"],
             display: "opencode upgrade",
             automatic: true,
         },
-        AgentRuntimeKind::DeepSeekHarness => UpdateSpec {
-            package: None,
-            args: &[],
-            display: "按 DeepSeek Harness 原安装方式手动升级",
-            automatic: false,
-        },
+        _ => unreachable!("已退役的运行环境不在可用清单中"),
     }
 }
 
@@ -489,9 +416,7 @@ mod update_tests {
             kinds,
             vec![
                 AgentRuntimeKind::Antigravity,
-                AgentRuntimeKind::ZCode,
                 AgentRuntimeKind::ZCodeCli,
-                AgentRuntimeKind::DeepSeekHarness,
                 AgentRuntimeKind::ClaudeCode,
                 AgentRuntimeKind::Codex,
                 AgentRuntimeKind::KimiCode,
@@ -547,19 +472,7 @@ pub(crate) fn resolve_runtime_executable_checked(kind: AgentRuntimeKind) -> Resu
 }
 
 fn executable_definition(kind: AgentRuntimeKind) -> Option<&'static RuntimeDefinition> {
-    // Native chats own separate settings/availability, but execute their CLI's
-    // installed binary. This mapping must not change the session runtime kind.
-    let executable_kind = match kind {
-        AgentRuntimeKind::ClaudeChat => AgentRuntimeKind::ClaudeCode,
-        AgentRuntimeKind::CodexChat => AgentRuntimeKind::Codex,
-        AgentRuntimeKind::KimiChat => AgentRuntimeKind::KimiCode,
-        AgentRuntimeKind::PiChat => AgentRuntimeKind::Pi,
-        AgentRuntimeKind::OpenCodeChat => AgentRuntimeKind::OpenCode,
-        other => other,
-    };
-    DEFINITIONS
-        .iter()
-        .find(|definition| definition.kind == executable_kind)
+    DEFINITIONS.iter().find(|definition| definition.kind == kind)
 }
 
 fn resolve_definition_executable(
@@ -572,16 +485,8 @@ fn resolve_definition_executable(
             Ok(None) => {},
         }
     }
-    if definition.kind == AgentRuntimeKind::ZCode {
-        return super::zcode::executable().ok().map(|path| (path, None));
-    }
     if definition.kind == AgentRuntimeKind::ZCodeCli {
         return super::zcode::cli_executable().ok().map(|path| (path, None));
-    }
-    if definition.kind == AgentRuntimeKind::DeepSeekHarness {
-        return crate::acp::deepseek_executable()
-            .ok()
-            .map(|path| (path, None));
     }
     if definition.kind == AgentRuntimeKind::ClaudeCode {
         if let Ok(path) = crate::launcher::resolve_claude() {
@@ -819,25 +724,15 @@ mod tests {
     use std::fs;
 
     #[test]
-    #[ignore = "需要已安装 Codex CLI；只读检查原生 Chat 的交接前可执行文件探测"]
-    fn handoff_preflight_codex_chat_reuses_installed_cli() {
-        let cli = resolve_runtime_executable(AgentRuntimeKind::Codex).expect("installed Codex CLI");
-        let chat = resolve_runtime_executable(AgentRuntimeKind::CodexChat).expect("Codex Chat must share the installed CLI");
-        assert_eq!(chat, cli);
-    }
-
-    #[test]
-    fn native_chat_executable_ownership_matches_cli_without_merging_runtime_preferences() {
-        for (chat, cli) in [(AgentRuntimeKind::ClaudeChat, AgentRuntimeKind::ClaudeCode), (AgentRuntimeKind::CodexChat, AgentRuntimeKind::Codex), (AgentRuntimeKind::KimiChat, AgentRuntimeKind::KimiCode), (AgentRuntimeKind::PiChat, AgentRuntimeKind::Pi), (AgentRuntimeKind::OpenCodeChat, AgentRuntimeKind::OpenCode)] {
-            assert_eq!(executable_definition(chat).unwrap().kind, cli);
-            assert_ne!(chat.as_str(), cli.as_str());
+    fn retired_chat_runtime_ids_cannot_resolve_a_cli_or_enter_the_probe_list() {
+        for runtime in [AgentRuntimeKind::ClaudeChat, AgentRuntimeKind::CodexChat,
+            AgentRuntimeKind::KimiChat, AgentRuntimeKind::PiChat, AgentRuntimeKind::OpenCodeChat,
+            AgentRuntimeKind::ZCode, AgentRuntimeKind::DeepSeekHarness] {
+            assert!(runtime.is_retired());
+            assert!(executable_definition(runtime).is_none());
+            assert!(resolve_runtime_executable_checked(runtime).is_err());
         }
-        for runtime in [AgentRuntimeKind::ZCode, AgentRuntimeKind::ZCodeCli, AgentRuntimeKind::DeepSeekHarness] {
-            assert_eq!(executable_definition(runtime).unwrap().kind, runtime);
-        }
-        for retired in [AgentRuntimeKind::Unsupported, AgentRuntimeKind::OhMyPi, AgentRuntimeKind::MiniMaxCode] {
-            assert!(executable_definition(retired).is_none());
-        }
+        assert!(executable_definition(AgentRuntimeKind::ZCodeCli).is_some());
     }
 
     #[test]

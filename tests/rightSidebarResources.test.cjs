@@ -65,7 +65,7 @@ function selectionHarness(status) {
   const id = 'sidebar-1'; const state = { sessions: [{ id, kind: 'terminal', shell: 'cmd', status, ptyId: status === 'running' ? 1 : null }], tabs: [], mounted: new Set() };
   const calls = [];
   const context = {
-    isRetiredRuntime,
+    isRetiredRuntime, isReadOnlySession: s => Boolean(s.retiredAgentRuntime) || isRetiredRuntime(s.agentRuntimeKind),
     sessions: state.sessions, sidebarTerminalIds: [id], UI_PREVIEW: false, sidebarTabKind: tab => tab.split(':', 1)[0],
     invoke: async (command, args) => { calls.push({ command, args }); return { ...state.sessions[0], status: 'running', ptyId: 2 }; },
     isSessionActive: session => session.status === 'running',

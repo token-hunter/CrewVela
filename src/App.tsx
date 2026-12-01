@@ -13,14 +13,13 @@ import { IS_MAC, isTerminalShell, shellLabel, terminalShells } from "./platform"
 import { existingViewPanel, type AppViewMenuProps, type ViewPanel } from "./appView";
 import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
 import { sidebarTabKind } from "./components/RightSidebarActivityBar";
-import "./components/native-chat-tab-sort.css";
 import { useRuntimeAvailability, setRuntimeLaunchDefault } from "./runtimeAvailability";
 import { invalidateSessionSnapshots } from "./sessionSnapshot";
 import { CliLaunchDialog } from "./components/CliLaunchDialog";
-import { isCliRuntime, type RuntimeLaunchSelection } from "./runtimeLaunch";
+import type { RuntimeLaunchSelection } from "./runtimeLaunch";
+import { canonicalRuntimeKind } from "./runtimeTaxonomy";
 import { resolveSessionDirectory } from "./sessionDirectory";
 import { projectServiceActive, useLocalProjectServices } from "./hooks/useLocalProjectServices";
-import { isRetiredRuntime } from "./runtimeTaxonomy";
 import { EmptyWorkspaceLauncher } from "./components/EmptyWorkspaceLauncher";
 import {
   useCallback,
@@ -44,7 +43,6 @@ import type {
   LaunchPreset,
   Project,
   SessionDirectory,
-  WorktreeOptions,
   ProviderConfig,
   SessionRecord,
   SessionTypeFilter,
@@ -64,17 +62,6 @@ import { AppSidebar } from "./components/AppSidebar";
 import { usePtyPolling } from "./ptyPolling";
 import { keepIfUnchanged } from "./stablePollState";
 import { MultiTerminal } from "./components/MultiTerminal";
-import { ZCodeChat } from "./components/ZCodeChat";
-import { ClaudeChat } from "./components/ClaudeChat";
-import { CodexChat } from "./components/CodexChat";
-import { KimiChat } from "./components/KimiChat";
-import { OpenCodeChat } from "./components/OpenCodeChat";
-import { PiChat } from "./components/PiChat";
-import { DeepSeekHarnessChat } from "./components/DeepSeekHarnessChat";
-import { createNativeAgentConversation, nativeChatTabSessions, type NativeAgentKind } from "./nativeAgentSwitch";
-import { loadNativeChatTabOrders, orderedNativeChatSlots, reorderNativeChatSlots, saveNativeChatTabOrders, type NativeChatTabOrders } from "./nativeChatTabOrder";
-import { NativeChatTabs } from "./components/NativeChatTabs";
-import "./styles/test-profile.css";
 import { RUNTIME_LABELS } from "./runtimeLogos";
 import { CountPrompt } from "./components/CountPrompt";
 import { hasOpenModal } from "./components/ui/Modal";
@@ -82,7 +69,7 @@ import { MultiDirPrompt } from "./components/MultiDirPrompt";
 import type { NewSessionAgent } from "./newSessionAgents";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { TranscriptViewer } from "./components/TranscriptViewer";
-import { isPtySession, isSessionActive, isNativeChatSession, isStandaloneHarnessSession, isStandaloneClaudeChatSession, isStandaloneCodexChatSession, isStandaloneKimiChatSession, isStandaloneOpenCodeChatSession, isStandalonePiChatSession, isStandaloneZCodeSession } from "./sessionCapabilities";
+import { isPtySession, isSessionActive, isReadOnlySession } from "./sessionCapabilities";
 import {
   SettingsDialog,
   type SettingsSection,
@@ -308,28 +295,6 @@ const PREVIEW_SESSIONS: SessionRecord[] = [
     createdAt: 4,
     updatedAt: 4,
   },
-  {
-    id: "preview-harness-session",
-    projectId: "preview-crewvela",
-    claudeSessionId: "",
-    kind: "terminal",
-    shell: null,
-    agentRuntimeKind: "deepseek_harness",
-    providerId: "local-runtime-deepseek_harness",
-    providerName: "DeepSeek Harness",
-    cwd: "C:\\example\\crewvela",
-    title: "DeepSeek Harness · ACP 预览",
-    status: "running",
-    ptyId: null,
-    yolo: false,
-    autoMode: false,
-    permissionMode: null,
-    titleLocked: true,
-    exitCode: null,
-    lastError: null,
-    createdAt: 5,
-    updatedAt: 5,
-  },
 ];
 
 const PREVIEW_PROJECTS: Project[] = [
@@ -364,41 +329,13 @@ export default function App() {
     UI_PREVIEW && new URLSearchParams(window.location.search).get("sessions") !== "empty" ? PREVIEW_SESSIONS : [],
   );
   const [archivedSessions, setArchivedSessions] = useState<SessionRecord[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    UI_PREVIEW && new URLSearchParams(window.location.search).get("harness") === "empty" ? "preview-harness-session" : null,
-  );
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const pendingSessionResumes = useRef(new Set<string>());
   const [workspace, setWorkspace] =
     useState<WorkspaceTabState>(loadWorkspaceTabs);
   const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
   const roundtableHome = workspaceTab?.surface !== "sessions";
-  const [visitedNativeSessions, setVisitedNativeSessions] = useState<string[]>([]);
-  const [deferredNativeId, setDeferredNativeId] = useState<string | null>(null);
-  const [nativeTabOrderError, setNativeTabOrderError] = useState<string | null>(null);
-  const [nativeTabOrders, setNativeTabOrders] = useState<NativeChatTabOrders>(() => {
-    try { return loadNativeChatTabOrders(window.localStorage); }
-    catch { return {}; }
-  });
-  useEffect(() => {
-    try { loadNativeChatTabOrders(window.localStorage); }
-    catch { setNativeTabOrderError("无法读取聊天标签顺序，当前使用默认顺序。"); }
-  }, []);
-  const [openNativeSlots, setOpenNativeSlots] = useState<string[]>([]);
-  useEffect(() => {
-    if (!selectedSessionId || !sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item))) return;
-    const slot = selectedSessionId;
-    setOpenNativeSlots(current => current.includes(slot) ? current : [...current, slot]);
-  }, [selectedSessionId, sessions]);
-  const [switchingNativeAgent, setSwitchingNativeAgent] = useState(false);
-  const nativeAgentNavigationPending = useRef(false);
-  useEffect(() => {
-    setVisitedNativeSessions(previous => {
-      const next = previous.filter(id => sessions.some(item => item.id === id && isNativeChatSession(item)));
-      if (!roundtableHome && selectedSessionId && selectedSessionId !== deferredNativeId && sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item)) && !next.includes(selectedSessionId)) next.push(selectedSessionId);
-      return next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next;
-    });
-  }, [sessions, selectedSessionId, deferredNativeId, roundtableHome]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 680);
   const [sessionTypeFilter, setSessionTypeFilter] =
     useState<SessionTypeFilter>("all");
@@ -629,8 +566,8 @@ export default function App() {
       return { ...current, tabs: current.tabs.map(tab => tab === active ? { ...tab, lastSessionId: selectedSessionId } : tab) };
     });
   }, [selectedSessionId, sessionsReady, workspace.activeTabId]);
-  const nativeViewLocation = useRef({ sessionId: selectedSessionId, tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) });
-  nativeViewLocation.current = { sessionId: selectedSessionId, tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) };
+  const workspaceLocation = useRef({ tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) });
+  workspaceLocation.current = { tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) };
 
   // 会话状态跃迁 → 系统通知（waiting/error 总通知，completed 仅窗口失焦时）。
   const prevSessionsRef = useRef<SessionRecord[]>([]);
@@ -699,7 +636,7 @@ export default function App() {
     const tab = workspace.tabs.find(item => item.id === tabId);
     const remembered = selectedSessionByWorkspace.current[tabId] ?? tab?.lastSessionId;
     return recentDeskSession(sessions, remembered, session => {
-      if (sidebarTerminalIds.includes(session.id)) return false;
+      if (isReadOnlySession(session) || sidebarTerminalIds.includes(session.id)) return false;
       const owner = workspace.assignments[session.id] ?? workspace.tabs.find(item => session.projectId && item.projectId === session.projectId)?.id;
       return (owner ?? workspace.activeTabId) === tabId;
     });
@@ -711,13 +648,10 @@ export default function App() {
       selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId;
       const destination = workspace.tabs.find(tab => tab.id === tabId);
       const restoredSession = destination?.surface === "sessions" ? rememberedWorkspaceSession(tabId) : undefined;
-      if (restoredSession && isNativeChatSession(restoredSession) && !isSessionActive(restoredSession) && !visitedNativeSessions.includes(restoredSession.id)) {
-        setDeferredNativeId(restoredSession.id);
-      }
       setWorkspace((current) => ({ ...current, activeTabId: tabId }));
       setSelectedSessionId(restoredSession?.id ?? null);
     },
-    [rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, workspace.tabs, visitedNativeSessions],
+    [rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, workspace.tabs],
   );
 
   const addTab = useCallback(() => {
@@ -766,8 +700,8 @@ export default function App() {
       return;
     }
     delete selectedSessionByWorkspace.current[tab.id];
-    const activeTabId = nativeViewLocation.current.tabId;
-    const activeTabIds = nativeViewLocation.current.tabIds;
+    const activeTabId = workspaceLocation.current.tabId;
+    const activeTabIds = workspaceLocation.current.tabIds;
     const closingActiveTab = activeTabId === tab.id;
     const closingIndex = activeTabIds.indexOf(tab.id);
     const nextActiveTabId = closingActiveTab
@@ -867,8 +801,6 @@ export default function App() {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector(".sidebar-search-dialog")) return;
       if (event.target instanceof Element && event.target.closest(".desk-project-actions")) return;
-      // 捕获阶段先放行展开的新建聊天菜单，由其关闭菜单并归还焦点。
-      if (event.target instanceof Element && event.target.closest(".native-chat-create")?.querySelector(".native-chat-create-menu")) return;
       // SessionList 的会话操作菜单自行关闭 Esc，避免全局逻辑先清空当前会话选择。
       if (document.querySelector(".session-action-menu")) return;
       if (document.querySelector(".session-filter-menu")) return;
@@ -880,8 +812,6 @@ export default function App() {
       // 侧栏直接新建菜单先消费 Esc，保留当前会话选择。
       if (document.querySelector(".direct-new-menu")) return;
       if (document.querySelector(".right-sidebar-new-menu")) return;
-      // Harness 编辑区自行关闭命令菜单，避免输入时退出会话视图。
-      if (event.target instanceof Element && event.target.closest(".harness-chat-composer, .harness-goal-dialog")) return;
       // Modal 栈接管的弹窗（ProviderEditor / CountPrompt / MultiDirPrompt /
       // CliLaunchDialog / AddProjectDialog / TranscriptViewer / SettingsDialog）
       // 自行消费 Esc，栈顶先关；栈非空时本链一律放行，保持原有优先级不回退。
@@ -1092,7 +1022,7 @@ export default function App() {
     }
     const session = sessions.find((item) => item.id === id);
     if (!session) return;
-    if (session.retiredAgentRuntime || isRetiredRuntime(session.agentRuntimeKind)) { setSelectedSessionId(id); return; }
+    if (isReadOnlySession(session)) { setSelectedSessionId(id); return; }
     if (sidebarTerminalIds.includes(id)) {
       try {
         if (!isSessionActive(session)) {
@@ -1110,14 +1040,8 @@ export default function App() {
       } catch (error) { showError(`恢复终端失败：${String(error)}`); }
       return;
     }
-    const nativeChat = isNativeChatSession(session);
     // 立即响应选择；恢复进程的迟到响应不能抢回用户后来选择的会话或工作区。
     setSelectedSessionId(id);
-    if (nativeChat) {
-      setDeferredNativeId(current => current === id ? null : current);
-      // 首次挂载由聊天面板异步连接，并在目标面板显示连接状态和错误。
-      if (!visitedNativeSessions.includes(id) && session.agentRuntimeKind !== "zcode") return;
-    }
     if (isSessionActive(session)) {
       return;
     }
@@ -1141,7 +1065,7 @@ export default function App() {
       pendingSessionResumes.current.delete(id);
       setLoadingSessionId(current => current === id ? null : current);
     }
-  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError, visitedNativeSessions]);
+  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError]);
 
   const restoredDesk = useRef(false);
   useEffect(() => {
@@ -1150,7 +1074,6 @@ export default function App() {
     if (selectedSessionId) return;
     const recent = rememberedWorkspaceSession(workspace.activeTabId);
     if (recent) {
-      if (isNativeChatSession(recent) && !isSessionActive(recent)) setDeferredNativeId(recent.id);
       setSelectedSessionId(recent.id);
     }
   }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, roundtableHome]);
@@ -1159,7 +1082,15 @@ export default function App() {
     if (UI_PREVIEW) return;
     const openAutomationSession = (event: Event) => {
       const id = (event as CustomEvent<{ sessionId: string }>).detail?.sessionId;
-      if (id) { setSettingsOpen(false); setSurface("sessions"); void selectSession(id); }
+      const session = sessionsRef.current.find(item => item.id === id);
+      if (!session) return;
+      if (isReadOnlySession(session)) {
+        if (canReadSessionTranscript(session)) setTranscriptFor(session);
+        return;
+      }
+      setSettingsOpen(false);
+      setSurface("sessions");
+      void selectSession(session.id);
     };
     window.addEventListener("crewvela-automation-open-session", openAutomationSession);
     return () => window.removeEventListener("crewvela-automation-open-session", openAutomationSession);
@@ -1413,222 +1344,6 @@ export default function App() {
     }
   }, [isRuntimeEnabled, refreshSessions, selectedSessionId, sessions, showError, showLaunchedTerminal]);
 
-  const openDeepSeekHarness = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    if (!isRuntimeEnabled("deepseek_harness")) { showError("DeepSeek Harness 未启用或配置尚未加载"); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-harness-${Date.now()}` : "preview-harness-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `DeepSeek Harness · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: "选择 DeepSeek Harness 工作目录",
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_deepseek_harness_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 DeepSeek Harness 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openZCode = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    const label = "ZCode Desktop";
-    if (!isRuntimeEnabled("zcode")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-zcode-${Date.now()}` : "preview-zcode-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "zcode", providerId: "local-runtime-zcode", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_zcode_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openClaudeChat = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    const label = "Claude Code Chat";
-    if (!isRuntimeEnabled("claude_chat")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-claude-${Date.now()}` : "preview-claude-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "claude_chat", providerId: "local-runtime-claude_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_claude_chat_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openCodexChat = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    // codex_chat 原生聊天持独立启停开关；适配器驱动本机 codex CLI。
-    const label = "Codex Chat";
-    if (!isRuntimeEnabled("codex_chat")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-codex-${Date.now()}` : "preview-codex-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "codex_chat", providerId: "local-runtime-codex_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_codex_chat_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openKimiChat = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    // kimi_chat 原生聊天持独立启停开关；直连本机 kimi CLI 的原生 ACP server（kimi acp）。
-    const label = "Kimi Code Chat";
-    if (!isRuntimeEnabled("kimi_chat")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-kimi-${Date.now()}` : "preview-kimi-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "kimi_chat", providerId: "local-runtime-kimi_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_kimi_chat_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openOpenCodeChat = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    // opencode_chat 原生聊天持独立启停开关；直连本机 opencode CLI 的原生 ACP server（opencode acp）。
-    const label = "OpenCode Chat";
-    if (!isRuntimeEnabled("opencode_chat")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-opencode-${Date.now()}` : "preview-opencode-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "opencode_chat", providerId: "local-runtime-opencode_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_opencode_chat_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  const openPiChat = useCallback(async (project?: SessionDirectory, worktreeOptions?: WorktreeOptions) => {
-    // pi_chat 原生聊天持独立启停开关；直连本机 pi CLI 的 pi --mode rpc 原生会话。
-    const label = "Pi Chat";
-    if (!isRuntimeEnabled("pi_chat")) { showError(`${label} 未启用或配置尚未加载`); return false; }
-    if (UI_PREVIEW) {
-      const id = project ? `preview-pi-${Date.now()}` : "preview-pi-session";
-      if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "pi_chat", providerId: "local-runtime-pi_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(id);
-      return true;
-    }
-    const current = sessions.find((session) => session.id === selectedSessionId);
-    const picked = project?.path ?? await open({
-      directory: true,
-      multiple: false,
-      title: `选择 ${label} 工作目录`,
-      defaultPath: current?.cwd,
-    });
-    if (typeof picked !== "string") return false;
-    try {
-      const created = await invoke<SessionRecord>("create_pi_chat_session", { cwd: picked, projectId: project?.id ?? null, ...(worktreeOptions && { worktreeOptions }) });
-      setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      setSessionTypeFilter("all");
-      setSelectedSessionId(created.id);
-      return true;
-    } catch (error) {
-      showError(`新建 ${label} 会话失败：${String(error)}`);
-      return false;
-    }
-  }, [isRuntimeEnabled, selectedSessionId, sessions, showError]);
-
-  // zcode CLI 是终端交互式 TUI：走通用 Runtime PTY 会话链路，与 ZCode Desktop 原生聊天分离。
-  const openZCodeCli = useCallback(async (project?: SessionDirectory) => { setCliLaunchRequest({ runtime: "zcode_cli", project }); }, []);
-
   // 侧栏和空工作区共用新建会话弹窗，由用户确认最终工作目录。
   const startAgentSession = useCallback(
     (runtime: NewSessionAgent, project?: SessionDirectory) => {
@@ -1637,46 +1352,9 @@ export default function App() {
     [],
   );
 
-  const switchNativeAgent = useCallback(async (source: SessionRecord, kind: NativeAgentKind) => {
-    if (nativeAgentNavigationPending.current) return;
-    if (!isRuntimeEnabled(kind)) { showError("目标 Agent 未启用或配置尚未加载"); return; }
-    nativeAgentNavigationPending.current = true;
-    setSwitchingNativeAgent(true);
-    const workspaceId = tabOf(source.id);
-    const requestedSelection = nativeViewLocation.current.sessionId;
-    try {
-      await createNativeAgentConversation(source, kind,
-        async (command, args) => UI_PREVIEW ? {
-          ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!,
-          id: `preview-${kind}-${crypto.randomUUID()}`, agentRuntimeKind: kind, claudeSessionId: "",
-          providerId: `local-runtime-${kind}`, providerName: RUNTIME_LABELS[kind], title: RUNTIME_LABELS[kind],
-          cwd: args.cwd, projectId: args.projectId, worktree: null, archivedAt: null,
-        } : await invoke<SessionRecord>(command, args),
-        (target) => {
-          setSessionTypeFilter("all");
-          setWorkspace(current => ({ ...current, assignments: { ...current.assignments, [target.id]: current.tabs.some(tab => tab.id === workspaceId) ? workspaceId : current.activeTabId } }));
-          setSessions(items => [target, ...items.filter(item => item.id !== target.id)]);
-          setOpenNativeSlots(current => [...current, target.id]);
-          // 创建期间可能切换工作区或会话；不抢占用户的新选择。
-          if (nativeViewLocation.current.tabId === workspaceId && nativeViewLocation.current.sessionId === requestedSelection) {
-            setSelectedSessionId(target.id);
-          }
-        });
-    } catch (error) {
-      showError(`打开 Agent 聊天失败：${String(error)}`);
-    } finally {
-      nativeAgentNavigationPending.current = false;
-      setSwitchingNativeAgent(false);
-    }
-  }, [isRuntimeEnabled, tabOf, showError]);
-
   const handleSessionSnapshot = useCallback((snapshot: SessionRecord[]) => {
     setSessions(snapshot);
     setSelectedSessionId(current => snapshot.some(session => session.id === current) ? current : null);
-  }, []);
-
-  const handleHarnessSessionRecord = useCallback((record: SessionRecord) => {
-    setSessions((items) => items.map((item) => item.id === record.id ? record : item));
   }, []);
 
   const rememberRightSidebarTab = useCallback((tab: RightSidebarTab) => {
@@ -1880,9 +1558,9 @@ export default function App() {
   selectRightSidebarTabRef.current = selectRightSidebarTab;
   const openTerminalFile = useCallback(async (cwd: string, path: string, line?: number, column?: number) => {
     const request = ++terminalFileRequest.current;
-    const workspaceId = nativeViewLocation.current.tabId;
+    const workspaceId = workspaceLocation.current.tabId;
     const requestedRoot = workspaceRootRef.current;
-    const currentRequest = () => request === terminalFileRequest.current && workspaceId === nativeViewLocation.current.tabId && requestedRoot === workspaceRootRef.current;
+    const currentRequest = () => request === terminalFileRequest.current && workspaceId === workspaceLocation.current.tabId && requestedRoot === workspaceRootRef.current;
     try {
       const entry = await invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root: cwd, path });
       if (!currentRequest()) return;
@@ -1966,28 +1644,7 @@ export default function App() {
     selectedSessionId === null
       ? null
       : (sessions.find((session) => session.id === selectedSessionId) ?? null);
-  const mainTerminalHidden = roundtableHome || Boolean(selectedSession && isNativeChatSession(selectedSession));
-  const nativeTabs = nativeChatTabSessions(tabSessions.filter(isNativeChatSession), orderedNativeChatSlots(openNativeSlots, nativeTabOrders[workspace.activeTabId]));
-  const reorderNativeTab = (source: string, target: string, after: boolean) => {
-    const workspaceId = workspace.activeTabId;
-    const next = { ...nativeTabOrders, [workspaceId]: reorderNativeChatSlots(
-      nativeTabOrders[workspaceId] ?? [], nativeTabs.map(item => item.id),
-      source, target, after) };
-    try {
-      saveNativeChatTabOrders(next, window.localStorage);
-      setNativeTabOrders(next);
-      setNativeTabOrderError(null);
-    } catch { setNativeTabOrderError("聊天标签顺序保存失败，请重试。顺序未更改。"); }
-  };
-  const nativeToolbarSource = selectedSession && isNativeChatSession(selectedSession) ? selectedSession : nativeTabs[0];
-  const closeNativeTab = (id: string) => {
-    setOpenNativeSlots(current => current.filter(item => item !== id));
-    if (selectedSessionId === id) {
-      const index = nativeTabs.findIndex(item => item.id === id);
-      const remaining = nativeTabs.filter(item => item.id !== id);
-      setSelectedSessionId(remaining[Math.max(0, index - 1)]?.id ?? null);
-    }
-  };
+  const selectedRuntime = canonicalRuntimeKind(selectedSession?.agentRuntimeKind);
   const roundtableDirectory = workspaceTab?.directory ?? workspaceProject ?? selectedEmptyDirectory ?? null;
   const activeWorkspaceRoot = roundtableHome ? roundtableDirectory?.path ?? null :
     selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
@@ -1999,7 +1656,7 @@ export default function App() {
   const projectResumeSessions = useMemo(() => {
     const latest = new Map<string, SessionRecord>();
     for (const session of sessions) {
-      if (!session.projectId || session.archivedAt || session.retiredAgentRuntime) continue;
+      if (!session.projectId || session.archivedAt || isReadOnlySession(session)) continue;
       const previous = latest.get(session.projectId);
       if (!previous || session.updatedAt > previous.updatedAt) latest.set(session.projectId, session);
     }
@@ -2095,10 +1752,6 @@ export default function App() {
     () => openSettingsSection("generalSettings"),
     [openSettingsSection],
   );
-  const openRuntimeSettings = useCallback(
-    () => openSettingsSection("runtimes"),
-    [openSettingsSection],
-  );
   const openAttentionSession = useCallback((session: SessionRecord, kind: AttentionKind) => {
     const current = sessions.find(item => item.id === session.id);
     if (!current || current.archivedAt != null) return;
@@ -2120,6 +1773,7 @@ export default function App() {
           | "pi"
         | "opencode"
         | "antigravity"
+        | "zcode_cli"
       >,
     ) => setCliLaunchRequest({ runtime: runtimeKind }),
     [],
@@ -2180,7 +1834,6 @@ export default function App() {
     [],
   );
 
-  const nativeSessionView = Boolean((selectedSession && isNativeChatSession(selectedSession)));
   const viewMenu: AppViewMenuProps = {
     leftSidebarVisible: !sidebarCollapsed,
     rightSidebarVisible: rightSidebarOpen,
@@ -2188,8 +1841,8 @@ export default function App() {
     filesAvailable: Boolean(activeWorkspaceRoot),
     terminalAvailable: Boolean(activeWorkspaceRoot || existingViewPanel("terminal", openRightSidebarTabs, activeRightSidebarTab, lastRightSidebarTab)),
     focused: selectedSessionId !== null,
-    canFocus: !nativeSessionView && liveSessions.some(isPtySession),
-    canOverview: !nativeSessionView,
+    canFocus: liveSessions.some(isPtySession),
+    canOverview: true,
     fullscreen: windowFullscreen.fullscreen,
     fullscreenPending: windowFullscreen.pending,
     fullscreenAvailable: windowFullscreen.available,
@@ -2247,14 +1900,6 @@ export default function App() {
         onArchiveSession={archiveSession}
         onViewTranscript={setTranscriptFor}
         onNewClaudeSession={openNewSessionDialog}
-        onOpenDeepSeekHarness={() => startAgentSession("deepseek_harness")}
-        onOpenClaudeChat={() => startAgentSession("claude_chat")}
-        onOpenCodexChat={() => startAgentSession("codex_chat")}
-        onOpenKimiChat={() => startAgentSession("kimi_chat")}
-        onOpenOpenCodeChat={() => startAgentSession("opencode_chat")}
-        onOpenPiChat={() => startAgentSession("pi_chat")}
-            onOpenZCode={() => startAgentSession("zcode")}
-            onOpenZCodeCli={() => void openZCodeCli()}
         onNewTerminal={shell => { setSurface("sessions"); void launchTerminal(shell); }}
         onNewRuntimeSession={launchRuntime}
         onAddProject={openAddProjectDialog}
@@ -2357,23 +2002,11 @@ export default function App() {
                 {!roundtableHome && selectedSession && <header className="desk-session-heading">
                   <ClockCounterClockwiseIcon size={24} aria-hidden="true" />
                   <div><h1>{sessionDisplayTitle(selectedSession)}</h1>
-                    <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {selectedSession.agentRuntimeKind ? RUNTIME_LABELS[selectedSession.agentRuntimeKind] : selectedSession.providerName}</p>
+                    <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {(selectedRuntime && RUNTIME_LABELS[selectedRuntime]) || selectedSession.providerName}</p>
                   </div>
                 </header>}
-                {!roundtableHome && selectedSession && isNativeChatSession(selectedSession) && <NativeChatTabs
-                  key={workspace.activeTabId} sessions={nativeTabs} selectedId={selectedSessionId} creating={switchingNativeAgent}
-                  onReorder={reorderNativeTab} orderError={nativeTabOrderError}
-                  canCreate={Boolean(nativeToolbarSource)}
-                  enabledAgents={{ deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }}
-                  onSelect={id => { if (UI_PREVIEW) { setSelectedSessionId(id); } else void selectSession(id); }}
-                  onClose={closeNativeTab} onCreate={kind => { if (nativeToolbarSource) void switchNativeAgent(nativeToolbarSource, kind); }} />}
-                {sessions.filter(item => item.id !== deferredNativeId && isNativeChatSession(item) && (visitedNativeSessions.includes(item.id) || (!roundtableHome && selectedSessionId === item.id))).map(item => {
-                  const active = !roundtableHome && selectedSessionId === item.id;
-                  const props = { managedToolbar: true, session: item, preview: UI_PREVIEW, onSessionRecord: handleHarnessSessionRecord, active, switching: switchingNativeAgent, enabledAgents: { deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }, onSwitchAgent: (kind: NativeAgentKind) => void switchNativeAgent(item, kind) };
-                  return <div key={item.id} className="native-agent-view" hidden={!active}>{isStandaloneHarnessSession(item) ? <DeepSeekHarnessChat {...props} /> : isStandaloneClaudeChatSession(item) ? <ClaudeChat {...props} /> : isStandaloneCodexChatSession(item) ? <CodexChat {...props} /> : isStandaloneKimiChatSession(item) ? <KimiChat {...props} /> : isStandaloneOpenCodeChatSession(item) ? <OpenCodeChat {...props} /> : isStandalonePiChatSession(item) ? <PiChat {...props} /> : <ZCodeChat {...props} />}</div>;
-                })}
                 {anyLivePtySessions && (
-                  <div className="main-terminal-host" hidden={mainTerminalHidden}>
+                  <div className="main-terminal-host" hidden={roundtableHome || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
                     <MemoMultiTerminal
                       sessions={sessions.filter(item => !sidebarTerminalIds.includes(item.id))}
                       selectedSessionId={selectedSessionId}
@@ -2391,13 +2024,13 @@ export default function App() {
                   </div>
                 )}
                 {!roundtableHome && selectedSession &&
-                (selectedSession.id === deferredNativeId || (!isNativeChatSession(selectedSession) && selectedSession.ptyId === null)) ? (
+                (isReadOnlySession(selectedSession) || selectedSession.ptyId === null) ? (
                   <div className="session-placeholder">
                     <h2>{selectedSession.title}</h2>
-                    <p>{selectedSession.retiredAgentRuntime || isRetiredRuntime(selectedSession.agentRuntimeKind)
+                    <p>{isReadOnlySession(selectedSession)
                       ? "该运行时已移除，历史记录已保留。请使用其他 Agent 新建会话。"
                       : "该会话当前未运行。"}</p>
-                    {!selectedSession.retiredAgentRuntime && !isRetiredRuntime(selectedSession.agentRuntimeKind) && <button
+                    {!isReadOnlySession(selectedSession) && <button
                       className="btn primary"
                       onClick={() => selectSession(selectedSession.id)}
                     >
@@ -2546,10 +2179,7 @@ export default function App() {
             projects={activeProjects}
             initialDirectory={cliLaunchRequest.project ?? workspaceProject ?? (activeWorkspaceRoot ? resolveSessionDirectory(activeWorkspaceRoot, activeProjects, activeProjectId) : emptyDirectory)}
             onClose={() => setCliLaunchRequest(null)} onLaunch={async (kind, selection, directory) => {
-            const nativeLaunchers = { deepseek_harness: openDeepSeekHarness, zcode: openZCode, claude_chat: openClaudeChat, codex_chat: openCodexChat, kimi_chat: openKimiChat, opencode_chat: openOpenCodeChat, pi_chat: openPiChat };
-            const started = isCliRuntime(kind)
-              ? await launchRuntimeSession(kind, directory, selection)
-              : await nativeLaunchers[kind](directory, selection.worktreeOptions);
+            const started = await launchRuntimeSession(kind, directory, selection);
             if (started) setCliLaunchRequest(null);
             return started;
           }} />}

@@ -33,13 +33,13 @@ try {
   assert.equal(await callCount("send_codex_chat_message"), 0);
   await targets.nth(1).check();
   await send.click();
-  await page.waitForFunction(() => window.__quickCalls.some(call => call.method === "send_codex_chat_message"));
-  await results.getByText("已提交", { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => window.__quickCalls.find(c => c.method === "send_codex_chat_message").args.message), promptText);
+  await page.waitForFunction(() => window.__quickCalls.filter(call => call.method === "submit_session_prompt").length === 2);
+  await results.getByText("已排队", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__quickCalls.filter(c => c.method === "submit_session_prompt").at(-1).args.text), promptText);
   const ids = await page.evaluate(() => window.__quickCalls.filter(c =>
-    c.method === "submit_session_prompt" || c.method === "send_codex_chat_message").map(c => c.args.sessionId));
+    c.method === "submit_session_prompt").map(c => c.args.sessionId));
   assert.deepEqual(ids, ["claude", "codex"]);
-  checks.push("每次发送只到选中的会话，CLI 与原生聊天各用自己的输入接口");
+  checks.push("每次发送只到选中的会话，两个 CLI 都通过各自的终端输入");
 
   await page.getByRole("button", { name: "新建自定义指令", exact: true }).click();
   await page.getByLabel("指令名称", { exact: true }).fill("每日进度");
@@ -110,9 +110,9 @@ try {
   await page.getByRole("radio").nth(1).check();
   await page.getByRole("button", { name: "确认发送", exact: true }).click();
   await page.getByRole("region", { name: "执行结果" }).getByText("失败", { exact: true }).waitFor();
-  assert.equal(await callCount("send_codex_chat_message"), 1);
-  assert.equal(await callCount("submit_session_prompt"), 0);
-  checks.push("选中的原生会话提交失败时显示错误，另一个会话没有收到输入");
+  assert.equal(await callCount("send_codex_chat_message"), 0);
+  assert.equal(await callCount("submit_session_prompt"), 1);
+  checks.push("选中的 Codex CLI 提交失败时显示错误，另一个会话没有收到输入");
 
   for (const theme of ["dark", "light"]) for (const size of [{ width: 1440, height: 1000 }, { width: 760, height: 600 }]) {
     await page.setViewportSize(size);

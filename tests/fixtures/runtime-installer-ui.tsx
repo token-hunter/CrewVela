@@ -1,15 +1,13 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { RuntimeManagementDialog } from '../../src/components/RuntimeManagementDialog';
-import { TERMINAL_RUNTIMES, CHAT_RUNTIMES } from '../../src/runtimeTaxonomy';
+import { CLI_RUNTIMES } from '../../src/runtimeLaunch';
 import { reorderRuntimeOrder } from '../../src/runtimePreferences';
 import '../../src/styles.css';
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'light' ? 'light' : 'dark';
 document.documentElement.setAttribute('data-theme', theme);
 const versions: Record<string, string> = { claude_code: '2.1.325', codex: '0.169.0', opencode: '1.19.5', kimi_code: '2.6.2', pi: '1.5.2', antigravity: '1.5.15' };
-const chatLabels: Record<string, string> = { claude_chat: 'Claude Code CLI', codex_chat: 'Codex CLI', kimi_chat: 'Kimi Code CLI', opencode_chat: 'OpenCode CLI', pi_chat: 'Pi CLI', deepseek_harness: 'DeepSeek Harness', zcode: 'ZCode Desktop' };
-const usesNode = (kind: string) => ['claude_chat', 'codex_chat', 'pi_chat'].includes(kind);
 const state = {
   starts: 0,
   calls: [] as Array<{ command: string; args: any }>,
@@ -18,6 +16,10 @@ const state = {
   environmentError: params.get('scenario') === 'offline', loginError: params.get('scenario') === 'login-error',
   zcodePath: null as string | null, selectedFile: null as string | null, rejectPath: false,
   agyUpdated: false,
+  preferences: {
+    disabledRuntimes: params.has('all-disabled') ? [...CLI_RUNTIMES] : [] as string[],
+    defaultLaunchModes: {} as Record<string, string>,
+  },
   finish(phase: 'ready' | 'failed' | 'cancelled') {
     if (!state.job) return;
     state.job = { ...state.job, phase, message: phase === 'ready' ? '安装和启动自检通过' : phase === 'failed' ? '安装未完成，原入口保持不变' : '安装已取消，原入口保持不变', error: phase === 'failed' ? '安装包完整性校验失败，未切换原安装' : null };
@@ -34,32 +36,30 @@ function zcodeEnvironment() {
 }
 if (params.get('previous-job') === '1') state.job = { id:'previous-ready', kind:'claude_code', phase:'ready', message:'安装已完成', downloaded:100, total:100, version:versions.claude_code, executable:'C:/fixture/official/claude.exe', error:null };
 (window as any).runtimeInstallerFixture = state;
+Object.assign(window, { isTauri: true });
 (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
   state.calls.push({ command, args });
   if (command === 'runtime_probe_all' || command === 'session_snapshot') return [];
-  if (command === 'get_runtime_preferences') return { disabledRuntimes: [] };
-  if (command === 'set_runtime_enabled') return { disabledRuntimes: args.enabled ? [] : [args.kind] };
-  if (command === 'runtime_chat_dependencies') return Object.fromEntries(Object.keys(chatLabels).map(kind => {
-    const needsSetup = usesNode(kind) && !state.installed;
-    return [kind, { label: needsSetup ? '缺少兼容的 Node.js' : '已检测到启动依赖', needsSetup }];
+  if (command === 'get_runtime_preferences') return state.preferences;
+  if (command === 'set_runtime_enabled') {
+    const disabled = new Set(state.preferences.disabledRuntimes);
+    if (args.enabled) disabled.delete(args.kind);
+    else disabled.add(args.kind);
+    state.preferences = { ...state.preferences, disabledRuntimes: [...disabled] };
+    return state.preferences;
+  }
+  if (command === 'set_runtime_launch_default') {
+    state.preferences = { ...state.preferences, defaultLaunchModes: { ...state.preferences.defaultLaunchModes, [args.kind]: args.mode } };
+    return state.preferences;
+  }
+  if (command === 'runtime_check_updates') return ['codex', 'pi', 'codex_chat'].map(kind => ({
+    kind, version: '1.0.0', latestVersion: '2.0.0', updateAvailable: true, canAutoUpdate: true,
   }));
+  if (command === 'runtime_upgrade') return { runtime: { kind: args.kind, version: '2.0.0', updateAvailable: false } };
   if (command === 'runtime_install_environment') {
     if (params.get('slow-local') === '1') await new Promise(resolve => setTimeout(resolve, 1500));
     if (state.environmentError) { state.environmentError = false; throw new Error('fixture network offline'); }
     if (args.kind === 'zcode_cli') return zcodeEnvironment();
-    if (chatLabels[args.kind]) {
-      const usesAdapter = ['claude_chat', 'codex_chat'].includes(args.kind);
-      const nodeRequired = usesNode(args.kind);
-      const desktop = ['deepseek_harness', 'zcode'].includes(args.kind);
-      const verified = nodeRequired ? state.installed : !desktop;
-      return {
-        kind: args.kind, executable: desktop ? null : 'C:/fixture/cli.exe',
-        auth: verified ? state.auth : 'unverified', error: null, installDirectory: 'C:/fixture/chat-dependencies',
-        chat: { cliLabel: chatLabels[args.kind], nodeRequired, nodeVersion: state.installed && nodeRequired ? '24.12.0' : null,
-          adapterRequired: usesAdapter, adapterInstalled: state.installed, verified, canInstall: nodeRequired && !verified,
-          canLogin: verified && !desktop, officialUrl: desktop ? 'https://www.deepseek.com/harness/en/' : null },
-      };
-    }
     return { kind: args.kind, supported: params.get('scenario') !== 'dependency', executable: state.installed ? `C:/fixture/official/${args.kind}.exe` : null, version: state.installed ? args.kind === 'antigravity' && params.has('old-agy') && !state.agyUpdated ? '1.5.14' : versions[args.kind] : null,
       latestVersion: versions[args.kind], source: state.installed ? 'CrewVela 用户级安装' : '未安装或安装异常', installDirectory: `C:/fixture/runtime-installations/${args.kind}`,
       dependencyMessage: params.get('scenario') === 'dependency' ? 'Kimi Code 需要 Git for Windows / Git Bash；安装后重新检查' : args.kind === 'kimi_code' ? '已检测到 Git Bash，不需要 Node/npm' : '当前平台支持，不需要 Node/npm',
@@ -93,7 +93,7 @@ if (params.get('previous-job') === '1') state.job = { id:'previous-ready', kind:
   throw Error(`unsupported fixture IPC: ${command}`);
 } };
 function Fixture() {
-  const [order, setOrder] = useState(Array.from(new Set([...TERMINAL_RUNTIMES, ...CHAT_RUNTIMES])));
+  const [order, setOrder] = useState([...CLI_RUNTIMES]);
   const [open, setOpen] = useState(true);
   return <main style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--text)' }}>
     <div style={{ padding: 24 }}>CrewVela · Runtime 安装隔离回归</div>

@@ -35,7 +35,7 @@ export const MAX_TERMINAL_FONT_SIZE = 28;
 
 /** 面板固定文案（单独导出便于单测）。 */
 export const GENERAL_PROXY_COVERAGE =
-  "配置后，模型请求、额度监控与后续启动的 Agent 会话（ACP/终端/MCP 子进程）统一走该代理；留空则沿用系统环境变量。本机回环（localhost/127.0.0.1）永远直连。";
+  "代理应用于模型请求、额度监控和新启动的 Agent 会话。留空时沿用系统环境变量。本机回环（localhost/127.0.0.1）始终直连。";
 
 export const GENERAL_PROXY_RESTART_HINT =
   "新启动的会话立即继承；已运行会话与常驻监控重启应用后完全生效。";

@@ -1,5 +1,7 @@
 # DeepSeek Harness runtime
 
+> 历史说明：文中独立原生聊天入口已退役。当前版本的可用 CLI 和圆桌入口见 [README](../README.md)。
+
 CrewVela 的协作项目和工作流支持 `deepseek_harness`。它启动 Harness 原生 `dsh --profile acp`，通过 ACP 调用已有 Agent、工具和持久会话；不会重新实现 Agent，也不会降级到 PTY。独立使用入口见下文，采用 CrewVela 自己的 ACP 会话面板。
 
 ## 独立 ACP 会话（2026-10-03）

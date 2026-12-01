@@ -5,7 +5,7 @@ import ts from "typescript";
 
 // 执行组件真实的升级处理函数；仅替换 IPC，避免测试升级本机软件。
 const source = readFileSync(new URL("../src/components/RuntimeManagementDialog.tsx", import.meta.url), "utf8");
-const handlers = source.slice(source.indexOf("  const upgradeOneRuntime ="), source.indexOf("  const managed ="));
+const handlers = source.slice(source.indexOf("  const upgradeOneRuntime ="), source.indexOf("  const renderItem ="));
 function harness() {
   const calls = [];
   const pendingUpgrades = { current: new Set() };

@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentRuntimeKind } from "./types";
-import { isRetiredRuntime } from "./runtimeTaxonomy.ts";
+import { canonicalRuntimeKind, isRetiredRuntime } from "./runtimeTaxonomy.ts";
 
 export interface RuntimePreferences { disabledRuntimes: AgentRuntimeKind[]; defaultLaunchModes?: Record<string, string> }
 const PREVIEW = new URLSearchParams(window.location.search).get("ui-preview") === "1";
@@ -21,7 +21,9 @@ function publish(prefs: RuntimePreferences, error: string | null = null) {
   subscribers.forEach((notify) => notify());
 }
 export function isRuntimeEnabled(kind: AgentRuntimeKind): boolean {
-  return state.ready && !isRetiredRuntime(kind) && !state.prefs.disabledRuntimes.includes(kind);
+  const canonical = canonicalRuntimeKind(kind);
+  return state.ready && canonical !== null && !isRetiredRuntime(canonical)
+    && !state.prefs.disabledRuntimes.some(disabled => canonicalRuntimeKind(disabled) === canonical);
 }
 function validatePreferences(prefs: RuntimePreferences): RuntimePreferences {
   if (!prefs || !Array.isArray(prefs.disabledRuntimes)) throw new Error("Runtime 启用配置格式无效");

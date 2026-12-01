@@ -34,7 +34,7 @@ test("旧 Provider 和模型覆盖被忽略，原生聊天不能冒充新建 CLI
   const action=build({runtime,source:"provider",providerId:"retired",model:"stale-model"});
   assert.equal(action.providerId,null); assert.equal(action.model,null);
  }
- assert.throws(()=>build({runtime:"codex_chat"}), /已有会话/);
+ assert.throws(()=>build({runtime:"codex_chat"}), /已启用且支持自动化/);
  assert.throws(()=>build({cwd:""}), /工作目录/);
  assert.throws(()=>build({prompt:" "}), /执行任务/);
  assert.throws(()=>buildAutomationAction(base,()=>false,[],[],[]),/已启用/);

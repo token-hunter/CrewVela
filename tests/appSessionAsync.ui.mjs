@@ -49,8 +49,9 @@ try {
   await page.goto(new URL("/tests/fixtures/app-session-async-ui.html?storage-full=1", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1432").href);
   await page.getByText(/桌宠设置未能保存.*fixture storage full/).waitFor();
   await page.locator(".unified-sidebar-settings-button").click();
-  await page.locator(".settings-nav").getByRole("button", { name: "运行环境", exact: true }).click();
-  await page.getByRole("heading", { name: "运行环境", exact: true }).first().waitFor();
+  await page.locator(".settings-nav").getByRole("button", { name: "常规", exact: true }).click();
+  await page.getByRole("heading", { name: "常规", exact: true }).first().waitFor();
+  assert.equal(await page.locator(".settings-nav").getByRole("button", { name: "运行环境", exact: true }).count(), 0);
   assert.deepEqual(errors, [], "storage failure must be visible without crashing App");
   await page.goto(new URL("/tests/fixtures/app-session-async-ui.html?retired-runtime=1", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1432").href);
   await page.locator(".session-filter-trigger").click();

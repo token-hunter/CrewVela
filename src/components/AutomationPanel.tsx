@@ -6,7 +6,8 @@ import "../styles/automation-design.css";
 import "../styles/settings-creative-modes.css";
 import { SettingsStyleMenu } from "./SettingsStyleMenu";
 import { isStandaloneAutomationAction, buildAutomationAction, buildEditedAutomationAction, automationFormFromAction, eventAutomationTrigger, automationSessions, AUTOMATION_LABELS, type AutomationFormAction } from "../automationForm";
-import { TERMINAL_RUNTIMES } from "../runtimeTaxonomy";
+import { isCliRuntime } from "../runtimeLaunch";
+import { isReadOnlySession } from "../sessionCapabilities";
 import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
@@ -237,8 +238,8 @@ export function AutomationPanel({
     } catch (reason) { setError(String(reason)); }
     finally { mutationInFlight.current = false; setBusy(false); }
   };
-  const nativeBase: Partial<Record<AgentRuntimeKind, AgentRuntimeKind>> = { claude_chat: "claude_code", codex_chat: "codex", kimi_chat: "kimi_code", pi_chat: "pi", opencode_chat: "opencode" };
-  const runtimeOptions = Object.entries(AUTOMATION_LABELS).filter(([kind]) => isRuntimeEnabled(kind as AgentRuntimeKind) && probes.some(p => p.kind === (nativeBase[kind as AgentRuntimeKind] ?? kind) && p.installed && !p.error));
+  const runtimeOptions = Object.entries(AUTOMATION_LABELS).filter(([kind]) =>
+    isCliRuntime(kind) && isRuntimeEnabled(kind) && probes.some(p => p.kind === kind && p.installed && !p.error));
   const availableSessions = form.runtime ? automationSessions(sessions, form.runtime) : [];
   useEffect(() => {
     if (!formOpen) return;
@@ -247,7 +248,7 @@ export function AutomationPanel({
     void invoke<RuntimeProbe[]>("runtime_probe_all").then(value => {
       if (!alive) return;
       setProbes(value);
-      setForm(current => current.runtime ? current : { ...current, runtime: value.find(p => TERMINAL_RUNTIMES.includes(p.kind) && p.installed && !p.error && isRuntimeEnabled(p.kind))?.kind ?? "" });
+      setForm(current => current.runtime ? current : { ...current, runtime: value.find(p => isCliRuntime(p.kind) && p.installed && !p.error && isRuntimeEnabled(p.kind))?.kind ?? "" });
     }).catch(reason => { if (alive) { setProbes([]); setProbeError(String(reason)); } }).finally(() => { if (alive) setProbeLoading(false); });
     return () => { alive = false; };
   }, [formOpen, probeRevision, availabilityReady, runtimePreferences, isRuntimeEnabled]);
@@ -538,13 +539,13 @@ export function AutomationPanel({
                   {probeError && <p role="alert" className="automation-error">{t("检测 Agent 失败：")} <LocalizedErrorText source={probeError} /></p>}
                   <label className="automation-setting-row"><span>{t("执行 Agent")}</span><select aria-label={t("执行 Agent")} value={form.runtime} disabled={!availabilityReady || probeLoading} onChange={e => {
                     const runtime = e.target.value as AgentRuntimeKind;
-                    patchForm({ runtime, source: "local", providerId: "", model: "", sessionId: "", mode: (!TERMINAL_RUNTIMES.includes(runtime) && form.mode === "new") ? "session" : form.mode });
+                    patchForm({ runtime, source: "local", providerId: "", model: "", sessionId: "" });
                   }}><option value="">{probeLoading ? t("正在检测本机 Agent…") : t("请选择 Agent")}</option>{form.runtime && !runtimeOptions.some(([kind]) => kind === form.runtime) && <option value={form.runtime} disabled>{t("当前选择不可用")}</option>}{runtimeOptions.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select><small>{t("仅列出本机已安装、已启用的 Agent。")}<button type="button" className="automation-inline" disabled={probeLoading} onClick={() => setProbeRevision(n => n + 1)}>{t("重新检测")}</button></small></label>
                 </section>
                 <section className="automation-section">
                   <h3><LightningIcon size={18} aria-hidden="true" />{t("执行任务")}</h3>
                   <label className="automation-setting-row"><span>{t("运行方式")}</span><select aria-label={t("运行方式")} value={form.mode} onChange={e => patchForm({ mode: e.target.value as AutomationFormAction["mode"], sessionId: "" })}>
-                    <option value="new" disabled={!form.runtime || !TERMINAL_RUNTIMES.includes(form.runtime)}>{t("每次新建会话")}</option><option value="session">{t("复用指定会话")}</option>
+                    <option value="new" disabled={!isCliRuntime(form.runtime)}>{t("每次新建会话")}</option><option value="session">{t("复用指定会话")}</option>
                   </select><small>{t("启动和排队不代表任务完成。")}</small></label>
                   {form.mode === "new" && <label className="automation-setting-row"><span>{t("工作目录")}</span><div className="automation-directory"><input aria-label={t("工作目录")} value={form.cwd} placeholder={t("选择项目目录的完整路径")} onChange={e => patchForm({ cwd: e.target.value })} /><button type="button" aria-label={t("选择工作目录")} onClick={() => void selectDirectory()}><FolderOpenIcon size={18} /></button></div></label>}
                   {form.mode === "session" && <label className="automation-setting-row"><span>{t("目标会话")}</span><select aria-label={t("目标会话")} value={form.sessionId} onChange={e => patchForm({ sessionId: e.target.value })}><option value="">{t("请选择具体会话")}</option>{availableSessions.map(s => <option key={s.id} value={s.id}>{s.title} · {s.cwd} · {s.status}</option>)}</select><small>{t("已停止的会话需先恢复；执行时会再次核对身份。")}</small></label>}
@@ -659,7 +660,7 @@ export function AutomationPanel({
                   {(triggerKind === "on_completed" || triggerKind === "on_failed") && <div className="automation-event-source">
                     <label>{t("事件来源")}<select aria-label={t("事件来源")} value={eventSource} onChange={e => { setEventSource(e.target.value as typeof eventSource); setEventSourceId(""); }}><option value="session">{t("指定会话")}</option><option value="runtime">{t("指定 Agent 类型")}</option><option value="project">{t("指定项目")}</option>{editing?.item.trigger.kind === "on_session_event" && <option value="any">{t("全部会话（原有配置）")}</option>}</select></label>
                     {eventSource === "runtime" && <label>{t("来源 Agent")}<select aria-label={t("来源 Agent")} value={eventRuntime} onChange={e => setEventRuntime(e.target.value as AgentRuntimeKind)}><option value="">{t("请选择来源 Agent")}</option>{runtimeOptions.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>}
-                    {eventSource !== "runtime" && eventSource !== "any" && <label>{t("来源目标")}<select aria-label={t("来源目标")} value={eventSourceId} onChange={e => setEventSourceId(e.target.value)}><option value="">{t("请选择具体来源")}</option>{eventSource === "session" ? sessions.filter(s => !s.retiredAgentRuntime && !s.archivedAt && (s.agentRuntimeKind || s.kind === "claude")).map(s => <option key={s.id} value={s.id}>{s.title}</option>) : projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+                    {eventSource !== "runtime" && eventSource !== "any" && <label>{t("来源目标")}<select aria-label={t("来源目标")} value={eventSourceId} onChange={e => setEventSourceId(e.target.value)}><option value="">{t("请选择具体来源")}</option>{eventSource === "session" ? sessions.filter(s => !isReadOnlySession(s) && !s.archivedAt && (s.agentRuntimeKind || s.kind === "claude")).map(s => <option key={s.id} value={s.id}>{s.title}</option>) : projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     <p>{t("只响应所选来源的状态事件；请避免任务自身的完成事件不断触发下一轮，可在高级设置中限制次数。")}</p>
                   </div>}
                   <label className="automation-setting-row"><span>{t("上一轮未结束")}</span><select aria-label={t("上一轮未结束")} value={overlap} onChange={e => setOverlap(e.target.value as "skip" | "allow")}><option value="skip">{t("跳过本轮")}</option><option value="allow">{t("允许继续派发")}</option></select><small>{overlap === "skip" ? t("任务或发送队列仍未结束时不重复启动。") : t("可能并行新建会话；复用目标仍按其原生队列执行。")}</small></label>

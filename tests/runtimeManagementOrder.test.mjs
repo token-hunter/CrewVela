@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import * as taxonomy from "../src/runtimeTaxonomy.ts";
-import * as installation from "../src/runtimeInstallation.ts";
 import * as launch from "../src/runtimeLaunch.ts";
 import { reorderRuntimeOrder, persistRuntimeOrder, loadRuntimeOrder } from "../src/runtimePreferences.ts";
 
@@ -24,7 +22,7 @@ function harness() {
       if (id === "react") return {
         useState(value) { const index = hookIndex++; if (!(index in hooks)) hooks[index] = value; return [hooks[index], (next) => { hooks[index] = typeof next === "function" ? next(hooks[index]) : next; }]; },
         useRef(value) { const index = hookIndex++; return hooks[index] ??= { current: value }; },
-        // The browser installer tests exercise the chat dependency effect and its IPC.
+        // The browser installer tests exercise the runtime probe effect and its IPC.
         useEffect() {},
       };
       if (id === "react/jsx-runtime") return { jsx, jsxs: jsx };
@@ -35,18 +33,16 @@ function harness() {
       };
       if (id === "@phosphor-icons/react") return { ArrowUp: "up-icon", ArrowDown: "down-icon", DotsSixVertical: "drag-icon", X: "close-icon" };
       if (id === "./RuntimeInstallWizard") return { RuntimeInstallWizard: "runtime-installer" };
-      if (id === "../runtimeInstallation") return installation;
       if (id === "../runtimeLaunch") return launch;
       if (id === "../runtimeAvailability") return { useRuntimeAvailability: () => ({ prefs: { disabledRuntimes: [...disabled] }, ready: true, error: null, isRuntimeEnabled: (kind) => !disabled.has(kind), setRuntimeEnabled: async (...args) => toggles.push(args) }) };
       if (id === "../runtimeLogos") return { RUNTIME_LABELS: labels, RUNTIME_LOGOS: {} };
-      if (id === "../runtimeTaxonomy") return taxonomy;
       if (id === "../sessionCapabilities" || id === "../newSessionAgents" || id === "../runtimePreferences") return {};
       if (id === "./ui/Modal") return { Modal: "modal" };
       if (id.endsWith(".css")) return {};
       throw new Error(`Unexpected import: ${id}`);
     },
   });
-  return { render: (props) => { hookIndex = 0; const component = exports.RuntimeManagementDialog({ onClose() {}, ...props }); return component.type(component.props); }, toggles };
+  return { render: (props) => { hookIndex = 0; return exports.RuntimeManagementDialog({ onClose() {}, ...props }); }, toggles };
 }
 function nodes(root) {
   if (Array.isArray(root)) return root.flatMap(nodes);
@@ -59,7 +55,7 @@ function button(tree, name) {
   return match;
 }
 
-test("管理 Runtime 在各自分组内上下移动，禁用成员可排序并持久化", () => {
+test("管理 Runtime 排序持久化，禁用的 CLI 可移动，旧聊天项被忽略", () => {
   const h = harness();
   const available = ["claude_code", "zcode", "codex", "codex_chat", "kimi_code"];
   let order = [...available];
@@ -72,21 +68,18 @@ test("管理 Runtime 在各自分组内上下移动，禁用成员可排序并�
   let tree = render();
   assert.equal(button(tree, "上移 Claude Code").props.disabled, true);
   assert.equal(button(tree, "下移 Kimi Code").props.disabled, true);
-  assert.equal(button(tree, "上移 ZCode Desktop").props.disabled, true);
-  assert.equal(button(tree, "下移 Codex Chat").props.disabled, true);
+  assert.equal(row(tree, "zcode"), undefined);
+  assert.equal(row(tree, "codex_chat"), undefined);
   button(tree, "上移 Codex").props.onClick();
   tree = render();
-  assert.deepEqual(order.filter((kind) => taxonomy.runtimeCategory(kind) === "terminal"), ["codex", "claude_code", "kimi_code"]);
+  assert.deepEqual(order.filter(launch.isCliRuntime), ["codex", "claude_code", "kimi_code"]);
   assert.equal(button(tree, "上移 Codex").props.disabled, true);
   button(tree, "上移 Kimi Code").props.onClick();
   assert.deepEqual(loadRuntimeOrder(available, storage), order);
-  assert.deepEqual(order.filter((kind) => taxonomy.runtimeCategory(kind) === "chat"), ["zcode", "codex_chat"]);
   tree = render();
   const checkbox = nodes(tree).find((node) => node.type === "input" && node.props["aria-label"] === "启用 Kimi Code");
   assert.equal(checkbox.props.checked, false);
   assert.deepEqual(h.toggles, [], "Reordering must not toggle availability");
-  button(tree, "下移 ZCode Desktop").props.onClick();
-  assert.deepEqual(order.filter((kind) => taxonomy.runtimeCategory(kind) === "chat"), ["codex_chat", "zcode"]);
 });
 
 test("排序保存错误在管理弹窗内展示，按钮不嵌套在开关标签中", () => {
@@ -160,18 +153,14 @@ test("鼠标拖拽按目标上下半区排序，禁用项也可移动且不切�
   assert.equal(prevented, true, "drop must not produce a label click that toggles the runtime");
 });
 
-test("跨组、自身、外部拖放与取消不会重排；按钮和开关不开始拖拽", () => {
+test("自身、外部拖放与取消不会重排；按钮和开关不开始拖拽", () => {
   const h = harness(), calls = [];
-  const render = () => h.render({ order: ["claude_code", "codex", "zcode", "codex_chat"], onReorder: (...args) => calls.push(args) });
+  const render = () => h.render({ order: ["claude_code", "codex"], onReorder: (...args) => calls.push(args) });
   let tree = render();
   row(tree, "codex").props.onDragStart(dragEvent());
-  const cross = dragEvent(170);
-  row(tree, "zcode").props.onDragOver(cross);
-  assert.equal(cross.dataTransfer.dropEffect, "none");
-  row(tree, "zcode").props.onDrop(cross);
-  row(tree, "claude_code").props.onDrop(dragEvent());
   row(tree, "codex").props.onDragStart(dragEvent());
   row(tree, "codex").props.onDrop(dragEvent());
+  row(tree, "claude_code").props.onDrop(dragEvent());
   row(tree, "codex").props.onDragStart(dragEvent());
   row(tree, "claude_code").props.onDragOver(dragEvent());
   row(tree, "codex").props.onDragEnd();

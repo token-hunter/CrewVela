@@ -1,14 +1,17 @@
 import type { AgentRuntimeKind, AutomationAction, AutomationTrigger, ProviderConfig, SessionRecord } from "./types";
-import { CHAT_RUNTIMES, TERMINAL_RUNTIMES } from "./runtimeTaxonomy.ts";
+import { isCliRuntime } from "./runtimeLaunch.ts";
+import { isReadOnlySession } from "./sessionCapabilities.ts";
+import { canonicalRuntimeKind } from "./runtimeTaxonomy.ts";
 
 export const AUTOMATION_LABELS: Partial<Record<AgentRuntimeKind, string>> = {
   claude_code: "Claude Code", codex: "Codex CLI", kimi_code: "Kimi Code", pi: "Pi", opencode: "OpenCode", zcode_cli: "ZCode CLI",
   claude_chat: "Claude Code Chat", codex_chat: "Codex Chat", kimi_chat: "Kimi Code Chat", opencode_chat: "OpenCode Chat", pi_chat: "Pi Chat", deepseek_harness: "DeepSeek Harness", zcode: "ZCode Desktop",
 };
-export const automationSessionRuntime = (s: SessionRecord) => s.agentRuntimeKind ?? (s.kind === "claude" ? "claude_code" : null);
+export const automationSessionRuntime = (s: SessionRecord) => canonicalRuntimeKind(s.agentRuntimeKind) ?? (s.kind === "claude" ? "claude_code" : null);
 export function automationSessions(sessions: SessionRecord[], runtime: AgentRuntimeKind): SessionRecord[] {
-  return sessions.filter(s => automationSessionRuntime(s) === runtime && !s.retiredAgentRuntime && !s.archivedAt &&
-    !s.runtimeCommandHost && (TERMINAL_RUNTIMES.includes(runtime) || CHAT_RUNTIMES.includes(runtime)));
+  if (!isCliRuntime(runtime)) return [];
+  return sessions.filter(s => automationSessionRuntime(s) === runtime && !isReadOnlySession(s) && !s.archivedAt &&
+    !s.runtimeCommandHost);
 }
 export interface AutomationFormAction {
   runtime: AgentRuntimeKind | "";
@@ -57,11 +60,10 @@ export function buildEditedAutomationAction(form: AutomationFormAction, original
 }
 export function buildAutomationAction(form: AutomationFormAction, enabled: (kind: AgentRuntimeKind) => boolean, providers: ProviderConfig[], sessions: SessionRecord[]): AutomationAction {
   if (form.mode !== "new" && form.mode !== "session") throw Error("请选择新建会话或指定会话");
-  if (!form.runtime || !enabled(form.runtime) || !AUTOMATION_LABELS[form.runtime]) throw Error("请选择已启用且支持自动化的 Agent");
+  if (!isCliRuntime(form.runtime) || !enabled(form.runtime) || !AUTOMATION_LABELS[form.runtime]) throw Error("请选择已启用且支持自动化的 Agent");
   const body = form.prompt;
   if (!body.trim() || Array.from(body).length > 32000) throw Error("请填写 1–32000 字符的执行任务");
   if (form.mode === "new") {
-    if (!TERMINAL_RUNTIMES.includes(form.runtime)) throw Error("该 Agent 请使用已有会话");
     if (!form.cwd.trim()) throw Error("请选择工作目录");
     return { kind: "run_agent", runtimeKind: form.runtime, providerId: null, model: null, cwd: form.cwd.trim(), prompt: body };
   }

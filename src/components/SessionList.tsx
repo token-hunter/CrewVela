@@ -1,4 +1,5 @@
 import { useTranslation } from "../useInterfaceLanguage";
+import { canonicalRuntimeKind } from "../runtimeTaxonomy";
 import { canReadSessionTranscript, sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -488,6 +489,7 @@ export function SessionList({
   };
 
   const renderSessionItem = (session: SessionRecord) => {
+    const runtime = canonicalRuntimeKind(session.agentRuntimeKind);
     const isFavorite = favorites.has(session.id);
     const isPinned = pinnedSessions.has(session.id);
     const usage = usages[session.id];
@@ -501,13 +503,13 @@ export function SessionList({
         onClick={() => onSelect(session.id)}
       >
         <div className="session-title-row">
-          {session.agentRuntimeKind ? (
+          {runtime ? (
             <span
               className="session-kind-icon agent"
-              aria-label={RUNTIME_LABELS[session.agentRuntimeKind] ?? RUNTIME_LABELS.unsupported}
-              title={RUNTIME_LABELS[session.agentRuntimeKind] ?? RUNTIME_LABELS.unsupported}
+              aria-label={RUNTIME_LABELS[runtime] ?? RUNTIME_LABELS.unsupported}
+              title={RUNTIME_LABELS[runtime] ?? RUNTIME_LABELS.unsupported}
             >
-              <AgentAvatar runtimeKind={session.agentRuntimeKind} decorative />
+              <AgentAvatar runtimeKind={runtime} decorative />
             </span>
           ) : session.kind === "terminal" && (
             <span className="session-kind-icon terminal" aria-hidden="true">

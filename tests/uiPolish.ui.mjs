@@ -28,7 +28,8 @@ try {
       localStorage.setItem("crewvela-appearance", JSON.stringify({ theme, accent: "blue", background: "solid" }));
     }, size.theme);
     await page.goto(`${base}/?ui-preview=1`);
-    const direct = page.getByRole("button", { name: "新建会话", exact: true });
+    await page.getByRole("button", { name: "独立会话与终端", exact: true }).click();
+    const direct = page.getByRole("button", { name: "新建", exact: true });
     await direct.waitFor();
     const session = page.locator(".session-item").filter({ hasText: "需求拆解" });
     const canSelectSession = await session.isVisible();
@@ -45,11 +46,12 @@ try {
     const menu = page.getByRole("menu", { name: "新建 Runtime 会话" });
     await menu.waitFor();
     const directItems = await menu.getByRole("menuitem").allTextContents();
-    for (const runtime of ["pi", "opencode", "pi_chat", "opencode_chat"]) {
+    for (const runtime of ["pi", "opencode"]) {
       const filter = await menu.locator(`img[data-runtime="${runtime}"]`).evaluate(el => getComputedStyle(el).filter);
       assert.equal(filter, size.theme === "light" ? "none" : "invert(1)", `${size.name}: ${runtime} logo contrast follows the theme`);
     }
-    assert.doesNotMatch(directItems.join(" "), /Hermes/);
+    assert.doesNotMatch(directItems.join(" "), /Hermes|Chat|ZCode Desktop|DeepSeek Harness/);
+    assert.ok(directItems.includes("管理 Agent"));
     if (size.name === "1440-dark") await page.screenshot({ path: `${output}/${size.name}-new-session-menu.png` });
     const bounds = await menu.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
@@ -61,13 +63,13 @@ try {
     await page.locator(".menu-backdrop").click({ position: { x: size.width - 5, y: size.height - 5 } });
     assert.equal(await menu.count(), 0);
 
-    // 更多工具 keeps Help; workspace bulk actions live with session filters.
+    // 更多工具 keeps View and Help; workspace bulk actions live with session filters.
     // nothing in this menu opens the runtime list.
     const moreTools = page.getByRole("button", { name: "更多工具", exact: true });
     const toolsMenu = page.getByRole("menu", { name: "更多工具", exact: true });
     await moreTools.click();
     await toolsMenu.waitFor();
-    assert.deepEqual(await toolsMenu.getByRole("menuitem").allTextContents(), ["帮助"]);
+    assert.deepEqual(await toolsMenu.getByRole("menuitem").allTextContents(), ["视图", "帮助"]);
     await toolsMenu.getByRole("menuitem").first().hover();
     assert.equal(await menu.count(), 0);
     await page.locator(".menu-backdrop").click({ position: { x: size.width - 5, y: size.height - 5 } });
@@ -97,23 +99,30 @@ try {
       continue;
     }
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await page.getByRole("heading", { name: "模型设置", exact: true }).waitFor();
-    await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-models.png` });
+    await page.getByRole("heading", { name: "常规", exact: true }).waitFor();
+    await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-settings.png` });
     const settingsNav = page.locator(".settings-nav");
-    assert.doesNotMatch(await settingsNav.innerText(), /语音|赛博女友|Benchmark|工作台|工作流画布/);
+    assert.doesNotMatch(await settingsNav.innerText(), /语音|赛博女友|Benchmark|工作台|工作流画布|运行环境/);
     await settingsNav.getByRole("button", { name: "陪伴", exact: true }).click();
     await page.locator(".pet-settings-panel").waitFor();
     assert.equal(await page.getByText("赛博女友", { exact: true }).count(), 0);
     await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-pets.png` });
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
 
-    // Direct launch reuses the existing preview runtime path.
     await direct.click();
-    await menu.getByRole("menuitem", { name: /DeepSeek Harness/ }).click();
-    await page.locator(".harness-chat").waitFor();
-    await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-chat.png` });
+    await menu.getByRole("menuitem", { name: "管理 Agent", exact: true }).click();
+    const manage = page.getByRole("dialog", { name: "管理 Runtime", exact: true });
+    assert.equal(await manage.getByRole("combobox").count(), 7);
+    await manage.getByRole("button", { name: "关闭", exact: true }).click();
+    await direct.click();
+    await menu.getByRole("menuitem", { name: "Codex CLI", exact: true }).click();
+    const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
+    assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 7);
+    await launch.getByRole("button", { name: "启动", exact: true }).click();
+    await page.locator(".main-terminal-host:not([hidden]) .pane.pane-maximized").waitFor();
+    await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-cli.png` });
     assert.equal(await menu.count(), 0);
-    console.log(`PASS ${size.name}: readability, more-tools de-dup, menu Escape/outside click, removed-feature navigation, retained pet settings, native-chat preview entry`);
+    console.log(`PASS ${size.name}: menus, settings without runtime tab, retained pet settings, CLI management and startup`);
     await context.close();
   }
 } finally { await browser.close(); }

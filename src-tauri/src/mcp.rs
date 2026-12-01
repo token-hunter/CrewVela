@@ -225,58 +225,6 @@ pub fn enabled_claude_map() -> Result<serde_json::Map<String, Value>> {
     Ok(map)
 }
 
-/// 单个 server 转 ACP session 的 mcpServers 条目。
-/// ACP v1 两种形态：http（带 type:"http"，headers 为 [{name,value}] 数组）
-/// 与 stdio（{name, command, args, env}，env 同为数组形态）。
-/// SSE 保持 None：ACP 只协商 http 能力，SSE server 继续走 claude 链路。
-pub fn acp_server_entry(server: &McpServerConfig) -> Option<Value> {
-    match server.transport {
-        McpTransport::Http => {
-            let mut entry = json!({
-                "type": "http",
-                "name": server.name,
-                "url": server.url.clone().unwrap_or_default(),
-            });
-            if !server.headers.is_empty() {
-                entry["headers"] = name_value_array(&server.headers);
-            }
-            Some(entry)
-        }
-        McpTransport::Stdio => {
-            // ACP SDK 1.3 的 McpServerStdio schema 把 args/env 都列为 required，
-            // 缺字段会被 x-deserialize-skip-invalid-items 静默丢弃（适配器收到空
-            // mcpServers，claude 进程不会带 --mcp-config）。因此空也要显式输出 []。
-            Some(json!({
-                "name": server.name,
-                "command": server.command.clone().unwrap_or_default(),
-                "args": server.args,
-                "env": name_value_array(&server.env),
-            }))
-        }
-        McpTransport::Sse => None,
-    }
-}
-
-/// BTreeMap → ACP 的 [{name,value}] 数组形态。
-fn name_value_array(map: &BTreeMap<String, String>) -> Value {
-    Value::Array(
-        map.iter()
-            .map(|(name, value)| json!({ "name": name, "value": value }))
-            .collect(),
-    )
-}
-
-/// 原生聊天 ACP 会话（claude/codex/kimi/dsh chat）注入的 server：仅 stdio。
-/// http 条目需要 agent 侧 mcpCapabilities.http 能力协商（各适配器支持不一），
-/// sse 不在 ACP 形态内，均跳过；本地 stdio server（如浏览器控制）借此进入全部原生聊天。
-pub fn enabled_native_chat_servers() -> Result<Vec<Value>> {
-    Ok(load()?
-        .into_iter()
-        .filter(|server| server.enabled && server.transport == McpTransport::Stdio)
-        .filter_map(|server| acp_server_entry(&server))
-        .collect())
-}
-
 /// codex PTY 独立会话的 MCP 注入：启用的 stdio server 逐个转成一条
 /// `mcp_servers."<name>".<field>=<TOML 值>` 覆盖（codex 的 -c 约定，值按 TOML 解析）。
 /// 读取失败或字段缺失的条目静默跳过，不阻塞会话启动。
@@ -896,9 +844,6 @@ mod tests {
         let claude = claude_settings_entry(&loaded[0]);
         assert_eq!(claude["args"], json!(["", " text with spaces "]));
         assert_eq!(claude["env"]["FIXTURE_TOKEN"], "synthetic-value");
-        let acp = acp_server_entry(&loaded[0]).unwrap();
-        assert_eq!(acp["name"], "user-browser-tools");
-        assert_eq!(acp["args"], claude["args"]);
         assert!(!loaded[1].enabled);
         std::fs::remove_file(path).unwrap();
     }
@@ -1257,50 +1202,6 @@ rl.on('line',line=>{{const q=JSON.parse(line);const out=v=>console.log(JSON.stri
         let report = probe_stdio(&server.clone());
         assert!(!report.ok);
         assert!(report.error.unwrap().contains("启动"));
-    }
-
-    #[test]
-    fn acp_entry_converts_http_and_stdio_sse_stays_out() {
-        let mut http = input("kb", McpTransport::Http);
-        http.url = Some("https://example.com/mcp".into());
-        http.headers.insert("Authorization".into(), "Bearer x".into());
-        let entry = acp_server_entry(&http.clone()).expect("http 应转换");
-        assert_eq!(entry["type"], "http");
-        assert_eq!(entry["name"], "kb");
-        assert_eq!(entry["url"], "https://example.com/mcp");
-        assert_eq!(entry["headers"][0]["name"], "Authorization");
-        assert_eq!(entry["headers"][0]["value"], "Bearer x");
-
-        // stdio：{name, command, args, env}，env 转 [{name,value}] 数组形态。
-        let mut stdio = input("fs", McpTransport::Stdio);
-        stdio.command = Some("npx".into());
-        stdio.args = vec!("-y".into(), "mcp-fetch".into());
-        stdio.env.insert("API_KEY".into(), "secret".into());
-        let entry = acp_server_entry(&stdio.clone()).expect("stdio 应转换");
-        assert!(entry.get("type").is_none(), "stdio 形态不带 type 字段");
-        assert_eq!(entry["name"], "fs");
-        assert_eq!(entry["command"], "npx");
-        assert_eq!(entry["args"][0], "-y");
-        assert_eq!(entry["env"][0]["name"], "API_KEY");
-        assert_eq!(entry["env"][0]["value"], "secret");
-
-        // SSE：ACP 只协商 http 能力，继续走 claude 链路。
-        let mut sse = input("legacy", McpTransport::Sse);
-        sse.url = Some("https://example.com/sse".into());
-        assert!(acp_server_entry(&sse.clone()).is_none());
-    }
-
-    #[test]
-    fn stdio_entry_always_carries_args_and_env() {
-        // ACP SDK 1.3 的 McpServerStdio schema 把 args/env 列为 required，缺字段
-        // 会被 x-deserialize-skip-invalid-items 静默丢弃——内置条目（如浏览器控制）
-        // env 恒空，必须显式输出 [] 才能到达适配器。
-        let mut stdio = input("browser-control", McpTransport::Stdio);
-        stdio.command = Some("node".into());
-        stdio.args = vec!["bridge.mjs".into()];
-        let entry = acp_server_entry(&stdio.clone()).expect("stdio 应转换");
-        assert_eq!(entry["args"].as_array().map(Vec::len), Some(1));
-        assert_eq!(entry["env"].as_array().map(Vec::len), Some(0), "env 空也必须是显式空数组");
     }
 
     #[test]

@@ -18,6 +18,7 @@ try {
  };
  await page.addInitScript(setup);
  await page.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty',{waitUntil:'domcontentloaded',timeout:60000});
+  await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
  await page.locator('.ews-card').waitFor({timeout:60000});
 
  const card=page.locator('.ews-card');
@@ -51,6 +52,7 @@ try {
  await pick(custom);
  // Workspace tabs retain independent directory choices.
  await page.getByRole('button',{name:'新增页签',exact:true}).click();
+ await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
  await card.waitFor();assert.equal(await checkedPath(),original);
  await page.getByRole('button',{name:'工作区 1',exact:true}).click();assert.equal(await checkedPath(),custom);
  // Picking while leaving the tab must not change the new tab when the dialog resolves.
@@ -62,21 +64,22 @@ try {
  await page.screenshot({path:'output/playwright/empty-workspace-directory.png',fullPage:true});
  const dialogCalls=await page.evaluate(()=>window.directoryMock.calls.length);
  await card.getByRole('button',{name:'选择 Agent',exact:true}).click();
- await page.getByRole('dialog',{name:'选择 Agent',exact:true}).getByRole('button',{name:'DeepSeek Harness',exact:true}).click();
- const chatLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
- assert.equal(await chatLaunch.locator('.cli-launch-directory-path').innerText(),custom);
- await chatLaunch.getByRole('button',{name:'启动',exact:true}).click();
- await page.locator('.harness-chat').waitFor();
+ await page.getByRole('dialog',{name:'选择 Agent',exact:true}).getByRole('button',{name:'Codex',exact:true}).click();
+ const cliLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
+ assert.equal(await cliLaunch.locator('.cli-launch-directory-path').innerText(),custom);
+ await cliLaunch.getByRole('button',{name:'启动',exact:true}).click();
+ await page.locator('.main-terminal-host:not([hidden]) .pane:not(.pane-hidden)').first().waitFor();
  assert.equal(await page.evaluate(()=>window.directoryMock.calls.length),dialogCalls,'Agent must not ask for directory again');
  assert.equal(await page.locator('.right-sidebar-start').getAttribute('data-workspace-root'),custom);
- assert.ok(await page.getByText('DeepSeek Harness · new-project',{exact:true}).count());
- console.log('PASS: immediate picker, selection, cancel/error retention, right sidebar, existing projects, independent tabs, stale dialog and native chat launch');
+ assert.ok(await page.getByText('Codex CLI · new-project',{exact:true}).count());
+ console.log('PASS: immediate picker, selection, cancel/error retention, right sidebar, existing projects, independent tabs, stale dialog and CLI launch');
  await page.close();
  for (const agent of ['Codex CLI','Claude Code']) {
   const cliPage=await browser.newPage({viewport:{width:1440,height:1000}});
   cliPage.setDefaultTimeout(15000);
   await cliPage.addInitScript(setup);
   await cliPage.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty');
+  await cliPage.getByRole('button',{name:'独立会话与终端',exact:true}).click();
   await cliPage.getByRole('button',{name:'选择其他目录…',exact:true}).click();
   await cliPage.evaluate(value=>window.directoryMock.resolve(value),custom);
   await cliPage.getByRole('button',{name:'选择 Agent',exact:true}).click();

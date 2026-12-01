@@ -4,7 +4,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::sessions::{NewRuntimeSession, SessionManager, SessionRecord, SessionStatus};
+use crate::sessions::{SessionManager, SessionRecord, SessionStatus};
 use crate::worktree::{self, SessionWorktree, WorktreeOptions};
 use crate::{worktree_lifecycle as lifecycle, PtyManager};
 
@@ -84,79 +84,6 @@ pub(crate) fn create_session(
         })?;
     }
     Ok(record)
-}
-
-pub(crate) fn create_chat(
-    sessions: &SessionManager,
-    runtime: &str,
-    cwd: String,
-    project_id: Option<String>,
-    options: Option<WorktreeOptions>,
-    source_id: Option<String>,
-    register: impl FnOnce(&SessionRecord) -> Result<()>,
-) -> Result<SessionRecord, String> {
-    let cwd = crate::acp::canonical_harness_directory(&cwd).map_err(crate::to_err)?;
-    let source = source_id
-        .as_deref()
-        .map(|id| sessions.get(id).ok_or("工作树来源会话不存在"))
-        .transpose()?;
-    let owner_id = source
-        .as_ref()
-        .map(|source| {
-            source
-                .worktree
-                .as_ref()
-                .map(|_| source.id.clone())
-                .or_else(|| source.worktree_source_session_id.clone())
-                .ok_or("来源会话没有托管工作树")
-        })
-        .transpose()?;
-    let lock = owner_id.as_ref().map(|id| sessions.lifecycle_lock(id));
-    let _guard = lock.as_ref().map(|lock| lock.lock().unwrap());
-    let cwd = if let (Some(source), Some(owner_id)) = (&source, &owner_id) {
-        if options.is_some() {
-            return Err("不能同时继承工作树并创建新工作树".into());
-        }
-        let current = sessions.get(&source.id).ok_or("工作树来源会话已删除")?;
-        let owner = sessions.get(owner_id).ok_or("工作树所有者已删除")?;
-        verify_start(&current, sessions).map_err(crate::to_err)?;
-        if current.archived_at.is_some()
-            || current.project_id != project_id
-            || owner.project_id != project_id
-            || current.multi_agent_project_id.is_some()
-            || current.multi_agent_agent_id.is_some()
-            || Path::new(&current.cwd)
-                .canonicalize()
-                .map_err(crate::to_err)?
-                != Path::new(&cwd).canonicalize().map_err(crate::to_err)?
-        {
-            return Err("工作树来源会话、项目或实际工作目录不匹配".into());
-        }
-        cwd
-    } else {
-        crate::runtime_project_cwd(Some(cwd), project_id.as_deref(), |id| {
-            crate::projects::get(id).map_err(crate::to_err)
-        })?
-    };
-    create_session(
-        sessions,
-        &cwd,
-        options.as_ref(),
-        |id, actual, tree| {
-            sessions.create_runtime_in(
-                NewRuntimeSession {
-                    runtime_kind: runtime.into(),
-                    cwd: actual,
-                    project_id,
-                },
-                id,
-                None,
-                tree,
-                owner_id.clone(),
-            )
-        },
-        register,
-    )
 }
 
 pub(crate) fn verify_start(record: &SessionRecord, sessions: &SessionManager) -> Result<()> {
@@ -292,35 +219,6 @@ fn guard_runtime<R: tauri::Runtime>(app: &AppHandle<R>, record: &SessionRecord) 
     );
     let ptys = app.state::<PtyManager>();
     ensure!(!ptys.has_tracking(&record.id), "终端进程尚未确认停止");
-    let live = match record.agent_runtime_kind.as_deref() {
-        Some("deepseek_harness") => app
-            .state::<crate::NativeAcpSessions>()
-            .has_worktree_runtime(&record.id)?,
-        Some("claude_chat") => app
-            .state::<crate::NativeClaudeSessions>()
-            .0
-            .has_worktree_runtime(&record.id)?,
-        Some("kimi_chat") => app
-            .state::<crate::NativeKimiSessions>()
-            .0
-            .has_worktree_runtime(&record.id)?,
-        Some("codex_chat") => app
-            .state::<crate::NativeCodexChatSessions>()
-            .0
-            .has_worktree_runtime(&record.id)?,
-        Some("opencode_chat") => app
-            .state::<crate::NativeOpenCodeChatSessions>()
-            .0
-            .has_worktree_runtime(&record.id)?,
-        Some("pi_chat") => app
-            .state::<crate::NativePiSessions>()
-            .has_worktree_runtime(&record.id)?,
-        Some("zcode") => app
-            .state::<crate::NativeZCodeSessions>()
-            .has_worktree_runtime(&record.id)?,
-        _ => false,
-    };
-    ensure!(!live, "原生进程尚未确认停止");
     Ok(())
 }
 
@@ -484,11 +382,10 @@ pub(crate) fn worktree_lifecycle_restore(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_acp_sessions::{NativeAcpSessions, NativeChatFlavor};
+    use crate::sessions::NewRuntimeSession;
     use std::{
         fs,
         process::Command,
-        time::{Duration, Instant},
     };
 
     fn git(path: &Path, args: &[&str]) {
@@ -513,59 +410,6 @@ mod tests {
         );
     }
 
-    fn native_id(file: &Path, record: &SessionRecord, field: &str) -> String {
-        let store: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        let locator = &store["sessions"][&record.id];
-        assert_eq!(
-            Path::new(locator["cwd"].as_str().unwrap())
-                .canonicalize()
-                .unwrap(),
-            Path::new(&record.cwd).canonicalize().unwrap()
-        );
-        locator[field]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .unwrap()
-            .to_owned()
-    }
-
-    fn peer(root: &Path, script: &str) -> PathBuf {
-        let wrapper = root.join(format!("peer-{script}"));
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/fixtures")
-            .join(script)
-            .canonicalize()
-            .unwrap();
-        // Each peer reports the OS process cwd before it performs its normal protocol handshake.
-        let target =
-            serde_json::to_string(&crate::runtime::external_command_path(&file)).unwrap();
-        let script = r#"
-import fs from "node:fs";
-import { pathToFileURL } from "node:url";
-const receipt = process.env.CREWVELA_WORKTREE_CWD_RECEIPTS;
-fs.appendFileSync(receipt, JSON.stringify(process.cwd()) + "\n");
-const emit = process.stdin.emit;
-let pending = "";
-process.stdin.emit = function(event, ...args) {
-    if (event === "data") {
-        const lines = (pending + args[0].toString()).split("\n");
-        pending = lines.pop();
-        for (const line of lines) {
-            if (!line.trim()) continue;
-            const frame = JSON.parse(line);
-            if (frame.method === "session/load" || frame.method === "session/resume") {
-                fs.appendFileSync(receipt + ".protocol", JSON.stringify(frame.params) + "\n");
-            }
-        }
-    }
-    return emit.call(this, event, ...args);
-};
-await import(pathToFileURL(FIXTURE_PATH).href);
-"#;
-        fs::write(&wrapper, script.replace("FIXTURE_PATH", &target)).unwrap();
-        wrapper
-    }
-
     fn isolated_roundtrip(root: &Path) {
         crate::test_profile::initialize(&root.join("profile")).unwrap();
         let repo = root.join("repo");
@@ -579,200 +423,22 @@ await import(pathToFileURL(FIXTURE_PATH).href);
             crate::projects::create(Some("Test project"), project_cwd.to_str().unwrap()).unwrap();
         let sessions = SessionManager::new().unwrap();
         let app = tauri::test::mock_app();
-        let make = |kind: &str, register: &dyn Fn(&SessionRecord) -> Result<()>| {
-            let runtime = serde_json::from_value(serde_json::json!(kind)).unwrap();
-            crate::runtime_preferences::set_enabled(runtime, true, || Ok(false)).unwrap();
-            create_chat(
+        let make = || {
+            create_session(
                 &sessions,
-                kind,
-                project.path.clone(),
-                Some(project.id.clone()),
-                Some(WorktreeOptions::default()),
-                None,
-                register,
-            )
-            .unwrap()
+                &project.path,
+                Some(&WorktreeOptions::default()),
+                |id, cwd, tree| sessions.create_runtime_in(
+                    NewRuntimeSession { runtime_kind: "codex".into(), cwd, project_id: Some(project.id.clone()) },
+                    id, None, tree, None,
+                ),
+                |_| Ok(()),
+            ).unwrap()
         };
-        let receipts = root.join("cwd.jsonl");
-        std::env::set_var("CREWVELA_WORKTREE_CWD_RECEIPTS", &receipts);
-        let check_restart_cwd = |record: &SessionRecord| {
-            let lines = fs::read_to_string(&receipts).unwrap();
-            let paths: Vec<PathBuf> = lines
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            let expected = Path::new(&record.cwd).canonicalize().unwrap();
-            assert_eq!(
-                expected,
-                record
-                    .worktree
-                    .as_ref()
-                    .unwrap()
-                    .cwd()
-                    .canonicalize()
-                    .unwrap()
-            );
-            assert_ne!(expected, project_cwd.canonicalize().unwrap());
-            assert_eq!(
-                paths.len(),
-                2,
-                "{} must start two local peers",
-                record.title
-            );
-            assert!(
-                paths
-                    .iter()
-                    .all(|path| path.canonicalize().unwrap() == expected),
-                "{}: {paths:?} != {expected:?}",
-                record.title
-            );
-            fs::remove_file(&receipts).unwrap();
-        };
-        for (kind, flavor, fixture) in [
-            (
-                "deepseek_harness",
-                NativeChatFlavor::DeepSeekHarness,
-                "native-harness-acp.mjs",
-            ),
-            (
-                "claude_chat",
-                NativeChatFlavor::ClaudeChat,
-                "native-claude-acp.mjs",
-            ),
-            (
-                "codex_chat",
-                NativeChatFlavor::CodexChat,
-                "codex-acp-agent.mjs",
-            ),
-            (
-                "kimi_chat",
-                NativeChatFlavor::KimiChat,
-                "kimi-acp-agent.mjs",
-            ),
-            (
-                "opencode_chat",
-                NativeChatFlavor::OpenCodeChat,
-                "opencode-acp-agent.mjs",
-            ),
-        ] {
-            let store = root.join(format!("{kind}.json"));
-            let make_manager = || {
-                let mut manager = NativeAcpSessions::open_at_flavor(store.clone(), flavor).unwrap();
-                manager.test_peer = Some(peer(root, fixture));
-                manager
-            };
-            let manager = make_manager();
-            let record = make(kind, &|r| manager.register(&r.id, &r.cwd));
-            assert_eq!(record.project_id.as_ref(), Some(&project.id));
-            manager
-                .start(app.handle().clone(), &sessions, &record)
-                .unwrap();
-            let original = native_id(&store, &record, "acpSessionId");
-            manager.stop(&record.id, &sessions, app.handle()).unwrap();
-            drop(manager);
-            let reopened = SessionManager::new().unwrap();
-            let record = reopened.get(&record.id).unwrap();
-            let manager = make_manager();
-            manager
-                .start(app.handle().clone(), &reopened, &record)
-                .unwrap();
-            let request: serde_json::Value = serde_json::from_str(
-                fs::read_to_string(root.join("cwd.jsonl.protocol"))
-                    .unwrap_or_else(|error| panic!("{kind} protocol receipt: {error}"))
-                    .trim(),
-            )
-            .unwrap();
-            assert_eq!(
-                request["sessionId"], original,
-                "{kind} resumed a different session"
-            );
-            fs::remove_file(root.join("cwd.jsonl.protocol")).unwrap();
-            let resumed = native_id(&store, &record, "acpSessionId");
-            if flavor == NativeChatFlavor::ClaudeChat {
-                // Claude confirms load of the old ID and returns its continuation's new upstream ID.
-                assert_eq!(
-                    (original.as_str(), resumed.as_str()),
-                    ("claude-fake-1", "claude-fake-2")
-                );
-            } else {
-                assert_eq!(resumed, original);
-            }
-            manager.stop(&record.id, &reopened, app.handle()).unwrap();
-            check_restart_cwd(&record);
-        }
-        {
-            let store = root.join("pi.json");
-            let make_manager = || {
-                let mut manager = crate::NativePiSessions::open_at(store.clone()).unwrap();
-                manager.test_peer = Some(peer(root, "pi-chat-agent.mjs"));
-                manager
-            };
-            let manager = make_manager();
-            let record = make("pi_chat", &|r| manager.register(&r.id, &r.cwd));
-            manager
-                .start(app.handle().clone(), &sessions, &record)
-                .unwrap();
-            manager
-                .send_message_with_attachments(
-                    app.handle().clone(),
-                    &sessions,
-                    &record.id,
-                    "fixture",
-                    &[],
-                )
-                .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while manager.snapshot(&record.id).unwrap().busy && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(30));
-            }
-            let original = native_id(&store, &record, "piSessionFile");
-            manager.stop(&record.id, &sessions, app.handle()).unwrap();
-            drop(manager);
-            let manager = make_manager();
-            let reopened = SessionManager::new().unwrap();
-            let record = reopened.get(&record.id).unwrap();
-            manager
-                .start(app.handle().clone(), &reopened, &record)
-                .unwrap();
-            assert_eq!(native_id(&store, &record, "piSessionFile"), original);
-            let restored: serde_json::Value = serde_json::from_slice(
-                &fs::read(Path::new(&record.cwd).join("pi-resumed-marker.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(restored["session"], original);
-            manager.stop(&record.id, &reopened, app.handle()).unwrap();
-            check_restart_cwd(&record);
-        }
-        {
-            let store = root.join("zcode.json");
-            let make_manager = || {
-                let mut manager = crate::NativeZCodeSessions::open_at(store.clone()).unwrap();
-                manager.test_peer = Some((peer(root, "native-zcode-agent.mjs"), "default".into()));
-                manager
-            };
-            let manager = make_manager();
-            let record = make("zcode", &|r| manager.register(&r.id, &r.cwd));
-            manager
-                .start(app.handle().clone(), &sessions, &record)
-                .unwrap();
-            let original = native_id(&store, &record, "nativeSessionId");
-            manager.stop(&record.id, &sessions, app.handle()).unwrap();
-            drop(manager);
-            let manager = make_manager();
-            let reopened = SessionManager::new().unwrap();
-            let record = reopened.get(&record.id).unwrap();
-            manager
-                .start(app.handle().clone(), &reopened, &record)
-                .unwrap();
-            assert_eq!(native_id(&store, &record, "nativeSessionId"), original);
-            manager.stop(&record.id, &reopened, app.handle()).unwrap();
-            check_restart_cwd(&record);
-        }
-
         let custom = root.join("custom managed 目录");
         fs::create_dir(&custom).unwrap();
         worktree::set_root(Some(&custom)).unwrap();
-        let owner = make("codex_chat", &|_| Ok(()));
+        let owner = make();
         let tree = owner.worktree.as_ref().unwrap();
         assert_eq!(
             Path::new(&tree.path)
@@ -790,37 +456,14 @@ await import(pathToFileURL(FIXTURE_PATH).href);
         git(Path::new(&tree.path), &["switch", "--detach"]);
         verify_start(&owner, &sessions).unwrap();
         git(Path::new(&tree.path), &["switch", &tree.branch]);
-        assert!(create_chat(
-            &sessions,
-            "kimi_chat",
-            repo.display().to_string(),
-            Some(project.id.clone()),
-            None,
-            Some(owner.id.clone()),
-            |_| Ok(())
-        )
-        .is_err());
-        assert!(create_chat(
-            &sessions,
-            "kimi_chat",
-            owner.cwd.clone(),
-            Some(project.id.clone()),
-            None,
-            None,
-            |_| Ok(())
-        )
-        .is_err());
         let borrow = |from: &SessionRecord| {
-            create_chat(
-                &sessions,
-                "kimi_chat",
-                from.cwd.clone(),
-                Some(project.id.clone()),
+            sessions.create_runtime_in(
+                NewRuntimeSession { runtime_kind: "codex".into(), cwd: from.cwd.clone(), project_id: Some(project.id.clone()) },
+                uuid::Uuid::new_v4().to_string(),
                 None,
-                Some(from.id.clone()),
-                |_| Ok(()),
-            )
-            .unwrap()
+                None,
+                Some(owner.id.clone()),
+            ).unwrap()
         };
         let first = borrow(&owner);
         let second = borrow(&first);
@@ -889,7 +532,7 @@ await import(pathToFileURL(FIXTURE_PATH).href);
     }
 
     #[test]
-    fn managed_project_roundtrip_preserves_all_chat_identities_and_protects_borrowers() {
+    fn managed_project_roundtrip_preserves_terminal_and_protects_legacy_borrowers() {
         const VARIABLE: &str = "CREWVELA_WORKTREE_TEST_PROFILE";
         if let Some(root) = std::env::var_os(VARIABLE) {
             isolated_roundtrip(Path::new(&root));
@@ -901,7 +544,7 @@ await import(pathToFileURL(FIXTURE_PATH).href);
         ));
         fs::create_dir(&root).unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "worktree_management::tests::managed_project_roundtrip_preserves_all_chat_identities_and_protects_borrowers", "--nocapture"])
+            .args(["--exact", "worktree_management::tests::managed_project_roundtrip_preserves_terminal_and_protects_legacy_borrowers", "--nocapture"])
             .env(VARIABLE, &root).output().unwrap();
         let diagnostics = String::from_utf8_lossy(&output.stderr).into_owned();
         fs::remove_dir_all(&root).unwrap();

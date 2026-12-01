@@ -4,14 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { X } from "@phosphor-icons/react";
 import { IS_MAC } from "../platform";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
-import { isCliRuntime, launchChoices, launchModeLabel, type RuntimeLaunchSelection } from "../runtimeLaunch";
-import { CHAT_AGENTS, TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
+import { launchChoices, launchModeLabel, type RuntimeLaunchSelection } from "../runtimeLaunch";
+import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
 import { resolveSessionDirectory } from "../sessionDirectory";
 import type { Project, SessionDirectory } from "../types";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import { NEW_SESSION_CHAT_ORDER_STORAGE_KEY, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
+import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
 import { RuntimeManagementDialog } from "./RuntimeManagementDialog";
-import type { RuntimeChatDependencies } from "../runtimeInstallation";
 import { Modal } from "./ui/Modal";
 import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/cli-launch.css";
@@ -36,7 +35,6 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
-  const [chatDependencies, setChatDependencies] = useState<RuntimeChatDependencies | null>(null);
   const [selectedDirectory, setSelectedDirectory] = useState(initialDirectory ?? null);
   const [picking, setPicking] = useState(false);
   const pickingRef = useRef(false);
@@ -46,7 +44,6 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
     return () => { mounted.current = false; };
   }, []);
   const order = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
-  const chatOrder = useRuntimeOrder(CHAT_AGENTS, NEW_SESSION_CHAT_ORDER_STORAGE_KEY);
   const submitting = useRef(false);
   const directory = selectedDirectory ? resolveSessionDirectory(selectedDirectory.path, projects, selectedDirectory.id) : null;
   const [isolated, setIsolated] = useState(false);
@@ -69,7 +66,6 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
   }, [isolated, cwd, branchAttempt]);
   const branches = branchResult?.cwd === cwd ? branchResult : null;
   const worktreeReady = !isolated || Boolean(branches?.refs);
-  const cli = isCliRuntime(kind);
   const canChooseReasoning = kind === "claude_code" || kind === "codex" || kind === "pi" || kind === "antigravity";
   const canChooseModels = canChooseReasoning || kind === "kimi_code" || kind === "opencode";
   const [models, setModels] = useState<NonNullable<RuntimeLaunchSelection["models"]>>(FOLLOW_AGENT);
@@ -90,17 +86,6 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
     }).catch(() => { if (current) setModelStatus("error"); });
     return () => { current = false; };
   }, [canChooseModels, runtimeEnabled, kind, catalogModel, modelAttempt]);
-  const chatDependency = chatDependencies?.[kind];
-  useEffect(() => {
-    if (cli || managing) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      void invoke<RuntimeChatDependencies>("runtime_chat_dependencies").then(result => {
-        if (live) setChatDependencies(result ?? null);
-      }).catch(() => { if (live) setChatDependencies(null); });
-    }, 100);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [cli, managing]);
   const defaultMode = availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default";
   const mode = override ?? defaultMode;
   const choice = launchChoices(kind).find(choice => choice.id === mode);
@@ -124,10 +109,10 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
     <header><h2>新建会话</h2><button type="button" className="icon-button" aria-label="关闭启动设置" disabled={busy} onClick={close}><X size={19} /></button></header>
     <form onSubmit={async event => {
       event.preventDefault();
-      if (submitting.current || pickingRef.current || !directory || !worktreeReady || !modelsReady || (cli && !choice) || !runtimeEnabled) return;
+      if (submitting.current || pickingRef.current || !directory || !worktreeReady || !modelsReady || !choice || !runtimeEnabled) return;
       submitting.current = true; setPending(true); setError(null);
       try {
-        const started = await onLaunch(kind, { mode, saveAsDefault: cli && saveAsDefault, ...(customModels && { models }), ...(isolated && { worktreeOptions: { baseRef, fetchUpstream } }) }, directory);
+        const started = await onLaunch(kind, { mode, saveAsDefault, ...(customModels && { models }), ...(isolated && { worktreeOptions: { baseRef, fetchUpstream } }) }, directory);
         if (!started && mounted.current) setError("尚未启动；选择已保留，可以调整后重试。");
       } catch (reason) { if (mounted.current) setError(`启动失败：${String(reason)}`); }
       finally { submitting.current = false; if (mounted.current) setPending(false); }
@@ -137,9 +122,7 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
         setOverride(null); setSaveAsDefault(false); setError(null);
         setModels(FOLLOW_AGENT); setModelOptions(undefined); setModelStatus("loading");
       }}>
-        {[{ label: "CLI 终端 Agent", items: order.order }, { label: "原生聊天 Agent", items: chatOrder.order }].map(group => <optgroup label={group.label} key={group.label}>
-          {group.items.map(runtime => <option key={runtime} value={runtime} disabled={!availability.isRuntimeEnabled(runtime)}>{RUNTIME_LABELS[runtime]}</option>)}
-        </optgroup>)}
+        {order.order.map(runtime => <option key={runtime} value={runtime} disabled={!availability.isRuntimeEnabled(runtime)}>{RUNTIME_LABELS[runtime]}</option>)}
       </select></span></label>
       {canChooseModels && runtimeEnabled && <div className="cli-launch-models">
         <div className="cli-launch-model-fields">
@@ -196,28 +179,21 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
           {branches?.error && <div className="cli-launch-error" role="alert">{branches.error} <button type="button" className="btn secondary" onClick={() => setBranchAttempt(n => n + 1)}>重试</button></div>}
         </>}
       </section>
-      {!cli && chatDependency?.needsSetup && <div className="cli-launch-chat-setup">
-        <span>{chatDependency.label}</span>
-        <button type="button" className="btn secondary" disabled={busy} onClick={() => setManaging(true)}>安装与版本</button>
-      </div>}
-      {cli && <><label>启动模式<select aria-label="本次启动模式" value={mode} disabled={!availability.ready || busy} onChange={event => setOverride(event.target.value)}>
+      <label>启动模式<select aria-label="本次启动模式" value={mode} disabled={!availability.ready || busy} onChange={event => setOverride(event.target.value)}>
         {!choice && <option value={mode} disabled>不支持的已保存模式：{mode}</option>}
         {launchChoices(kind).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select></label>
       <p className="cli-launch-default">当前默认：{launchModeLabel(kind, defaultMode)}</p>
       {choice && <p className="cli-launch-description">{choice.description}</p>}
-      <label className="cli-launch-save"><input type="checkbox" checked={saveAsDefault} disabled={busy} onChange={event => setSaveAsDefault(event.target.checked)} />设为 {RUNTIME_LABELS[kind]} 的默认模式</label></>}
+      <label className="cli-launch-save"><input type="checkbox" checked={saveAsDefault} disabled={busy} onChange={event => setSaveAsDefault(event.target.checked)} />设为 {RUNTIME_LABELS[kind]} 的默认模式</label>
       {(error || availability.error) && <p className="cli-launch-error" role="alert">{error || availability.error}</p>}
       {!availability.ready && <button type="button" className="btn secondary" onClick={() => void availability.refresh()}>重新读取配置</button>}
       <footer>
-        {cli && <button type="button" className="cli-launch-manage" disabled={busy} onClick={() => setManaging(true)}>管理默认模式</button>}
+        <button type="button" className="cli-launch-manage" disabled={busy} onClick={() => setManaging(true)}>{t("管理 Agent")}</button>
         <button type="button" className="btn secondary" disabled={busy} onClick={close}>取消</button>
-        <button type="submit" className="btn" disabled={!directory || !worktreeReady || !modelsReady || (cli && !choice) || busy || !runtimeEnabled}>{pending ? "正在启动…" : "启动"}</button>
+        <button type="submit" className="btn" disabled={!directory || !worktreeReady || !modelsReady || !choice || busy || !runtimeEnabled}>{pending ? "正在启动…" : "启动"}</button>
       </footer>
     </form>
-    {managing && <RuntimeManagementDialog order={[...order.order, ...chatOrder.order]} orderError={order.error || chatOrder.error} initialInstaller={cli ? undefined : kind} onClose={() => { setChatDependencies(null); setManaging(false); }} onReorder={(kind, target, position) => {
-      if (isCliRuntime(kind) && isCliRuntime(target)) order.reorder(kind, target, position);
-      else if (CHAT_AGENTS.includes(kind as NewSessionAgent) && CHAT_AGENTS.includes(target as NewSessionAgent)) chatOrder.reorder(kind as NewSessionAgent, target as NewSessionAgent, position);
-    }} />}
+    {managing && <RuntimeManagementDialog order={order.order} orderError={order.error} onClose={() => setManaging(false)} onReorder={order.reorder} />}
   </Modal>;
 }

@@ -46,6 +46,7 @@ try {
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:(_event,id)=>callbacks.delete(id)};
   });
   await page.goto(`${base}/?ui-preview=1`);
+  await page.getByRole("button",{name:"独立会话与终端",exact:true}).click();
   let menu=await openView(page);
   assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),["全屏"]);
   assert.equal(await menu.getByRole("menuitemcheckbox").count(),0);
@@ -127,6 +128,7 @@ try {
 
  const empty=await browser.newPage({viewport:{width:1000,height:720}});
  await empty.goto(`${base}/?ui-preview=1&sessions=empty`);
+ await empty.getByRole("button",{name:"独立会话与终端",exact:true}).click();
  let emptyMenu=await openView(empty);assert.deepEqual(await emptyMenu.getByRole("menuitem").allTextContents(),["全屏"]);
  await empty.keyboard.press("Escape");await empty.keyboard.press("Escape");
  // Browser preview uses the real browser fullscreen API rather than CSS maximization.
@@ -134,12 +136,6 @@ try {
  await empty.waitForFunction(()=>Boolean(document.fullscreenElement));
  emptyMenu=await openView(empty);await emptyMenu.getByRole("menuitem",{name:"退出全屏",exact:true}).click();
  await empty.waitForFunction(()=>!document.fullscreenElement);await empty.close();
-
- const chat=await browser.newPage({viewport:{width:1100,height:800}});
- await chat.goto(`${base}/?ui-preview=1&harness=empty`);
- const chatMenu=await openView(chat);assert.deepEqual(await chatMenu.getByRole("menuitem").allTextContents(),["全屏"]);
- assert.equal(await chatMenu.getByRole("menuitemradio").count(),0);
- await chat.close();
 
  // Real Tauri API calls, with an isolated native-window port in the existing App fixture.
  const native=await browser.newPage({viewport:{width:1440,height:900}});

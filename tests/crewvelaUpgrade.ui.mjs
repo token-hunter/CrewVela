@@ -25,10 +25,10 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).waitFor({ state: "visible" });
   assert.match(await page.title(), /CrewVela/);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.locator(".settings-nav").getByRole("button", { name: "运行环境", exact: true }).click();
-  await page.getByRole("heading", { name: "运行环境", exact: true }).first().waitFor({ state: "visible" });
+  await page.locator(".settings-nav").getByRole("button", { name: "常规", exact: true }).waitFor();
+  assert.equal(await page.locator(".settings-nav").getByRole("button", { name: "运行环境", exact: true }).count(), 0);
   assert.deepEqual(pageErrors, []);
-  console.log("PASS: unavailable storage blocks App initialization, retry starts the main view, and the runtime settings render correctly");
+  console.log("PASS: unavailable storage blocks App initialization, retry starts the main view, and General opens without a runtimes settings route");
   await context.close();
 } finally {
   await browser.close();

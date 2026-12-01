@@ -1,7 +1,6 @@
 // 浏览器控制通过 Playwright MCP 或 Ego Lite CLI 工作，并部署对应的使用技能。
 // MCP 条目与技能随开关联动，source_plugin "builtin@browser-control" 是反向清理锚点；
-// 注入管道复用既有路径：claude PTY（enabled_claude_map）、多智能体 ACP
-// （enabled_acp_servers）、原生聊天 ACP（enabled_native_chat_servers）、codex PTY（-c 覆盖）。
+// Claude Code 与 Codex 终端沿用各自的 MCP 注入方式。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

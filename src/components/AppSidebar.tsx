@@ -2,7 +2,10 @@ import type { SettingControl } from "../settingsSearch";
 import { useTranslation } from "../useInterfaceLanguage";
 import { IS_MAC, terminalShells, shellLabel } from "../platform";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import { useEffect, useRef, useState } from "react";
+import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
+import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
+import { RuntimeManagementDialog } from "./RuntimeManagementDialog";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ComponentProps, ReactNode } from "react";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
@@ -28,7 +31,6 @@ import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindo
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import type {
-  AgentRuntimeKind,
   LaunchPreset,
   Project,
   ProviderConfig,
@@ -37,8 +39,7 @@ import type {
   SessionUsage,
   TerminalShell,
 } from "../types";
-import claudeIcon from "../assets/claude-color.png";
-import { RUNTIME_LOGOS } from "../runtimeLogos";
+import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
 import { SessionList } from "./SessionList";
 import { AutomationIcon } from "./AutomationIcon";
 import { ProjectManagementIcon } from "./ProjectManagementIcon";
@@ -59,7 +60,6 @@ import {
 
 // 与设置页导航保持一致的图标/字重复现；key 即 sidebarShortcuts 的 option id。
 const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
-  runtimes: () => <TerminalWindowIcon size={17} />,
   generalSettings: () => <GearSixIcon size={17} />,
   git: () => <GitBranchIcon size={17} />,
   worktrees: () => <GitBranchIcon size={17} />,
@@ -96,21 +96,8 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onArchiveSession: (session: SessionRecord) => void;
   onViewTranscript: (session: SessionRecord) => void;
   onNewClaudeSession: () => void;
-  onOpenDeepSeekHarness: () => void;
-  onOpenClaudeChat: () => void;
-  onOpenCodexChat: () => void;
-  onOpenKimiChat: () => void;
-  onOpenOpenCodeChat: () => void;
-  onOpenPiChat: () => void;
-  onOpenZCode: () => void;
-  onOpenZCodeCli: () => void;
   onNewTerminal: (shell: TerminalShell) => void;
-  onNewRuntimeSession: (
-    runtimeKind: Extract<
-      AgentRuntimeKind,
-      "codex" | "kimi_code" | "pi" | "opencode" | "antigravity"
-    >,
-  ) => void;
+  onNewRuntimeSession: (runtimeKind: Exclude<NewSessionAgent, "claude_code">) => void;
   onAddProject: () => void;
   presets: LaunchPreset[];
   onLaunchPreset: (preset: LaunchPreset) => void;
@@ -142,11 +129,30 @@ export function AppSidebar(props: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled } = useRuntimeAvailability();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [managingAgents, setManagingAgents] = useState(false);
+  const runtimeOrder = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<AppHelpSection | null>(null);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
   const newSessionButtonRef = useRef<HTMLButtonElement>(null);
   const newSessionMenuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!newMenuOpen || toolsMenuOpen) return;
+    const trigger = newSessionButtonRef.current;
+    const menu = newSessionMenuRef.current;
+    if (!trigger || !menu) return;
+    const position = () => {
+      menu.style.setProperty("--new-menu-top", `${trigger.getBoundingClientRect().bottom + 6}px`);
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(trigger);
+    window.addEventListener("resize", position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [newMenuOpen, toolsMenuOpen]);
   useEffect(() => {
     if (!newMenuOpen || toolsMenuOpen) return;
     newSessionMenuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus();
@@ -402,54 +408,18 @@ export function AppSidebar(props: Props) {
         <div className="unified-new-action">
           {newMenuOpen && (
               <div ref={newSessionMenuRef} id="sidebar-new-session-menu" className={`rail-new-menu unified-new-menu runtime-submenu${toolsMenuOpen ? "" : " direct-new-menu"}`} role="menu" aria-label={t("新建 Runtime 会话")}>
-                {isRuntimeEnabled("claude_code") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onNewClaudeSession)}>
-                  <img src={claudeIcon} alt="" aria-hidden="true" />
-                  <span><strong>Claude Code</strong></span>
-                </button>}
-                {isRuntimeEnabled("codex") && <button type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewRuntimeSession("codex"))}>
-                  <img src={RUNTIME_LOGOS.codex} data-runtime="codex" alt="" aria-hidden="true" />
-                  <span><strong>Codex CLI</strong></span>
-                </button>}
-                {isRuntimeEnabled("kimi_code") && <button type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewRuntimeSession("kimi_code"))}>
-                  <img src={RUNTIME_LOGOS.kimi_code} data-runtime="kimi_code" alt="" aria-hidden="true" />
-                  <span><strong>Kimi Code</strong></span>
-                </button>}
-                {isRuntimeEnabled("pi") && <button type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewRuntimeSession("pi"))}>
-                  <img src={RUNTIME_LOGOS.pi} data-runtime="pi" alt="" aria-hidden="true" />
-                  <span><strong>Pi Agent</strong></span>
-                </button>}
-                {isRuntimeEnabled("opencode") && <button type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewRuntimeSession("opencode"))}>
-                  <img src={RUNTIME_LOGOS.opencode} data-runtime="opencode" alt="" aria-hidden="true" />
-                  <span><strong>OpenCode</strong></span>
-                </button>}
-
-                {isRuntimeEnabled("deepseek_harness") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenDeepSeekHarness)}>
-                  <img src={RUNTIME_LOGOS.deepseek_harness} data-runtime="deepseek_harness" alt="" aria-hidden="true" />
-                  <span><strong>DeepSeek Harness</strong></span>
-                </button>}
-                {isRuntimeEnabled("claude_chat") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenClaudeChat)}>
-                  <img src={RUNTIME_LOGOS.claude_chat} data-runtime="claude_chat" alt="" aria-hidden="true" />
-                  <span><strong>Claude Code Chat</strong></span>
-                </button>}
-                {isRuntimeEnabled("codex_chat") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenCodexChat)}>
-                  <img src={RUNTIME_LOGOS.codex_chat} data-runtime="codex_chat" alt="" aria-hidden="true" />
-                  <span><strong>Codex Chat</strong></span>
-                </button>}
-                {isRuntimeEnabled("kimi_chat") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenKimiChat)}>
-                  <img src={RUNTIME_LOGOS.kimi_chat} data-runtime="kimi_chat" alt="" aria-hidden="true" />
-                  <span><strong>Kimi Code Chat</strong></span>
-                </button>}
-                {isRuntimeEnabled("opencode_chat") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenOpenCodeChat)}>
-                  <img src={RUNTIME_LOGOS.opencode_chat} data-runtime="opencode_chat" alt="" aria-hidden="true" />
-                  <span><strong>OpenCode Chat</strong></span>
-                </button>}
-                {isRuntimeEnabled("pi_chat") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenPiChat)}>
-                  <img src={RUNTIME_LOGOS.pi_chat} data-runtime="pi_chat" alt="" aria-hidden="true" />
-                  <span><strong>Pi Chat</strong></span>
-                </button>}
-                {isRuntimeEnabled("zcode") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenZCode)}><img src={RUNTIME_LOGOS.zcode} data-runtime="zcode" alt="" aria-hidden="true" />ZCode Desktop</button>}
-                {isRuntimeEnabled("zcode_cli") && <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenZCodeCli)}><img src={RUNTIME_LOGOS.zcode_cli} data-runtime="zcode_cli" alt="" aria-hidden="true" />ZCode CLI</button>}
-                {isRuntimeEnabled("antigravity") && <button type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewRuntimeSession("antigravity"))}><img src={RUNTIME_LOGOS.antigravity} data-runtime="antigravity" alt="" aria-hidden="true" />Antigravity CLI</button>}
+                {runtimeOrder.order.filter(isRuntimeEnabled).map(runtime => (
+                  <button key={runtime} type="button" role="menuitem" onClick={() => runNewAction(
+                    runtime === "claude_code" ? props.onNewClaudeSession : () => props.onNewRuntimeSession(runtime)
+                  )}>
+                    <img src={RUNTIME_LOGOS[runtime]} data-runtime={runtime} alt="" aria-hidden="true" />
+                    <span><strong>{runtime === "codex" ? "Codex CLI" : runtime === "pi" ? "Pi Agent" : RUNTIME_LABELS[runtime]}</strong></span>
+                  </button>
+                ))}
+                <button type="button" role="menuitem" onClick={() => runNewAction(() => setManagingAgents(true))}>
+                  <GearSixIcon size={20} />
+                  <span><strong>{t("管理 Agent")}</strong></span>
+                </button>
                 {terminalShells().map(shell => <button key={shell} type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewTerminal(shell))}>
                   <TerminalWindowIcon size={20} />
                   <span><strong>{shellLabel(shell)}</strong></span>
@@ -531,6 +501,9 @@ export function AppSidebar(props: Props) {
           </Modal>, document.body
       )}
       {helpSection && <AppHelpDialog key={helpSection} section={helpSection} onClose={() => setHelpSection(null)} />}
+      {managingAgents && createPortal(
+        <RuntimeManagementDialog order={runtimeOrder.order} orderError={runtimeOrder.error}
+          onReorder={runtimeOrder.reorder} onClose={() => setManagingAgents(false)} />, document.body)}
 
       {searchModal}
     </aside>

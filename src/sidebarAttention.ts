@@ -1,19 +1,16 @@
 import type { SessionRecord } from "./types";
-import { isNativeChatSession, isSessionActive } from "./sessionCapabilities.ts";
-import { isRetiredRuntime } from "./runtimeTaxonomy.ts";
+import { isReadOnlySession, isSessionActive } from "./sessionCapabilities.ts";
 
 export type AttentionKind = "approval" | "error";
 export interface SessionAttention { session: SessionRecord; kind: AttentionKind; key: string }
 export const ATTENTION_DISMISSED_KEY = "crewvela:sidebar-attention-dismissed.v1";
 
 export function sessionAttentionKind(session: SessionRecord): AttentionKind | null {
-  if (session.archivedAt != null || session.retiredAgentRuntime || isRetiredRuntime(session.agentRuntimeKind)) return null;
+  if (session.archivedAt != null || isReadOnlySession(session)) return null;
   if (session.status === "error") return "error";
   // A generic waiting/idle state is not evidence of an approval request.
-  // Native managers enter Waiting only for an interactive permission request;
-  // their reason is a tool title (e.g. "Read file"), not an approval keyword.
   if (session.status === "waiting" && isSessionActive(session)
-    && (isNativeChatSession(session) || /permission|approval|授权|审批|批准/i.test(session.waitingReason ?? ""))) return "approval";
+    && /permission|approval|授权|审批|批准/i.test(session.waitingReason ?? "")) return "approval";
   return null;
 }
 

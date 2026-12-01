@@ -12,17 +12,17 @@ test("普通等待、运行、完成、停止及归档均不产生待处理提�
 });
 test("跨 Agent 类型显示当前传入作用域，授权优先且按更新时间排序", () => {
   const a = session("claude", { status: "waiting", waitingReason: "Claude needs your permission to use Bash" });
-  const b = session("codex", { kind: "terminal", agentRuntimeKind: "codex_chat", providerId: "local-runtime-codex_chat", ptyId: null, status: "error", updatedAt: 300 });
+  const b = session("codex", { kind: "terminal", agentRuntimeKind: "codex", providerId: "local-runtime-codex", ptyId: 3, status: "error", updatedAt: 300 });
   const c = session("kimi", { status: "waiting", waitingReason: "请求审批", updatedAt: 200 });
   assert.deepEqual(sessionAttentionItems([b, a, c, b]).map(i => i.session.id), ["kimi", "claude", "codex"]);
   assert.equal(attentionSummary(sessionAttentionItems([b, a, c])), "待授权 2 · 执行失败 1");
   assert.deepEqual(sessionAttentionItems([b]).map(i => i.session.id), ["codex"]);
 });
-test("失去进程的 PTY 不继续提示待授权，原生运行中的待授权仍可显示", () => {
+test("失去进程的 PTY 和已退役的原生聊天都不再提示待授权", () => {
   const stale = session("stale", { ptyId: null, status: "waiting", waitingReason: "授权" });
   const runtimes = ["claude_chat", "codex_chat", "kimi_chat", "opencode_chat", "pi_chat", "deepseek_harness", "zcode"];
   const native = runtimes.map(runtime => session(runtime, { ptyId: null, kind: "terminal", providerId: `local-runtime-${runtime}`, agentRuntimeKind: runtime, status: "waiting", waitingReason: "Read file" }));
-  assert.deepEqual(sessionAttentionItems([stale, ...native]).map(i => i.session.id), runtimes);
+  assert.deepEqual(sessionAttentionItems([stale, ...native]).map(i => i.session.id), []);
 });
 test("忽略仅影响同一轮失败，新失败重新提醒，不忽略授权", () => {
   const failed = session("failed", { status: "error", lastError: "secret-fixture-error" });

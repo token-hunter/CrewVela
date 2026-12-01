@@ -50,10 +50,10 @@
 }
 
 .rail-new-menu.unified-new-menu.direct-new-menu {
-  top: 84px;
+  top: var(--new-menu-top, 84px);
   left: 12px;
   width: min(300px, calc(100vw - 24px));
-  max-height: min(580px, calc(100dvh - 96px));
+  max-height: min(580px, calc(100dvh - var(--new-menu-top, 84px) - 12px));
   overscroll-behavior: contain;
 }
 

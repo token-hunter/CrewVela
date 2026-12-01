@@ -1167,6 +1167,15 @@
   background: var(--terminal-bg);
 }
 
+.pane-terminal-error {
+  margin: 0;
+  padding: 10px 24px;
+  color: var(--danger);
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow: auto;
+}
+
 .terminal-preview {
   height: 100%;
   padding: 16px 17px;

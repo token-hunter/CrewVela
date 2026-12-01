@@ -3,7 +3,6 @@ import { Terminal } from "@xterm/xterm";
 import App from "../../src/App";
 import type { SessionRecord } from "../../src/types";
 import { GENERAL_SETTINGS_PREVIEW } from "../../src/generalSettings";
-import { NATIVE_AGENT_CREATE_COMMANDS, type NativeAgentKind } from "../../src/nativeAgentSwitch";
 import "../../src/styles.css";
 import "../../src/styles/cowork.css";
 
@@ -135,14 +134,10 @@ const api = {
     }
   },
   async invoke(command: string, args?: Record<string, unknown>) {
+    if (command === "session_transcript" && coldRestore === "chat") return [{role:"user",text:"Archived conversation text",timestamp:null}];
     if (coldRestore) {
       if (command === "resume_session" || command === "start_codex_chat_session") {
         api.runtimeStarts.push({ command, sessionId: String(args?.sessionId) });
-      }
-      if (coldRestore === "chat" && (command === "codex_chat_snapshot" || command === "start_codex_chat_session")) {
-        return { sessionId: args?.sessionId, connected: command === "start_codex_chat_session",
-          busy: false, pendingPermission: null, toolCalls: [], sequence: 0,
-          controlState: {}, commands: [], configOptions: [], history: [] };
       }
     }
     if (terminalFilesFixture && command.startsWith("workspace_")) {
@@ -174,9 +169,6 @@ const api = {
       return null;
     }
     if (location.search.includes('cli-launch')) {
-      if (command === 'runtime_chat_dependencies' && location.search.includes('chat-setup')) {
-        return { claude_chat: { label: '缺少兼容的 Node.js', needsSetup: true } };
-      }
       if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
       if (command === 'plugin:dialog|open') {
         api.cliLaunch.pickerCalls.push(args);
@@ -212,19 +204,6 @@ const api = {
         };
         if(api.cliLaunch.hold)return new Promise<SessionRecord>(resolve=>api.cliLaunch.pending.push(()=>resolve(finish())));
         return finish();
-      }
-      const nativeKind = (Object.keys(NATIVE_AGENT_CREATE_COMMANDS) as NativeAgentKind[])
-        .find(kind => NATIVE_AGENT_CREATE_COMMANDS[kind] === command);
-      if (nativeKind) {
-        api.cliLaunch.calls.push({ command, args });
-        const record: SessionRecord = {
-          ...sessions[0], id: `chat-${api.cliLaunch.calls.length}`, title: nativeKind,
-          kind: 'terminal', shell: null, agentRuntimeKind: nativeKind,
-          providerId: `local-runtime-${nativeKind}`, providerName: nativeKind,
-          cwd: String(args?.cwd), projectId: args?.projectId as string | null,
-        };
-        sessions = [...sessions, record];
-        return record;
       }
     }
     if(command==="plugin:window|is_fullscreen") { if(api.fullscreen.readFails)throw Error("fixture fullscreen read rejected");return api.fullscreen.value; }

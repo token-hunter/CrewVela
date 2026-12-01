@@ -1,16 +1,16 @@
 # CLI 安装与版本管理（Windows）
 
-入口为「设置 → 运行环境 → 安装与版本」。
+入口为「选择 Agent → 管理 Agent → 安装与版本」。
 
 ## 安装范围
 
 - Windows x64 / ARM64 下，Claude Code、Codex、OpenCode、Kimi Code、Pi 和 Antigravity CLI 有 CrewVela 托管安装入口。可安装版本取决于上游提供的对应平台发布包。
-- ZCode CLI 使用本机已有安装。可以检测 PATH 中的命令，或点击「选择已有 ZCode CLI」并验证所选入口。ZCode Desktop 的聊天适配器单独管理。
+- ZCode CLI 使用本机已有安装。可以检测 PATH 中的命令，或点击「选择已有 ZCode CLI」并验证所选入口。
 - Windows x64 的官方包验证记录见下文，ARM64 尚未实机验收。macOS 可按各 Agent 的官方方式安装，然后在 CrewVela 中使用。
 
 CLI 安装在当前用户的 CrewVela 配置目录 `runtime-installations/<kind>/versions/` 中，仅改变 CrewVela 使用的程序入口。外部终端继续使用原有全局 CLI，既有 CLI 安装及其运行进程保留。
 
-安装的是官方原生程序或完整原生平台包，不依赖 Node/npm，不执行 npm 安装脚本。原生聊天适配器可能仍有独立的 Node/适配器依赖；本功能不宣称消除了这些依赖。
+安装的是官方原生程序或完整原生平台包，安装过程无需执行 npm 脚本。部分 CLI 的模型列表通过 Node.js 适配器读取，选择「跟随 Agent 默认」可直接启动终端。
 
 ## 安装流程
 

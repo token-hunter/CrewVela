@@ -508,9 +508,7 @@ mod tests {
                     "中文",
                 )
                 .unwrap_err(),
-                crate::acp::AcpManager::default()
-                    .start(".", None)
-                    .unwrap_err(),
+                crate::runtime::models::cli_options(AgentRuntimeKind::ClaudeCode, &Default::default()).err().unwrap(),
             ] {
                 assert!(error.to_string().contains("已全局禁用"), "{error:#}");
             }

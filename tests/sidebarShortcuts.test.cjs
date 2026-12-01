@@ -25,7 +25,7 @@ test('快捷入口包含设置导航的所有项目，顺序与文案一致', as
 test('配置会去重、丢弃未知 id，并按设置页导航顺序输出', async () => {
   const { sanitizeSidebarShortcuts, SIDEBAR_SHORTCUT_OPTIONS } = await modulePromise;
   assert.deepEqual(
-    sanitizeSidebarShortcuts(['automation', 'mcp', 'bogus', 'modelEvaluation', 'automation']),
+    sanitizeSidebarShortcuts(['automation', 'mcp', 'runtimes', 'bogus', 'modelEvaluation', 'automation']),
     ['automation'],
   );
   assert.deepEqual(sanitizeSidebarShortcuts('nope'), []);

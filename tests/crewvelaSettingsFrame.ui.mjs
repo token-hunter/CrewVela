@@ -10,7 +10,7 @@ mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const failures = [];
 const evidence = [];
-const menus = ["常规", "Git", "通知", "外观", "陪伴", "运行环境", "项目管理", "自动化", "快捷指令",
+const menus = ["常规", "Git", "通知", "外观", "陪伴", "项目管理", "自动化", "快捷指令",
   "浏览器控制", "Skills", "归档会话", "隐私"];
 const sizes = [
   { width: 687, height: 903 },
@@ -45,6 +45,21 @@ async function geometry(page) {
 }
 
 try {
+  const staleSettings = await browser.newPage();
+  await staleSettings.addInitScript(() => localStorage.setItem("crewvela-sidebar-shortcuts", JSON.stringify(["runtimes", "automation"])));
+  await staleSettings.goto(`${base}/tests/fixtures/crewvela-settings-frame-ui.html?ui-preview=1&open=1&section=runtimes`);
+  await staleSettings.locator("#settings-title").getByText("常规", { exact: true }).waitFor();
+  const nav = staleSettings.locator(".settings-nav");
+  assert.equal(await nav.getByRole("button", { name: "运行环境", exact: true }).count(), 0);
+  assert.equal(await nav.getByRole("button", { name: /固定.*运行环境/ }).count(), 0);
+  await nav.getByRole("button", { name: "取消固定「自动化」到主侧栏", exact: true }).waitFor();
+  const search = nav.getByRole("searchbox", { name: "搜索设置" });
+  await search.fill("运行环境");
+  assert.equal(await nav.locator(".settings-nav-item").count(), 0);
+  await search.fill("字号");
+  await nav.getByRole("button", { name: "终端字号", exact: true }).click();
+  await staleSettings.waitForFunction(() => document.activeElement?.id === "general-terminal-font-size");
+  await staleSettings.close();
   for (const size of sizes) for (const theme of ["dark", "light"]) for (const archive of ["empty", "long"]) {
     const label = `${size.width}x${size.height}-${theme}-${archive}`;
     const context = await browser.newContext({ viewport: size });

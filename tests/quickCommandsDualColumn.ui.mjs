@@ -36,8 +36,8 @@ try {
     }
     await page.screenshot({ path: `${out}/settings-${theme}-${width}.png` });
     await page.getByRole("button", { name: "确认发送", exact: true }).click();
-    await page.getByRole("region", { name: "执行结果" }).getByText("已提交", { exact:true }).first().waitFor();
-    assert.deepEqual(await page.evaluate(() => window.__quickCalls.filter(c=>c.method.startsWith("send_") && c.method.endsWith("_message")).map(c=>c.args.sessionId)), ["design-4"]);
+    await page.getByRole("region", { name: "执行结果" }).getByText("已排队", { exact:true }).first().waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__quickCalls.filter(c=>c.method==="submit_session_prompt").map(c=>c.args.sessionId)), ["design-4"]);
     checks.push(`${theme} ${width}x${height}: 结构、控件可达与只向最后选中的会话发送`);
 
     // Embedded destructive confirmation remains readable and scrollable even when short.

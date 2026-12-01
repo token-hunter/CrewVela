@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {TERMINAL_RUNTIMES,CHAT_RUNTIMES,isRetiredRuntime,runtimeCategory} from '../src/runtimeTaxonomy.ts';
-test('independent chats, terminal runtimes and old Desktop identity remain available',()=>{
- assert.equal(TERMINAL_RUNTIMES.length,7);
- assert.equal(CHAT_RUNTIMES.length,7);
- assert.equal(runtimeCategory('antigravity'),'terminal');
- assert.equal(isRetiredRuntime('antigravity'),false);
- assert.equal(runtimeCategory('deepseek_harness'),'chat');
- assert.equal(runtimeCategory('zcode'),'chat');
- assert.equal(isRetiredRuntime('zcode'),false);
+import { TERMINAL_RUNTIMES, isRetiredRuntime } from '../src/runtimeTaxonomy.ts';
+
+test('all seven CLI terminals remain supported and historical native chat kinds are retired', () => {
+  assert.deepEqual(new Set(TERMINAL_RUNTIMES), new Set(['claude_code', 'codex', 'antigravity', 'zcode_cli', 'kimi_code', 'opencode', 'pi']));
+  for (const kind of TERMINAL_RUNTIMES) assert.equal(isRetiredRuntime(kind), false, kind);
+  for (const kind of ['claude_chat', 'codex_chat', 'kimi_chat', 'opencode_chat', 'pi_chat', 'deepseek_harness', 'zcode']) {
+    assert.equal(isRetiredRuntime(kind), true, kind);
+  }
 });

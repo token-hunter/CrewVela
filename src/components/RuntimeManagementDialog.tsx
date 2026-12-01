@@ -5,84 +5,49 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ArrowDown, ArrowUp, CaretDown, CaretRight, DotsSixVertical, X } from "@phosphor-icons/react";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
-import { runtimeCategory, isRetiredRuntime, type RuntimeCategory } from "../runtimeTaxonomy";
 import { isSessionActive } from "../sessionCapabilities";
 import type { AgentRuntimeKind, RuntimeProbe, RuntimeUpgradeReceipt, SessionRecord } from "../types";
-import { useRuntimeOrder, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, NEW_SESSION_CHAT_ORDER_STORAGE_KEY, type RuntimeDropPosition } from "../runtimePreferences";
-import { CHAT_AGENTS, TERMINAL_AGENTS } from "../newSessionAgents";
+import type { RuntimeDropPosition } from "../runtimePreferences";
 import { Modal } from "./ui/Modal";
 import "../styles/runtime-management.css";
 import "../styles/cli-launch.css";
 import { RuntimeInstallWizard } from "./RuntimeInstallWizard";
-import { supportsChatInstallation, supportsRuntimeInstallation, type RuntimeChatDependencies } from "../runtimeInstallation";
-import { isCliRuntime, launchChoices } from "../runtimeLaunch";
+import { isCliRuntime, launchChoices, type CliRuntime } from "../runtimeLaunch";
 
 function runtimeVersion(value: string | null | undefined): string {
   return value?.match(/\d+(?:\.\d+)+/)?.[0] ?? value ?? "—";
 }
 
 interface RuntimeManagementProps {
-  order: AgentRuntimeKind[];
-  onReorder: (kind: AgentRuntimeKind, target: AgentRuntimeKind, position: RuntimeDropPosition) => void;
+  order: readonly CliRuntime[];
+  onReorder: (kind: CliRuntime, target: CliRuntime, position: RuntimeDropPosition) => void;
   orderError?: string | null;
-  onClose?: () => void;
-  initialInstaller?: AgentRuntimeKind;
+  onClose: () => void;
 }
 
-export function RuntimeSettingsSection() {
-  const terminals = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
-  const chats = useRuntimeOrder(CHAT_AGENTS, NEW_SESSION_CHAT_ORDER_STORAGE_KEY);
-  return <RuntimeManagement order={[...terminals.order, ...chats.order]} orderError={terminals.error || chats.error}
-    onReorder={(kind, target, position) => {
-      const preferences = terminals.order.some(item => item === kind) ? terminals : chats;
-      const source = preferences.order.find(item => item === kind);
-      const destination = preferences.order.find(item => item === target);
-      if (source && destination) preferences.reorder(source, destination, position);
-    }} />;
-}
-
-export function RuntimeManagementDialog(props: RuntimeManagementProps & { onClose: () => void }) {
-  return <RuntimeManagement {...props} />;
-}
-
-function RuntimeManagement({ order, onReorder, orderError, onClose, initialInstaller }: RuntimeManagementProps) {
+export function RuntimeManagementDialog({ order, onReorder, orderError, onClose }: RuntimeManagementProps) {
   const t = useTranslation();
   const availability = useRuntimeAvailability();
   const [pending, setPending] = useState<AgentRuntimeKind | null>(null);
-  const [installing, setInstalling] = useState<AgentRuntimeKind | null>(initialInstaller ?? null);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<RuntimeCategory, boolean>>({
-    terminal: initialInstaller !== undefined,
-    chat: false,
-  });
-  const [chatDependencies, setChatDependencies] = useState<RuntimeChatDependencies | null>(null);
+  const [installing, setInstalling] = useState<CliRuntime | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<AgentRuntimeKind | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ kind: AgentRuntimeKind; position: RuntimeDropPosition } | null>(null);
-  const dragSource = useRef<AgentRuntimeKind | null>(null);
+  const [dragging, setDragging] = useState<CliRuntime | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ kind: CliRuntime; position: RuntimeDropPosition } | null>(null);
+  const dragSource = useRef<CliRuntime | null>(null);
   const suppressClickUntil = useRef(0);
-  const hasChats = order.some(supportsChatInstallation);
-  useEffect(() => {
-    if (installing || !hasChats) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      void invoke<RuntimeChatDependencies>("runtime_chat_dependencies")
-        .then(result => { if (live) setChatDependencies(result ?? {}); })
-        .catch(() => { if (live) setChatDependencies({}); });
-    }, 100);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [installing, hasChats]);
+  const managed = order.filter(isCliRuntime);
   const clearDrag = () => {
     dragSource.current = null;
     setDragging(null);
     setDropTarget(null);
     suppressClickUntil.current = Date.now() + 250;
   };
-  const canDrop = (target: AgentRuntimeKind) => {
+  const canDrop = (target: CliRuntime) => {
     const source = dragSource.current;
-    return source !== null && source !== target && managed.includes(source)
-      && runtimeCategory(source) === runtimeCategory(target);
+    return source !== null && source !== target && managed.includes(source);
   };
-  const showDropTarget = (kind: AgentRuntimeKind, event: DragEvent<HTMLDivElement>) => {
+  const showDropTarget = (kind: CliRuntime, event: DragEvent<HTMLDivElement>) => {
     if (!dragSource.current) return;
     event.preventDefault();
     if (!canDrop(kind)) { event.dataTransfer.dropEffect = "none"; setDropTarget(null); return; }
@@ -120,7 +85,9 @@ function RuntimeManagement({ order, onReorder, orderError, onClose, initialInsta
     let active = true;
     const sequence = ++runtimeCheckSequence.current;
     void invoke<RuntimeProbe[]>("runtime_probe_all").then(items => {
-      if (active && sequence === runtimeCheckSequence.current) setRuntimes(items);
+      if (active && sequence === runtimeCheckSequence.current) {
+        setRuntimes(items.filter(item => isCliRuntime(item.kind)));
+      }
     }).catch(reason => { if (active && sequence === runtimeCheckSequence.current) setError(String(reason)); });
     const readSessions = () => invoke<SessionRecord[]>("session_snapshot").then(items => {
       if (!active) return;
@@ -136,7 +103,11 @@ function RuntimeManagement({ order, onReorder, orderError, onClose, initialInsta
     ++runtimeCheckSequence.current;
     runtimeCheckInFlight.current = true;
     setCheckingRuntimes(true);
-    try { setRuntimes(await invoke<RuntimeProbe[]>("runtime_check_updates")); setError(null); }
+    try {
+      const items = await invoke<RuntimeProbe[]>("runtime_check_updates");
+      setRuntimes(items.filter(item => isCliRuntime(item.kind)));
+      setError(null);
+    }
     catch (reason) { setError(`检查 Runtime 更新失败：${String(reason)}`); }
     finally { runtimeCheckInFlight.current = false; setCheckingRuntimes(false); }
   };
@@ -177,13 +148,8 @@ function RuntimeManagement({ order, onReorder, orderError, onClose, initialInsta
     await Promise.allSettled(candidates.map((runtime) => upgradeOneRuntime(runtime.kind, true)));
   };
 
-  const managed = order.filter((kind) => !isRetiredRuntime(kind));
-  const groups: Array<[RuntimeCategory, string]> = [
-    ["terminal", "CLI 终端 Agent"],
-    ["chat", "原生聊天 Agent"],
-  ];
-  const renderItem = (kind: AgentRuntimeKind, index: number, group: AgentRuntimeKind[]) => <div
-    className={`runtime-management-row${isCliRuntime(kind) ? " cli-mode-row" : " chat-install-row"}${dragging === kind ? " dragging" : ""}`} key={kind}
+  const renderItem = (kind: CliRuntime, index: number) => <div
+    className={`runtime-management-row cli-mode-row${dragging === kind ? " dragging" : ""}`} key={kind}
     data-runtime-order={kind} data-drop-position={dropTarget?.kind === kind ? dropTarget.position : undefined}
     draggable
     onDragStart={(event) => {
@@ -217,25 +183,23 @@ function RuntimeManagement({ order, onReorder, orderError, onClose, initialInsta
     <span className="runtime-drag-handle" aria-hidden="true" title={t("按住拖动，调整上下顺序")}><DotsSixVertical size={17} /></span>
     <label className="runtime-toggle">
       <img src={RUNTIME_LOGOS[kind]} data-runtime={kind} alt="" draggable={false} />
-      <span>{RUNTIME_LABELS[kind]}<small className="runtime-scope">{isCliRuntime(kind) ? t("CLI 终端") : t("原生聊天")}</small>
-        {supportsChatInstallation(kind) && <small className="runtime-chat-dependency" data-missing={chatDependencies?.[kind]?.needsSetup || undefined}>{t(chatDependencies?.[kind]?.label ?? (chatDependencies ? "打开详情检查启动依赖" : "正在检查启动依赖…"))}</small>}
-      </span>
+      <span>{RUNTIME_LABELS[kind]}</span>
       <small>{pending === kind ? t("保存中…") : availability.ready ? availability.isRuntimeEnabled(kind) ? t("已启用") : t("已禁用") : t("加载中…")}</small>
       <input type="checkbox" id={`settings-runtime-${kind}`} aria-label={t("启用 {runtime}", { runtime: RUNTIME_LABELS[kind] })} checked={availability.ready && availability.isRuntimeEnabled(kind)} disabled={!availability.ready || pending !== null} onChange={(event) => void toggle(kind, event.target.checked)} />
     </label>
-    {isCliRuntime(kind) && <select className="runtime-default-mode" aria-label={t("默认启动模式 · {runtime}", { runtime: RUNTIME_LABELS[kind] })} value={availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default"} disabled={!availability.ready || pending !== null} onChange={event => void saveMode(kind, event.target.value)}>
+    <select className="runtime-default-mode" aria-label={t("默认启动模式 · {runtime}", { runtime: RUNTIME_LABELS[kind] })} value={availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default"} disabled={!availability.ready || pending !== null} onChange={event => void saveMode(kind, event.target.value)}>
       {!launchChoices(kind).some(choice => choice.id === (availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default")) && <option disabled value={availability.prefs.defaultLaunchModes?.[kind]}>{t("已保存模式不可用")}</option>}
       {launchChoices(kind).map(choice => <option key={choice.id} value={choice.id}>{t(choice.label)}</option>)}
-    </select>}
-    {supportsRuntimeInstallation(kind) && <button type="button" className="btn secondary runtime-install-entry" onClick={() => setInstalling(kind)}>{t("安装与版本")}</button>}
+    </select>
+    <button type="button" className="btn secondary runtime-install-entry" onClick={() => setInstalling(kind)}>{t("安装与版本")}</button>
     <div className="runtime-order-actions" role="group" aria-label={t("调整 {runtime} 顺序", { runtime: RUNTIME_LABELS[kind] })}>
-      <button type="button" aria-label={t("上移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("上移")} disabled={index === 0} onClick={() => onReorder(kind, group[index - 1], "before")}><ArrowUp size={14} aria-hidden="true" /></button>
-      <button type="button" aria-label={t("下移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("下移")} disabled={index === group.length - 1} onClick={() => onReorder(kind, group[index + 1], "after")}><ArrowDown size={14} aria-hidden="true" /></button>
+      <button type="button" aria-label={t("上移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("上移")} disabled={index === 0} onClick={() => onReorder(kind, managed[index - 1], "before")}><ArrowUp size={14} aria-hidden="true" /></button>
+      <button type="button" aria-label={t("下移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("下移")} disabled={index === managed.length - 1} onClick={() => onReorder(kind, managed[index + 1], "after")}><ArrowDown size={14} aria-hidden="true" /></button>
     </div>
   </div>;
-  const content = <>
-    {onClose && <header><h3>{t("管理 Runtime")}</h3><button type="button" className="btn secondary" aria-label={t("关闭")} onClick={onClose}>{installing ? <X size={21} /> : t("关闭")}</button></header>}
-    {installing ? <RuntimeInstallWizard key={installing} kind={installing} onBack={() => setInstalling(null)} onComplete={installing === initialInstaller ? onClose : undefined} /> : <>
+  return <Modal className={`runtime-management${installing ? " runtime-installation-modal" : ""}`} ariaLabel={t("管理 Runtime")} onClose={onClose}>
+    <header><h3>{t("管理 Runtime")}</h3><button type="button" className="btn secondary" aria-label={t("关闭")} onClick={onClose}>{installing ? <X size={21} /> : t("关闭")}</button></header>
+    {installing ? <RuntimeInstallWizard key={installing} kind={installing} onBack={() => setInstalling(null)} /> : <>
     {(error || availability.error) && <p role="alert" className="runtime-settings-error"><LocalizedErrorText source={error || availability.error || ""} /></p>}
     {orderError && <p role="alert" className="runtime-settings-error"><LocalizedErrorText source={orderError} /></p>}
     <div className="runtime-update-actions">
@@ -254,25 +218,18 @@ function RuntimeManagement({ order, onReorder, orderError, onClose, initialInsta
     <div className="runtime-management-list" onDragOver={(event) => {
       if (!dragSource.current) return;
       event.preventDefault();
-    }} onDrop={(event) => { event.preventDefault(); clearDrag(); }}>{groups.map(([category, title]) => {
-      const items = managed.filter(kind => runtimeCategory(kind) === category);
-      if (!items.length) return null;
-      const collapsed = collapsedGroups[category];
-      return <section key={category} className="runtime-management-group-section">
+    }} onDrop={(event) => { event.preventDefault(); clearDrag(); }}>
+      <section>
         <h4 className="runtime-management-group">
           <button type="button" className="runtime-group-toggle" aria-expanded={!collapsed}
-            onClick={() => setCollapsedGroups(current => ({ ...current, [category]: !current[category] }))}>
-            {collapsed ? <CaretRight size={14} aria-hidden="true" /> : <CaretDown size={14} aria-hidden="true" />}{t("{title}（{count}）", { title: t(title), count: items.length })}
+            onClick={() => setCollapsed(current => !current)}>
+            {collapsed ? <CaretRight size={14} aria-hidden="true" /> : <CaretDown size={14} aria-hidden="true" />}{t("{title}（{count}）", { title: t("CLI 终端 Agent"), count: managed.length })}
           </button>
         </h4>
-        {!collapsed && items.map(renderItem)}
-      </section>;
-    })}
+        {!collapsed && managed.map(renderItem)}
+      </section>
     </div>
     <p className="runtime-launch-footnote">{t("默认模式用于之后新建的 CLI 会话；已打开的会话保持原设置。")}</p>
     </>}
-  </>;
-  return onClose
-    ? <Modal className={`runtime-management${installing ? " runtime-installation-modal" : ""}`} ariaLabel={t("管理 Runtime")} onClose={onClose}>{content}</Modal>
-    : <div className="runtime-management runtime-settings-section">{content}</div>;
+  </Modal>;
 }

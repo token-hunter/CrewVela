@@ -189,7 +189,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// 与 `native_zcode_sessions::prepare_attachments` 的 composer 限额保持一致，粘贴入口提前校验。
+/// 在粘贴入口提前校验文件数量和大小。
 pub const PASTED_FILE_COUNT_LIMIT: usize = 8;
 pub const PASTED_FILE_SIZE_LIMIT: u64 = 20 * 1024 * 1024;
 

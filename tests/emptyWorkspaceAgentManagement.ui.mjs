@@ -18,6 +18,7 @@ try {
  };
  await page.addInitScript(setup);
  await page.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty',{waitUntil:'domcontentloaded',timeout:60000});
+  await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
  await page.locator('.ews-card').waitFor({timeout:60000});
 
  const card=page.locator('.ews-card');
@@ -28,6 +29,8 @@ try {
  await card.getByRole('button',{name:'管理 Agent',exact:true}).click();
  const management=page.getByRole('dialog',{name:'管理 Runtime',exact:true});
  await management.waitFor();
+ assert.equal(await management.getByRole('button',{name:'安装与版本',exact:true}).count(),7);
+ assert.equal(await management.getByText(/原生聊天 Agent/).count(),0);
  assert.equal(await page.getByRole('heading',{name:'模型设置',exact:true}).count(),0);
  const popover=card.getByRole('dialog',{name:'选择 Agent',exact:true});
  const codex=management.getByRole('checkbox',{name:'启用 Codex',exact:true});
@@ -74,11 +77,11 @@ try {
  await page.screenshot({path:'output/playwright/empty-workspace-agent-list.png',fullPage:true});
  // Retain the chosen directory when launching after management.
  const calls=await page.evaluate(()=>window.directoryMock.calls.length);
- await popover.getByRole('button',{name:'DeepSeek Harness',exact:true}).click();
- const chatLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
- await chatLaunch.getByRole('button',{name:'启动',exact:true}).click();
- await page.locator('.harness-chat').waitFor();
- assert.ok(await page.getByText('DeepSeek Harness · agent-test',{exact:true}).count());
+ await popover.getByRole('button',{name:'Codex',exact:true}).click();
+ const cliLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
+ await cliLaunch.getByRole('button',{name:'启动',exact:true}).click();
+ await page.locator('.main-terminal-host:not([hidden]) .pane:not(.pane-hidden)').first().waitFor();
+ assert.ok(await page.getByText('Codex CLI · agent-test',{exact:true}).count());
  assert.equal(await page.evaluate(()=>window.directoryMock.calls.length),calls);
  console.log('PASS: direct management, directory retention, disable/enable sync, reorder, Escape, failure handling and Agent launch');
  await page.close();
