@@ -34,7 +34,15 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib roundtable_real_t
 
 本次三 CLI 协作通过。Claude Code 写入了本轮独有的标记，Codex 审查了这次修改，CrewVela 执行 `node --test` 并记录退出码 0，Antigravity 解读了回执。再次切回 Codex 时，它在原生会话中答出了此前标记。重新打开数据库后，两轮记录都在。
 
-Claude Code、Antigravity 还分别完成了真实编辑与续聊。Codex 官方 Windows 沙箱自检返回 `updateRequired`，本机的 Codex 写入和命令执行未通过。更新后需重新运行其真实编辑用例。
+Claude Code、Antigravity 还分别完成了真实编辑与续聊。2026-12-02 通过已安装的 Codex 桌面包执行了官方 Windows 沙箱更新。服务返回 `mode=elevated`、`success=true`，随后自检为 `ready`。在 `workspace-write` 下，桌面包内的 Codex 和从 Windows 资源管理器启动的 npm Codex CLI 0.171.0 均完成了写文件、原生命令执行和同一会话续聊。验收从宿主重新读取写入的内容，核对命令退出码与独立计算的 SHA-256，再用原会话 ID 取回只在首轮给出的标记。
+
+从 Codex 桌面内部的无包身份 shell 直接调用 npm CLI 时，该进程可能继承桌面专用的注册模式，官方服务会拒绝它的沙箱请求。在本机可从 Windows 资源管理器启动 CrewVela，或在普通 Windows 终端显式复跑下列圆桌验收。用例使用已登录的本机 Codex 和临时 Git 项目。
+
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib roundtable_real_codex_writes_runs_native_command_and_resumes -- --ignored --nocapture
+```
+
+本次该用例从生产圆桌入口运行通过，用时 65.90 秒。第一轮由 Codex 写入随机内容，并由其原生 shell 执行 `node --test`。宿主核对文件、测试生成的回执及退出码 0。第二轮沿用同一个圆桌和 Codex 原生会话 ID，准确答出首轮的会话标记。[可复跑的用例](../src-tauri/src/roundtable/tests/live_codex_command.rs)
 
 ## 追加消息与换 CLI 的真实回归
 

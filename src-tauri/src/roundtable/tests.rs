@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 use std::sync::mpsc;
 
+mod live_codex_command;
 mod live_queue;
 
 #[test]
