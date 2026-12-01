@@ -598,10 +598,11 @@ enum RuntimePromptBlocker {
 #[derive(Default)]
 struct RuntimePromptBuffer {
     raw: String,
-    zcode_screen: Option<vt100::Parser>,
+    composer_screen: Option<vt100::Parser>,
     opencode_screen: Option<vt100::Parser>,
     opencode_working: bool,
     awaiting_composer_change: bool,
+    last_composer_ready: bool,
 }
 
 impl From<&str> for RuntimePromptBuffer {
@@ -613,8 +614,8 @@ impl RuntimePromptBuffer {
         vt100::Parser::new(std::num::NonZeroU16::new(24).unwrap(), std::num::NonZeroU16::new(80).unwrap(), 0)
     }
 
-    fn zcode_screen(&mut self) -> &mut vt100::Parser {
-        self.zcode_screen.get_or_insert_with(Self::new_screen)
+    fn composer_screen(&mut self) -> &mut vt100::Parser {
+        self.composer_screen.get_or_insert_with(Self::new_screen)
     }
 
     fn opencode_screen(&mut self) -> &mut vt100::Parser {
@@ -1018,7 +1019,11 @@ impl SessionManager {
         Ok(archived_count)
     }
 
-    fn hook_executable() -> Result<PathBuf> {
+    pub(crate) fn registry_directory(&self) -> &std::path::Path {
+        self.path.parent().expect("session registry has a parent directory")
+    }
+
+    pub(crate) fn hook_executable() -> Result<PathBuf> {
         #[cfg(test)]
         if std::env::var("CREWVELA_RUN_REAL_UNIFIED_MANAGED").as_deref() == Ok("1") {
             if let Some(path) = std::env::var_os("CREWVELA_UNIFIED_LIVE_HOOK_EXE") {
@@ -2350,15 +2355,16 @@ impl SessionManager {
         if data.is_empty() {
             return false;
         }
-        if self.get(id).is_some_and(|session| matches!(session.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli"))) {
-            // OpenTUI repaints cells out of reading order. Inspect the visible
+        if self.get(id).is_some_and(|session| matches!(session.agent_runtime_kind.as_deref(), Some("zcode_cli" | "z_code_cli" | "antigravity"))) {
+            // These TUIs repaint cells out of reading order. Inspect the visible
             // screen, not concatenated historical help/permission text.
             let mut buffers = self.runtime_prompt_buffers.lock().unwrap();
             let state = buffers.entry(id.to_string()).or_default();
-            state.zcode_screen().process(data.as_bytes());
-            let screen = state.zcode_screen().screen().contents();
+            state.composer_screen().process(data.as_bytes());
+            let screen = state.composer_screen().screen().contents();
             let blocked = is_blocked(&screen);
             let ready = !blocked && is_ready(&screen);
+            state.last_composer_ready = ready;
             if !ready { state.awaiting_composer_change = false; }
             let ready = ready && !state.awaiting_composer_change;
             drop(buffers);
@@ -2473,11 +2479,10 @@ impl SessionManager {
     pub fn mark_prompt_dispatched(&self, id: &str) {
         self.ready_for_prompt.lock().unwrap().remove(id);
         let mut buffers = self.runtime_prompt_buffers.lock().unwrap();
-        if let Some(state) = buffers.get_mut(id).filter(|state| state.zcode_screen.is_some()) {
+        if let Some(state) = buffers.get_mut(id).filter(|state| state.composer_screen.is_some()) {
             // Keep the terminal's cell state for incremental redraws, but an
             // unchanged idle screen cannot authorize a second paste.
-            state.awaiting_composer_change = crate::runtime::interactive_runtime_prompt_ready(
-                crate::runtime::AgentRuntimeKind::ZCodeCli, &state.zcode_screen().screen().contents());
+            state.awaiting_composer_change = state.last_composer_ready;
         } else if let Some(state) = buffers.get_mut(id).filter(|state| state.opencode_screen.is_some()) {
             state.raw.clear();
         } else {
@@ -2488,7 +2493,7 @@ impl SessionManager {
     pub(crate) fn resize_runtime_prompt(&self, id: &str, rows: u16, cols: u16) {
         let kind = self.get(id).and_then(|session| session.agent_runtime_kind);
         let screen: fn(&mut RuntimePromptBuffer) -> &mut vt100::Parser = match kind.as_deref() {
-            Some("zcode_cli" | "z_code_cli") => RuntimePromptBuffer::zcode_screen,
+            Some("zcode_cli" | "z_code_cli" | "antigravity") => RuntimePromptBuffer::composer_screen,
             Some("opencode") => RuntimePromptBuffer::opencode_screen,
             _ => return,
         };

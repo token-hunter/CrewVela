@@ -39,6 +39,7 @@ struct InputState {
     items: Items,
     held: HashSet<String>,
     pending: HashMap<String, Pending>,
+    next_peer_poll: Option<Instant>,
 }
 pub struct SessionActionQueue {
     path: Option<PathBuf>,
@@ -192,6 +193,17 @@ impl SessionActionQueue {
     pub fn flush_ready(&self, sessions: &SessionManager, ptys: &PtyManager) -> Vec<String> {
         self.flush_ready_with_writer_at(sessions, Instant::now(), |id, bytes| ptys.write(id, bytes))
     }
+    fn confirm_peer_submit(&self, id: &str) {
+        if id.starts_with("peer-") {
+            if let Some(path) = &self.path {
+                if let Err(error) =
+                    crate::messaging::submitted(&path.with_file_name(crate::messaging::MAILBOX), id)
+                {
+                    eprintln!("[crewvela] 保存会话通信回执失败：{error:#}");
+                }
+            }
+        }
+    }
     fn flush_ready_with_writer_at(
         &self,
         sessions: &SessionManager,
@@ -200,6 +212,10 @@ impl SessionActionQueue {
     ) -> Vec<String> {
         let mut state = self.state.lock().unwrap();
         let mut sent = Vec::new();
+        let poll_peers = state.next_peer_poll.is_none_or(|next| now >= next);
+        if poll_peers {
+            state.next_peer_poll = Some(now + Duration::from_millis(400));
+        }
         for session in sessions.list() {
             let Some(pty) = session.pty_id else {
                 continue;
@@ -209,16 +225,39 @@ impl SessionActionQueue {
             {
                 continue;
             }
-            let Some(prompt) = state
+            let mut prompt = state
                 .items
                 .get(&session.id)
                 .and_then(|q| q.iter().find(|m| !state.held.contains(&m.id)))
-                .cloned()
-            else {
-                continue;
-            };
+                .cloned();
+            if prompt.is_none()
+                && poll_peers
+                && crate::messaging::is_agent(&session)
+                && session.status != SessionStatus::Waiting
+                && sessions.is_ready_for_prompt(&session.id)
+            {
+                if let Some(path) = &self.path {
+                    match crate::messaging::claim(
+                        &path.with_file_name(crate::messaging::MAILBOX),
+                        &session.id,
+                    ) {
+                        Ok(Some(message)) => {
+                            state
+                                .items
+                                .entry(session.id.clone())
+                                .or_default()
+                                .push_back(message.clone());
+                            prompt = Some(message);
+                        }
+                        Ok(None) => {}
+                        Err(error) => eprintln!("[crewvela] 读取终端通信消息失败：{error:#}"),
+                    }
+                }
+            }
+            let Some(prompt) = prompt else { continue };
             if session.agent_runtime_kind.as_deref() == Some("pi") {
                 if sessions.runtime_message_accepted(&session.id, &prompt.id) {
+                    self.confirm_peer_submit(&prompt.id);
                     self.finish(&mut state, &session.id, &prompt.id);
                 } else if let Err(error) =
                     sessions.queue_runtime_delivery(&session.id, &prompt.id, &prompt.body)
@@ -298,6 +337,7 @@ impl SessionActionQueue {
                     continue;
                 }
                 pending.submitted = true;
+                self.confirm_peer_submit(&pending.id);
             }
             if self.finish(&mut state, &id, &pending.id) {
                 sessions.mark_prompt_dispatched(&id);
@@ -353,6 +393,100 @@ impl SessionActionQueue {
 mod tests {
     use super::*;
     use crate::sessions::{NewRuntimeSession, SessionManager};
+    #[test]
+    fn peer_messages_wait_for_the_selected_terminal_and_preserve_bidirectional_receipts() {
+        let root =
+            std::env::temp_dir().join(format!("crewvela-peer-queue-{}", uuid::Uuid::new_v4()));
+        let registry = root.join("sessions.json");
+        let mailbox = root.join(crate::messaging::MAILBOX);
+        let sessions = SessionManager::open_at(registry.clone(), root.join("events")).unwrap();
+        let create = |runtime: &str| {
+            sessions
+                .create_runtime(NewRuntimeSession {
+                    runtime_kind: runtime.into(),
+                    cwd: root.display().to_string(),
+                    project_id: None,
+                })
+                .unwrap()
+                .id
+        };
+        let sender = create("claude_code");
+        let target = create("codex");
+        sessions.attach_runtime(&sender, 1).unwrap();
+        sessions.attach_runtime(&target, 2).unwrap();
+        let request = uuid::Uuid::new_v4().to_string();
+        let send = || {
+            crate::messaging::send_at(
+                &registry,
+                &mailbox,
+                &sender,
+                "codex",
+                "hello",
+                Some(&request),
+                None,
+            )
+            .unwrap()
+        };
+        let id = send()["messageId"].as_str().unwrap().to_string();
+        assert_eq!(send()["messageId"], id);
+        let queue = SessionActionQueue::open_at(root.join("session-prompts.json")).unwrap();
+        let now = Instant::now();
+        queue.flush_ready_with_writer_at(&sessions, now, |_, _| {
+            panic!("busy CLI must not receive input")
+        });
+        let stage = || crate::messaging::status(&mailbox, &sender, &id).unwrap()["stage"].clone();
+        assert_eq!(stage(), "queued");
+        sessions.mark_runtime_prompt_ready(&target);
+        let mut writes = Vec::new();
+        queue.flush_ready_with_writer_at(&sessions, now + Duration::from_secs(1), |pty, buf| {
+            assert_eq!(pty, 2);
+            writes.push(String::from_utf8(buf.to_vec()).unwrap());
+            Ok(())
+        });
+        assert_eq!(writes.len(), 1);
+        assert!(writes[0].contains(&sender) && writes[0].contains("hello"));
+        assert_eq!(stage(), "attempting");
+        queue.flush_pending_submits_with_writer_at(
+            &sessions,
+            now + Duration::from_secs(2),
+            |pty, buf| {
+                assert_eq!(pty, 2);
+                assert_eq!(buf, b"\r");
+                Ok(())
+            },
+        );
+        assert_eq!(stage(), "submitted");
+        let reply = crate::messaging::send_at(
+            &registry,
+            &mailbox,
+            &target,
+            &sender,
+            "world",
+            None,
+            Some(&id),
+        )
+        .unwrap();
+        sessions.mark_runtime_prompt_ready(&sender);
+        let reopened = SessionActionQueue::open_at(root.join("session-prompts.json")).unwrap();
+        assert_eq!(
+            reopened.flush_ready_with_writer_at(&sessions, now, |pty, buf| {
+                assert_eq!(pty, 1);
+                assert!(String::from_utf8_lossy(buf).contains("world"));
+                Ok(())
+            }),
+            [sender.clone()]
+        );
+        assert_eq!(
+            crate::messaging::status(&mailbox, &target, reply["messageId"].as_str().unwrap())
+                .unwrap()["stage"],
+            "attempting"
+        );
+        assert!(crate::messaging::claim(&mailbox, &sender)
+            .unwrap()
+            .is_none());
+        drop(sessions);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn pending_enter_waits_for_a_fresh_prompt_after_an_approval_dialog() {
         let root =

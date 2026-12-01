@@ -363,8 +363,7 @@ impl PtyManager {
         // 注入会话身份：格子内的 agent 凭 CREWVELA_SESSION_ID 标识发送方、
         // 放进 env map 后 build_settings_json 会把它带进 --settings（最高优先级），
         // 进程 env 也带一份，双保险。
-        let mut env = std::collections::HashMap::new();
-        env.insert("CREWVELA_SESSION_ID".into(), app_session_id.to_string());
+        let env = session_identity(app_session_id)?;
 
         let work_dir = match cwd {
             Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
@@ -392,10 +391,13 @@ impl PtyManager {
         }
 
         let mut settings_servers = mcp_servers.cloned();
+        let mut cli_servers = serde_json::Map::new();
         if let Some(server) = settings_servers.as_mut().and_then(|servers| servers.remove("crewvela_memory")) {
-            cmd.arg("--mcp-config");
-            cmd.arg(serde_json::json!({"mcpServers":{"crewvela_memory":server}}).to_string());
+            cli_servers.insert("crewvela_memory".into(), server);
         }
+        cli_servers.insert("crewvela_sessions".into(), crate::session_mcp::claude_server(app_session_id, &crate::brand::config_dir()?)?);
+        cmd.arg("--mcp-config");
+        cmd.arg(serde_json::json!({"mcpServers":cli_servers}).to_string());
 
         // Add communication identity/hooks only. Native account, model and provider settings remain inherited.
         let settings_json = build_interactive_settings_json(
@@ -424,7 +426,7 @@ impl PtyManager {
         let mut cmd = CommandBuilder::new(executable);
         cmd.cwd(work_dir);
         cmd.env("TERM", "xterm-256color");
-        cmd.env("CREWVELA_SESSION_ID", app_session_id);
+        inject_crewvela_identity(&mut cmd, app_session_id)?;
         if shell == TerminalShell::Powershell {
             cmd.arg("-NoLogo");
         } else if matches!(shell, TerminalShell::Zsh | TerminalShell::Bash) {
@@ -466,7 +468,7 @@ impl PtyManager {
             cmd.env_remove("BASH_ENV");
             cmd.env_remove("ENV");
         }
-        inject_crewvela_identity(&mut cmd, app_session_id);
+        inject_crewvela_identity(&mut cmd, app_session_id)?;
         self.spawn_command(cmd, app_session_id, false)
     }
 
@@ -478,7 +480,7 @@ impl PtyManager {
         auto_confirm_workspace_trust: bool,
     ) -> Result<u32> {
         let mut cmd = build_agent_program_command(command);
-        inject_crewvela_identity(&mut cmd, app_session_id);
+        inject_crewvela_identity(&mut cmd, app_session_id)?;
         self.spawn_command(cmd, app_session_id, auto_confirm_workspace_trust)
     }
 
@@ -1087,8 +1089,16 @@ fn handle_detected_workspace_trust(
     write_workspace_trust_confirmation(awaiting, resolved, writer)
 }
 
-fn inject_crewvela_identity(command: &mut CommandBuilder, app_session_id: &str) {
-    command.env("CREWVELA_SESSION_ID", app_session_id);
+pub(crate) fn session_identity(app_session_id: &str) -> Result<std::collections::HashMap<String, String>> {
+    Ok(std::collections::HashMap::from([
+        ("CREWVELA_SESSION_ID".into(), app_session_id.into()),
+        ("CREWVELA_CLI".into(), crate::sessions::SessionManager::hook_executable()?.display().to_string()),
+    ]))
+}
+
+fn inject_crewvela_identity(command: &mut CommandBuilder, app_session_id: &str) -> Result<()> {
+    for (key, value) in session_identity(app_session_id)? { command.env(key, value); }
+    Ok(())
 }
 
 pub(crate) fn configure_codex_tool_env(command: &mut Command, key: &str, value: &str) -> Result<()> {
@@ -1430,12 +1440,12 @@ mod tests {
     #[test]
     fn terminal_program_receives_its_session_id() {
         let mut command = CommandBuilder::new("agent-cli");
-        inject_crewvela_identity(&mut command, "session-a");
+        inject_crewvela_identity(&mut command, "session-a").unwrap();
         assert_eq!(
             command.get_env("CREWVELA_SESSION_ID"),
             Some(std::ffi::OsStr::new("session-a"))
         );
-        assert!(command.get_env("CREWVELA_CLI").is_none());
+        assert_eq!(command.get_env("CREWVELA_CLI"), Some(std::env::current_exe().unwrap().as_os_str()));
     }
 
     #[test]

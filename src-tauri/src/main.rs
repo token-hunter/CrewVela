@@ -1,7 +1,7 @@
 // Prevents an additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-const CLI_USAGE: &str = "CrewVela — 本地 AI 工作台。无参数打开应用，--test-data-dir <绝对路径> 使用独立测试目录。";
+const CLI_USAGE: &str = "CrewVela — 无参数打开应用。sessions 列出 Agent，send --to <会话> --body <消息> 发送，message-status <ID> 查看回执。--test-data-dir <绝对路径> 打开独立测试桌面。";
 
 fn may_start_gui(first: Option<&str>, agent_identity: bool) -> bool {
     first.is_none() && !agent_identity
@@ -18,6 +18,16 @@ fn main() {
         first=None;
     }
     match first.as_deref() {
+        Some(command @ ("sessions" | "send" | "message-status" | "--session-message-mcp")) => {
+            let result = if command == "--session-message-mcp" {
+                match (args.next(), args.next()) {
+                    (Some(sender), None) => crewvela_lib::run_session_message_mcp(&sender),
+                    _ => Err(anyhow::anyhow!("需要唯一的发送方会话 ID")),
+                }
+            } else { crewvela_lib::run_messaging_cli(command, args) };
+            if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
+            return;
+        }
         Some("--help" | "-h" | "help") => {
             println!("{CLI_USAGE}");
             return;

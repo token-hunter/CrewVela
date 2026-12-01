@@ -18,8 +18,12 @@ test('独立会话与圆桌命令并存，旧团队调度和共享记忆入口�
   }
   assert.doesNotMatch(native, /\b(?:ma_conversation_submit|ma_conversation_execute_plan|bots_send_message|session_switch_start)\b/);
   for (const path of ['src/components/MultiAgentControl.tsx', 'src-tauri/src/multi_agent/mod.rs',
-    'src-tauri/src/messaging.rs', 'src-tauri/src/session_mcp.rs', 'skills/crewvela/SKILL.md', 'scripts/embedded-memory.mjs']) {
+    'scripts/embedded-memory.mjs']) {
     assert.equal(existsSync(root(path)), false, path);
   }
+  for (const entry of ['"sessions"', '"send"', '"message-status"', '"--session-message-mcp"']) {
+    assert.ok(read('src-tauri/src/main.rs').includes(entry), entry);
+  }
+  assert.ok(read('skills/crewvela/SKILL.md').includes('CREWVELA_CLI'));
   assert.doesNotMatch(read('src-tauri/tauri.conf.json') + read('scripts/tauri-cli.mjs'), /ai-memory|CREWVELA_MEMORY_ARCHIVE/);
 });

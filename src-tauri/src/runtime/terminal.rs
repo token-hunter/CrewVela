@@ -107,6 +107,17 @@ pub(crate) fn interactive_runtime_prompt_ready(kind: AgentRuntimeKind, raw: &str
     let raw = runtime_prompt_frame(raw);
     let plain = strip_terminal_control_sequences(raw);
     let lowered = plain.to_ascii_lowercase();
+    if kind == AgentRuntimeKind::Antigravity {
+        // Called with the visible VT screen. When generating or asking for
+        // approval, agy replaces its shortcut footer with an action prompt.
+        let mut lines = plain.lines().rev().map(str::trim).filter(|line| !line.is_empty());
+        let footer = lines.next().unwrap_or_default();
+        let border = lines.next().unwrap_or_default();
+        let composer = lines.next().unwrap_or_default();
+        return footer.starts_with("? for shortcuts") && border.starts_with("────")
+            && border.chars().all(|c| c == '─') && (composer == ">" ||
+                (composer.starts_with("> ") && composer.contains(" mode:") && composer.ends_with("(shift+tab to cycle)")));
+    }
     // Never paste chat into a permission/login picker or an active turn. Runtime
     // redraws can retain their composer while a request is running.
     if interactive_runtime_prompt_blocked(raw) {
@@ -318,6 +329,16 @@ mod tests {
         ));
     }
 #[test]
+    fn antigravity_delivers_only_into_an_empty_idle_composer() {
+        let ready = |text: &str| interactive_runtime_prompt_ready(AgentRuntimeKind::Antigravity, text);
+        let first = "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n────────\n? for shortcuts    auto · Gemini 4 Hydrogen · medium";
+        assert!(ready(first));
+        assert!(ready("AGY-PEER-READY\n>\n────────\n? for shortcuts"));
+        assert!(!ready("> unfinished draft\n────────\n? for shortcuts"));
+        assert!(!ready(">\n────────\nesc to cancel     auto · Gemini 4 Hydrogen · medium"));
+        assert!(!ready("Do you trust the contents of this project?\n> Yes, I trust this folder\n↑/↓ Navigate · enter Confirm"));
+    }
+    #[test]
     fn zcode_cli_readiness_uses_the_composer_and_blocks_active_or_login_screens() {
         let ready = |text: &str| interactive_runtime_prompt_ready(AgentRuntimeKind::ZCodeCli, text);
         assert!(ready("\x1b[2J\x1b[HType a prompt\nfixture-model | high"), "narrow mode has no sidebar");

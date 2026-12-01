@@ -20,6 +20,11 @@ mod codex_title_summary;
 mod brand;
 pub mod test_profile;
 mod session_input;
+mod messaging;
+mod communication_skill;
+mod session_mcp;
+pub use messaging::run_cli as run_messaging_cli;
+pub use session_mcp::run_stdio as run_session_message_mcp;
 pub mod general_settings;
 mod native_language;
 mod terminal_fonts;
@@ -1586,14 +1591,24 @@ fn configure_runtime_hooks(
 ) -> Result<(), String> {
     // Readiness hooks and tool identity are required in ordinary permission mode too.
     // Keeping them separate from YOLO must never grant additional permissions.
+    let registry = session_state.registry_directory();
+    command.env("CREWVELA_SESSION_DIR", registry);
     if kind == AgentRuntimeKind::ClaudeCode {
         let hook = session_state.hook_command(&record.id).map_err(to_err)?;
-        let identity = HashMap::from([("CREWVELA_SESSION_ID".to_string(), record.id.clone())]);
+        let mut identity = pty::session_identity(&record.id).map_err(to_err)?;
+        identity.insert("CREWVELA_SESSION_DIR".into(), registry.display().to_string());
+        let server = session_mcp::claude_server(&record.id, registry).map_err(to_err)?;
+        command.arg("--mcp-config").arg(serde_json::json!({"mcpServers":{"crewvela_sessions":server}}).to_string());
         command
             .arg("--settings")
             .arg(pty::build_settings_json(&identity, &hook));
     }
     if kind == AgentRuntimeKind::Codex {
+        for (key, value) in pty::session_identity(&record.id).map_err(to_err)? {
+            pty::configure_codex_tool_env(command, &key, &value).map_err(to_err)?;
+        }
+        pty::configure_codex_tool_env(command, "CREWVELA_SESSION_DIR", &registry.display().to_string()).map_err(to_err)?;
+        session_mcp::configure_codex(command, &record.id, registry).map_err(to_err)?;
         let notify = session_state.agent_turn_hook_command(&record.id).map_err(to_err)?;
         command.arg("-c").arg(format!("notify={}", serde_json::to_string(&notify).map_err(to_err)?));
         // 保留配置中启用的 stdio server（浏览器控制等）注入 codex 会话；
@@ -2651,7 +2666,12 @@ fn mark_interactive_runtime_prompts(
                 &chunk.app_session_id,
                 &chunk.data,
                 |output| runtime::interactive_runtime_prompt_ready(kind, output),
-                runtime::interactive_runtime_prompt_blocked,
+                |screen| {
+                    if kind == AgentRuntimeKind::Antigravity {
+                        // The visible idle footer supersedes any old dialog text above it.
+                        !runtime::interactive_runtime_prompt_ready(kind, screen) && runtime::interactive_runtime_prompt_blocked(screen)
+                    } else { runtime::interactive_runtime_prompt_blocked(screen) }
+                },
             );
         }
     }
@@ -2893,6 +2913,9 @@ pub fn run() {
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?,
             );
             for warning in retired_integrations::retire_owned_skills(&config_dir, &app.state::<SkillCenter>()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })? { eprintln!("[crewvela] {warning}"); }
+            if !test_profile::active() {
+                if let Err(error) = communication_skill::sync_installed() { eprintln!("[crewvela] 同步会话通信技能失败：{error:#}"); }
+            }
             if !test_profile::active() { browser_control::refresh_installed_skill(app.handle()); }
             app.manage(UsageTracker::default());
             app.manage(project_preview::LocalProjectServices::default());
