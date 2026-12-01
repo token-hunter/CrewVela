@@ -25,6 +25,7 @@ mod native_language;
 mod terminal_fonts;
 mod git_source_control;
 mod chat_turn_changes;
+mod handoff_privacy;
 mod keep_awake;
 mod kimi_title_summary;
 mod launcher;
@@ -45,6 +46,8 @@ mod prompt_optimizer;
 mod providers;
 mod pty;
 mod retired_integrations;
+mod roundtable;
+mod roundtable_runtime;
 mod runtime_preferences;
 mod runtime_launch;
 mod runtime_dependencies;
@@ -810,6 +813,93 @@ async fn workspace_search_files(
         .await
         .map_err(to_err)?
         .map_err(to_err)
+}
+
+#[tauri::command]
+async fn workspace_quick_open(
+    root: String,
+    query: String,
+) -> Result<workspace_files::QuickOpenResults, String> {
+    blocking_command(move || workspace_files::quick_open(&root, &query).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_status() -> Result<Vec<roundtable::Availability>, String> {
+    blocking_command(|| Ok(roundtable::availability())).await
+}
+
+#[tauri::command]
+async fn roundtable_list(
+    directory: Option<String>,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<Vec<roundtable::ThreadSummary>, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.list(directory.as_deref()).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_thread(
+    thread_id: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.thread(&thread_id).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_send(
+    request: roundtable::SendRequest,
+    state: State<'_, roundtable::RoundtableState>,
+    sessions: State<'_, SessionManager>,
+    admission: State<'_, runtime_admission::RuntimeAdmission>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let sessions = sessions.inner().clone();
+    let admission = admission.inner().clone();
+    blocking_command(move || {
+        let _start = admission.admit().map_err(to_err)?;
+        manager.send(request, sessions).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
+async fn roundtable_retry(
+    thread_id: String,
+    round_id: String,
+    request_id: String,
+    test_command: Option<roundtable_runtime::TestCommand>,
+    state: State<'_, roundtable::RoundtableState>,
+    sessions: State<'_, SessionManager>,
+    admission: State<'_, runtime_admission::RuntimeAdmission>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let sessions = sessions.inner().clone();
+    let admission = admission.inner().clone();
+    blocking_command(move || {
+        let _start = admission.admit().map_err(to_err)?;
+        manager.retry(&thread_id, &round_id, &request_id, test_command, sessions).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
+async fn roundtable_stop(
+    thread_id: String,
+    round_id: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.stop(&thread_id, &round_id).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_diff(
+    thread_id: String,
+    round_id: String,
+    step_id: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<Option<roundtable::RoundEvidence>, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.diff(&thread_id, &round_id, &step_id).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -3748,6 +3838,7 @@ pub fn run() {
             app.manage(PtyManager::with_admission(runtime_admission.clone()));
             app.manage(runtime_admission);
             app.manage(ApprovalAutoResponder::default());
+            app.manage(roundtable::RoundtableState::open(&config_dir.join("roundtable.db")));
             if !test_profile::active() { browser_control::start_panel_request_service(app.handle(), &config_dir)?; }
             app.manage(
                 SessionActionQueue::open_at(config_dir.join("session-prompts.json"))
@@ -3896,6 +3987,14 @@ pub fn run() {
             workspace_resolve_terminal_file,
             workspace_save_file_copy,
             workspace_search_files,
+            workspace_quick_open,
+            roundtable_status,
+            roundtable_list,
+            roundtable_thread,
+            roundtable_send,
+            roundtable_retry,
+            roundtable_stop,
+            roundtable_diff,
             workspace_media_path,
             workspace_open_path,
             workspace_write_text,
@@ -4063,8 +4162,22 @@ pub fn run() {
                 invoke.resolver.reject(test_profile::BLOCKED_MESSAGE);true
             } else { handler(invoke) }
         } })
-        .run(context)
-        .expect("error while running crewvela");
+        .build(context)
+        .expect("error while building crewvela")
+        .run(|app, event| {
+            // Native application-menu or system termination can skip WindowEvent::CloseRequested.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<roundtable::RoundtableState>() {
+                    if let Ok(manager) = state.manager() {
+                        if manager.has_active() {
+                            if let Err(error) = manager.shutdown(std::time::Duration::from_secs(10)) {
+                                eprintln!("[crewvela] 退出时无法确认圆桌进程已停止：{error:#}");
+                            }
+                        }
+                    }
+                }
+            }
+        });
 }
 
 fn report_shutdown_failure<R: tauri::Runtime>(app: &AppHandle<R>, message: impl Into<String>) -> bool {
@@ -4087,6 +4200,12 @@ fn shutdown_all_sessions<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
             Err(error) => return report_shutdown_failure(app, format!("等待会话启动结束失败，未退出应用：{error:#}")),
         }
     } else { None };
+    if let Some(state) = app.try_state::<roundtable::RoundtableState>() {
+        let result = state.manager().map_or(Ok(()), |manager| manager.shutdown(std::time::Duration::from_secs(10)));
+        if let Err(error) = result {
+            return report_shutdown_failure(app, format!("圆桌任务停止未确认，未退出应用：{error:#}"));
+        }
+    }
     if let Some(services) = app.try_state::<project_preview::LocalProjectServices>() {
         if let Err(error) = services.stop_all() {
             return report_shutdown_failure(app, format!("开发服务停止未确认，未退出应用：{error:#}"));

@@ -28,9 +28,9 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
       tabs: [
-        { id: "workspace-zcode", title: "工作区 1" },
-        { id: "workspace-other", title: "工作区 2" },
-        { id: "workspace-empty", title: "工作区 3" },
+        { id: "workspace-zcode", surface: "sessions", title: "工作区 1" },
+        { id: "workspace-other", surface: "sessions", title: "工作区 2" },
+        { id: "workspace-empty", surface: "sessions", title: "工作区 3" },
       ],
       activeTabId: "workspace-zcode",
       assignments: {

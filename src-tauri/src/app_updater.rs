@@ -249,7 +249,9 @@ mod desktop {
         let agent_busy = sessions.with_worktree_records(|records| Ok(records.iter().any(|session| {
             matches!(session.status, SessionStatus::Running | SessionStatus::Waiting)
         }))).map_err(|_| "无法确认会话已结束，请重试。")?;
-        if agent_busy {
+        let roundtable_busy = app.try_state::<crate::roundtable::RoundtableState>()
+            .is_some_and(|state| state.manager().is_ok_and(|manager| manager.has_active()));
+        if agent_busy || roundtable_busy {
             return Ok(Some(RestartBlocker::AgentSession));
         }
         if app.state::<crate::PtyManager>().has_open_terminals() {

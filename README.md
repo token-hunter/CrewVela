@@ -2,7 +2,7 @@
 
 # CrewVela
 
-### 本地编程会话工作台
+### 本地多 Agent 圆桌对话
 
 [![版本 0.1.3 Beta](https://img.shields.io/badge/version-0.1.3--beta-8B6CEF?style=flat-square)](CHANGELOG.md)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -17,7 +17,9 @@
 
 CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续原生聊天或终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
 
-本分支是单会话工作台的开发版本。下载页的已发布安装包对应各自的发布标签。
+本分支默认打开圆桌对话。先写任务、选目录和主 Agent，即可在同一段历史里切换 Claude Code、Codex 与 Google Antigravity。用 `@` 指定回复成员，或选「协作开发」让成员依次实现、审查、测试。点某轮回复的「查看本轮改动」查看已保存的代码差异。左侧「独立会话与终端」保留原生工具入口。[圆桌操作说明](docs/user-guide.md#圆桌对话)
+
+下载页的已发布安装包对应各自的发布标签。
 
 ## 接入你已经在用的 Agent
 

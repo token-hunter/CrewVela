@@ -150,6 +150,64 @@ struct CapturedPipe {
     overflow: bool,
 }
 
+/// Retains the spawn-owned process identity so a later stop can be proved
+/// without resolving or trusting a possibly reused PID.
+pub(crate) struct CliStopPending {
+    child: std::sync::Mutex<std::process::Child>,
+    identity: crate::acp::ProcessIdentityGuard,
+    detail: String,
+}
+
+impl std::fmt::Debug for CliStopPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliStopPending").field("detail", &self.detail).finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Display for CliStopPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "原生进程停止尚未确认：{}", self.detail)
+    }
+}
+
+impl std::error::Error for CliStopPending {}
+
+impl CliStopPending {
+    pub(crate) fn confirm_stop(&self) -> Result<()> {
+        let mut child = self.child.lock().map_err(|_| anyhow!("原生进程停止状态锁不可用"))?;
+        if !self.identity.is_verified() {
+            crate::acp::stop_child_checked(&mut child)?;
+        }
+        child.wait().context("无法确认原生进程已退出")?;
+        Ok(())
+    }
+}
+
+fn wait_cli_pipe<T>(
+    receiver: &std::sync::mpsc::Receiver<T>,
+    deadline: Instant,
+    operation: &str,
+    pipe: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<T> {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(anyhow!("{operation}已取消"));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(anyhow!("{operation} {pipe} 读取或写入超时"));
+        }
+        let interval = if cancel.is_some() { remaining.min(Duration::from_millis(25)) } else { remaining };
+        match receiver.recv_timeout(interval) {
+            Ok(value) => return Ok(value),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(anyhow!("{operation} {pipe} 管道中断")),
+        }
+    }
+}
+
 fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> std::io::Result<CapturedPipe> {
     let mut bytes = Vec::new();
     let mut overflow = false;
@@ -160,6 +218,7 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> 
             result => result?,
         };
         if count == 0 { break; }
+        if limit == 0 { continue; }
         if keep_tail {
             bytes.extend_from_slice(&buffer[..count]);
             if bytes.len() > limit {
@@ -179,6 +238,7 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> 
 
 /// Collect both output pipes while writing stdin, with one deadline for all I/O.
 /// The caller receives nonzero exits unchanged and decides how to explain them.
+/// A zero output limit drains both pipes without keeping their contents.
 pub(crate) fn run_cli_with_timeout(
     command: Command,
     input: Option<Vec<u8>>,
@@ -208,8 +268,9 @@ pub(crate) fn run_cli_until_cancelled(
         let stderr = child.stderr.take().context("子进程 stderr 不可用")?;
         let (stdout_tx, stdout_rx) = mpsc::channel();
         let (stderr_tx, stderr_rx) = mpsc::channel();
+        let stderr_limit = if stdout_limit == 0 { 0 } else { 256 * 1024 };
         std::thread::spawn(move || { let _ = stdout_tx.send(capture_pipe(stdout, stdout_limit, false)); });
-        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, 256 * 1024, true)); });
+        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true)); });
         let input_rx = if let Some(input) = input {
             let mut stdin = child.stdin.take().context("子进程 stdin 不可用")?;
             let (tx, rx) = mpsc::channel();
@@ -230,13 +291,10 @@ pub(crate) fn run_cli_until_cancelled(
         };
         // A descendant may have inherited a pipe. Never let joining reader threads
         // turn a bounded command into an unbounded wait after its parent exits.
-        let stdout = stdout_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .with_context(|| format!("{operation} stdout 读取超时或中断"))??;
-        let stderr = stderr_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .with_context(|| format!("{operation} stderr 读取超时或中断"))??;
+        let stdout = wait_cli_pipe(&stdout_rx, deadline, operation, "stdout", cancel)??;
+        let stderr = wait_cli_pipe(&stderr_rx, deadline, operation, "stderr", cancel)??;
         if let Some(rx) = input_rx {
-            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .with_context(|| format!("{operation} stdin 写入超时或中断"))?
+            wait_cli_pipe(&rx, deadline, operation, "stdin", cancel)?
                 .with_context(|| format!("写入{operation} Prompt 失败"))?;
         }
         if stdout.overflow { return Err(anyhow!("{operation}响应超出上限（{stdout_limit} 字节）")); }
@@ -250,8 +308,17 @@ pub(crate) fn run_cli_until_cancelled(
     })();
     // Every outcome, including an exited root with detached descendants, must
     // finish the spawn-owned Job/group before the caller can retry or succeed.
-    if !identity.is_verified() { crate::acp::stop_child_checked(&mut child)?; }
-    child.wait().map_err(|error| anyhow!(crate::acp::UnverifiedStop(format!("等待{operation}退出失败：{error}"))))?;
+    let stop = (|| -> Result<()> {
+        if !identity.is_verified() { crate::acp::stop_child_checked(&mut child)?; }
+        child.wait().map_err(|error| anyhow!(crate::acp::UnverifiedStop(format!("等待{operation}退出失败：{error}"))))?;
+        Ok(())
+    })();
+    if let Err(error) = stop {
+        if cancel.is_some() {
+            return Err(CliStopPending { child: std::sync::Mutex::new(child), identity, detail: error.to_string() }.into());
+        }
+        return Err(error);
+    }
     result
 }
 
@@ -391,6 +458,37 @@ mod tests {
         });
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn cli_cancel_after_root_exit_stops_descendants_holding_inherited_pipes() {
+        super::assert_runner_stops_inherited_child(true, |command| {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let release = std::path::PathBuf::from(command.get_args().nth(3).unwrap());
+            let cancelled = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while !release.exists() {
+                        assert!(Instant::now() < deadline, "fixture never released the root");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    // The root exits after observing the marker, while its
+                    // grandchild retains both output pipes.
+                    std::thread::sleep(Duration::from_millis(250));
+                    cancelled.store(true, Ordering::Release);
+                });
+                let start = Instant::now();
+                let error = super::run_cli_until_cancelled(
+                    command, None, Duration::from_secs(10), 1024 * 1024,
+                    "owned cancellable fixture", Some(&cancelled),
+                ).unwrap_err();
+                assert!(error.to_string().contains("已取消"));
+                assert!(start.elapsed() < Duration::from_secs(5));
+            });
+            Ok(())
+        });
+    }
+
     #[test]
     fn title_platform_npm_wrapper_preserves_literal_user_arguments_without_shell() {
         let root = std::env::temp_dir().join(format!("cc title argv {}", uuid::Uuid::new_v4()));
@@ -465,6 +563,15 @@ mod tests {
         let error = run_cli_with_timeout(command, None, Duration::from_secs(5), 1024, "超限测试").unwrap_err();
         assert!(error.to_string().contains("响应超出上限"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cli_status_retains_exit_without_capturing_either_pipe() {
+        let command = node_command("const fs=require('node:fs'); fs.writeSync(1,Buffer.alloc(1024*1024)); fs.writeSync(2,Buffer.alloc(1024*1024)); process.exitCode=17;");
+        let output = run_cli_with_timeout(command, None, Duration::from_secs(5), 0, "退出码测试").unwrap();
+        assert_eq!(output.status.code(), Some(17));
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
     }
 
     #[test]

@@ -3,6 +3,8 @@ export interface WorkspaceTab {
   title: string;
   projectId?: string;
   lastSessionId?: string;
+  surface?: "roundtable" | "sessions";
+  directory?: { id?: string; name: string; path: string };
 }
 
 export interface WorkspaceTabState {
@@ -49,6 +51,10 @@ export function loadWorkspaceTabs(): WorkspaceTabState {
         )
       : [];
     if (tabs.length === 0) return defaultState();
+    for (const tab of tabs) {
+      if (tab.directory && (typeof tab.directory.path !== "string" || typeof tab.directory.name !== "string")) delete tab.directory;
+      if (tab.surface !== "sessions" && tab.surface !== "roundtable") delete tab.surface;
+    }
     const activeTabId =
       typeof parsed.activeTabId === "string" &&
       tabs.some((tab) => tab.id === parsed.activeTabId)

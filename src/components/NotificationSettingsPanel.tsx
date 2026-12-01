@@ -244,7 +244,7 @@ export function NotificationSettingsPanel({ settings, onChange, viewStyle = "cla
                 <span>{t("提示音通道")}</span>
                 <select
                   aria-label={t("通知声音")}
-                  value={settings.sound}
+                  id="settings-sound" value={settings.sound}
                   disabled={!settings.enabled}
                   onChange={(event) => update({ sound: event.target.value as NotificationSettings["sound"] })}
                 >
@@ -350,7 +350,7 @@ export function NotificationSettingsPanel({ settings, onChange, viewStyle = "cla
         <section className="notification-card notification-sound-card">
           <div><strong>{t("通知声音")}</strong><small>{t("选择 CrewVela 弹出通知时播放的提示音。")}</small></div>
           <div className="notification-controls">
-            <select value={settings.sound} disabled={!settings.enabled} onChange={(event) => update({ sound: event.target.value as NotificationSettings["sound"] })}>
+            <select id="settings-sound" value={settings.sound} disabled={!settings.enabled} onChange={(event) => update({ sound: event.target.value as NotificationSettings["sound"] })}>
               <option value="system">{t("系统默认")}</option><option value="soft">{t("柔和双音")}</option><option value="bell">{t("清脆铃声")}</option><option value="none">{t("静音")}</option>
             </select>
             <input aria-label={t("通知音量")} type="range" min="0" max="100" step="5" value={settings.volume} disabled={!settings.enabled || settings.sound === "none" || settings.sound === "system"} onChange={(event) => update({ volume: Number(event.target.value) })} />

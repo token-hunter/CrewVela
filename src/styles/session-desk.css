@@ -159,3 +159,23 @@
   }
   .session-desk-shell .desk-session-heading { padding: 10px 14px; }
 }
+
+.app-shell.session-desk-shell.roundtable-shell { grid-template-columns: 58px minmax(0, 1fr); }
+.roundtable-rail { display:flex; flex-direction:column; align-items:center; gap:10px; padding:12px 5px; border-right:1px solid var(--border); background:var(--bg-sidebar); }
+.roundtable-rail img { width:26px; height:26px; margin-bottom:13px; }
+.roundtable-rail button { display:grid; place-items:center; width:40px; height:38px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--text-dim); }
+.roundtable-rail button:hover,.roundtable-rail button[aria-current=page] { color:var(--text); background:var(--bg-active); }
+.roundtable-rail button:last-child { margin-top:auto; }
+.roundtable-home-button { margin:10px 12px 0; padding:8px 10px; display:flex; gap:9px; align-items:center; border:1px solid var(--border); border-radius:7px; background:var(--bg-elev); color:var(--text); }
+.roundtable-shell .terminal-wrap { display:flex; flex-direction:column; }
+.session-desk-shell.roundtable-shell .settings-native-overlay { padding-inline-start:58px; }
+@media(max-width:680px) {
+  .app-shell.session-desk-shell.roundtable-shell { grid-template-columns:42px minmax(0,1fr); }
+  .roundtable-rail { padding-inline:2px; }
+  .roundtable-rail button { width:34px; }
+  .session-desk-shell.roundtable-shell .settings-native-overlay { padding-inline-start:0; }
+}
+
+.roundtable-wordmark { display:inline-flex; align-items:center; gap:12px; padding:0 14px 0 10px; font:600 15px/1 var(--display-font); color:var(--text); white-space:nowrap; }
+.roundtable-wordmark span { border-inline-start:1px solid var(--border); padding-inline-start:12px; font-size:12px; font-weight:500; color:var(--text-dim); }
+@media (max-width:680px) { .roundtable-wordmark { padding-inline:4px; font-size:12px; } .roundtable-wordmark span { display:none; } }

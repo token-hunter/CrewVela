@@ -167,7 +167,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
             <section className="bc-patch-hero">
               <div className="bc-patch-master">
                 <SettingSwitch
-                  title={t("允许 Agent 操作浏览器")}
+                  id="settings-browser-enabled" title={t("允许 Agent 操作浏览器")}
                   hint="打开网页、读取内容、点击与填写表单。"
                   checked={draft.enabled}
                   disabled={controlsLocked}
@@ -454,7 +454,7 @@ export function BrowserControlSettingsPanel({ viewStyle = "classic" }: Props) {
         <fieldset className="workspace-section workspace-configuration" disabled={busy || probingEgo || !status}>
           <div className="browser-master-card">
             <SettingsGroup title={t("启用浏览器控制")}>
-              <SettingSwitch title={t("允许 Agent 操作浏览器")} hint="打开网页、读取内容、点击与填写表单。" checked={draft.enabled} onChange={enabled => setDraft({ ...draft, enabled })} />
+              <SettingSwitch id="settings-browser-enabled" title={t("允许 Agent 操作浏览器")} hint="打开网页、读取内容、点击与填写表单。" checked={draft.enabled} onChange={enabled => setDraft({ ...draft, enabled })} />
             </SettingsGroup>
           </div>
           <fieldset className="workspace-browser-options" disabled={!draft.enabled}>

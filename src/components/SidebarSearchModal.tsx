@@ -1,3 +1,9 @@
+import { invoke } from "@tauri-apps/api/core";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GearIcon } from "@phosphor-icons/react/dist/csr/Gear";
+import { parseFileLocation, rankProjectFiles, recentProjectFiles } from "../projectQuickOpen";
+import { searchSettingControls, type SettingControl } from "../settingsSearch";
+import type { WorkspaceFileEntry } from "./FileExplorerPanel";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowElbowDownLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowElbowDownLeft";
@@ -19,12 +25,12 @@ import { isSessionActive, sessionDisplayProvider, sessionDisplayTitle } from "..
 import { AgentAvatar } from "./AgentAvatar";
 import "../styles/sidebar-search-modal.css";
 
-type SearchTab = "all" | "sessions" | "terminals" | "projects" | "actions";
+type SearchTab = "all" | "sessions" | "terminals" | "projects" | "files" | "settings" | "actions";
 
 interface SearchResultItem {
   id: string;
-  section: "attention" | "recent" | "projects" | "actions";
-  kind: "session" | "terminal" | "project" | "action";
+  section: "attention" | "recent" | "projects" | "files" | "settings" | "actions";
+  kind: "session" | "terminal" | "project" | "file" | "setting" | "action";
   title: string;
   subtitle?: string;
   session?: SessionRecord;
@@ -36,6 +42,9 @@ interface SearchResultItem {
 interface Props {
   open: boolean;
   onClose: () => void;
+  root?: string | null;
+  onOpenFile?: (root: string, path: string, line?: number, column?: number) => void;
+  onOpenSetting?: (control: SettingControl) => void;
   sessions: SessionRecord[];
   projects: Project[];
   selectedSessionId: string | null;
@@ -56,6 +65,8 @@ const TABS: readonly { id: SearchTab; label: string }[] = [
   { id: "sessions", label: "会话" },
   { id: "terminals", label: "终端" },
   { id: "projects", label: "项目" },
+  { id: "files", label: "文件" },
+  { id: "settings", label: "设置" },
   { id: "actions", label: "操作" },
 ];
 
@@ -77,6 +88,9 @@ function sessionTone(session: SessionRecord): "running" | "waiting" | "error" | 
 
 export function SidebarSearchModal({
   open,
+  root,
+  onOpenFile,
+  onOpenSetting,
   onClose,
   sessions,
   projects,
@@ -110,6 +124,23 @@ export function SidebarSearchModal({
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
+  const location = useMemo(() => parseFileLocation(query), [query]);
+  const [fileSearch, setFileSearch] = useState<{ root: string; query: string; entries: WorkspaceFileEntry[]; truncated: boolean; error?: string } | null>(null);
+  const searchFiles = open && !!root && !!onOpenFile && (activeTab === "files" || activeTab === "all");
+  useEffect(() => {
+    setFileSearch(null);
+    if (!searchFiles || !root || !location.path) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      invoke<{ entries: WorkspaceFileEntry[]; truncated: boolean }>("workspace_quick_open", { root, query: location.path })
+        .then(result => { if (!cancelled) setFileSearch({ ...result, root, query: location.path,
+          entries: rankProjectFiles(result.entries, location.path, recentProjectFiles(root)) }); })
+        .catch(error => { if (!cancelled) setFileSearch({ root, query: location.path, entries: [], truncated: false, error: String(error) }); });
+    }, 150);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [searchFiles, root, location.path]);
+  const currentFiles = fileSearch?.root === root && fileSearch?.query === location.path ? fileSearch : null;
+
   const projectById = useMemo(() => {
     const map = new Map<string, Project>();
     for (const p of projects) map.set(p.id, p);
@@ -139,7 +170,7 @@ export function SidebarSearchModal({
     const filteredSessions = sortedSessions.filter((s) => {
       if (activeTab === "sessions" && !isAiSession(s)) return false;
       if (activeTab === "terminals" && isAiSession(s)) return false;
-      if (activeTab === "projects" || activeTab === "actions") return false;
+      if (activeTab === "projects" || activeTab === "actions" || activeTab === "files" || activeTab === "settings") return false;
       return matchesSession(s);
     });
 
@@ -258,6 +289,23 @@ export function SidebarSearchModal({
     const projectSlice = activeTab === "all" && !kw ? projectItems.slice(0, 5) : projectItems;
 
     const sections: { key: SearchResultItem["section"]; label: string; items: SearchResultItem[] }[] = [];
+    if (searchFiles && root && onOpenFile) {
+      const paths = currentFiles?.entries.map(entry => entry.relativePath)
+        ?? (activeTab === "files" && !kw ? recentProjectFiles(root) : []);
+      const items: SearchResultItem[] = paths.map(path => ({
+        id: "file:" + path, section: "files", kind: "file", title: shortPath(path),
+        subtitle: path + (location.line ? ":" + location.line + (location.column ? ":" + location.column : "") : ""),
+        onExecute: () => { onOpenFile(root, path, location.line, location.column); onClose(); },
+      }));
+      if (items.length) sections.push({ key: "files", label: t("项目文件"), items });
+    }
+    if (onOpenSetting && (activeTab === "settings" || activeTab === "all")) {
+      const items: SearchResultItem[] = searchSettingControls(query, t).map(control => ({
+        id: "control:" + control.selector, section: "settings", kind: "setting",
+        title: t(control.label), subtitle: t("设置"), onExecute: () => { onClose(); onOpenSetting(control); },
+      }));
+      if (items.length) sections.push({ key: "settings", label: t("匹配的设置项"), items });
+    }
     if (attention.length) sections.push({ key: "attention", label: t("需要关注"), items: attention });
     if (recentSlice.length) {
       sections.push({
@@ -272,7 +320,7 @@ export function SidebarSearchModal({
     const flat = sections.flatMap((sec) => sec.items);
     return { sections, flat };
   }, [
-    query,
+    query, currentFiles, root, location, onOpenFile, onOpenSetting, searchFiles,
     activeTab,
     sessions,
     projects,
@@ -343,7 +391,7 @@ export function SidebarSearchModal({
       stepTab(event.key === "ArrowRight" ? 1 : -1);
       return;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       const current = grouped.flat[activeIndex];
       if (!current) return;
       event.preventDefault();
@@ -425,7 +473,10 @@ export function SidebarSearchModal({
         </div>
 
         <div className="ssm-body" ref={listRef}>
-          {grouped.sections.length === 0 ? (
+          {searchFiles && location.path && !currentFiles && <p className="ssm-group-label" role="status">{t("正在搜索项目文件…")}</p>}
+          {currentFiles?.error && <p className="ssm-group-label" role="alert">{currentFiles.error}</p>}
+          {currentFiles?.truncated && <p className="ssm-group-label" role="status">{t("已达到搜索上限，请输入更具体的路径")}</p>}
+          {grouped.sections.length === 0 && !(searchFiles && location.path && !currentFiles) ? (
             <div className="ssm-empty">
               <MagnifyingGlassIcon size={24} aria-hidden="true" />
               <span>{t("没有找到匹配结果")}</span>
@@ -464,7 +515,7 @@ export function SidebarSearchModal({
                             ) : (
                               <ChatCircleTextIcon size={16} />
                             )
-                          ) : item.kind === "project" ? (
+                          ) : item.kind === "file" ? <FileTextIcon size={16} /> : item.kind === "setting" ? <GearIcon size={16} /> : item.kind === "project" ? (
                             <FolderIcon size={16} />
                           ) : item.id === "action:add-project" ? (
                             <FolderPlusIcon size={16} />

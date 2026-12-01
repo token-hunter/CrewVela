@@ -19,17 +19,75 @@ pub(crate) struct TurnChanges {
     pub(crate) limited: bool,
 }
 
+impl TurnChanges {
+    pub(crate) fn handoff_excerpt(&self, max_bytes: usize) -> String {
+        let mut excerpt = String::new();
+        let mut limited = self.limited;
+        let mut withheld = false;
+        for file in &self.files {
+            if file.private_material || crate::handoff_privacy::sensitive_path(&file.path)
+                || crate::handoff_privacy::contains_secret(&file.patch) {
+                withheld = true;
+                continue;
+            }
+            let block = format!("文件 {}\n{}\n", file.path, file.patch);
+            if excerpt.len() + block.len() > max_bytes {
+                limited = true;
+                break;
+            }
+            excerpt.push_str(&block);
+        }
+        for check in &self.checks {
+            let result = check.exit_code.map_or("无确认退出码".to_owned(), |code| format!("退出码 {code}"));
+            let origin = if check.source.as_deref() == Some("crewvela") { "CrewVela 验证命令" } else { "原生验证命令" };
+            let block = format!("{origin} {}：{result}\n", crate::handoff_privacy::safe_context(&check.command));
+            if excerpt.len() + block.len() > max_bytes {
+                limited = true;
+                break;
+            }
+            excerpt.push_str(&block);
+        }
+        if withheld {
+            excerpt.push_str("可能包含凭据的改动仅保留在本地证据中。\n");
+        }
+        if limited {
+            excerpt.push_str("差异或验证记录有所省略，请按需查看工作区。\n");
+        }
+        excerpt
+    }
+
+    pub(crate) fn has_failed_checks(&self) -> bool {
+        self.checks.iter().any(|check| check.exit_code.is_some_and(|code| code != 0))
+    }
+
+    pub(crate) fn checks_confirmed(&self) -> bool {
+        // Display labels omit sensitive arguments. Two identical labels can
+        // represent distinct test targets, so a later pass cannot hide a failure.
+        !self.checks.is_empty() && self.checks.iter().all(|check| check.exit_code == Some(0))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct TurnFile {
     path: String,
     patch: String,
+    #[serde(default)]
+    private_material: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TurnCheck {
-    command: String,
-    exit_code: Option<i64>,
+    pub(crate) command: String,
+    pub(crate) exit_code: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
+}
+
+impl TurnCheck {
+    pub(crate) fn crewvela_test(command: &str, exit_code: Option<i64>) -> Self {
+        Self { command: command.to_owned(), exit_code, source: Some("crewvela".into()) }
+    }
 }
 
 pub(crate) struct WorktreeSnapshot {
@@ -118,7 +176,9 @@ impl WorktreeSnapshot {
                 .collect::<Vec<_>>().join("\n");
             if patch_bytes + patch.len() > MAX_DIFF { result.limited = true; break; }
             patch_bytes += patch.len();
-            result.files.push(TurnFile { path: path.clone(), patch });
+            let private_material = before.and_then(Option::as_deref).is_some_and(crate::handoff_privacy::contains_secret)
+                || next.and_then(Option::as_deref).is_some_and(crate::handoff_privacy::contains_secret);
+            result.files.push(TurnFile { path: path.clone(), patch, private_material });
         }
         Ok(result)
     }
@@ -168,6 +228,7 @@ pub(crate) fn test_checks(tools: impl Iterator<Item = Value>) -> Vec<TurnCheck> 
             command: command.chars().take(500).collect(),
             exit_code: tool["rawOutput"]["exitCode"].as_i64()
                 .or_else(|| tool["rawOutput"]["exit_code"].as_i64()),
+            source: None,
         })
     }).take(12).collect()
 }
@@ -197,5 +258,13 @@ mod tests {
         assert_eq!(changes.checks.iter().map(|check| check.exit_code).collect::<Vec<_>>(), [Some(0), None]);
         assert!(!changes.limited);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn later_success_cannot_overwrite_a_failed_check_with_the_same_display_name() {
+        let check = |exit_code| TurnCheck { command: "node --test".into(), exit_code, source: None };
+        let changes = TurnChanges { files: vec![], checks: vec![check(Some(1)), check(Some(0))], limited: false };
+        assert!(changes.has_failed_checks());
+        assert!(!changes.checks_confirmed());
     }
 }

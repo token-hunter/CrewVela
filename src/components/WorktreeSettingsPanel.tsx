@@ -179,7 +179,7 @@ export function WorktreeSettingsPanel({
             <p>{t("新建的会话工作树存放在此目录。更改后，已有工作树继续使用原位置。")}</p>
           </div>
           <div className="worktree-actions">
-            <button type="button" className="btn" disabled={busy} onClick={() => void chooseRoot()}>{t("更改根目录")}</button>
+            <button type="button" className="btn" disabled={busy} id="settings-worktree-root" onClick={() => void chooseRoot()}>{t("更改根目录")}</button>
             <button type="button" className="btn secondary worktree-btn-quiet" disabled={busy} onClick={() => void chooseRoot(true)}>{t("恢复默认目录")}</button>
           </div>
         </div>

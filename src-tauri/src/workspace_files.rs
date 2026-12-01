@@ -242,10 +242,44 @@ pub fn write_text(root: &str, relative_path: &str, contents: &str, expected_cont
 }
 
 pub fn search(root: &str, query: &str) -> Result<Vec<WorkspaceFileEntry>> {
+    Ok(search_entries(root, query, false)?.entries)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickOpenResults {
+    pub entries: Vec<WorkspaceFileEntry>,
+    pub truncated: bool,
+}
+
+pub fn quick_open(root: &str, query: &str) -> Result<QuickOpenResults> {
+    let query = query.trim();
+    if Path::new(query).is_absolute() {
+        let entry = resolve_terminal_file(root, query)?;
+        return Ok(QuickOpenResults { entries: vec![entry], truncated: false });
+    }
+    let query = query.replace('\\', "/");
+    safe_relative_path(&query)?;
+    let query = query.trim_start_matches("./");
+    let exact = if query.contains('/') {
+        resolve_terminal_file(root, query).ok()
+    } else {
+        None
+    };
+    let mut result = search_entries(root, query, true)?;
+    if let Some(exact) = exact {
+        if !result.entries.iter().any(|entry| entry.relative_path == exact.relative_path) {
+            result.entries.insert(0, exact);
+        }
+    }
+    Ok(result)
+}
+
+fn search_entries(root: &str, query: &str, files_only: bool) -> Result<QuickOpenResults> {
     let root = canonical_root(root)?;
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return Ok(Vec::new());
+        return Ok(QuickOpenResults { entries: Vec::new(), truncated: false });
     }
     // ponytail: bounded scan keeps huge repos responsive; add an index only if 50k entries becomes a measured limit.
     let mut pending = VecDeque::from([root.clone()]);
@@ -265,18 +299,24 @@ pub fn search(root: &str, query: &str) -> Result<Vec<WorkspaceFileEntry>> {
                 continue;
             }
             let Ok(metadata) = path.metadata() else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if files_only && metadata.is_dir() && matches!(name.as_str(), ".git" | "node_modules" | "target" | ".scratch" | ".codegraph") {
+                continue;
+            }
             if metadata.is_dir() && visited_directories.insert(path.clone()) {
                 pending.push_back(path.clone());
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.to_lowercase().contains(&query) {
+            if files_only && !metadata.is_file() { continue; }
+            let relative_path = relative_string(&root, &entry.path())?;
+            let candidate = if files_only { &relative_path } else { &name };
+            if !candidate.to_lowercase().contains(&query) {
                 continue;
             }
             if !matched_paths.insert(path.clone()) {
                 continue;
             }
             matches.push(WorkspaceFileEntry {
-                relative_path: relative_string(&root, &entry.path())?,
+                relative_path,
                 extension: entry.path().extension().and_then(|value| value.to_str()).unwrap_or_default().to_lowercase(),
                 name,
                 directory: metadata.is_dir(),
@@ -289,13 +329,30 @@ pub fn search(root: &str, query: &str) -> Result<Vec<WorkspaceFileEntry>> {
         }
     }
     matches.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-    Ok(matches)
+    let truncated = visited > MAX_SEARCH_ENTRIES || matches.len() >= MAX_SEARCH_RESULTS;
+    Ok(QuickOpenResults { entries: matches, truncated })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn quick_open_finds_names_and_paths_only_within_the_project() {
+        let root = workspace();
+        let location = root.to_str().unwrap();
+        fs::create_dir_all(root.join("nested/src")).unwrap();
+        fs::write(root.join("nested/src/main.rs"), "fn main() {}").unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/main.rs"), "").unwrap();
+        let found = quick_open(location, "src/main.rs").unwrap();
+        assert_eq!(found.entries.len(), 2);
+        assert!(!found.truncated);
+        assert!(quick_open(location, "../outside").is_err());
+        assert_eq!(quick_open(location, root.join("src/main.rs").to_str().unwrap()).unwrap().entries.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn workspace() -> PathBuf {
         let root = std::env::temp_dir().join(format!("crewvela-files-{}", Uuid::new_v4()));

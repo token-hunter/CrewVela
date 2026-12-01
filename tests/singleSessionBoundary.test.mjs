@@ -11,9 +11,9 @@ test('previously pinned team settings fall away while independent tools remain a
   assert.deepEqual(choices, ['git', 'skills']);
 });
 
-test('a public build exposes independent runtimes without team commands, packaged memory or messaging skills', () => {
+test('独立会话与圆桌命令并存，旧团队调度和共享记忆入口保持退役', () => {
   const native = read('src-tauri/src/lib.rs');
-  for (const command of ['runtime_probe_all', 'runtime_check_updates', 'runtime_upgrade', 'resume_session']) {
+  for (const command of ['runtime_probe_all', 'runtime_check_updates', 'runtime_upgrade', 'resume_session', 'roundtable_send', 'roundtable_thread', 'roundtable_diff']) {
     assert.ok(native.includes(command), command);
   }
   assert.doesNotMatch(native, /\b(?:ma_conversation_submit|ma_conversation_execute_plan|bots_send_message|session_switch_start)\b/);

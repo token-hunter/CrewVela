@@ -1,3 +1,4 @@
+import { rememberProjectFile } from "../projectQuickOpen";
 import {
   useCallback,
   useEffect,
@@ -43,12 +44,15 @@ export interface WorkspaceFileEntry {
   size: number;
   modifiedAt: number | null;
   extension: string;
+  line?: number;
+  column?: number;
 }
 
 interface Props {
   root: string | null;
   active: boolean;
   openFile?: WorkspaceFileEntry;
+  memoryKey?: string;
 }
 
 /** 可进入编辑保存的文本类预览（html 走 iframe 预览，进入编辑时再取原文）。 */
@@ -105,12 +109,17 @@ function highlightedLine(line: string): ReactNode[] {
   });
 }
 
-export function FileExplorerPanel({ root, active, openFile }: Props) {
+type FileDraft = { content: string; draft: string; error?: string };
+// Keep unsaved editor buffers across workspace/panel switches in this window.
+const workspaceDrafts = new Map<string, Map<string, FileDraft>>();
+
+export function FileExplorerPanel({ root, active, openFile, memoryKey }: Props) {
   const [children, setChildren] = useState<Record<string, WorkspaceFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<WorkspaceFileEntry | null>(null);
   const [content, setContent] = useState("");
+  const [loadedTextEntry, setLoadedTextEntry] = useState<WorkspaceFileEntry | null>(null);
   const [markdownSource, setMarkdownSource] = useState<string | null>(null);
   const [markdownAnchor, setMarkdownAnchor] = useState<string>();
   const [mediaUrl, setMediaUrl] = useState("");
@@ -136,13 +145,52 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
   const markdownNavigationRef = useRef(0);
   const rootGenerationRef = useRef(0);
   const directoryRequestsRef = useRef(new Map<string, number>());
-  const draftsRef = useRef(new Map<string, { content: string; draft: string; error?: string }>());
+  const drafts = useMemo(() => {
+    if (!memoryKey) return new Map<string, FileDraft>();
+    let buffers = workspaceDrafts.get(memoryKey);
+    if (!buffers) { buffers = new Map(); workspaceDrafts.set(memoryKey, buffers); }
+    return buffers;
+  }, [memoryKey]);
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const selectionsRef = useRef(new Map<string, WorkspaceFileEntry>());
   const pendingSavesRef = useRef(new Set<string>());
   const selectedRootRef = useRef(root);
   const appliedOpenFileRef = useRef<WorkspaceFileEntry>();
   const scrollToOpenFileRef = useRef(false);
   const treeRef = useRef<HTMLDivElement>(null);
+  const codeRef = useRef<HTMLPreElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const fileStorage = root && memoryKey ? "crewvela-workspace-file:" + JSON.stringify([memoryKey, root]) : null;
+  const recordFile = useCallback((entry: WorkspaceFileEntry | null) => {
+    if (root && entry) rememberProjectFile(root, entry.relativePath);
+    if (!fileStorage) return;
+    try {
+      if (!entry) localStorage.removeItem(fileStorage);
+      else localStorage.setItem(fileStorage, JSON.stringify({ path: entry.relativePath, line: entry.line, column: entry.column }));
+    } catch { /* Editing remains available without persistence. */ }
+  }, [fileStorage, root]);
+  useEffect(() => {
+    if (!root || !fileStorage) return;
+    let cancelled = false;
+    let saved: { path?: unknown; line?: number; column?: number };
+    try { saved = JSON.parse(localStorage.getItem(fileStorage) ?? "null"); }
+    catch { return; }
+    if (typeof saved?.path !== "string" || !saved.path) return;
+    const generation = previewLoadRef.current;
+    void invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root, path: saved.path })
+      .then(entry => {
+        if (cancelled || rootRef.current !== root || generation !== previewLoadRef.current || selectedRef.current) return;
+        const restored = { ...entry, line: saved.line, column: saved.column };
+        selectionsRef.current.set(root, restored);
+        selectedRootRef.current = root;
+        selectedRef.current = restored;
+        setSelected(restored);
+      }).catch(reason => {
+        if (!cancelled && rootRef.current === root && generation === previewLoadRef.current) setTreeError(String(reason));
+      });
+    return () => { cancelled = true; };
+  }, [root, fileStorage]);
   const fileKey = (workspace: string, path: string) => JSON.stringify([workspace, path]);
   const autoLoadedRootRef = useRef<string | null>(null);
   const lastRootRef = useRef(root);
@@ -225,6 +273,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     selectedRootRef.current = root;
     selectedRef.current = openFile;
     selectionsRef.current.set(root, openFile);
+    recordFile(openFile);
     setSelected(openFile);
     setMarkdownAnchor(undefined);
     setQuery("");
@@ -250,6 +299,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     let cancelled = false;
     const loadId = ++previewLoadRef.current;
     const kind = previewKind(selected);
+    setLoadedTextEntry(null);
     setContent("");
     setMarkdownSource(null);
     setMediaUrl("");
@@ -263,13 +313,14 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     setError(savedDraft?.error ?? null);
     if (savedDraft) {
       setContent(savedDraft.content);
+      setLoadedTextEntry(selected);
       if (kind === "markdown") setMarkdownSource(key);
       return;
     }
     if (!settings[kind]) return;
     const load = async () => {
       try {
-        if (["image", "pdf", "html", "video"].includes(kind)) {
+        if (["image", "pdf", "video"].includes(kind) || (kind === "html" && !selected.line)) {
           const path = await invoke<string>("workspace_media_path", {
             root,
             relativePath: selected.relativePath,
@@ -282,6 +333,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
           });
           if (!cancelled && loadId === previewLoadRef.current) {
             setContent(text);
+            setLoadedTextEntry(selected);
             if (kind === "markdown") setMarkdownSource(key);
           }
         }
@@ -330,9 +382,10 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     selectedRootRef.current = root;
     selectedRef.current = entry;
     selectionsRef.current.set(root, entry);
+    recordFile(entry);
     setSelected(entry);
     setMarkdownAnchor(anchor);
-  }, [root, selected]);
+  }, [root, selected, recordFile]);
 
   const openMarkdownLink = useCallback(async (path: string, anchor?: string) => {
     if (!root || !selected || path === selected.relativePath) return;
@@ -406,6 +459,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
 
     if (root && selected) draftsRef.current.delete(fileKey(root, selected.relativePath));
     if (root) selectionsRef.current.delete(root);
+    recordFile(null);
     // Invalidate pending preview and edit-entry reads before clearing state.
     ++previewLoadRef.current;
     selectedRef.current = null;
@@ -537,6 +591,25 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
 
   const kind = selected ? previewKind(selected) : null;
   const codeLines = content.split(/\r?\n/);
+  const targetLine = selected?.line ? Math.min(codeLines.length, Math.max(1, selected.line)) : null;
+  const targetColumn = selected?.column ?? 1;
+  const outOfRange = selected && loadedTextEntry === selected && selected.line && selected.line > codeLines.length;
+  useEffect(() => {
+    if (!active || !selected?.line || !targetLine) return;
+    if (editing && editorRef.current) {
+      const textarea = editorRef.current;
+      const lines = textarea.value.split("\n");
+      const index = Math.min(selected.line, lines.length) - 1;
+      const offset = lines.slice(0, index).reduce((count, line) => count + line.length + 1, 0)
+        + Math.min(targetColumn - 1, lines[index].length);
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(offset, offset);
+      textarea.scrollTop = Math.max(0, index * (parseFloat(getComputedStyle(textarea).lineHeight) || 18) - textarea.clientHeight / 2);
+    } else {
+      const row = codeRef.current?.querySelector<HTMLElement>(`[data-source-line="${targetLine}"]`);
+      (row?.querySelector("mark") ?? row)?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+  }, [active, selected, editing, content, targetLine, targetColumn]);
 
   return (
     <section className="file-explorer-panel" aria-label="项目文件" style={panelStyle}>
@@ -569,9 +642,11 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
                 <button type="button" onClick={cancelEdit} disabled={saving}><XIcon size={14} /> 取消</button>
               </div>
             )}
+            {outOfRange ? <p role="status">请求第 {selected.line} 行，当前文件共 {codeLines.length} 行，已定位到末尾。</p> : null}
             {editing && error && <div className="file-preview-error file-preview-edit-error" role="alert">{error}</div>}
             {editing ? (
               <textarea
+                ref={editorRef}
                 className="file-preview-editor"
                 value={draft}
                 disabled={saving}
@@ -599,9 +674,9 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
               <div className="file-preview-media">{mediaUrl && <video src={mediaUrl} controls playsInline preload="metadata" />}</div>
             ) : kind === "pdf" ? (
               <iframe className="file-preview-frame" title={selected.name} src={mediaUrl} />
-            ) : kind === "html" ? (
+            ) : kind === "html" && !selected.line ? (
               <iframe key={mediaVersion} className="file-preview-frame" title={selected.name} src={mediaUrl} sandbox="" />
-            ) : kind === "markdown" && root ? (
+            ) : kind === "markdown" && root && !selected.line ? (
               <MarkdownFilePreview key={fileKey(root, selected.relativePath)} root={root} path={selected.relativePath}
                 anchor={markdownAnchor} content={markdownSource === fileKey(root, selected.relativePath) ? content : ""}
                 onOpen={openMarkdownLink} />
@@ -614,7 +689,14 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
                 action={<button type="button" onClick={() => void openSelected()}>打开文件</button>}
               />
             ) : (
-              <div className="file-preview-code"><label><MagnifyingGlassIcon size={13} /><input value={codeQuery} onChange={(event) => setCodeQuery(event.target.value)} placeholder="在文件中查找" /></label><pre>{codeLines.map((line, index) => <div className={codeQuery && line.toLocaleLowerCase().includes(codeQuery.toLocaleLowerCase()) ? "match" : ""} key={index}><span>{index + 1}</span><code>{highlightedLine(line)}</code></div>)}</pre></div>
+              <div className="file-preview-code"><label><MagnifyingGlassIcon size={13} /><input value={codeQuery} onChange={(event) => setCodeQuery(event.target.value)} placeholder="在文件中查找" /></label><pre ref={codeRef}>{codeLines.map((line, index) => {
+                const pointed = targetLine === index + 1;
+                const col = Math.min(Math.max(targetColumn - 1, 0), line.length);
+                const matched = codeQuery && line.toLocaleLowerCase().includes(codeQuery.toLocaleLowerCase());
+                return <div key={index} data-source-line={index + 1} className={pointed ? "source-target" : matched ? "match" : ""}>
+                  <span>{index + 1}</span><code>{pointed && selected.column ? <>{highlightedLine(line.slice(0, col))}<mark>{line[col] || " "}</mark>{highlightedLine(line.slice(col + 1))}</> : highlightedLine(line)}</code>
+                </div>;
+              })}</pre></div>
             )}
           </>
         )}

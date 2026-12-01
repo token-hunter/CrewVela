@@ -13,12 +13,12 @@ export function SettingsGroup({ title, description, children }: {
   </section>;
 }
 
-export function SettingSwitch({ title, hint, checked, disabled, onChange, icon }: {
-  title: string; hint: string; checked: boolean; disabled?: boolean;
+export function SettingSwitch({ id, title, hint, checked, disabled, onChange, icon }: {
+  id?: string; title: string; hint: string; checked: boolean; disabled?: boolean;
   onChange: (checked: boolean) => void; icon?: ReactNode;
 }) {
   const t = useTranslation();
-  return <Switch className="browser-control-toggle" checked={checked} disabled={disabled} onChange={onChange} childrenPosition="before">
+  return <Switch id={id} className="browser-control-toggle" checked={checked} disabled={disabled} onChange={onChange} childrenPosition="before">
     {icon}<span><strong>{t(title)}</strong><small>{t(hint)}</small></span>
   </Switch>;
 }

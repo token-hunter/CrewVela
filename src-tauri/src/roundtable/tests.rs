@@ -1,0 +1,1074 @@
+use super::*;
+use std::fs;
+use std::sync::mpsc;
+
+const NATIVE_CODEX: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const NATIVE_CLAUDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+struct Fixture {
+    root: PathBuf,
+    work: PathBuf,
+}
+
+impl Fixture {
+    fn new(git: bool) -> Self {
+        let root = std::env::temp_dir().join(format!("crewvela-roundtable-test-{}", new_id()));
+        let work = root.join("项目");
+        fs::create_dir_all(&work).unwrap();
+        if git {
+            crate::git_source_control::run_git_bytes(&work, &["init", "-q"]).unwrap();
+        }
+        Self { root, work }
+    }
+
+    fn sessions(&self) -> SessionManager {
+        SessionManager::open_at(self.root.join("sessions.json"), self.root.join("events")).unwrap()
+    }
+
+    fn db(&self) -> PathBuf {
+        self.root.join("roundtable.db")
+    }
+
+    fn request(&self, id: &str, primary: Agent, text: &str) -> SendRequest {
+        SendRequest {
+            request_id: id.into(),
+            thread_id: None,
+            directory: Some(self.work.to_string_lossy().into_owned()),
+            text: text.into(),
+            primary,
+            recipients: Vec::new(),
+            mode: Mode::Reply,
+            test_command: None,
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn output(text: &str, native_id: &str) -> TurnOutput {
+    TurnOutput {
+        text: text.to_owned(),
+        native_session_id: Some(native_id.to_owned()),
+        checks: Vec::new(),
+        permissions_limited: false,
+    }
+}
+
+fn verified_output(text: &str, code: Option<i64>) -> TurnOutput {
+    let mut result = output(text, NATIVE_CLAUDE);
+    result.checks = crate::chat_turn_changes::test_checks(std::iter::once(serde_json::json!({
+        "status": "completed", "rawInput": { "command": "node --test" }, "rawOutput": { "exitCode": code }
+    })));
+    result
+}
+
+fn await_round_with_timeout(manager: &RoundtableManager, id: &str, timeout: Duration) -> Thread {
+    let deadline = Instant::now() + timeout;
+    let mut inner = manager.lock().unwrap();
+    while inner.active.values().any(|job| job.thread_id == id) {
+        let time = deadline.saturating_duration_since(Instant::now());
+        assert!(!time.is_zero(), "execution did not settle");
+        inner = manager.shared.changed.wait_timeout(inner, time).unwrap().0;
+    }
+    read_thread(&inner.connection, id).unwrap().data
+}
+
+fn await_round(manager: &RoundtableManager, id: &str) -> Thread {
+    await_round_with_timeout(manager, id, Duration::from_secs(20))
+}
+
+#[test]
+fn first_message_is_idempotent_and_runtime_switch_reuses_the_thread_and_transfers_history() {
+    let fixture = Fixture::new(false);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, _, prompt, previous, mode, _| {
+            recorded.lock().unwrap().push((
+                kind,
+                prompt.to_owned(),
+                previous.map(str::to_owned),
+                mode,
+            ));
+            Ok(match kind {
+                AgentRuntimeKind::Codex => output("CODEX_REPLY", NATIVE_CODEX),
+                AgentRuntimeKind::ClaudeCode => output("CLAUDE_REPLY", NATIVE_CLAUDE),
+                _ => unreachable!(),
+            })
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("first", Agent::Codex, "USER_FIRST");
+    let thread = manager.send(request.clone(), fixture.sessions()).unwrap();
+    let id = thread.summary.id;
+    assert_eq!(
+        manager
+            .send(request.clone(), fixture.sessions())
+            .unwrap()
+            .summary
+            .id,
+        id
+    );
+    request.text.push('!');
+    assert!(manager.send(request, fixture.sessions()).is_err());
+    assert_eq!(
+        await_round(&manager, &id).rounds[0].status,
+        Status::Completed
+    );
+    for (agent, key, body) in [
+        (Agent::ClaudeCode, "second", "USER_SECOND"),
+        (Agent::Codex, "third", "USER_THIRD"),
+    ] {
+        let mut request = fixture.request(key, agent, body);
+        request.thread_id = Some(id.clone());
+        manager.send(request, fixture.sessions()).unwrap();
+        await_round(&manager, &id);
+    }
+    let updated = manager.thread(&id).unwrap();
+    assert_eq!(manager.list(fixture.work.to_str()).unwrap().len(), 1);
+    assert!(manager.list(fixture.root.to_str()).unwrap().is_empty());
+    assert_eq!(updated.rounds.len(), 3);
+    assert_eq!(
+        updated.rounds[1].handoff.as_ref().unwrap().to,
+        Agent::ClaudeCode
+    );
+    assert_eq!(updated.summary.primary, Agent::Codex);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].2, None);
+    assert_eq!(calls[1].2, None);
+    assert!(calls[1].1.contains("USER_FIRST"));
+    assert!(calls[1].1.contains("CODEX_REPLY"));
+    assert_eq!(calls[2].2.as_deref(), Some(NATIVE_CODEX));
+    assert!(calls[2].1.contains("CLAUDE_REPLY"));
+    assert!(!calls[2].1.contains("USER_FIRST"));
+    assert!(!serde_json::to_string(&updated)
+        .unwrap()
+        .contains(NATIVE_CODEX));
+}
+
+#[test]
+fn collaboration_transfers_the_frozen_diff_and_retry_skips_completed_implementation() {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.work.join("data.txt"), "start\n").unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let fail_once = AtomicBool::new(true);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, work, prompt, previous, mode, _| {
+            recorded.lock().unwrap().push((
+                kind,
+                prompt.to_owned(),
+                previous.map(str::to_owned),
+                mode,
+            ));
+            match kind {
+                AgentRuntimeKind::Codex => {
+                    fs::write(work.join("data.txt"), "edited by implementation\n")?;
+                    Ok(output("IMPLEMENTED", NATIVE_CODEX))
+                }
+                AgentRuntimeKind::ClaudeCode if fail_once.swap(false, Ordering::AcqRel) => {
+                    anyhow::bail!("fixture review disconnected")
+                }
+                AgentRuntimeKind::ClaudeCode => Ok(output("REVIEWED", NATIVE_CLAUDE)),
+                AgentRuntimeKind::Antigravity => Ok(verified_output("TESTED", Some(0))),
+                _ => unreachable!(),
+            }
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("main", Agent::Codex, "修复导出表头");
+    request.recipients = vec![Agent::ClaudeCode, Agent::Antigravity];
+    request.mode = Mode::Collaborate;
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let failed = await_round(&manager, &id);
+    let original = &failed.rounds[0];
+    assert_eq!(original.status, Status::Failed);
+    assert_eq!(
+        original
+            .steps
+            .iter()
+            .map(|step| step.status)
+            .collect::<Vec<_>>(),
+        [Status::Completed, Status::Failed, Status::Skipped]
+    );
+    let immutable = manager
+        .diff(&id, &original.id, &original.steps[0].id)
+        .unwrap()
+        .unwrap();
+    let evidence = serde_json::to_value(&immutable).unwrap();
+    assert!(evidence["files"][0]["patch"]
+        .as_str()
+        .unwrap()
+        .contains("+edited by implementation"));
+    fs::write(fixture.work.join("data.txt"), "later human edit\n").unwrap();
+    manager
+        .retry(&id, &original.id, "retry-1", None, fixture.sessions())
+        .unwrap();
+    let completed = await_round(&manager, &id);
+    assert_eq!(completed.rounds.len(), 2);
+    assert_eq!(
+        completed.rounds[1].retry_of.as_deref(),
+        Some(original.id.as_str())
+    );
+    assert_eq!(completed.rounds[1].status, Status::Completed);
+    assert_eq!(
+        completed.rounds[1]
+            .steps
+            .iter()
+            .map(|step| step.role)
+            .collect::<Vec<_>>(),
+        [Role::Review, Role::Test]
+    );
+    assert!(manager
+        .retry(
+            &id,
+            &original.id,
+            "duplicate-retry",
+            None,
+            fixture.sessions()
+        )
+        .is_err());
+    assert_eq!(
+        serde_json::to_value(
+            manager
+                .diff(&id, &original.id, &original.steps[0].id)
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap(),
+        evidence
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(kind, ..)| *kind == AgentRuntimeKind::Codex)
+            .count(),
+        1
+    );
+    assert_eq!(calls[2].3, TurnMode::Review);
+    assert_eq!(calls[2].2, None);
+    assert!(calls[2].1.contains("+edited by implementation"));
+    assert!(calls[3].1.contains("REVIEWED"));
+    assert!(!calls[3].1.contains("later human edit"));
+}
+
+#[test]
+fn independent_reply_recipient_still_completes_after_another_fails() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|kind, _, prompt, _, _, _| match kind {
+            AgentRuntimeKind::Codex => anyhow::bail!("fixture access denied"),
+            AgentRuntimeKind::ClaudeCode => {
+                assert!(prompt.contains("ONE_USER_REPLY"));
+                assert!(!prompt.contains("fixture access denied"));
+                Ok(output("REPLIED", NATIVE_CLAUDE))
+            }
+            _ => unreachable!(),
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("multi", Agent::Antigravity, "ONE_USER_REPLY");
+    request.recipients = vec![Agent::Codex, Agent::ClaudeCode];
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let result = await_round(&manager, &id);
+    assert_eq!(result.rounds[0].steps[0].status, Status::Failed);
+    assert_eq!(result.rounds[0].steps[1].status, Status::Completed);
+    assert_eq!(result.rounds[0].status, Status::Failed);
+}
+
+#[test]
+fn resuming_an_independent_reply_includes_unseen_siblings_from_the_same_group() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|kind, _, prompt, previous, _, _| match (kind, previous) {
+            (AgentRuntimeKind::Codex, None) => Ok(output("CODEX_SIBLING_RESULT", NATIVE_CODEX)),
+            (AgentRuntimeKind::ClaudeCode, None) => {
+                assert!(prompt.contains("GROUP_REQUEST"));
+                assert!(!prompt.contains("CODEX_SIBLING_RESULT"));
+                Ok(output("CLAUDE_PREVIOUS_RESULT", NATIVE_CLAUDE))
+            }
+            (AgentRuntimeKind::ClaudeCode, Some(NATIVE_CLAUDE)) => {
+                assert!(prompt.contains("CODEX_SIBLING_RESULT"));
+                assert!(prompt.contains("FOLLOW_UP"));
+                assert!(!prompt.contains("CLAUDE_PREVIOUS_RESULT"));
+                assert!(!prompt.contains("GROUP_REQUEST"));
+                Ok(output("CONTEXT_RECEIVED", NATIVE_CLAUDE))
+            }
+            _ => panic!("unexpected round target"),
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("initial-group", Agent::Codex, "GROUP_REQUEST");
+    request.recipients = vec![Agent::Codex, Agent::ClaudeCode];
+    let thread_id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    assert_eq!(
+        await_round(&manager, &thread_id).rounds[0].status,
+        Status::Completed
+    );
+    let mut followup = fixture.request("next-claude", Agent::ClaudeCode, "FOLLOW_UP");
+    followup.thread_id = Some(thread_id.clone());
+    manager.send(followup, fixture.sessions()).unwrap();
+    assert_eq!(
+        await_round(&manager, &thread_id).rounds[1].steps[0]
+            .text
+            .as_deref(),
+        Some("CONTEXT_RECEIVED")
+    );
+}
+
+#[test]
+fn conflicting_execution_is_refused_and_stop_waits_for_runner_cancellation() {
+    let fixture = Fixture::new(false);
+    let (started, signal) = mpsc::channel();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |_, _, _, _, _, cancelled| {
+            started.send(()).unwrap();
+            while !cancelled.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            anyhow::bail!("fixture cancelled")
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("active", Agent::Antigravity, "阻塞测试");
+    request.mode = Mode::Collaborate;
+    let thread = manager.send(request, fixture.sessions()).unwrap();
+    signal.recv_timeout(Duration::from_secs(5)).unwrap();
+    let another = fixture.request("conflict", Agent::Codex, "不能争用此目录");
+    assert!(manager
+        .send(another, fixture.sessions())
+        .unwrap_err()
+        .to_string()
+        .contains("正在执行"));
+    let round_id = &thread.rounds[0].id;
+    manager.stop(&thread.summary.id, round_id).unwrap();
+    let stopped = await_round(&manager, &thread.summary.id);
+    assert_eq!(stopped.rounds[0].status, Status::Cancelled);
+    assert_eq!(stopped.rounds[0].steps[0].status, Status::Cancelled);
+    assert!(stopped.rounds[0].steps[1..]
+        .iter()
+        .all(|step| step.status == Status::Skipped));
+    assert_eq!(manager.list(None).unwrap().len(), 1);
+}
+
+#[test]
+fn an_unverified_process_stop_blocks_overlapping_retries_and_shutdown() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|_, _, _, _, _, _| {
+            Err(crate::acp::UnverifiedStop("fixture process tree pending".into()).into())
+        }),
+    )
+    .unwrap();
+    let request = fixture.request("uncertain-stop", Agent::Codex, "命令运行中断");
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let interrupted = await_round(&manager, &id);
+    let round = &interrupted.rounds[0];
+    assert_eq!(round.status, Status::Interrupted);
+    assert!(manager.has_active());
+    let new_thread = fixture.request(
+        "conflict-unverified",
+        Agent::Antigravity,
+        "不能与未确停进程撞写",
+    );
+    assert!(manager
+        .send(new_thread, fixture.sessions())
+        .unwrap_err()
+        .to_string()
+        .contains("尚未确认停止"));
+    assert!(manager
+        .retry(&id, &round.id, "retry-unverified", None, fixture.sessions())
+        .is_err());
+    assert!(manager.shutdown(Duration::from_millis(20)).is_err());
+    assert_eq!(manager.list(None).unwrap().len(), 1);
+}
+
+#[test]
+fn reopening_an_interrupted_round_keeps_completed_outputs_without_replaying() {
+    let fixture = Fixture::new(false);
+    let mut stored =
+        StoredThread::new(fixture.work.display().to_string(), Agent::Codex, "初始任务");
+    let id = stored.data.summary.id.clone();
+    let mut steps = make_steps(Mode::Collaborate, Agent::Codex, &[]);
+    steps[0].status = Status::Completed;
+    steps[0].text = Some("保存的输出".into());
+    steps[1].status = Status::Running;
+    stored.data.rounds.push(Round {
+        id: new_id(),
+        request_id: "restart-fixture".into(),
+        text: "初始任务".into(),
+        primary: Agent::Codex,
+        mode: Mode::Collaborate,
+        test_command: None,
+        status: Status::Running,
+        created_at: now(),
+        handoff: None,
+        retry_of: None,
+        steps,
+    });
+    let runner: Arc<Runner> = Arc::new(|_, _, _, _, _, _| panic!("reopen must not execute"));
+    {
+        let manager = RoundtableManager::with_runner(&fixture.db(), runner.clone()).unwrap();
+        save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
+    }
+    let reopened = RoundtableManager::with_runner(&fixture.db(), runner).unwrap();
+    let thread = reopened.thread(&id).unwrap();
+    assert_eq!(thread.rounds[0].status, Status::Interrupted);
+    assert_eq!(
+        thread.rounds[0].steps[0].text.as_deref(),
+        Some("保存的输出")
+    );
+    assert_eq!(thread.rounds[0].steps[1].status, Status::Interrupted);
+    assert_eq!(thread.rounds[0].steps[2].status, Status::Skipped);
+    assert!(reopened.lock().unwrap().active.is_empty());
+}
+
+#[test]
+fn denied_permission_preserves_partial_result_and_stops_dependent_steps() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|kind, _, _, _, _, _| {
+            assert_eq!(kind, AgentRuntimeKind::ClaudeCode);
+            let mut response = output("权限拒绝前已返回的回答", NATIVE_CLAUDE);
+            response.permissions_limited = true;
+            Ok(response)
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("permission", Agent::ClaudeCode, "修改并审查");
+    request.mode = Mode::Collaborate;
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let thread = await_round(&manager, &id);
+    let result = &thread.rounds[0];
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(
+        result.steps[0].text.as_deref(),
+        Some("权限拒绝前已返回的回答")
+    );
+    assert!(result.steps[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .contains("拒绝了本轮"));
+    assert!(result.steps[1..]
+        .iter()
+        .all(|step| step.status == Status::Skipped));
+    assert!(read_thread(&manager.lock().unwrap().connection, &id)
+        .unwrap()
+        .native
+        .is_empty());
+}
+
+#[test]
+fn a_test_step_requires_native_success_even_when_its_text_claims_pass() {
+    const CLAIM: &str = "模型声称全部测试通过";
+    for (current, expected, detail) in [
+        (None, Status::Failed, Some("尚未验证")),
+        (Some(None), Status::Failed, Some("尚未验证")),
+        (Some(Some(1)), Status::Failed, Some("非零退出码")),
+        (Some(Some(0)), Status::Completed, None),
+    ] {
+        let fixture = Fixture::new(false);
+        let manager = RoundtableManager::with_runner(
+            &fixture.db(),
+            Arc::new(move |kind, _, _, _, _, _| {
+                Ok(match kind {
+                    AgentRuntimeKind::Antigravity => current.map_or_else(
+                        || output(CLAIM, NATIVE_CLAUDE),
+                        |code| verified_output(CLAIM, code),
+                    ),
+                    _ => output("实现或审查回复", NATIVE_CODEX),
+                })
+            }),
+        )
+        .unwrap();
+        let mut request = fixture.request("verification", Agent::Codex, "改动后请做验证");
+        request.mode = Mode::Collaborate;
+        request.recipients = vec![Agent::ClaudeCode, Agent::Antigravity];
+        let id = manager
+            .send(request, fixture.sessions())
+            .unwrap()
+            .summary
+            .id;
+        let thread = await_round(&manager, &id);
+        let round = &thread.rounds[0];
+        let validation = &round.steps[2];
+        assert_eq!(round.status, expected);
+        assert_eq!(validation.status, expected);
+        assert_eq!(validation.text.as_deref(), Some(CLAIM));
+        if let Some(detail) = detail {
+            assert!(validation.error.as_ref().unwrap().contains(detail));
+        } else {
+            assert!(validation.error.is_none());
+        }
+    }
+}
+
+#[test]
+fn test_permission_uses_an_exact_wire_value_and_reaches_only_the_test_agent() {
+    let fixture = Fixture::new(false);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, _, prompt, _, mode, _| {
+            observed
+                .lock()
+                .unwrap()
+                .push((kind, mode, prompt.to_owned()));
+            Ok(match kind {
+                AgentRuntimeKind::Antigravity => verified_output("回归通过", Some(0)),
+                _ => output("已处理分工", NATIVE_CODEX),
+            })
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("scoped-permission", Agent::Codex, "按职责完成任务");
+    let old_wire = serde_json::to_value(&request).unwrap();
+    assert!(old_wire.get("testCommand").is_none());
+    let mut invalid = old_wire.clone();
+    invalid["testCommand"] = "node --test && echo unrelated".into();
+    assert!(serde_json::from_value::<SendRequest>(invalid).is_err());
+    let mut wired = old_wire;
+    wired["testCommand"] = "node --test".into();
+    request = serde_json::from_value(wired).unwrap();
+    assert!(manager.send(request.clone(), fixture.sessions()).is_err());
+    request.mode = Mode::Collaborate;
+    request.recipients = vec![Agent::ClaudeCode];
+    assert!(manager.send(request.clone(), fixture.sessions()).is_err());
+    assert!(manager.list(None).unwrap().is_empty());
+    assert!(calls.lock().unwrap().is_empty());
+    request.recipients.push(Agent::Antigravity);
+    let thread = manager.send(request.clone(), fixture.sessions()).unwrap();
+    assert_eq!(
+        manager
+            .send(request.clone(), fixture.sessions())
+            .unwrap()
+            .summary
+            .id,
+        thread.summary.id
+    );
+    request.test_command = None;
+    assert!(manager
+        .send(request, fixture.sessions())
+        .unwrap_err()
+        .to_string()
+        .contains("已经用于另一条消息"));
+    let id = thread.summary.id;
+    let accepted = await_round(&manager, &id);
+    assert_eq!(accepted.rounds[0].status, Status::Completed);
+    assert_eq!(
+        serde_json::to_value(&accepted.rounds[0]).unwrap()["testCommand"],
+        "node --test"
+    );
+    assert!(manager
+        .retry(
+            &id,
+            &accepted.rounds[0].id,
+            "already-complete",
+            Some(TestCommand::Node),
+            fixture.sessions()
+        )
+        .is_err());
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls.iter().map(|(_, mode, _)| *mode).collect::<Vec<_>>(),
+            [
+                TurnMode::Development,
+                TurnMode::Review,
+                TurnMode::Test(Some(TestCommand::Node))
+            ]
+        );
+        assert!(calls[..2]
+            .iter()
+            .all(|(_, _, prompt)| !prompt.contains("node --test")));
+        assert!(calls[2].2.contains("node --test"));
+    }
+    let mut next = fixture.request("no-test-in-next-message", Agent::Antigravity, "再聊下一项");
+    next.thread_id = Some(id.clone());
+    manager.send(next, fixture.sessions()).unwrap();
+    assert!(await_round(&manager, &id).rounds[1].test_command.is_none());
+    assert_eq!(calls.lock().unwrap()[3].1, TurnMode::Development);
+}
+
+#[test]
+fn retries_revoke_command_permission_unless_the_same_command_is_explicitly_reauthorized() {
+    for reauthorize in [None, Some(TestCommand::Node)] {
+        let fixture = Fixture::new(false);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = calls.clone();
+        let manager = RoundtableManager::with_runner(
+            &fixture.db(),
+            Arc::new(move |kind, _, _, _, mode, _| {
+                let mut calls = observed.lock().unwrap();
+                calls.push(mode);
+                Ok(match kind {
+                    AgentRuntimeKind::Antigravity => {
+                        verified_output("测试结果", Some(if calls.len() == 3 { 1 } else { 0 }))
+                    }
+                    _ => output("完成分工", NATIVE_CODEX),
+                })
+            }),
+        )
+        .unwrap();
+        let mut request = fixture.request("accepted-command", Agent::Codex, "实现、审查、验证");
+        request.mode = Mode::Collaborate;
+        request.recipients = vec![Agent::ClaudeCode, Agent::Antigravity];
+        request.test_command = Some(TestCommand::Node);
+        let id = manager
+            .send(request, fixture.sessions())
+            .unwrap()
+            .summary
+            .id;
+        let original = await_round(&manager, &id);
+        assert_eq!(original.rounds[0].status, Status::Failed);
+        let round_id = &original.rounds[0].id;
+        assert!(manager
+            .retry(
+                &id,
+                round_id,
+                "retry",
+                Some(TestCommand::Cargo),
+                fixture.sessions()
+            )
+            .is_err());
+        manager
+            .retry(&id, round_id, "retry", reauthorize, fixture.sessions())
+            .unwrap();
+        let resumed = await_round(&manager, &id);
+        assert_eq!(resumed.rounds[1].status, Status::Completed);
+        assert_eq!(resumed.rounds[1].steps.len(), 1);
+        assert_eq!(resumed.rounds[1].test_command, reauthorize);
+        assert_eq!(calls.lock().unwrap()[3], TurnMode::Test(reauthorize));
+        let changed_permission = match reauthorize {
+            Some(_) => None,
+            None => Some(TestCommand::Node),
+        };
+        assert!(manager
+            .retry(
+                &id,
+                round_id,
+                "retry",
+                changed_permission,
+                fixture.sessions()
+            )
+            .is_err());
+    }
+}
+
+#[test]
+fn reconnect_after_missing_native_session_rebuilds_context_and_keeps_history_read_only() {
+    let fixture = Fixture::new(false);
+    let invocations = Arc::new(Mutex::new(Vec::new()));
+    let received = invocations.clone();
+    let replacement = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |_, _, message, native, _, _| {
+            let mut calls = received.lock().unwrap();
+            calls.push((native.map(str::to_owned), message.to_owned()));
+            match calls.len() {
+                1 => Ok(output("PREVIOUS_CONFIRMED_REPLY", NATIVE_CODEX)),
+                2 => {
+                    assert_eq!(native, Some(NATIVE_CODEX));
+                    anyhow::bail!("找不到原生会话");
+                }
+                3 => {
+                    assert_eq!(native, None);
+                    assert!(message.contains("PREVIOUS_CONFIRMED_REPLY"));
+                    assert!(message.contains("FAILED_NATIVE_REQUEST"));
+                    Ok(output("RECONNECTED_REPLY", replacement))
+                }
+                4 => {
+                    assert_eq!(native, Some(replacement));
+                    Ok(output("RESUMED_RECONNECTION", replacement))
+                }
+                _ => panic!("unexpected replay"),
+            }
+        }),
+    )
+    .unwrap();
+    let original = fixture.request("native-first", Agent::Codex, "FIRST_NATIVE_REQUEST");
+    let id = manager
+        .send(original, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    await_round(&manager, &id);
+    let mut followup = fixture.request("missing-native", Agent::Codex, "FAILED_NATIVE_REQUEST");
+    followup.thread_id = Some(id.clone());
+    manager.send(followup, fixture.sessions()).unwrap();
+    let failed = await_round(&manager, &id);
+    let failed_id = failed.rounds[1].id.clone();
+
+    assert!(manager.thread(&id).unwrap().rounds[1].steps[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("找不到原生会话"));
+    assert_eq!(invocations.lock().unwrap().len(), 2);
+
+    manager
+        .retry(
+            &id,
+            &failed_id,
+            "native-reconnect",
+            None,
+            fixture.sessions(),
+        )
+        .unwrap();
+    let reconnected = await_round(&manager, &id);
+    assert_eq!(
+        reconnected.rounds[2].retry_of.as_deref(),
+        Some(failed_id.as_str())
+    );
+    assert_eq!(reconnected.rounds[1].status, Status::Failed);
+    assert_eq!(reconnected.rounds[2].status, Status::Completed);
+    let mut final_request = fixture.request("resume-new-native", Agent::Codex, "继续");
+    final_request.thread_id = Some(id.clone());
+    manager.send(final_request, fixture.sessions()).unwrap();
+    assert_eq!(
+        await_round(&manager, &id).rounds[3].status,
+        Status::Completed
+    );
+}
+
+#[test]
+fn corrupted_database_error_does_not_recreate_history() {
+    let fixture = Fixture::new(false);
+    let contents = b"interrupted file system write";
+    fs::write(fixture.db(), contents).unwrap();
+    let state = RoundtableState::open(&fixture.db());
+    assert!(state.manager().is_err());
+    assert_eq!(fs::read(fixture.db()).unwrap(), contents);
+}
+
+#[test]
+fn frozen_evidence_includes_the_git_root_when_the_thread_uses_a_subdirectory() {
+    let fixture = Fixture::new(true);
+    let subdirectory = fixture.work.join("packages").join("app");
+    fs::create_dir_all(&subdirectory).unwrap();
+    fs::write(subdirectory.join("local.txt"), "before\n").unwrap();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(|_, cwd, _, _, _, _| {
+            assert!(cwd.ends_with(Path::new("packages").join("app")));
+            fs::write(cwd.join("local.txt"), "after\n")?;
+            Ok(output("Changed the scoped file", NATIVE_CODEX))
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("scope", Agent::Codex, "修改文件");
+    request.directory = Some(subdirectory.display().to_string());
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let thread = await_round(&manager, &id);
+    let round = &thread.rounds[0];
+    let evidence = manager
+        .diff(&id, &round.id, &round.steps[0].id)
+        .unwrap()
+        .unwrap();
+    let source = evidence.root.as_deref().unwrap();
+    assert_eq!(
+        normalize_directory(Path::new(source)),
+        normalize_directory(&selected_directory(fixture.work.to_str().unwrap()).unwrap())
+    );
+    assert_ne!(
+        normalize_directory(Path::new(source)),
+        normalize_directory(Path::new(&thread.summary.directory))
+    );
+    let packed = serde_json::to_value(&evidence).unwrap();
+    let relative = packed["files"][0]["path"].as_str().unwrap();
+    assert_eq!(relative, "packages/app/local.txt");
+    assert_eq!(
+        fs::read_to_string(Path::new(source).join(relative)).unwrap(),
+        "after\n"
+    );
+}
+
+#[test]
+fn automatic_handoff_omits_secret_paths_and_content_while_preserving_local_evidence() {
+    const ENV_SECRET: &str = "FIXTURE_ENV_CONTENT";
+    const SOURCE_SECRET: &str = "FIXTURE_INLINE_TOKEN";
+    const KEY_FRAGMENT: &str = "FIXTURE_PRIVATE_KEY_BODY";
+    const MESSAGE_SECRET: &str = "FIXTURE_AGENT_RESPONSE_CREDENTIAL";
+    let fixture = Fixture::new(true);
+    fs::write(fixture.work.join(".env"), "VALUE=before\n").unwrap();
+    fs::write(fixture.work.join("README.md"), "Before\n").unwrap();
+    fs::write(fixture.work.join("client.ts"), "const apiKey = 'before';\n").unwrap();
+    let private_key = "-----BEGIN PRIVATE KEY-----\none\ntwo\nthree\nfour\nfive\nsix\nPLACEHOLDER\neight\nnine\nten\neleven\n-----END PRIVATE KEY-----\n";
+    fs::write(fixture.work.join("unsafe-key.txt"), private_key).unwrap();
+    crate::git_source_control::run_git_bytes(&fixture.work, &["add", "-f", ".env"]).unwrap();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, cwd, prompt, _, _, _| match kind {
+            AgentRuntimeKind::Codex => {
+                fs::write(cwd.join(".env"), format!("VALUE={ENV_SECRET}\n"))?;
+                fs::write(cwd.join("README.md"), "Explain the updated API\n")?;
+                fs::write(
+                    cwd.join("client.ts"),
+                    format!("const apiKey = '{SOURCE_SECRET}';\n"),
+                )?;
+                fs::write(
+                    cwd.join("unsafe-key.txt"),
+                    private_key.replace("PLACEHOLDER", KEY_FRAGMENT),
+                )?;
+                Ok(output(
+                    &format!("access_token: {MESSAGE_SECRET}"),
+                    NATIVE_CODEX,
+                ))
+            }
+            AgentRuntimeKind::ClaudeCode => {
+                assert!(prompt.contains("Explain the updated API"));
+                for credential in [ENV_SECRET, SOURCE_SECRET, KEY_FRAGMENT, MESSAGE_SECRET] {
+                    assert!(!prompt.contains(credential));
+                }
+                assert!(prompt.contains("仅保留在本地证据"));
+                Ok(output("已审查可转交的文件改动", NATIVE_CLAUDE))
+            }
+            _ => panic!("only implement and review"),
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("redaction", Agent::Codex, "更新文档、提交改动供审查");
+    request.recipients = vec![Agent::ClaudeCode];
+    request.mode = Mode::Collaborate;
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let thread = await_round(&manager, &id);
+    let round = &thread.rounds[0];
+    assert_eq!(round.status, Status::Completed);
+    let raw =
+        serde_json::to_string(&manager.diff(&id, &round.id, &round.steps[0].id).unwrap()).unwrap();
+    for credential in [ENV_SECRET, SOURCE_SECRET, KEY_FRAGMENT] {
+        assert!(raw.contains(credential));
+    }
+    assert!(round.steps[0]
+        .text
+        .as_ref()
+        .unwrap()
+        .contains(MESSAGE_SECRET));
+}
+
+#[test]
+fn authorized_project_test_receipt_survives_reporter_failure() {
+    let fixture = Fixture::new(false);
+    fs::write(
+        fixture.work.join("receipt.test.mjs"),
+        r#"
+import {test} from 'node:test';
+import {writeFileSync} from 'node:fs';
+test('test command ran in the selected project', () => writeFileSync('receipt.marker', 'ran\n'));
+"#,
+    )
+    .unwrap();
+    let (reporter_started, wait_started) = mpsc::channel();
+    let (release_reporter, wait_release) = mpsc::channel();
+    let wait_release = Mutex::new(wait_release);
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, _, prompt, _, mode, _| match kind {
+            AgentRuntimeKind::ClaudeCode => Ok(output("已开发", NATIVE_CLAUDE)),
+            AgentRuntimeKind::Codex => Ok(output("已审查", NATIVE_CODEX)),
+            AgentRuntimeKind::Antigravity => {
+                assert!(matches!(mode, TurnMode::Test(Some(TestCommand::Node))));
+                assert!(prompt.contains("CrewVela") && prompt.contains("node --test"));
+                reporter_started.send(()).unwrap();
+                wait_release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                anyhow::bail!("报告 Agent 断线")
+            }
+            _ => panic!("unexpected agent"),
+        }),
+    )
+    .unwrap();
+    let mut request = fixture.request("project-test-checkpoint", Agent::ClaudeCode, "验证项目");
+    request.mode = Mode::Collaborate;
+    request.recipients = vec![Agent::Codex, Agent::Antigravity];
+    request.test_command = Some(TestCommand::Node);
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    wait_started.recv_timeout(Duration::from_secs(20)).unwrap();
+    let latest = manager.thread(&id).unwrap();
+    let round = &latest.rounds[0];
+    let test = &round.steps[2];
+    assert_eq!(test.status, Status::Running);
+    let live_receipt = manager.diff(&id, &round.id, &test.id).unwrap().unwrap();
+    let json = serde_json::to_value(&live_receipt).unwrap();
+    assert_eq!(
+        json["checks"],
+        serde_json::json!([{
+            "command": "node --test", "exitCode": 0, "source": "crewvela"
+        }])
+    );
+    release_reporter.send(()).unwrap();
+    let done = await_round(&manager, &id);
+    assert_eq!(done.rounds[0].status, Status::Failed);
+    assert_eq!(done.rounds[0].steps[2].status, Status::Failed);
+    let final_receipt = manager.diff(&id, &round.id, &test.id).unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(final_receipt).unwrap()["checks"],
+        json["checks"]
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.work.join("receipt.marker")).unwrap(),
+        "ran\n"
+    );
+}
+
+#[test]
+#[ignore = "uses authenticated Claude Code, Google Antigravity, and Codex in a temporary Git workspace"]
+fn roundtable_real_three_agent_collaboration_and_handoff() {
+    let fixture = Fixture::new(true);
+    let marker = format!("CREWVELA_COLLAB_{}", Uuid::new_v4().simple());
+    fs::write(fixture.work.join("marker.txt"), "TO_REPLACE\n").unwrap();
+    fs::write(fixture.work.join("verify.test.mjs"), format!(
+        r#"import {{test}} from 'node:test';
+import assert from 'node:assert/strict';
+import {{readFileSync}} from 'node:fs';
+test('marker was changed', () => assert.equal(readFileSync('marker.txt', 'utf8').trim(), '{marker}'));
+"#
+    )).unwrap();
+    let syntax_check = std::process::Command::new("node")
+        .current_dir(&fixture.work)
+        .args(["--check", "verify.test.mjs"])
+        .status()
+        .unwrap();
+    assert!(syntax_check.success());
+    let manager = RoundtableManager::open(&fixture.db()).unwrap();
+    let mut request = fixture.request("integration", Agent::ClaudeCode, &format!(
+        "Exercise this temporary repository only. Claude Code: use native file Read/Edit/Write tools (no shell) to replace the only line of marker.txt with {marker}.
+Codex: review the exact marker.txt diff attached in the preceding agent's handoff context. Your review needs no tools.
+Google Antigravity: CrewVela runs `node --test` in the current folder. Report the result from the structured receipt supplied by CrewVela. Do not use tools.
+Do not modify any other file. Each member should address its own role in one or two short sentences."
+    ));
+    request.mode = Mode::Collaborate;
+    request.recipients = vec![Agent::Codex, Agent::Antigravity];
+    request.test_command = Some(TestCommand::Node);
+    let id = manager
+        .send(request, fixture.sessions())
+        .unwrap()
+        .summary
+        .id;
+    let after = await_round_with_timeout(&manager, &id, Duration::from_secs(400));
+    let round = &after.rounds[0];
+    assert_eq!(round.test_command, Some(TestCommand::Node));
+    assert_eq!(
+        round.status,
+        Status::Completed,
+        "statuses: {:?}",
+        round
+            .steps
+            .iter()
+            .map(|step| (step.agent, step.status, &step.error, &step.text))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.work.join("marker.txt"))
+            .unwrap()
+            .trim(),
+        marker
+    );
+    assert!(round.steps.iter().all(|step| step
+        .text
+        .as_ref()
+        .is_some_and(|reply| !reply.trim().is_empty())));
+    let implementation = manager
+        .diff(&id, &round.id, &round.steps[0].id)
+        .unwrap()
+        .unwrap();
+    assert!(implementation
+        .changes
+        .handoff_excerpt(4096)
+        .contains(&format!("+{marker}")));
+    let verify = manager
+        .diff(&id, &round.id, &round.steps[2].id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        serde_json::to_value(&verify).unwrap()["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| check["exitCode"].as_i64() == Some(0)
+                && check["command"] == "node --test"
+                && check["source"] == "crewvela"),
+        "must have exit evidence from the authorized project test"
+    );
+    let mut followup = fixture.request(
+        "followup",
+        Agent::Codex,
+        "Repeat the exact CREWVELA_COLLAB marker from this conversation history. Do not use tools.",
+    );
+    followup.thread_id = Some(id.clone());
+    manager.send(followup, fixture.sessions()).unwrap();
+    let switched = await_round_with_timeout(&manager, &id, Duration::from_secs(150));
+    assert_eq!(switched.summary.id, id);
+    assert_eq!(
+        switched.rounds[1].handoff.as_ref().unwrap().to,
+        Agent::Codex
+    );
+    let reply = &switched.rounds[1].steps[0];
+    assert_eq!(
+        reply.status,
+        Status::Completed,
+        "{}",
+        reply.error.as_deref().unwrap_or_default()
+    );
+    assert!(reply
+        .text
+        .as_ref()
+        .is_some_and(|text| text.contains(&marker)));
+    drop(manager);
+    let reopened = RoundtableManager::open(&fixture.db())
+        .unwrap()
+        .thread(&id)
+        .unwrap();
+    assert_eq!(reopened.rounds.len(), 2);
+}

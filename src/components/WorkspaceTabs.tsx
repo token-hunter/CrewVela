@@ -12,6 +12,7 @@ import { CollapsedAppTools } from "./AppToolsMenu";
 
 interface Props {
   tabs: WorkspaceTab[];
+  roundtable?: boolean;
   activeTabId: string;
   onSelect: (tabId: string) => void;
   onAdd: () => void;
@@ -27,7 +28,7 @@ interface Props {
 }
 
 export function WorkspaceTabs({
-  tabs,
+  tabs, roundtable,
   activeTabId,
   onSelect,
   onAdd,
@@ -78,6 +79,7 @@ export function WorkspaceTabs({
       aria-label={t("工作区页签")}
       data-tauri-drag-region
     >
+      {roundtable && <span className="roundtable-wordmark" data-tauri-drag-region><strong>CrewVela</strong><span>{t("圆桌对话")}</span></span>}
       {sidebarCollapsed && <CollapsedAppTools view={viewMenu} onSettings={onOpenSettings} />}
       {sidebarCollapsed && (
         <button

@@ -209,6 +209,7 @@ pub(crate) fn allowed_command(command: &str) -> bool {
         "list_sessions" | "list_archived_sessions" | "session_snapshot" | "session_usages" | "session_telemetry" | "list_approval_cards" |
         "list_projects" | "create_project" | "update_project" | "delete_project" | "list_launch_presets" |
         "general_settings_get" | "general_settings_save" | "list_automations" |
+        "roundtable_status" | "roundtable_list" | "roundtable_thread" | "roundtable_diff" | "roundtable_stop" |
         "notification_history_list" | "notification_history_append" | "notification_history_mark_all_read" | "notification_history_clear"
     )
 }
@@ -352,6 +353,10 @@ mod tests {
             assert!(!allowed_command(command),"{command}");
         }
         for command in ["test_profile_info","list_sessions","list_projects","list_providers","get_key_state","general_settings_get","session_snapshot"] { assert!(allowed_command(command)); }
+        assert!(!allowed_command("roundtable_send"));
+        assert!(!allowed_command("roundtable_retry"));
+        assert!(allowed_command("roundtable_list"));
+        assert!(allowed_command("roundtable_thread"));
     }
     #[test]
     fn isolated_backend_initializes_real_empty_stores_without_real_credentials() {

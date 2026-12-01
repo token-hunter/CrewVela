@@ -9,7 +9,7 @@ const tools = readFileSync(new URL("../src/components/WorkspaceToolPanel.tsx", i
 
 test("项目文件页签接入工作区文件树和受限读取命令", () => {
   assert.match(app, /sidebarTabKind\(tab\) === "files"/);
-  assert.match(app, /<WorkspaceToolPanel tool="files"\s*root=\{target\?\.cwd \?\? activeWorkspaceRoot\}/);
+  assert.match(app, /<WorkspaceToolPanel tool="files"\s*root=\{target\?\.cwd \?\? \(filePanelRoots\[tab\]\?\.scope === activeWorkspaceRoot/);
   assert.match(tools, /case "files": return <FileExplorerPanel root=\{root\} active=\{active\} openFile=\{openFile\}/);
   assert.match(panel, /workspace_list_directory/);
   assert.match(panel, /workspace_read_text/);

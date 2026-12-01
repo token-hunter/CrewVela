@@ -1,3 +1,4 @@
+import type { SettingControl } from "../settingsSearch";
 import { useTranslation } from "../useInterfaceLanguage";
 import { IS_MAC, terminalShells, shellLabel } from "../platform";
 import { useRuntimeAvailability } from "../runtimeAvailability";
@@ -128,6 +129,11 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onDeleteAll: () => void;
   onOpenSection: (section: SettingsSection) => void;
   onOpenSettings: () => void;
+  onOpenRoundtable?: () => void;
+  onStartRoundtable?: () => void;
+  workspaceRoot?: string | null;
+  onOpenFileLocation?: (root: string, path: string, line?: number, column?: number) => void;
+  onOpenSettingControl?: (control: SettingControl) => void;
   onOpenAttentionSession: (session: SessionRecord, kind: AttentionKind) => void;
   viewMenu?: AppViewMenuProps;
 }
@@ -184,8 +190,13 @@ export function AppSidebar(props: Props) {
       setToolsMenuOpen(false);
       setSearchModalOpen((open) => !open);
     };
+    const showSearch = () => setSearchModalOpen(true);
+    window.addEventListener("crewvela-open-search", showSearch);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("crewvela-open-search", showSearch);
+    };
   }, [searchModalOpen]);
 
   const pinnedShortcuts = SIDEBAR_SHORTCUT_OPTIONS.filter((option) =>
@@ -203,8 +214,37 @@ export function AppSidebar(props: Props) {
     setToolsMenuOpen(false);
   };
 
+  const searchModal = (      <SidebarSearchModal
+        root={props.workspaceRoot}
+        onOpenFile={props.onOpenFileLocation}
+        onOpenSetting={props.onOpenSettingControl}
+        open={searchModalOpen}
+        onClose={() => setSearchModalOpen(false)}
+        sessions={props.sessions}
+        projects={props.projects}
+        selectedSessionId={props.selectedSessionId}
+        onSelectSession={props.onSelectSession}
+        onRenameSession={props.onRenameSession}
+        onStopSession={props.onStopSession}
+        onDeleteSession={props.onDeleteSession}
+        onArchiveSession={props.onArchiveSession}
+        onOpenProject={props.onOpenProject}
+        onNewSessionInProject={props.onNewSessionInProject}
+        onNewSession={() => {
+          if (props.onStartRoundtable) { props.onStartRoundtable(); return; }
+          if (isRuntimeEnabled("claude_code")) props.onNewClaudeSession();
+          else setNewMenuOpen(true);
+        }}
+        onNewTerminal={() => {
+          const shell = terminalShells()[0];
+          if (shell) props.onNewTerminal(shell);
+        }}
+        onAddProject={props.onAddProject}
+      />
+  );
+
   if (props.collapsed) {
-    return null;
+    return searchModal;
   }
 
   return (
@@ -272,6 +312,7 @@ export function AppSidebar(props: Props) {
         </div>
       </header>
       {toolsMenuOpen && <AppToolsMenu trigger={toolsButtonRef} reserveSidebarSpace onClose={closeToolsMenus} onHelp={setHelpSection} view={props.viewMenu} />}
+      {props.onOpenRoundtable && <button type="button" className="roundtable-home-button" onClick={props.onOpenRoundtable}><ChatCircleDotsIcon size={17} />{t("圆桌对话")}</button>}
       <div className="sidebar-new-session-row">
         <button
           ref={newSessionButtonRef}
@@ -490,29 +531,8 @@ export function AppSidebar(props: Props) {
           </Modal>, document.body
       )}
       {helpSection && <AppHelpDialog key={helpSection} section={helpSection} onClose={() => setHelpSection(null)} />}
-      <SidebarSearchModal
-        open={searchModalOpen}
-        onClose={() => setSearchModalOpen(false)}
-        sessions={props.sessions}
-        projects={props.projects}
-        selectedSessionId={props.selectedSessionId}
-        onSelectSession={props.onSelectSession}
-        onRenameSession={props.onRenameSession}
-        onStopSession={props.onStopSession}
-        onDeleteSession={props.onDeleteSession}
-        onArchiveSession={props.onArchiveSession}
-        onOpenProject={props.onOpenProject}
-        onNewSessionInProject={props.onNewSessionInProject}
-        onNewSession={() => {
-          if (isRuntimeEnabled("claude_code")) props.onNewClaudeSession();
-          else setNewMenuOpen(true);
-        }}
-        onNewTerminal={() => {
-          const shell = terminalShells()[0];
-          if (shell) props.onNewTerminal(shell);
-        }}
-        onAddProject={props.onAddProject}
-      />
+
+      {searchModal}
     </aside>
   );
 }

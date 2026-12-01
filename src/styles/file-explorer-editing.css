@@ -44,3 +44,6 @@
 }
 .file-preview-editor:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .file-preview-error.file-preview-edit-error { flex: 0 0 auto; padding: 8px 12px; text-align: left; align-items: flex-start; }
+
+.file-preview-code pre > .source-target { background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev)); box-shadow: inset 3px 0 var(--accent); }
+.file-preview-code .source-target mark { color: var(--text); background: color-mix(in srgb, var(--accent) 50%, var(--bg)); }

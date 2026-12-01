@@ -156,6 +156,7 @@ export function GeneralSettingsPanel({
                 </div>
                 <Switch
                   className="pet-switch"
+                  id="desk-setting-tray"
                   label={t("关闭窗口时隐藏到托盘")}
                   checked={draft.closeToTray}
                   onChange={(closeToTray) => setDraft({ ...draft, closeToTray })}
@@ -168,6 +169,7 @@ export function GeneralSettingsPanel({
                 </div>
                 <Switch
                   className="pet-switch"
+                  id="desk-setting-gpu"
                   label={t("WebView2 硬件加速")}
                   disabled={IS_MAC}
                   checked={!IS_MAC && draft.webview2HardwareAcceleration}
@@ -219,6 +221,7 @@ export function GeneralSettingsPanel({
                   <span>{t("字号")}</span>
                   <input
                     type="range"
+                    id="general-terminal-font-size"
                     aria-label={t("终端字号")}
                     min={MIN_TERMINAL_FONT_SIZE}
                     max={MAX_TERMINAL_FONT_SIZE}
@@ -344,13 +347,13 @@ export function GeneralSettingsPanel({
         </div>
         <div className="workspace-section workspace-window">
           <SettingsGroup title={t("窗口与电源")} description={t("控制系统托盘驻留与长任务休眠策略。")}>
-            <SettingSwitch title={t("关闭窗口时隐藏到托盘")} hint={t(GENERAL_TRAY_DESCRIPTION)} checked={draft.closeToTray} onChange={closeToTray => setDraft({ ...draft, closeToTray })} />
-            <SettingSwitch title={t("保持电脑运行")} hint={IS_MAC ? t("macOS 暂不支持保持电脑运行") : t(GENERAL_KEEP_AWAKE_DESCRIPTION)} disabled={IS_MAC} checked={!IS_MAC && draft.keepAwake} onChange={keepAwake => setDraft({ ...draft, keepAwake })} />
+            <SettingSwitch id="desk-setting-tray" title={t("关闭窗口时隐藏到托盘")} hint={t(GENERAL_TRAY_DESCRIPTION)} checked={draft.closeToTray} onChange={closeToTray => setDraft({ ...draft, closeToTray })} />
+            <SettingSwitch id="desk-setting-awake" title={t("保持电脑运行")} hint={IS_MAC ? t("macOS 暂不支持保持电脑运行") : t(GENERAL_KEEP_AWAKE_DESCRIPTION)} disabled={IS_MAC} checked={!IS_MAC && draft.keepAwake} onChange={keepAwake => setDraft({ ...draft, keepAwake })} />
           </SettingsGroup>
         </div>
         <div className="workspace-section workspace-advanced">
           <SettingsGroup title={t("高级")} description={t("底层 WebView 硬件渲染加速选项。")}>
-            <SettingSwitch title={t("WebView2 硬件加速")} hint={IS_MAC ? t("macOS 使用系统 WebKit，此项仅适用于 Windows WebView2") : t(GENERAL_HW_ACCEL_DESCRIPTION)}
+            <SettingSwitch id="desk-setting-gpu" title={t("WebView2 硬件加速")} hint={IS_MAC ? t("macOS 使用系统 WebKit，此项仅适用于 Windows WebView2") : t(GENERAL_HW_ACCEL_DESCRIPTION)}
               disabled={IS_MAC} checked={!IS_MAC && draft.webview2HardwareAcceleration} onChange={webview2HardwareAcceleration => setDraft({ ...draft, webview2HardwareAcceleration })} />
           </SettingsGroup>
         </div>

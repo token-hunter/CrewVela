@@ -53,6 +53,7 @@ import { WorktreeSettingsPanel } from "./WorktreeSettingsPanel";
 import { ProjectManagementPanel } from "./ProjectManagementPanel";
 import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
+import { searchSettingControls, type SettingControl } from "../settingsSearch";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
 import { RuntimeSettingsSection } from "./RuntimeManagementDialog";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
@@ -85,6 +86,7 @@ interface Props {
   onViewArchivedTranscript: (session: SessionRecord) => void;
   onClose: () => void;
   initialSection?: SettingsSection;
+  initialControl?: SettingControl | null;
 }
 
 export type SettingsSection =
@@ -122,6 +124,7 @@ export function SettingsDialog({
   onViewArchivedTranscript,
   onClose,
   initialSection = "generalSettings",
+  initialControl,
 }: Props) {
   const t = useTranslation();
   const interfaceLanguage = useInterfaceLanguage();
@@ -143,6 +146,39 @@ export function SettingsDialog({
   const [navQuery, setNavQuery] = useState("");
   const [focusFont, setFocusFont] = useState(false);
   const settingsNav = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [controlRequest, setControlRequest] = useState<SettingControl | null>(initialControl ?? null);
+  const [controlNotice, setControlNotice] = useState("");
+  const controlMatches = searchSettingControls(navQuery, t);
+  const goToControl = (target: SettingControl) => {
+    setFocusFont(false);
+    setNavQuery("");
+    setControlNotice("");
+    setActiveSection(target.section);
+    setControlRequest(target);
+  };
+  useEffect(() => {
+    const host = contentRef.current;
+    if (!host || !controlRequest || activeSection !== controlRequest.section) return;
+    const locate = () => {
+      const element = host.querySelector<HTMLElement>(controlRequest.selector);
+      if (!element || !element.getClientRects().length || element.matches(":disabled")) return false;
+      element.focus({ preventScroll: true });
+      element.scrollIntoView({ block: "center", behavior: "auto" });
+      const row = element.closest<HTMLElement>(".runtime-field, .runtime-switch-row, label") ?? element;
+      row.animate([{ outline: "2px solid var(--accent)" }, { outline: "2px solid transparent" }], 1250);
+      setControlRequest(null);
+      return true;
+    };
+    if (locate()) return;
+    const observer = new MutationObserver(locate);
+    observer.observe(host, { attributes: true, childList: true, subtree: true });
+    const timer = window.setTimeout(() => {
+      setControlNotice(t("此选项在当前配置下不可用"));
+      setControlRequest(null);
+    }, 2500);
+    return () => { observer.disconnect(); window.clearTimeout(timer); };
+  }, [activeSection, controlRequest, t]);
   const privacyNavigationTarget = useRef<SettingsSection | null>(null);
   useEffect(() => {
     if (privacyNavigationTarget.current !== activeSection) return;
@@ -338,12 +374,28 @@ export function SettingsDialog({
             <input
               type="search"
               value={navQuery}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || !controlMatches.length) return;
+                if (event.key === "Enter") { event.preventDefault(); goToControl(controlMatches[0]); }
+                if (event.key === "ArrowDown") { event.preventDefault(); settingsNav.current?.querySelector<HTMLButtonElement>(".settings-control-match")?.focus(); }
+              }}
               onChange={(event) => setNavQuery(event.target.value)}
               placeholder={t("搜索设置")}
               aria-label={t("搜索设置")}
             />
           </label>
           <nav className="settings-nav-list" aria-label={t("设置分类")}>
+            {controlMatches.length > 0 && <section className="settings-nav-group" aria-label={t("匹配的设置项")}>
+              <span className="settings-nav-group-label">{t("匹配的设置项")}</span>
+              {controlMatches.map(item => <button key={item.selector} className="settings-nav-item settings-control-match" type="button"
+                onClick={() => goToControl(item)} onKeyDown={event => {
+                  const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+                  if (!direction) return;
+                  event.preventDefault();
+                  const matches = Array.from(settingsNav.current?.querySelectorAll<HTMLButtonElement>(".settings-control-match") ?? []);
+                  matches[(matches.indexOf(event.currentTarget) + direction + matches.length) % matches.length]?.focus();
+                }}>{t(item.label)}</button>)}
+            </section>}
             {settingsNavGroups.map((group) => {
               const items = group.items.filter(
                 (item) =>
@@ -375,7 +427,7 @@ export function SettingsDialog({
                           aria-current={
                             activeSection === item.id ? "page" : undefined
                           }
-                          onClick={() => { privacyNavigationTarget.current = null; setFocusFont(false); setActiveSection(item.id); }}
+                          onClick={() => { privacyNavigationTarget.current = null; setControlNotice(""); setControlRequest(null); setFocusFont(false); setActiveSection(item.id); }}
                         >
                           <span className="settings-nav-icon" aria-hidden="true">
                             {item.icon}
@@ -398,7 +450,7 @@ export function SettingsDialog({
                 </section>
               );
             })}
-            {normalizedNavQuery &&
+            {normalizedNavQuery && !controlMatches.length &&
               settingsNavGroups.every((group) =>
                 group.items.every(
                   (item) =>
@@ -410,7 +462,8 @@ export function SettingsDialog({
           </nav>
         </aside>
 
-        <div className="settings-content" key={activeSection}>
+        <div className="settings-content" key={activeSection} ref={contentRef}>
+          {controlNotice && <p role="status">{controlNotice}</p>}
           <div
             className="settings-content-inner"
             data-settings-section={activeSection}

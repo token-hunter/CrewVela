@@ -340,8 +340,8 @@ localStorage.setItem("crewvela-notification-settings-v1", JSON.stringify({ enabl
 if (!coldRestore || !localStorage.getItem("crewvela-workspace-tabs")) {
   localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
     tabs: [
-      { id: "a", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}) },
-      { id: "b", title: "工作区 B" },
+      { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}) },
+      { id: "b", title: "工作区 B", surface: "sessions" },
     ],
     activeTabId: "a",
     assignments: { one: "a", two: "a", ...(bulkFixture ? { three: "a", four: "a", other: "b" } : {}) },

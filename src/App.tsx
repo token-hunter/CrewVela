@@ -1,3 +1,8 @@
+import { Roundtable } from "./components/Roundtable";
+import { loadPanelLayout, savePanelLayout, type PanelLayout } from "./workspacePanelLayout";
+import type { SettingControl } from "./settingsSearch";
+import { rememberProjectFile } from "./projectQuickOpen";
+import { ChatCircleDotsIcon, SidebarSimpleIcon, MagnifyingGlassIcon, GearSixIcon, PlusIcon } from "@phosphor-icons/react";
 import "./styles/session-desk.css";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { canReadSessionTranscript, sessionDisplayTitle } from "./sessionCapabilities";
@@ -363,6 +368,10 @@ export default function App() {
   );
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const pendingSessionResumes = useRef(new Set<string>());
+  const [workspace, setWorkspace] =
+    useState<WorkspaceTabState>(loadWorkspaceTabs);
+  const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
+  const roundtableHome = workspaceTab?.surface !== "sessions";
   const [visitedNativeSessions, setVisitedNativeSessions] = useState<string[]>([]);
   const [deferredNativeId, setDeferredNativeId] = useState<string | null>(null);
   const [nativeTabOrderError, setNativeTabOrderError] = useState<string | null>(null);
@@ -385,14 +394,15 @@ export default function App() {
   useEffect(() => {
     setVisitedNativeSessions(previous => {
       const next = previous.filter(id => sessions.some(item => item.id === id && isNativeChatSession(item)));
-      if (selectedSessionId && selectedSessionId !== deferredNativeId && sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item)) && !next.includes(selectedSessionId)) next.push(selectedSessionId);
+      if (!roundtableHome && selectedSessionId && selectedSessionId !== deferredNativeId && sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item)) && !next.includes(selectedSessionId)) next.push(selectedSessionId);
       return next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next;
     });
-  }, [sessions, selectedSessionId, deferredNativeId]);
+  }, [sessions, selectedSessionId, deferredNativeId, roundtableHome]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 680);
   const [sessionTypeFilter, setSessionTypeFilter] =
     useState<SessionTypeFilter>("all");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsControl, setSettingsControl] = useState<SettingControl | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsSection>("generalSettings");
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(
@@ -428,6 +438,7 @@ export default function App() {
     cwd: string;
     entry: WorkspaceFileEntry;
   } | null>(null);
+  const [filePanelRoots, setFilePanelRoots] = useState<NonNullable<PanelLayout["fileRoots"]>>({});
   const terminalFileRequest = useRef(0);
   const sidebarTerminalLaunchRef = useRef(false);
   const workspaceRootRef = useRef<string | null>(null);
@@ -462,7 +473,8 @@ export default function App() {
     "--left-sidebar-width": `${leftSidebarWidth}px`,
   } as CSSProperties;
   const openSettingsSection = useCallback(
-    (section: SettingsSection) => {
+    (section: SettingsSection, control: SettingControl | null = null) => {
+      setSettingsControl(control);
       setSettingsTarget(section);
       setSettingsOpen(true);
     },
@@ -577,10 +589,18 @@ export default function App() {
     initialPrompt: string;
     project: SessionDirectory | null;
   } | null>(null);
-  const [workspace, setWorkspace] =
-    useState<WorkspaceTabState>(loadWorkspaceTabs);
   const activeProjects = useMemo(() => projects.filter(project => project.archivedAt == null), [projects]);
-  const workspaceProjectId = workspace.tabs.find(tab => tab.id === workspace.activeTabId)?.projectId;
+  const workspaceProjectId = workspaceTab?.projectId;
+  const setSurface = useCallback((surface: "roundtable" | "sessions") => {
+    setWorkspace(current => ({
+      ...current, tabs: current.tabs.map(tab => tab.id === current.activeTabId ? { ...tab, surface } : tab),
+    }));
+  }, []);
+  const chooseRoundtableDirectory = useCallback((directory: SessionDirectory) => {
+    setWorkspace(current => ({
+      ...current, tabs: current.tabs.map(tab => tab.id === current.activeTabId ? { ...tab, directory } : tab),
+    }));
+  }, []);
   const workspaceProject = activeProjects.find(project => project.id === workspaceProjectId);
   const projectServices = useLocalProjectServices(!UI_PREVIEW && activeProjects.some(project => !!project.launch));
   const projectOpenRequest = useRef(0);
@@ -688,11 +708,15 @@ export default function App() {
     (tabId: string) => {
       if (tabId === workspace.activeTabId) return;
       selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId;
-      const restoredSession = rememberedWorkspaceSession(tabId);
+      const destination = workspace.tabs.find(tab => tab.id === tabId);
+      const restoredSession = destination?.surface === "sessions" ? rememberedWorkspaceSession(tabId) : undefined;
+      if (restoredSession && isNativeChatSession(restoredSession) && !isSessionActive(restoredSession) && !visitedNativeSessions.includes(restoredSession.id)) {
+        setDeferredNativeId(restoredSession.id);
+      }
       setWorkspace((current) => ({ ...current, activeTabId: tabId }));
       setSelectedSessionId(restoredSession?.id ?? null);
     },
-    [rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId],
+    [rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, workspace.tabs, visitedNativeSessions],
   );
 
   const addTab = useCallback(() => {
@@ -1018,7 +1042,7 @@ export default function App() {
       for (const session of projectSessions) assignments[session.id] = tab.id;
       return { ...value, tabs: existing ? value.tabs : [...value.tabs, tab], activeTabId: tab.id, assignments };
     });
-    if (recent) void selectSession(recent.id);
+    if (recent && existing?.surface === "sessions") void selectSession(recent.id);
     else setSelectedSessionId(null);
     setSettingsOpen(false);
   };
@@ -1120,7 +1144,7 @@ export default function App() {
 
   const restoredDesk = useRef(false);
   useEffect(() => {
-    if (restoredDesk.current || !sessionsReady) return;
+    if (restoredDesk.current || !sessionsReady || roundtableHome) return;
     restoredDesk.current = true;
     if (selectedSessionId) return;
     const recent = rememberedWorkspaceSession(workspace.activeTabId);
@@ -1128,17 +1152,17 @@ export default function App() {
       if (isNativeChatSession(recent) && !isSessionActive(recent)) setDeferredNativeId(recent.id);
       setSelectedSessionId(recent.id);
     }
-  }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId]);
+  }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, roundtableHome]);
 
   useEffect(() => {
     if (UI_PREVIEW) return;
     const openAutomationSession = (event: Event) => {
       const id = (event as CustomEvent<{ sessionId: string }>).detail?.sessionId;
-      if (id) { setSettingsOpen(false); void selectSession(id); }
+      if (id) { setSettingsOpen(false); setSurface("sessions"); void selectSession(id); }
     };
     window.addEventListener("crewvela-automation-open-session", openAutomationSession);
     return () => window.removeEventListener("crewvela-automation-open-session", openAutomationSession);
-  }, [selectSession]);
+  }, [selectSession, setSurface]);
 
   const renameSession = useCallback(async (session: SessionRecord) => {
     const title = window.prompt("会话标题", session.title)?.trim();
@@ -1805,12 +1829,44 @@ export default function App() {
   // 后端发 browser-control-panel-needed，这里激活右侧栏浏览器标签让面板
   // webview 上线，Agent 的桥接探活即命中面板而不是弹外部浏览器。
   // 幂等激活，连续工具调用不反复关闭面板；创建失败由组件巡检重试。
+  // Restore once on workspace changes. The owner guard prevents the old layout
+  // from being saved under the incoming workspace while React applies the swap.
+  const [panelOwner, setPanelOwner] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (panelOwner === workspace.activeTabId) return;
+    ++terminalFileRequest.current;
+    const layout = loadPanelLayout(workspace.activeTabId);
+    const tabs = layout?.tabs ?? ["start" as const];
+    const active = layout?.active ?? null;
+    setOpenRightSidebarTabs(tabs);
+    openRightSidebarTabsRef.current = tabs;
+    setMountedRightSidebarTabs(new Set(tabs.filter(tab => tab !== "start" || tab === active)));
+    setSidebarTerminalIds(tabs.filter(tab => tab.startsWith("terminal:")).map(tab => tab.slice(9)));
+    setGitOpen(active === "git");
+    setFilesOpen(active === "files");
+    setBrowserOpen(active === "browser");
+    setExtraRightSidebarTab(active === "git" || active === "files" || active === "browser" ? null : active);
+    setLastRightSidebarTab(layout?.last ?? loadRightSidebarTab());
+    setRightSidebarDesiredWidth(layout?.width ?? loadRightSidebarWidth());
+    setSidebarMaximized(layout?.maximized ?? false);
+    setSidebarMenuOpen(false);
+    setTerminalFile(null);
+    setFilePanelRoots(layout?.fileRoots ?? {});
+    setPanelOwner(workspace.activeTabId);
+  }, [workspace.activeTabId, panelOwner]);
+  useEffect(() => {
+    if (panelOwner !== workspace.activeTabId) return;
+    savePanelLayout(panelOwner, { tabs: openRightSidebarTabs, active: activeRightSidebarTab,
+      last: lastRightSidebarTab, width: rightSidebarDesiredWidth, maximized: sidebarMaximized, fileRoots: filePanelRoots });
+  }, [panelOwner, workspace.activeTabId, openRightSidebarTabs, activeRightSidebarTab, lastRightSidebarTab, rightSidebarDesiredWidth, sidebarMaximized, filePanelRoots]);
+
   const selectRightSidebarTabRef = useRef(selectRightSidebarTab);
   selectRightSidebarTabRef.current = selectRightSidebarTab;
-  const openTerminalFile = useCallback(async (cwd: string, path: string) => {
+  const openTerminalFile = useCallback(async (cwd: string, path: string, line?: number, column?: number) => {
     const request = ++terminalFileRequest.current;
     const workspaceId = nativeViewLocation.current.tabId;
-    const currentRequest = () => request === terminalFileRequest.current && workspaceId === nativeViewLocation.current.tabId;
+    const requestedRoot = workspaceRootRef.current;
+    const currentRequest = () => request === terminalFileRequest.current && workspaceId === nativeViewLocation.current.tabId && requestedRoot === workspaceRootRef.current;
     try {
       const entry = await invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root: cwd, path });
       if (!currentRequest()) return;
@@ -1820,7 +1876,9 @@ export default function App() {
         : openRightSidebarTabsRef.current.find(tab => sidebarTabKind(tab) === "files");
       const tab = existingTab && (existingTab !== "files" || workspaceRootRef.current)
         ? existingTab : `files:${crypto.randomUUID()}` as const;
-      setTerminalFile({ workspaceId, workspaceRoot: workspaceRootRef.current, tab, cwd, entry });
+      rememberProjectFile(cwd, entry.relativePath);
+      setFilePanelRoots(current => ({ ...current, [tab]: { scope: requestedRoot, cwd } }));
+      setTerminalFile({ workspaceId, workspaceRoot: workspaceRootRef.current, tab, cwd, entry: { ...entry, line, column } });
       setSidebarMaximized(false);
       await selectRightSidebarTabRef.current(tab);
     } catch (error) {
@@ -1892,7 +1950,7 @@ export default function App() {
     selectedSessionId === null
       ? null
       : (sessions.find((session) => session.id === selectedSessionId) ?? null);
-  const mainTerminalHidden = Boolean(selectedSession && isNativeChatSession(selectedSession));
+  const mainTerminalHidden = roundtableHome || Boolean(selectedSession && isNativeChatSession(selectedSession));
   const nativeTabs = nativeChatTabSessions(tabSessions.filter(isNativeChatSession), orderedNativeChatSlots(openNativeSlots, nativeTabOrders[workspace.activeTabId]));
   const reorderNativeTab = (source: string, target: string, after: boolean) => {
     const workspaceId = workspace.activeTabId;
@@ -1914,12 +1972,13 @@ export default function App() {
       setSelectedSessionId(remaining[Math.max(0, index - 1)]?.id ?? null);
     }
   };
-  const activeWorkspaceRoot =
+  const roundtableDirectory = workspaceTab?.directory ?? workspaceProject ?? selectedEmptyDirectory ?? null;
+  const activeWorkspaceRoot = roundtableHome ? roundtableDirectory?.path ?? null :
     selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
       ? selectedSession.cwd
       : (selectedEmptyDirectory || workspaceProject ? emptyDirectory?.path : tabSessions[0]?.cwd) ?? emptyDirectory?.path ?? null;
   workspaceRootRef.current = activeWorkspaceRoot;
-  const activeProjectId = selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
+  const activeProjectId = roundtableHome ? roundtableDirectory?.id ?? null : selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
     ? selectedSession.projectId ?? workspaceProjectId : workspaceProjectId;
   const projectResumeSessions = useMemo(() => {
     const latest = new Map<string, SessionRecord>();
@@ -1938,14 +1997,27 @@ export default function App() {
   const launchWorkspaceTerminal = async (shell: TerminalShell, cwd: string, projectId?: string) => {
     if (sidebarTerminalLaunchRef.current) return;
     sidebarTerminalLaunchRef.current = true;
+    const owner = workspaceRef.current.activeTabId;
     try {
       const launched = UI_PREVIEW
         ? { ...PREVIEW_SESSIONS[0], id: `preview-sidebar-${Date.now()}`, kind: "terminal" as const,
             shell, agentRuntimeKind: null, providerName: shellLabel(shell),
             title: shellLabel(shell), cwd, ptyId: Date.now(), status: "running" as const }
         : await invoke<SessionRecord>("launch_terminal", { shell, cwd, ...(projectId && { projectId }) });
-      setSidebarTerminalIds(current => [...current, launched.id]);
+      if (!workspaceRef.current.tabs.some(tab => tab.id === owner)) {
+        // The owner was closed while its new, empty shell was starting.
+        if (!UI_PREVIEW) await invoke("delete_session", { sessionId: launched.id });
+        return;
+      }
+      setWorkspace(current => ({ ...current, assignments: { ...current.assignments, [launched.id]: owner } }));
       setSessions(current => [launched, ...current.filter(item => item.id !== launched.id)]);
+      if (workspaceRef.current.activeTabId !== owner) {
+        const tab: RightSidebarTab = `terminal:${launched.id}`;
+        const layout = loadPanelLayout(owner) ?? { tabs: ["start"], active: null, last: "start", width: loadRightSidebarWidth(), maximized: false };
+        savePanelLayout(owner, { ...layout, active: tab, last: tab, tabs: [...new Set<RightSidebarTab>([...layout.tabs, tab])] });
+        return;
+      }
+      setSidebarTerminalIds(current => [...current, launched.id]);
       return launched;
     } catch (error) {
       showError(`启动终端失败：${String(error)}`);
@@ -2122,9 +2194,17 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell session-desk-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
+      className={`app-shell session-desk-shell${roundtableHome ? " roundtable-shell" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
       style={appShellStyle}
     >
+      {roundtableHome && <nav className="roundtable-rail" aria-label={t("工作台导航")}>
+        <img src={new URL("../src-tauri/icons/32x32.png", import.meta.url).href} alt="CrewVela" />
+        <button type="button" aria-label={t("新对话")} title={t("新对话")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new"))}><PlusIcon size={21} /></button>
+        <button type="button" aria-current="page" aria-label={t("圆桌对话")} title={t("圆桌对话")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-history"))}><ChatCircleDotsIcon size={21} /></button>
+        <button type="button" aria-label={t("独立会话与终端")} title={t("独立会话与终端")} onClick={() => { setSurface("sessions"); setSidebarCollapsed(false); }}><SidebarSimpleIcon size={21} /></button>
+        <button type="button" aria-label={t("搜索项目文件或设置")} title={t("搜索项目文件或设置")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-open-search"))}><MagnifyingGlassIcon size={21} /></button>
+        <button type="button" aria-label={t("设置")} title={t("设置")} onClick={openGeneralSettings}><GearSixIcon size={21} /></button>
+      </nav>}
       <MemoAppSidebar
         workspaceId={workspace.activeTabId}
         workspaceName={workspace.tabs.find(tab => tab.id === workspace.activeTabId)?.title ?? "当前工作区"}
@@ -2133,13 +2213,18 @@ export default function App() {
         usages={usages}
         selectedSessionId={selectedSessionId}
         loadingSessionId={loadingSessionId}
-        collapsed={sidebarCollapsed}
+        collapsed={sidebarCollapsed || roundtableHome}
+        workspaceRoot={activeWorkspaceRoot}
+        onOpenFileLocation={openTerminalFile}
+        onOpenSettingControl={control => openSettingsSection(control.section, control)}
+        onOpenRoundtable={() => setSurface("roundtable")}
+        onStartRoundtable={roundtableHome ? () => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")) : undefined}
         onCollapse={collapseSidebar}
         rightSidebarMenuOpen={sidebarMenuOpen}
         onRightSidebarMenuChange={setSidebarMenuOpen}
         sessionTypeFilter={sessionTypeFilter}
         onSessionTypeFilter={setSessionTypeFilter}
-        onSelectSession={selectSession}
+        onSelectSession={id => { setSurface("sessions"); void selectSession(id); }}
         onRenameSession={renameSession}
         onStopSession={stopSession}
         onDeleteSession={deleteSession}
@@ -2154,13 +2239,18 @@ export default function App() {
         onOpenPiChat={() => startAgentSession("pi_chat")}
             onOpenZCode={() => startAgentSession("zcode")}
             onOpenZCodeCli={() => void openZCodeCli()}
-        onNewTerminal={launchTerminal}
+        onNewTerminal={shell => { setSurface("sessions"); void launchTerminal(shell); }}
         onNewRuntimeSession={launchRuntime}
         onAddProject={openAddProjectDialog}
         presets={presets}
         onLaunchPreset={launchPreset}
         onDeletePreset={deletePreset}
-        onNewSessionInProject={handleNewSessionInProject}
+        onNewSessionInProject={project => {
+          if (roundtableHome) {
+            chooseRoundtableDirectory(project);
+            requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")));
+          } else handleNewSessionInProject(project);
+        }}
         onOpenProject={project => void openProjectWorkspace(project).catch(reason => showError(String(reason)))}
         onManageProjects={() => openSettingsSection("projectManagement")}
         projectResumeIds={new Set(projectResumeSessions.keys())}
@@ -2197,7 +2287,7 @@ export default function App() {
         onOpenAttentionSession={openAttentionSession}
         viewMenu={viewMenu}
       />
-      {!sidebarCollapsed && (
+      {!roundtableHome && !sidebarCollapsed && (
         <div
           className="left-sidebar-resizer"
           role="separator"
@@ -2220,6 +2310,7 @@ export default function App() {
           <strong>新用户隔离测试</strong><span>仅使用测试数据；真实 Agent、账号与全局集成操作已停用。</span><code title={testProfile.dataDir}>{testProfile.dataDir}</code>
         </aside>}
         <MemoWorkspaceTabs
+          roundtable={roundtableHome}
           canClose={sessionsReady}
           tabs={workspace.tabs}
           activeTabId={workspace.activeTabId}
@@ -2227,7 +2318,7 @@ export default function App() {
           onAdd={addTab}
           onClose={closeTab}
           onRename={renameTab}
-          sidebarCollapsed={sidebarCollapsed}
+          sidebarCollapsed={!roundtableHome && sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           rightSidebarOpen={rightSidebarOpen}
           onToggleRightSidebar={toggleRightSidebar}
@@ -2245,21 +2336,23 @@ export default function App() {
           <div className="main">
             <div className="main-workspace" style={rightSidebarStyle}>
               <div className="terminal-wrap">
-                {selectedSession && <header className="desk-session-heading">
+                {roundtableHome && <Roundtable project={roundtableDirectory} workspaceId={workspace.activeTabId}
+                  onProjectChange={chooseRoundtableDirectory} onOpenFile={openTerminalFile} active={!settingsOpen} />}
+                {!roundtableHome && selectedSession && <header className="desk-session-heading">
                   <ClockCounterClockwiseIcon size={24} aria-hidden="true" />
                   <div><h1>{sessionDisplayTitle(selectedSession)}</h1>
                     <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {selectedSession.agentRuntimeKind ? RUNTIME_LABELS[selectedSession.agentRuntimeKind] : selectedSession.providerName}</p>
                   </div>
                 </header>}
-                {selectedSession && isNativeChatSession(selectedSession) && <NativeChatTabs
+                {!roundtableHome && selectedSession && isNativeChatSession(selectedSession) && <NativeChatTabs
                   key={workspace.activeTabId} sessions={nativeTabs} selectedId={selectedSessionId} creating={switchingNativeAgent}
                   onReorder={reorderNativeTab} orderError={nativeTabOrderError}
                   canCreate={Boolean(nativeToolbarSource)}
                   enabledAgents={{ deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }}
                   onSelect={id => { if (UI_PREVIEW) { setSelectedSessionId(id); } else void selectSession(id); }}
                   onClose={closeNativeTab} onCreate={kind => { if (nativeToolbarSource) void switchNativeAgent(nativeToolbarSource, kind); }} />}
-                {sessions.filter(item => item.id !== deferredNativeId && isNativeChatSession(item) && (visitedNativeSessions.includes(item.id) || selectedSessionId === item.id)).map(item => {
-                  const active = selectedSessionId === item.id;
+                {sessions.filter(item => item.id !== deferredNativeId && isNativeChatSession(item) && (visitedNativeSessions.includes(item.id) || (!roundtableHome && selectedSessionId === item.id))).map(item => {
+                  const active = !roundtableHome && selectedSessionId === item.id;
                   const props = { managedToolbar: true, session: item, preview: UI_PREVIEW, onSessionRecord: handleHarnessSessionRecord, active, switching: switchingNativeAgent, enabledAgents: { deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }, onSwitchAgent: (kind: NativeAgentKind) => void switchNativeAgent(item, kind) };
                   return <div key={item.id} className="native-agent-view" hidden={!active}>{isStandaloneHarnessSession(item) ? <DeepSeekHarnessChat {...props} /> : isStandaloneClaudeChatSession(item) ? <ClaudeChat {...props} /> : isStandaloneCodexChatSession(item) ? <CodexChat {...props} /> : isStandaloneKimiChatSession(item) ? <KimiChat {...props} /> : isStandaloneOpenCodeChatSession(item) ? <OpenCodeChat {...props} /> : isStandalonePiChatSession(item) ? <PiChat {...props} /> : <ZCodeChat {...props} />}</div>;
                 })}
@@ -2281,7 +2374,7 @@ export default function App() {
                     />
                   </div>
                 )}
-                {selectedSession &&
+                {!roundtableHome && selectedSession &&
                 (selectedSession.id === deferredNativeId || (!isNativeChatSession(selectedSession) && selectedSession.ptyId === null)) ? (
                   <div className="session-placeholder">
                     <h2>{selectedSession.title}</h2>
@@ -2302,7 +2395,7 @@ export default function App() {
                       </pre>
                     )}
                   </div>
-                ) : !selectedSession &&
+                ) : !roundtableHome && !selectedSession &&
                   !tabHasWorkspaceTerminal ? (
                   <EmptyWorkspaceLauncher
                     key={workspace.activeTabId}
@@ -2395,7 +2488,9 @@ export default function App() {
                       return (
                         <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                           <WorkspaceToolPanel tool="files"
-                            root={target?.cwd ?? activeWorkspaceRoot}
+                            root={target?.cwd ?? (filePanelRoots[tab]?.scope === activeWorkspaceRoot ? filePanelRoots[tab].cwd : activeWorkspaceRoot)}
+                            key={workspace.activeTabId}
+                            fileMemoryKey={JSON.stringify([workspace.activeTabId, tab])}
                             openFile={target?.entry}
                             active={activeRightSidebarTab === tab}
                           />
@@ -2478,6 +2573,7 @@ export default function App() {
                 setTranscriptFor(session);
               }}
               initialSection={settingsTarget}
+              initialControl={settingsControl}
               onClose={() => setSettingsOpen(false)}
             />
           )}

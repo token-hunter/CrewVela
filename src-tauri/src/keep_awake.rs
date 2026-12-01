@@ -1,4 +1,4 @@
-// 保持电脑运行：有 Agent 会话运行、多智能体控制面存活或存在已启用的
+// 保持电脑运行：有 Agent 或圆桌会话运行，或存在已启用的
 // 自动化任务时，阻止系统因空闲进入休眠。语义对齐 Electron
 // powerSaveBlocker("prevent-app-suspension")：防不了手动睡眠/合盖休眠。
 //
@@ -39,7 +39,10 @@ fn evaluate(app: &AppHandle) -> bool {
         .try_state::<crate::automation::AutomationManager>()
         .map(|manager| manager.list().iter().any(|automation| automation.enabled))
         .unwrap_or(false);
-    sessions_active || control_plane_active || automation_armed
+    let roundtable_active = app
+        .try_state::<crate::roundtable::RoundtableState>()
+        .is_some_and(|state| state.manager().is_ok_and(|manager| manager.has_active()));
+    sessions_active || control_plane_active || automation_armed || roundtable_active
 }
 
 #[cfg(target_os = "windows")]

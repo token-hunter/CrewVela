@@ -1,0 +1,771 @@
+//! Native CLI transport for one turn of a CrewVela conversation.
+//! The roundtable store owns ordering and handoff context.
+
+use crate::chat_turn_changes::{test_checks, TurnCheck};
+use crate::runtime::{self, AgentRuntimeKind};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use uuid::Uuid;
+
+const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const MAX_INPUT: usize = 512 * 1024;
+const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnMode {
+    Development,
+    Review,
+    Test(Option<TestCommand>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum TestCommand {
+    #[serde(rename = "node --test")]
+    Node,
+    #[serde(rename = "npm test")]
+    Npm,
+    #[serde(rename = "cargo test")]
+    Cargo,
+}
+
+impl TestCommand {
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Node => "node --test",
+            Self::Npm => "npm test",
+            Self::Cargo => "cargo test",
+        }
+    }
+}
+
+pub(crate) struct TurnOutput {
+    pub text: String,
+    pub native_session_id: Option<String>,
+    pub checks: Vec<TurnCheck>,
+    pub permissions_limited: bool,
+}
+
+fn supported(kind: AgentRuntimeKind) -> Result<()> {
+    ensure!(
+        matches!(
+            kind,
+            AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity
+        ),
+        "圆桌当前支持 Claude Code、Codex 和 Google Antigravity"
+    );
+    Ok(())
+}
+
+pub(crate) fn availability(kind: AgentRuntimeKind) -> Result<()> {
+    supported(kind)?;
+    crate::runtime_preferences::ensure_available(kind)?;
+    resolve_command(kind).map(|_| ())
+}
+
+fn resolve_command(kind: AgentRuntimeKind) -> Result<Command> {
+    let path = runtime::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)?;
+    if kind == AgentRuntimeKind::ClaudeCode {
+        return crate::title_summary::claude_command(&path);
+    }
+    let mut command = runtime::command_for_path(&path);
+    if kind == AgentRuntimeKind::Antigravity {
+        crate::runtime_installation::configure_managed_antigravity(&mut command, &path);
+    }
+    Ok(command)
+}
+
+fn prepare_turn(
+    command: &mut Command,
+    kind: AgentRuntimeKind,
+    prompt: &str,
+    prior_session: Option<&str>,
+    mode: TurnMode,
+) -> Result<Vec<u8>> {
+    // All three native CLIs return UUIDs. A malformed stored ID must never
+    // become a flag, shell token, or alias for the latest session.
+    if let Some(id) = prior_session {
+        ensure!(Uuid::parse_str(id).is_ok(), "原生会话 ID 无效");
+    }
+    let review = matches!(mode, TurnMode::Review | TurnMode::Test(Some(_)));
+    match kind {
+        AgentRuntimeKind::ClaudeCode => {
+            let permission = if review { "plan" } else { "acceptEdits" };
+            command.args([
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--permission-mode",
+                permission,
+            ]);
+            if let Some(id) = prior_session {
+                command.args(["--resume", id]);
+            }
+        }
+        AgentRuntimeKind::Codex => {
+            let sandbox = if review {
+                "read-only"
+            } else {
+                "workspace-write"
+            };
+            // Sandbox and color are exec options, including when the following
+            // subcommand is resume. Resume has its own --json option.
+            command.args(["exec", "--sandbox", sandbox, "--color", "never"]);
+            if let Some(id) = prior_session {
+                command.args(["resume", "--json", "--skip-git-repo-check", id, "-"]);
+            } else {
+                command.args(["--json", "--skip-git-repo-check", "-"]);
+            }
+        }
+        AgentRuntimeKind::Antigravity => {
+            let permission = if review { "plan" } else { "accept-edits" };
+            command.args([
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--sandbox",
+                "--mode",
+                permission,
+            ]);
+            if let Some(id) = prior_session {
+                command.args(["--conversation", id]);
+            }
+            // In stream-json mode agy still takes a value for --print.
+            command.arg("--print=");
+            let mut frame = serde_json::to_vec(&json!({
+                "event": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": prompt }]
+                }
+            }))?;
+            frame.push(b'\n');
+            return Ok(frame);
+        }
+        _ => supported(kind)?,
+    }
+    Ok(prompt.as_bytes().to_vec())
+}
+
+pub(crate) fn run_turn(
+    kind: AgentRuntimeKind,
+    cwd: &Path,
+    prompt: &str,
+    prior_session: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+) -> Result<TurnOutput> {
+    supported(kind)?;
+    ensure!(
+        cwd.is_absolute() && cwd.is_dir(),
+        "工作区目录不存在或无法访问"
+    );
+    ensure!(!prompt.trim().is_empty(), "请输入一条消息");
+    ensure!(
+        prompt.len() <= MAX_INPUT,
+        "本轮消息与交接上下文超过 512 KiB"
+    );
+    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
+    let _lease = crate::runtime_preferences::acquire(kind)?;
+    let command = resolve_command(kind)?;
+    run_command(
+        command,
+        kind,
+        cwd,
+        prompt,
+        prior_session,
+        mode,
+        cancelled,
+        TURN_TIMEOUT,
+    )
+}
+
+/// Run the test command explicitly selected by the user in the project.
+/// This is a local CrewVela action, independent of any provider's tool scope.
+pub(crate) fn run_project_test(
+    cwd: &Path,
+    test: TestCommand,
+    cancelled: &AtomicBool,
+) -> Result<TurnCheck> {
+    run_project_test_with_timeout(cwd, test, cancelled, TURN_TIMEOUT)
+}
+
+fn run_project_test_with_timeout(
+    cwd: &Path,
+    test: TestCommand,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<TurnCheck> {
+    ensure!(cwd.is_absolute(), "请选择有效的项目目录");
+    let root = cwd.canonicalize().context("无法打开本轮测试的项目目录")?;
+    ensure!(root.is_dir(), "本轮测试的工作区不是目录");
+    ensure!(!cancelled.load(Ordering::Acquire), "本轮项目测试已取消");
+    let mut command = project_test_command(&root, test)?;
+    command.current_dir(runtime::external_command_path(&root));
+    let output = crate::title_summary::run_cli_until_cancelled(
+        command,
+        None,
+        timeout,
+        0,
+        "CrewVela 本机测试",
+        Some(cancelled),
+    )?;
+    Ok(TurnCheck::crewvela_test(
+        test.command(),
+        output.status.code().map(i64::from),
+    ))
+}
+
+pub(crate) fn project_test_context(check: &TurnCheck) -> String {
+    let status = match check.exit_code {
+        Some(code) => format!("退出码 {code}"),
+        None => "进程未给出数值退出码".into(),
+    };
+    format!(
+        "用户已让 CrewVela 在本机项目目录运行一次 {}。实际回执为 {}。请解释这一回执，并明确测试由 CrewVela 运行。请勿再次运行命令或编辑文件。",
+        check.command, status,
+    )
+}
+
+fn project_test_command(root: &Path, test: TestCommand) -> Result<Command> {
+    let paths = project_test_paths(std::env::var_os("PATH").as_deref(), root)?;
+    let path = paths.as_os_str();
+    let node = || {
+        crate::runtime_dependencies::managed_node()
+            .and_then(|node| trusted_executable(&node, root))
+            .map(Ok)
+            .unwrap_or_else(|| global_executable("node", root, path))
+    };
+    let mut command = match test {
+        TestCommand::Node => {
+            let mut command = Command::new(node()?);
+            command.arg("--test");
+            command
+        }
+        TestCommand::Npm => {
+            #[cfg(windows)]
+            let mut command = windows_npm_command(root, path, &node)?;
+            #[cfg(not(windows))]
+            let mut command = Command::new(global_executable("npm", root, path)?);
+            command.arg("test");
+            command
+        }
+        TestCommand::Cargo => {
+            let mut command = Command::new(global_executable("cargo", root, path)?);
+            command.arg("test");
+            command
+        }
+    };
+    let program_path = Path::new(command.get_program());
+    let child_path = std::env::join_paths(
+        program_path
+            .parent()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .chain(std::env::split_paths(path)),
+    )
+    .context("无法设置本机测试的 PATH")?;
+    command.env("PATH", child_path);
+    Ok(command)
+}
+
+fn project_test_paths(path: Option<&OsStr>, root: &Path) -> Result<OsString> {
+    std::env::join_paths(
+        path.into_iter()
+            .flat_map(std::env::split_paths)
+            .filter(|path| path.is_absolute())
+            .filter_map(|path| path.canonicalize().ok())
+            .filter(|path| !path.starts_with(root))
+            .map(|path| runtime::external_command_path(&path)),
+    )
+    .context("无法解析本机测试工具的 PATH")
+}
+
+fn trusted_executable(path: &Path, root: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let path = path.canonicalize().ok()?;
+    (path.is_file() && !path.starts_with(root)).then(|| runtime::external_command_path(&path))
+}
+
+fn global_executable(name: &str, root: &Path, path: &OsStr) -> Result<PathBuf> {
+    which::which_in_global(name, Some(path))
+        .ok()
+        .and_then(|mut candidates| candidates.find_map(|path| trusted_executable(&path, root)))
+        .with_context(|| format!("在本机工具 PATH 中找不到 {name}，未运行测试"))
+}
+
+#[cfg(windows)]
+fn windows_npm_command(
+    root: &Path,
+    path: &OsStr,
+    node: &impl Fn() -> Result<PathBuf>,
+) -> Result<Command> {
+    if let Ok(executable) = global_executable("npm.exe", root, path) {
+        return Ok(Command::new(executable));
+    }
+    // Standard npm.cmd shims sit beside their own npm-cli.js. Running that
+    // entry directly avoids interpreting an installation path through cmd.exe.
+    let shim = global_executable("npm.cmd", root, path)?;
+    let entry = shim
+        .parent()
+        .and_then(|dir| trusted_executable(&dir.join("node_modules/npm/bin/npm-cli.js"), root))
+        .context("本机 npm.cmd 旁没有 npm 的 Node 入口，未运行测试")?;
+    let local_node = shim
+        .parent()
+        .and_then(|dir| trusted_executable(&dir.join("node.exe"), root));
+    let mut command = Command::new(match local_node {
+        Some(node) => node,
+        None => node()?,
+    });
+    command.arg(entry);
+    Ok(command)
+}
+
+fn run_command(
+    mut command: Command,
+    kind: AgentRuntimeKind,
+    cwd: &Path,
+    prompt: &str,
+    prior_session: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<TurnOutput> {
+    command.current_dir(cwd);
+    let input = prepare_turn(&mut command, kind, prompt, prior_session, mode)?;
+    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
+    let operation = format!("{} 圆桌回合", kind.as_str());
+    let output = crate::title_summary::run_cli_until_cancelled(
+        command,
+        Some(input),
+        timeout,
+        MAX_OUTPUT,
+        &operation,
+        Some(cancelled),
+    )?;
+    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
+    let turn =
+        parse_output(kind, &output).map_err(|error| anyhow!("{operation}失败：{error:#}"))?;
+    if let Some(previous) = prior_session {
+        ensure!(
+            turn.native_session_id.as_deref() == Some(previous),
+            "运行时返回了不同的原生会话，无法确认本轮接续"
+        );
+    }
+    Ok(turn)
+}
+
+fn failure_description(raw: &str) -> Option<&'static str> {
+    let raw = raw.to_ascii_lowercase();
+    // CLI logs may contain a prompt, file contents, environment data or
+    // credentials. Expose stable categories rather than forwarding log lines.
+    let patterns = [
+        (
+            &[
+                "401 unauthorized",
+                "authentication required",
+                "login required",
+                "not authenticated",
+                "not logged in",
+                "please log in",
+                "please login",
+                "run /login",
+                "invalid api key",
+                "invalid_api_key",
+            ][..],
+            "运行时需要登录或更新凭据",
+        ),
+        (
+            &[
+                "insufficient_quota",
+                "rate_limit",
+                "rate limit",
+                "quota exceeded",
+                "usage limit",
+                "429 too many",
+            ][..],
+            "模型额度不足或请求频率受限",
+        ),
+        (
+            &[
+                "session not found",
+                "thread not found",
+                "conversation not found",
+                "no conversation found",
+                "no saved session",
+                "no rollout found",
+                "rollout for session",
+            ][..],
+            "运行时找不到这条原生会话",
+        ),
+        (
+            &[
+                "app runtime provisioning service is unavailable",
+                "sandbox runner could not start",
+            ][..],
+            "Windows 上的 Codex 沙箱服务不可用，请先核对原生 Codex 的工作区权限",
+        ),
+        (
+            &[
+                "permission denied",
+                "permission declined",
+                "permission rejected",
+                "approval required",
+                "requires approval",
+                "denied permission",
+                "untrusted configuration",
+                "untrusted directory",
+                "untrusted workspace",
+            ][..],
+            "运行时权限或工作区信任限制了本次执行",
+        ),
+        (
+            &[
+                "model_not_found",
+                "model is not supported",
+                "unsupported model",
+            ][..],
+            "当前账号或配置无法使用所选模型",
+        ),
+        (
+            &[
+                "timed out",
+                "deadline exceeded",
+                "context deadline exceeded",
+            ][..],
+            "模型请求超时",
+        ),
+        (
+            &["context length", "context window", "prompt is too long"][..],
+            "消息与历史超出模型上下文容量",
+        ),
+        (
+            &[
+                "connection refused",
+                "failed to connect",
+                "network is unreachable",
+            ][..],
+            "运行时未能连接到服务",
+        ),
+    ];
+    patterns
+        .iter()
+        .find(|(terms, _)| terms.iter().any(|term| raw.contains(term)))
+        .map(|(_, description)| *description)
+}
+
+fn frames(bytes: &[u8]) -> impl Iterator<Item = Value> + '_ {
+    // Each supported transport is NDJSON. Non-protocol lines do not enter
+    // the result, even if a CLI prints a banner on stdout.
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+}
+
+fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
+    let mut result = None;
+    let mut failed = false;
+    let mut finished = false;
+    let mut native_id = None;
+    let mut checks = Vec::new();
+    let mut claude_commands = HashMap::new();
+    let mut permissions_limited = false;
+    let mut codex_sandbox_error = None;
+    let mut codex_file_write_failed = false;
+    for event in frames(&output.stdout) {
+        match kind {
+            AgentRuntimeKind::ClaudeCode if event["type"] == "result" => {
+                finished = event["subtype"] == "success"
+                    && event["is_error"] == false
+                    && event["num_turns"].as_u64().is_some_and(|count| count > 0);
+                failed = !finished;
+                permissions_limited |= event["permission_denials"]
+                    .as_array()
+                    .is_some_and(|denials| !denials.is_empty());
+                native_id = session_id(&event["session_id"]);
+                result = event["result"].as_str().map(str::to_owned);
+            }
+            AgentRuntimeKind::ClaudeCode if event["type"] == "assistant" => {
+                if let Some(blocks) = event["message"]["content"].as_array() {
+                    for tool in blocks.iter().filter(|tool| {
+                        tool["type"] == "tool_use"
+                            && matches!(tool["name"].as_str(), Some("Bash" | "PowerShell"))
+                    }) {
+                        if let (Some(id), Some(command)) =
+                            (tool["id"].as_str(), tool["input"]["command"].as_str())
+                        {
+                            claude_commands.insert(id.to_owned(), command.to_owned());
+                        }
+                    }
+                }
+            }
+            AgentRuntimeKind::ClaudeCode if event["type"] == "user" => {
+                let output = &event["tool_use_result"];
+                if output["stdout"].is_string() && output["interrupted"] == false {
+                    if let Some(blocks) = event["message"]["content"].as_array() {
+                        for tool in blocks.iter().filter(|tool| tool["type"] == "tool_result") {
+                            if let Some(command) = tool["tool_use_id"]
+                                .as_str()
+                                .and_then(|id| claude_commands.remove(id))
+                            {
+                                // Claude 2.1 may report actual tool stdout
+                                // without a native exit code. Preserve unknown.
+                                let code = output["exitCode"]
+                                    .as_i64()
+                                    .or_else(|| output["exit_code"].as_i64());
+                                if let Some(check) = tool_exit(&command, code) {
+                                    checks.push(check);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AgentRuntimeKind::Codex => match event["type"].as_str() {
+                Some("thread.started") => native_id = session_id(&event["thread_id"]),
+                Some("item.completed") if event["item"]["type"] == "agent_message" => {
+                    result = event["item"]["text"].as_str().map(str::to_owned);
+                }
+                Some("item.completed") if event["item"]["type"] == "command_execution" => {
+                    let item = &event["item"];
+                    if item["status"] == "failed" || item["exit_code"] == -1 {
+                        if let Some(output) = item["aggregated_output"].as_str() {
+                            if output.contains("app runtime provisioning service is unavailable")
+                                || output.contains("sandbox runner could not start")
+                            {
+                                codex_sandbox_error = failure_description(output);
+                            }
+                        }
+                    }
+                    if let (Some(command), Some(exit_code)) =
+                        (item["command"].as_str(), item["exit_code"].as_i64())
+                    {
+                        if let Some(check) = tool_exit(command, Some(exit_code)) {
+                            checks.push(check);
+                        }
+                    }
+                }
+                Some("item.completed") if event["item"]["type"] == "file_change" => {
+                    codex_file_write_failed = event["item"]["status"] == "failed";
+                }
+                Some("turn.completed") => finished = true,
+                Some("turn.failed") => failed = true,
+                _ => {}
+            },
+            AgentRuntimeKind::Antigravity if event["event"] == "result" => {
+                let frame = &event["result"];
+                finished = frame["status"] == "SUCCESS"
+                    && frame["num_turns"].as_u64().is_some_and(|count| count > 0);
+                failed = !finished;
+                permissions_limited |= frame["denied_actions"]
+                    .as_array()
+                    .is_some_and(|denials| !denials.is_empty());
+                native_id = session_id(&frame["conversation_id"]);
+                result = frame["response"].as_str().map(str::to_owned);
+            }
+            AgentRuntimeKind::Antigravity if event["event"] == "step_update" => {
+                let update = &event["step_update"];
+                let tool = &update["tool_info"];
+                if update["state"] == "DONE" && tool["name"] == "run_command" {
+                    if let (Some(command), Some(output)) = (
+                        tool["parameters"]["CommandLine"].as_str(),
+                        tool["output"].as_str(),
+                    ) {
+                        // agy's result prefixes command stdout with runner
+                        // metadata. Never treat an exit claim inside stdout as
+                        // a process status.
+                        let exit = output
+                            .split_once("\nCommand output:")
+                            .map(|(metadata, _)| metadata)
+                            .and_then(|metadata| {
+                                metadata.lines().find_map(|line| {
+                                    line.strip_prefix("Command exited with code ")
+                                        .and_then(|code| code.strip_suffix('.'))
+                                        .and_then(|code| code.parse::<i64>().ok())
+                                })
+                            });
+                        if let Some(check) = tool_exit(command, exit) {
+                            checks.push(check);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(problem) = codex_sandbox_error {
+        bail!("{problem}");
+    }
+    if codex_file_write_failed {
+        bail!("Codex 未能写入本轮文件改动，请核对工作区权限和本机 CLI 配置");
+    }
+    if permissions_limited
+        && (result.as_deref().is_none_or(|text| text.trim().is_empty()) || failed)
+    {
+        bail!("运行时拒绝了需要批准的操作，打开原生会话确认权限后重试");
+    }
+    if !output.status.success() || failed {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        bail!(
+            failure_description(&stdout)
+                .or_else(|| failure_description(&stderr))
+                .unwrap_or("运行时未能完成本轮请求")
+                .to_owned()
+                + &format!("（{}）", output.status)
+        );
+    }
+    ensure!(finished, "运行时未返回本轮完成事件");
+    let text = result
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+        .context("运行时完成后未返回可显示的答复")?;
+    ensure!(native_id.is_some(), "运行时未返回可用于继续对话的会话 ID");
+    Ok(TurnOutput {
+        text,
+        native_session_id: native_id,
+        checks: test_checks(checks.into_iter()),
+        permissions_limited,
+    })
+}
+
+fn session_id(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|id| Uuid::parse_str(id).is_ok())
+        .map(str::to_owned)
+}
+
+fn tool_exit(command: &str, exit_code: Option<i64>) -> Option<Value> {
+    let command = unwrap_test_shell(command.trim());
+    // A shell list can replace a real test exit with a later command's
+    // status. Such output cannot verify the test itself.
+    if command.contains(['&', '|', ';', '<', '>', '`', '$', '\r', '\n']) {
+        return None;
+    }
+    let mut arguments = command.split_whitespace();
+    let program = arguments
+        .next()?
+        .trim_matches(['"', '\''])
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".exe");
+    // Show the verified test runner only. Arbitrary tool arguments can include
+    // local paths and credentials and must not be echoed into the conversation.
+    let command = match program {
+        "npm" | "pnpm" | "yarn" | "cargo" if arguments.next() == Some("test") => {
+            format!("{program} test")
+        }
+        "node" if arguments.next() == Some("--test") => "node --test".into(),
+        "pytest" | "vitest" => program.into(),
+        _ => return None,
+    };
+    if arguments.any(|argument| {
+        let flag = argument
+            .trim_matches(['"', '\''])
+            .split('=')
+            .next()
+            .unwrap_or_default();
+        matches!(
+            flag,
+            "-h" | "-V"
+                | "--help"
+                | "--version"
+                | "--no-run"
+                | "--list"
+                | "--listTests"
+                | "--list-tests"
+                | "--collect-only"
+                | "--collectonly"
+                | "--co"
+                | "--dry-run"
+                | "--dryRun"
+                | "--setup-plan"
+                | "--setup-only"
+                | "--fixtures"
+                | "--fixtures-per-test"
+                | "--markers"
+                | "--passWithNoTests"
+                | "--showConfig"
+                | "--eval"
+                | "-e"
+                | "--print"
+                | "-p"
+        )
+    }) {
+        // Compiling, enumerating or displaying test help can exit successfully
+        // without running any tests.
+        return None;
+    }
+    Some(json!({
+        "status": if exit_code.is_some_and(|code| code != 0) { "failed" } else { "completed" },
+        "rawInput": { "command": command },
+        "rawOutput": { "exitCode": exit_code }
+    }))
+}
+
+fn unwrap_test_shell(command: &str) -> &str {
+    // A provider may serialize PowerShell or Bash plus the command it ran.
+    // Decode only those known wrappers, never another program's -Command arg.
+    for (separator, shells) in [
+        (" -Command ", &["pwsh", "powershell"][..]),
+        (" -lc ", &["bash", "zsh", "sh"][..]),
+    ] {
+        let Some((invocation, payload)) = command.split_once(separator) else {
+            continue;
+        };
+        let (program, arguments) = if let Some(quoted) = invocation.strip_prefix('"') {
+            let Some((program, rest)) = quoted.split_once('"') else {
+                continue;
+            };
+            (program, rest)
+        } else {
+            invocation
+                .split_once(char::is_whitespace)
+                .unwrap_or((invocation, ""))
+        };
+        let program = program
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(".exe");
+        if !shells
+            .iter()
+            .any(|shell| program.eq_ignore_ascii_case(shell))
+            || !arguments.split_whitespace().all(|argument| {
+                ["-NoProfile", "-NoLogo", "-NonInteractive"]
+                    .iter()
+                    .any(|allowed| argument.eq_ignore_ascii_case(allowed))
+            })
+        {
+            continue;
+        }
+        let payload = payload.trim();
+        if let Some(unquoted) = payload
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .or_else(|| {
+                payload
+                    .strip_prefix('\'')
+                    .and_then(|value| value.strip_suffix('\''))
+            })
+        {
+            return unquoted.trim();
+        }
+    }
+    command
+}
+
+#[cfg(test)]
+#[path = "roundtable_runtime/tests.rs"]
+mod tests;

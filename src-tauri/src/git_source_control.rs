@@ -636,7 +636,7 @@ fn normalize_branch_prefix(value: &str) -> Result<String> {
     Ok(format!("{trimmed}/"))
 }
 
-fn validated_repo_root(cwd: &Path) -> Result<PathBuf> {
+pub(crate) fn validated_repo_root(cwd: &Path) -> Result<PathBuf> {
     let cwd = cwd
         .canonicalize()
         .with_context(|| format!("工作目录不存在：{}", cwd.display()))?;

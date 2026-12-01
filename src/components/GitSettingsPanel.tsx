@@ -816,7 +816,7 @@ export function GitSourceControlPanel({
         </label>
         <label className="git-prefix-field">
           <span>{t("Worktree 分支前缀")}</span>
-          <input disabled={busy || !settingsReady} value={settings.branchPrefix} onChange={(event) => setSettings((current) => ({ ...current, branchPrefix: event.target.value }))} />
+          <input disabled={busy || !settingsReady} id="settings-git-branch-prefix" value={settings.branchPrefix} onChange={(event) => setSettings((current) => ({ ...current, branchPrefix: event.target.value }))} />
         </label>
         <button type="button" className="btn" onClick={() => void saveSettings()} disabled={busy || !settingsReady}>{t("保存设置")}</button>
         <button type="button" className="icon-button" aria-label={t("刷新 Git 状态")} onClick={() => void refresh()} disabled={busy || !workspaceReady}>
@@ -1247,7 +1247,7 @@ export function GitSettingsPanel({
               {t("Worktree 分支前缀")}
               <input
                 disabled={controlsDisabled}
-                value={settings.branchPrefix}
+                id="settings-git-branch-prefix" value={settings.branchPrefix}
                 onChange={(event) => updateSettings((current) => ({ ...current, branchPrefix: event.target.value }))}
                 placeholder="crewvela/"
               />
@@ -1316,7 +1316,7 @@ export function GitSettingsPanel({
             <div className="git-prefix-control">
               <input
                 disabled={controlsDisabled}
-                value={settings.branchPrefix}
+                id="settings-git-branch-prefix" value={settings.branchPrefix}
                 onChange={(event) => updateSettings((current) => ({ ...current, branchPrefix: event.target.value }))}
                 placeholder="crewvela/"
               />

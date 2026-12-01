@@ -1,14 +1,18 @@
 # CrewVela Privacy Policy
 
-Last updated December 1, 2026. This notice describes how the current CrewVela application handles data. Connected agent CLIs, model providers, and tools have their own data practices.
+Last updated December 2, 2026. This notice describes how the current CrewVela application handles data. Connected agent CLIs, model providers, and tools have their own data practices.
 
 ## Local application records
 
 CrewVela stores settings, session indexes, workspace state, automation tasks, and run records in the application data directory and local interface storage. Depending on the session type, records may include prompts, replies, tool output, paths, and runtime errors. Context and usage displays may also save structured state locally.
 
+Roundtable stores tasks, participant replies, execution states and available per-turn file changes in `roundtable.db` in the local configuration directory. Unsent drafts and workspace layouts are stored locally by the desktop webview. Each CLI manages its own native sessions.
+
 ## Agents, models, and tools
 
 CrewVela uses agent CLIs installed or configured on your device. Task content, project context, and tool requests are sent to the relevant agent or service based on the action and the runtime you select. Whether model requests go to a remote service, and how that service retains or uses content, depends on the configuration and policies of the CLI, model provider, and tools. CrewVela does not offer a global control for these services' training or data retention practices.
+
+When you switch the primary agent, address several participants or start a collaborative run, CrewVela sends the task and a bounded conversation history to the selected runtime. Review and test steps may also receive earlier participants’ results and file changes. When you explicitly select a local project test for a turn, the command name and actual exit status can be used to report the outcome to participating agents.
 
 Browser control, Skills, and other connected tools may access websites, project files, or external services. Review the permissions and trust settings of your tools and agents. Manage application records and native CLI history separately.
 

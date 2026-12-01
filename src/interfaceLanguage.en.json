@@ -1768,5 +1768,18 @@
   "应用数据和 CLI 原生历史可单独查看和清理。": "App data and native CLI history can be reviewed and cleared separately.",
   "以下旧版自动化保留在本机，当前版本不执行。": "These older automations stay on this device and cannot run in this version.",
   "此自动化使用了已停用的目标，无法编辑。": "This automation uses a retired target and cannot be edited.",
-  "请选择新建会话或指定会话": "Choose a new or existing session."
+  "请选择新建会话或指定会话": "Choose a new or existing session.",
+  "圆桌对话": "Roundtable",
+  "独立会话与终端": "Standalone sessions and terminals",
+  "新对话": "New conversation",
+  "搜索项目文件或设置": "Search project files or settings",
+  "匹配的设置项": "Matching controls",
+  "此选项在当前配置下不可用": "This control is unavailable with the current settings",
+  "正在搜索项目文件…": "Searching project files\u2026",
+  "已达到搜索上限，请输入更具体的路径": "Search limit reached. Enter a more specific path.",
+  "代理例外地址": "Proxy exceptions",
+  "启用 Google Antigravity": "Enable Google Antigravity",
+  "Git 分支前缀": "Git branch prefix",
+  "启用 Codex CLI": "Enable Codex CLI",
+  "启用 Claude Code": "Enable Claude Code"
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 export interface SwitchProps {
+  id?: string;
   className: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -20,6 +21,7 @@ export interface SwitchProps {
 }
 
 export function Switch({
+  id,
   className,
   checked,
   onChange,
@@ -36,6 +38,7 @@ export function Switch({
     <Wrapper className={className} aria-label={label} title={title}>
       {childrenPosition === "before" ? children : null}
       <input
+        id={id}
         type="checkbox"
         role="switch"
         aria-checked={checked}
