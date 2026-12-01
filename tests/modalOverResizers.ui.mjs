@@ -10,6 +10,7 @@ try {
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto(`${base}/?ui-preview=1`);
+  await page.getByRole("button", { name: "独立会话与终端", exact: true }).click();
   await page.waitForSelector(".unified-sidebar-settings-button");
 
   // 在 selector 对应元素与 container 的重叠区域沿拖拽条中线取样，返回被拖拽条截获的点数。

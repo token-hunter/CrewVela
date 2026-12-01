@@ -31,7 +31,6 @@ async function geometry(page) {
       frame: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       navHeight: nav.getBoundingClientRect().height,
       navScrollHeight: nav.scrollHeight,
-      railRight: document.querySelector(".sidebar.unified-sidebar").getBoundingClientRect().right,
       navEntriesHeight: buttons.at(-1).getBoundingClientRect().bottom - buttons[0].getBoundingClientRect().top,
       navTop: nav.getBoundingClientRect().top,
       buttonHeights: buttons.map(el => el.getBoundingClientRect().height),
@@ -46,11 +45,13 @@ async function geometry(page) {
 }
 
 function compare(actual, baseline, label, size) {
-  const left = size.width <= 1000 ? 0 : actual.railRight;
-  near(actual.frame.x, left, label + ": settings begin beside the visible project rail");
-  near(actual.frame.y, 44, label + ": window title bar remains accessible");
-  near(actual.frame.width, size.width - left, label + ": workspace width");
-  near(actual.frame.height, size.height - 44, label + ": workspace height");
+  const margin = size.width <= 720 ? 8 : size.width <= 1000 ? 16 : 32;
+  const width = Math.min(1280, size.width - 2 * margin);
+  const height = Math.min(900, size.height - 2 * margin);
+  near(actual.frame.x, (size.width - width) / 2, label + ": centered horizontally");
+  near(actual.frame.y, (size.height - height) / 2, label + ": centered vertically");
+  near(actual.frame.width, width, label + ": dialog width");
+  near(actual.frame.height, height, label + ": dialog height");
   assert.ok(actual.documentOverflow <= 1, `${label}: document horizontal overflow`);
   assert.ok(actual.contentOverflow <= 1, `${label}: content horizontal overflow`);
   for (const key of ["navHeight", "navScrollHeight", "navEntriesHeight", "navTop", "firstButtonTop", "titleFontSize", "titleTop", "bodyPaddingTop"]) {
@@ -93,6 +94,17 @@ try {
       await search.fill("");
       compare(await geometry(page), baseline, label + "/筛选后导航", size);
       await page.screenshot({ path: output + "/" + label + "-navigation.png", animations: "disabled" });
+      await page.mouse.click(3, size.height / 2);
+      await nav.waitFor({ state: "detached" });
+      await page.getByRole("button", { name: "独立会话与终端", exact: true }).click();
+      const trigger = page.getByRole("button", { name: "设置", exact: true });
+      await trigger.click();
+      await nav.waitFor();
+      const standalone = await geometry(page);
+      compare(standalone, standalone, label + "/独立会话", size);
+      await page.keyboard.press("Escape");
+      await nav.waitFor({ state: "detached" });
+      assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
       assert.deepEqual(errors, [], `${label}: no page errors`);
       console.log(`CHECKED ${label}: settings navigation, category search and focus`);
       await context.close();

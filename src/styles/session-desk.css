@@ -116,35 +116,7 @@
 }
 .desk-font-row span { color: var(--text-dim); }
 
-.session-desk-shell .settings-native-overlay {
-  padding: 0;
-  padding-inline-start: var(--left-sidebar-width);
-  padding-top: 44px;
-  background: transparent;
-}
-.session-desk-shell.sidebar-collapsed .settings-native-overlay { padding-inline-start: 0; }
-.session-desk-shell .settings-native-overlay > .settings-dialog.settings-native {
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  max-width: none;
-  grid-template: 48px minmax(0, 1fr) / clamp(162px, 15vw, 222px) minmax(0, 1fr);
-  border-radius: 0;
-  border: 0;
-  box-shadow: none;
-}
-.session-desk-shell .settings-native .settings-window-header { padding-inline: 22px; }
-.session-desk-shell .settings-native .settings-nav { border-right: 1px solid var(--border); }
-.session-desk-shell .settings-native .settings-nav-item.active { background: var(--desk-selection); }
-.session-desk-shell .settings-native .settings-content .settings-heading h2 { font-family: var(--display-font); }
-
-@media (max-width: 1000px) {
-  .session-desk-shell .settings-native-overlay { padding-inline-start: 0; }
-}
 @media (max-width: 680px) {
-  .session-desk-shell .settings-native-overlay > .settings-dialog.settings-native {
-    grid-template-columns: 62px minmax(0, 1fr);
-  }
   .session-desk-shell .desk-session-heading { padding: 10px 14px; }
 }
 
@@ -156,12 +128,10 @@
 .roundtable-rail button:last-child { margin-top:auto; }
 .roundtable-home-button { margin:10px 12px 0; padding:8px 10px; display:flex; gap:9px; align-items:center; border:1px solid var(--border); border-radius:7px; background:var(--bg-elev); color:var(--text); }
 .roundtable-shell .terminal-wrap { display:flex; flex-direction:column; }
-.session-desk-shell.roundtable-shell .settings-native-overlay { padding-inline-start:58px; }
 @media(max-width:680px) {
   .app-shell.session-desk-shell.roundtable-shell { grid-template-columns:42px minmax(0,1fr); }
   .roundtable-rail { padding-inline:2px; }
   .roundtable-rail button { width:34px; }
-  .session-desk-shell.roundtable-shell .settings-native-overlay { padding-inline-start:0; }
 }
 
 .roundtable-wordmark { display:inline-flex; align-items:center; gap:12px; padding:0 14px 0 10px; font:600 15px/1 var(--display-font); color:var(--text); white-space:nowrap; }
