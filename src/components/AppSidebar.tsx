@@ -256,7 +256,6 @@ export function AppSidebar(props: Props) {
   return (
     <aside className="sidebar unified-sidebar">
       <header className="unified-sidebar-header" data-tauri-drag-region>
-        <span className="desk-wordmark" data-tauri-drag-region><img src={new URL("../../src-tauri/icons/32x32.png", import.meta.url).href} alt="" />CrewVela</span>
         <div className="unified-sidebar-header-actions">
           <button
             ref={toolsButtonRef}

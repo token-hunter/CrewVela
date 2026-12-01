@@ -20,26 +20,13 @@
 .session-desk-shell .unified-sidebar-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 44px;
   height: 44px;
   padding: 0 10px 0 16px;
-  gap: 6px;
   border-bottom: 1px solid var(--border);
 }
 
-.desk-wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font: 650 16px/1.2 var(--display-font);
-  letter-spacing: -.035em;
-  white-space: nowrap;
-}
-
-.desk-wordmark img { width: 24px; height: 24px; }
-.session-desk-shell .unified-sidebar-header-actions { margin-left: auto; }
+.session-desk-shell .unified-sidebar-header-actions { width: auto; }
 .session-desk-shell .unified-sidebar-view-switch { display: inline-flex; }
 .session-desk-shell .sidebar-new-session-row { padding: 16px 12px 8px; }
 .session-desk-shell .sidebar-new-session-button {
