@@ -1,7 +1,7 @@
 {
   "name": "crewvela",
   "private": true,
-  "version": "0.1.7-beta.20261201",
+  "version": "0.1.8-beta.20261201",
   "type": "module",
   "scripts": {
     "dev": "vite",
