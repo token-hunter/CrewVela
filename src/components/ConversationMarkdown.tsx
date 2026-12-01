@@ -1,10 +1,10 @@
 import { Children, isValidElement, useState, type ReactNode } from "react";
-import Markdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { defaultUrlTransform } from "react-markdown";
 import type { Element, Root, RootContent } from "hast";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { mentionTextSegments } from "../multiAgentMention";
 import { ConversationMessageCopy } from "./ConversationMessageCopy";
+import { MarkdownBody } from "./MarkdownBody";
 import { ConversationArtifactLink, conversationArtifactPath, type OpenConversationArtifact } from "./ConversationArtifactLink";
 
 function artifactLabel(node: RootContent): string {
@@ -62,9 +62,9 @@ export function ConversationMarkdown({ body, mentionTokens, onOpenArtifact, arti
     return path && onOpenArtifact ? <ConversationArtifactLink path={path} onOpen={onOpenArtifact}>{children}</ConversationArtifactLink> : null;
   };
   return <div className={artifactsOnly ? "conversation-artifacts" : "conversation-message-body conversation-markdown"}>
-    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={artifactsOnly ? [keepArtifactLinks] : undefined}
+    <MarkdownBody rehypePlugins={artifactsOnly ? [keepArtifactLinks] : undefined}
       urlTransform={url => onOpenArtifact && conversationArtifactPath(url) ? url : defaultUrlTransform(url)}
-      skipHtml components={{
+      components={{
       p: ({ children, node }) => {
         const nodes = node?.children.filter(child => child.type !== "text" || child.value.trim());
         const onlyArtifacts = onOpenArtifact && nodes?.length && nodes.every(child => !!localArtifactPath(child));
@@ -89,7 +89,7 @@ export function ConversationMarkdown({ body, mentionTokens, onOpenArtifact, arti
           <pre>{children}</pre>
         </div>;
       },
-    }}>{body}</Markdown>
+    }}>{body}</MarkdownBody>
     {error && <p className="conversation-link-error" role="alert">{error}</p>}
   </div>;
 }

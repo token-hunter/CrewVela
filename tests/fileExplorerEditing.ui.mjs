@@ -144,5 +144,60 @@ try {
   await page.screenshot({ path: "output/playwright/file-explorer-conflict.png", fullPage: true });
   assert.deepEqual(runtimeErrors, []);
   await page.screenshot({ path: "output/playwright/file-explorer-editing.png", fullPage: true });
-  console.log("PASS: file/search/root draft retention, confirmation, save isolation and failure recovery, directory/search races");
+
+  // The file panel shares the chat parser while resolving document links within the workspace.
+  const badge = "https://example.test/badge.png";
+  await page.route("https://example.test/**", route => route.request().url() === badge
+    ? route.fulfill({ path: "src/assets/agent-codex.png", contentType: "image/png" }) : route.abort());
+  const readMarkdown = async theme => {
+    await page.goto(new URL(`/tests/fixtures/file-explorer-editing-ui.html?markdown=1&theme=${theme}`, baseUrl).href);
+    await page.getByRole("button", { name: "docs", exact: true }).click();
+    await row("交付说明.md").click();
+    await page.getByRole("heading", { level: 1, name: "交付说明" }).waitFor();
+  };
+  await readMarkdown("dark");
+  const preview = page.locator(".file-preview-markdown");
+  assert.equal(await preview.locator("strong").getByText("四个测试产物", { exact: true }).count(), 1);
+  assert.equal(await preview.locator("code").getByText("artifact-demo/", { exact: true }).count(), 1);
+  assert.equal(await preview.locator("pre code.language-sh").textContent(), "node --test tests/artifact-demo.test.cjs\n");
+  await preview.getByRole("table").getByRole("cell", { name: "筛选清单.csv", exact: true }).waitFor();
+  assert.equal(await preview.locator("ul li ul li").textContent(), "可在 CrewVela 内打开");
+  const localImage = preview.getByRole("img", { name: "本地截图" });
+  const remoteImage = preview.getByRole("img", { name: "远程徽章" });
+  await localImage.scrollIntoViewIfNeeded();
+  await remoteImage.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".file-preview-markdown img")).length === 2
+    && Array.from(document.querySelectorAll(".file-preview-markdown img")).every(img => img.complete && img.naturalWidth > 0));
+  assert.equal(await preview.getByRole("link", { name: /越界文件|脚本链接/ }).count(), 0);
+  assert.equal(await preview.getByRole("img", { name: /越界图片|原始 HTML 图片/ }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.fileExplorerMock.calls.filter(call => call.command === "workspace_media_path")
+    .map(call => call.args)), [{ root: "A", relativePath: "media/overview one.png" }]);
+  await preview.evaluate(element => { element.scrollTop = 0; });
+  const darkText = await preview.evaluate(element => getComputedStyle(element).color);
+  await page.screenshot({ path: "output/playwright/file-markdown-dark.png" });
+  await preview.getByRole("link", { name: "项目主页" }).click();
+  assert.ok(await page.evaluate(() => window.fileExplorerMock.calls.some(call =>
+    call.command === "plugin:opener|open_url" && call.args.url === "https://example.test/project")));
+  await preview.getByRole("link", { name: "打开不存在的文件" }).click();
+  await preview.getByRole("alert").getByText(/文件不存在/).waitFor();
+  await preview.getByRole("link", { name: "查看详细说明" }).click();
+  assert.ok(await preview.evaluate(element => element.scrollTop > 0));
+  await preview.getByRole("link", { name: "打开操作指南" }).click();
+  await preview.getByRole("heading", { name: "使用方法", exact: true }).waitFor();
+  assert.ok(await preview.evaluate(element => element.scrollTop > 0));
+  assert.equal(await page.locator(".file-preview-file-line strong").textContent(), "操作指南.markdown");
+
+  await page.setViewportSize({ width: 420, height: 780 });
+  await readMarkdown("light");
+  assert.notEqual(await preview.evaluate(element => getComputedStyle(element).color), darkText);
+  assert.ok(await preview.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await page.screenshot({ path: "output/playwright/file-markdown-light.png" });
+  await page.getByRole("button", { name: "编辑文件", exact: true }).click();
+  const markdownEditor = page.getByRole("textbox", { name: "编辑 交付说明.md", exact: true });
+  await markdownEditor.fill("# 编辑后的交付说明\n\n**已保存**");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await preview.getByRole("heading", { name: "编辑后的交付说明" }).waitFor();
+  assert.equal(await preview.locator("strong").textContent(), "已保存");
+  assert.deepEqual(runtimeErrors, []);
+  console.log("PASS: file editing and race recovery, Markdown formatting, links, local and remote images, light and dark previews");
 } finally { await browser.close(); }

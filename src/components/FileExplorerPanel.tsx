@@ -34,6 +34,7 @@ import {
   type FilePreviewSettings,
 } from "../filePreviewSettings";
 import { fileDisplayKind, knownFilePreviewKind } from "../fileTypes";
+import { MarkdownFilePreview } from "./MarkdownFilePreview";
 
 export interface WorkspaceFileEntry {
   name: string;
@@ -104,41 +105,14 @@ function highlightedLine(line: string): ReactNode[] {
   });
 }
 
-function MarkdownPreview({ content }: { content: string }) {
-  const nodes: ReactNode[] = [];
-  let code: string[] | null = null;
-  for (const [index, line] of content.split(/\r?\n/).entries()) {
-    if (line.startsWith("```")) {
-      if (code) {
-        nodes.push(<pre key={`code-${index}`}><code>{code.join("\n")}</code></pre>);
-        code = null;
-      } else code = [];
-      continue;
-    }
-    if (code) {
-      code.push(line);
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
-    if (heading) {
-      const Tag = `h${heading[1].length}` as keyof JSX.IntrinsicElements;
-      nodes.push(<Tag key={index}>{heading[2]}</Tag>);
-    } else if (/^[-*]\s+/.test(line)) {
-      nodes.push(<li key={index}>{line.replace(/^[-*]\s+/, "")}</li>);
-    } else if (line.trim()) {
-      nodes.push(<p key={index}>{line}</p>);
-    }
-  }
-  if (code) nodes.push(<pre key="code-tail"><code>{code.join("\n")}</code></pre>);
-  return <article className="file-preview-markdown">{nodes}</article>;
-}
-
 export function FileExplorerPanel({ root, active, openFile }: Props) {
   const [children, setChildren] = useState<Record<string, WorkspaceFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<WorkspaceFileEntry | null>(null);
   const [content, setContent] = useState("");
+  const [markdownSource, setMarkdownSource] = useState<string | null>(null);
+  const [markdownAnchor, setMarkdownAnchor] = useState<string>();
   const [mediaUrl, setMediaUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
@@ -159,6 +133,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
   const selectedRef = useRef(selected);
   const rootRef = useRef(root);
   const previewLoadRef = useRef(0);
+  const markdownNavigationRef = useRef(0);
   const rootGenerationRef = useRef(0);
   const directoryRequestsRef = useRef(new Map<string, number>());
   const draftsRef = useRef(new Map<string, { content: string; draft: string; error?: string }>());
@@ -225,6 +200,8 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     setDraft("");
     setSaving(Boolean(root && restored && pendingSavesRef.current.has(fileKey(root, restored.relativePath))));
     setContent("");
+    setMarkdownSource(null);
+    setMarkdownAnchor(undefined);
     setMediaUrl("");
     setError(null);
     setTreeError(null);
@@ -249,6 +226,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     selectedRef.current = openFile;
     selectionsRef.current.set(root, openFile);
     setSelected(openFile);
+    setMarkdownAnchor(undefined);
     setQuery("");
     scrollToOpenFileRef.current = true;
 
@@ -273,6 +251,7 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     const loadId = ++previewLoadRef.current;
     const kind = previewKind(selected);
     setContent("");
+    setMarkdownSource(null);
     setMediaUrl("");
     setCodeQuery("");
     setZoom(1);
@@ -282,7 +261,11 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     setDraft(savedDraft?.draft ?? "");
     setSaving(pendingSavesRef.current.has(key));
     setError(savedDraft?.error ?? null);
-    if (savedDraft) { setContent(savedDraft.content); return; }
+    if (savedDraft) {
+      setContent(savedDraft.content);
+      if (kind === "markdown") setMarkdownSource(key);
+      return;
+    }
     if (!settings[kind]) return;
     const load = async () => {
       try {
@@ -297,7 +280,10 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
             root,
             relativePath: selected.relativePath,
           });
-          if (!cancelled && loadId === previewLoadRef.current) setContent(text);
+          if (!cancelled && loadId === previewLoadRef.current) {
+            setContent(text);
+            if (kind === "markdown") setMarkdownSource(key);
+          }
         }
       } catch (reason) {
         if (!cancelled && loadId === previewLoadRef.current) setError(String(reason));
@@ -338,14 +324,29 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     if (!expanded.has(entry.relativePath)) void loadDirectory(entry.relativePath);
   };
 
-  const selectFile = (entry: WorkspaceFileEntry) => {
+  const selectFile = useCallback((entry: WorkspaceFileEntry, anchor?: string) => {
     if (!root || selected?.relativePath === entry.relativePath) return;
     ++previewLoadRef.current;
     selectedRootRef.current = root;
     selectedRef.current = entry;
     selectionsRef.current.set(root, entry);
     setSelected(entry);
-  };
+    setMarkdownAnchor(anchor);
+  }, [root, selected]);
+
+  const openMarkdownLink = useCallback(async (path: string, anchor?: string) => {
+    if (!root || !selected || path === selected.relativePath) return;
+    const request = ++markdownNavigationRef.current;
+    const generation = previewLoadRef.current;
+    const current = () => markdownNavigationRef.current === request && previewLoadRef.current === generation
+      && rootRef.current === root && selectedRef.current === selected;
+    try {
+      const entry = await invoke<WorkspaceFileEntry>("workspace_resolve_terminal_file", { root, path });
+      if (current()) selectFile(entry, anchor);
+    } catch (reason) {
+      if (current()) throw reason;
+    }
+  }, [root, selected, selectFile]);
 
   const renderEntries = (relativePath: string, depth = 0): ReactNode => (
     (visibleChildren[relativePath] ?? []).map((entry) => (
@@ -410,6 +411,8 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
     selectedRef.current = null;
     setSelected(null);
     setContent("");
+    setMarkdownSource(null);
+    setMarkdownAnchor(undefined);
     setMediaUrl("");
     setError(null);
     setCodeQuery("");
@@ -598,8 +601,10 @@ export function FileExplorerPanel({ root, active, openFile }: Props) {
               <iframe className="file-preview-frame" title={selected.name} src={mediaUrl} />
             ) : kind === "html" ? (
               <iframe key={mediaVersion} className="file-preview-frame" title={selected.name} src={mediaUrl} sandbox="" />
-            ) : kind === "markdown" ? (
-              <MarkdownPreview content={content} />
+            ) : kind === "markdown" && root ? (
+              <MarkdownFilePreview key={fileKey(root, selected.relativePath)} root={root} path={selected.relativePath}
+                anchor={markdownAnchor} content={markdownSource === fileKey(root, selected.relativePath) ? content : ""}
+                onOpen={openMarkdownLink} />
             ) : kind === "binary" ? (
               <EmptyState
                 className="file-preview-empty"
