@@ -1,17 +1,9 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { FileText, GitDiff, Globe, SidebarSimple } from "@phosphor-icons/react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from "react";
+import { SidebarSimple } from "@phosphor-icons/react";
 import type { ArtifactRecord } from "../types";
 import { useTranslation } from "../useInterfaceLanguage";
-import { BrowserPanel } from "./BrowserPanel";
-import { FileExplorerPanel } from "./FileExplorerPanel";
-import { CommitDiffContent } from "./FormalConversationPlan";
-
-const tools = [
-  { id: "changes", label: "改动", Icon: GitDiff },
-  { id: "files", label: "文件", Icon: FileText },
-  { id: "browser", label: "浏览器", Icon: Globe },
-] as const;
-export type CollaborationWorkspaceTool = typeof tools[number]["id"];
+import { WorkspaceToolPanel, workspaceTools, type WorkspaceTool } from "./WorkspaceToolPanel";
+export type CollaborationWorkspaceTool = WorkspaceTool;
 
 const WIDTH_KEY = "crewvela-collaboration-tools-width";
 const MIN_WIDTH = 252;
@@ -28,21 +20,26 @@ function widthRange(panel: HTMLElement) {
   return { min: Math.min(MIN_WIDTH, max), max };
 }
 
-export function CollaborationWorkspaceTools({ active, visible, tab, root, artifact, onTab, onClose }: {
+export function CollaborationWorkspaceTools({ active, visible, tab, root, artifact, onTab, onClose, commitHeadingRef }: {
   active: boolean;
   visible: boolean;
   tab: CollaborationWorkspaceTool;
   root: string | null;
   artifact?: ArtifactRecord;
+  commitHeadingRef: Ref<HTMLHeadingElement>;
   onTab: (value: CollaborationWorkspaceTool) => void;
   onClose: () => void;
 }) {
   const t = useTranslation();
   const [browserId] = useState(() => crypto.randomUUID());
-  const [browserMounted, setBrowserMounted] = useState(tab === "browser");
+  const [visitedTools, setVisitedTools] = useState(() => new Set([tab]));
   const [preferredWidth, setPreferredWidth] = useState(loadWidth);
   const [size, setSize] = useState({ width: MIN_WIDTH, min: MIN_WIDTH, max: MIN_WIDTH });
   const panel = useRef<HTMLElement>(null);
+  const selectors = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (visible) selectors.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab, visible]);
   const drag = useRef<{ pointerId: number; startX: number; width: number; preference: number | null } | null>(null);
   useLayoutEffect(() => {
     const node = panel.current;
@@ -103,27 +100,20 @@ export function CollaborationWorkspaceTools({ active, visible, tab, root, artifa
         saveWidth(clamp(width + (event.key === "ArrowLeft" ? 24 : -24)));
       }} />
     <div className="team-workspace-tools-tabs">
-      {tools.map(({ id, label, Icon }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => {
-        if (id === "browser") setBrowserMounted(true);
+      <div className="team-workspace-tool-selectors" ref={selectors}>{workspaceTools.map(({ id, label, Icon }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => {
+        setVisitedTools(current => current.has(id) ? current : new Set([...current, id]));
         onTab(id);
       }}>
         <Icon size={16} aria-hidden="true" />{t(label)}
-      </button>)}
+      </button>)}</div>
       <button type="button" className="team-workspace-tools-close" aria-label={t("收起协作工作面板")} onClick={onClose}>
         <SidebarSimple size={17} aria-hidden="true" />
       </button>
     </div>
-    {tab === "changes" && <div className="team-workspace-tool-content">
-      {artifact ? <>
-        <p className="team-workspace-commit">{t("提交")} <code title={artifact.contentHash ?? undefined}>{artifact.contentHash?.slice(0, 12)}</code></p>
-        <CommitDiffContent key={artifact.id} artifact={artifact} files />
-      </> : <p>{t("本话题暂无可查看的提交")}</p>}
-    </div>}
-    {tab === "files" && <div className="team-workspace-tool-content team-workspace-tool-files">
-      <FileExplorerPanel root={root} active={active && visible} />
-    </div>}
-    {browserMounted && <div className="team-workspace-tool-content team-workspace-tool-browser" hidden={tab !== "browser"}>
-      <BrowserPanel panelId={browserId} active={active && visible && tab === "browser"} />
-    </div>}
+    {workspaceTools.filter(({ id }) => tab === id || (id !== "changes" && visitedTools.has(id))).map(({ id }) =>
+      <div className={`team-workspace-tool-content team-workspace-tool-${id}`} key={id} hidden={tab !== id}>
+        <WorkspaceToolPanel tool={id} root={root} scoped active={active && visible && tab === id}
+          artifact={artifact} browserId={browserId} commitHeadingRef={commitHeadingRef} />
+      </div>)}
   </aside>;
 }

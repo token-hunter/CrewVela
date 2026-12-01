@@ -1,5 +1,5 @@
+import { CommitDiffContent } from "./WorkspaceChangesPanel";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { CaretRight, GitCommit, Play, Robot } from "@phosphor-icons/react";
 import type { ApprovalRecord, ArtifactRecord, ConversationExecutionPlan, ConversationMessage, MultiAgentSnapshot } from "../types";
 import { TASK_STATUS, CONVERSATION_STATUS } from "../collaborationConversation";
@@ -48,41 +48,6 @@ export function CommitDiff({ artifact, onShowDiff }: { artifact: ArtifactRecord;
       <summary>{t("查看改动")}</summary>
       {open && <CommitDiffContent artifact={artifact} />}
     </details>;
-}
-
-export function CommitDiffContent({ artifact, files = false }: { artifact: ArtifactRecord; files?: boolean }) {
-  const t = useTranslation();
-  const { uri, contentHash } = artifact;
-  const [diff, setDiff] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [selectedFile, setSelectedFile] = useState(0);
-  useEffect(() => {
-    if (diff !== null || error) return;
-    let current = true;
-    void invoke<string>("git_diff", { cwd: uri, path: null, area: "commit", base: contentHash })
-      .then(value => { if (current) setDiff(value); })
-      .catch(reason => { if (current) setError(String(reason)); });
-    return () => { current = false; };
-  }, [uri, contentHash, diff, error]);
-  if (error) return <div role="alert">{error} <button type="button" onClick={() => setError("")}>{t("重试")}</button></div>;
-  if (diff === null) return <p role="status">{t("正在读取提交差异…")}</p>;
-  if (!diff || !files) return <pre>{diff || t("此提交没有文件差异")}</pre>;
-  const patches = diff.split(/(?=^diff --git )/mu).filter(Boolean);
-  const filename = (patch: string) => {
-    const header = patch.split(/^@@/mu, 1)[0];
-    const destination = /^(?:rename|copy) to (.+)$/mu.exec(header)?.[1];
-    if (destination) return destination;
-    const paths = [...header.matchAll(/^(?:\+\+\+|---) (\S[^\r\n]*)/gmu)]
-      .map(match => match[1].trim()).filter(path => path !== "/dev/null");
-    const path = paths[paths.length - 1] ?? /^diff --git .+ ("?b\/[^\r\n]+)$/mu.exec(header)?.[1];
-    return path?.replace(/^"(.*)"$/u, "$1").replace(/^[ab]\//u, "") ?? t("改动详情");
-  };
-  return <div className="team-workspace-diff">
-    <div className="team-workspace-changed-files">{patches.map((patch, index) =>
-      <button type="button" key={index} aria-pressed={selectedFile === index} onClick={() => setSelectedFile(index)}>{filename(patch)}</button>)}</div>
-    <pre><code>{(patches[selectedFile] ?? diff).split("\n").map((line, index) => <span
-      key={index} data-line={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : undefined}>{line || "\u00a0"}</span>)}</code></pre>
-  </div>;
 }
 
 export function FormalConversationPlan({

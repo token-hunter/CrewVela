@@ -12,9 +12,9 @@ const control = readFileSync(new URL("../src/components/ControlSidebar.tsx", imp
 test("访问过的右侧面板保持挂载，关闭只隐藏外壳", () => {
   assert.match(app, /mountedRightSidebarTabs/);
   assert.match(app, /right-sidebar-panel/);
-  assert.match(app, /memo\(GitSourceControlPanel\)/);
-  assert.match(app, /memo\(FileExplorerPanel\)/);
-  assert.match(app, /\[\.\.\.mountedRightSidebarTabs\]\.filter\(tab => sidebarTabKind\(tab\) === "files"\)\.map\(tab => \(/);
+  assert.match(app, /<WorkspaceToolPanel tool="git"/);
+  assert.match(app, /<WorkspaceToolPanel tool="files"/);
+  assert.match(app, /\[\.\.\.mountedRightSidebarTabs\]\.filter\(tab => sidebarTabKind\(tab\) === "files"\)\.map/);
   assert.match(app, /<div key=\{tab\} className=\{`right-sidebar-panel\$\{activeRightSidebarTab === tab/);
   // 快照守卫随轮询逻辑搬入 useSessionData hook。
   assert.match(sessionData, /sameSessionSnapshot/);

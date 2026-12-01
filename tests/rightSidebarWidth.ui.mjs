@@ -22,9 +22,13 @@ try {
   await page.waitForTimeout(250);
   const initial = await width();
   const labels = ["开始"];
-  for (const [menu, label] of [["工作区文件", "文件"], ["源代码控制", "Git"], ["多智能体", "多智能体"], ["浏览器", "浏览器"], ["新建 PowerShell 终端", "PowerShell"], ["新建 CMD 终端", "CMD"]]) {
+  for (const [menu, label] of [["工作区改动", "改动"], ["工作区文件", "文件"], ["源代码控制", "Git"], ["多智能体", "多智能体"], ["浏览器", "浏览器"], ["新建 PowerShell 终端", "PowerShell"], ["新建 CMD 终端", "CMD"]]) {
     await sidebar.getByRole("button", { name: "新建工作面板标签", exact: true }).click();
     await sidebar.getByRole("menuitem", { name: menu, exact: true }).click();
+    if (label === "多智能体") {
+      await equalWidth(await workspaceWidth(), "open full collaboration workspace");
+      await sidebar.getByRole("button", { name: "返回辅助栏", exact: true }).click();
+    }
     await equalWidth(initial, `open ${label}`);
     labels.push(label);
   }
@@ -39,6 +43,7 @@ try {
   assert.ok(Math.abs(resized - initial - 120) < 2, "drag changes the shared width");
   for (const label of labels) {
     await sidebar.getByRole("tab", { name: label, exact: true }).click();
+    if (label === "多智能体") await sidebar.getByRole("button", { name: "返回辅助栏", exact: true }).click();
     await equalWidth(resized, `switch ${label}`);
   }
   await separator.focus();

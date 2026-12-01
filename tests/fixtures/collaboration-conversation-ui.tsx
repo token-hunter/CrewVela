@@ -330,6 +330,14 @@ const mock = {
       return structuredClone(result);
     }
     if (command === "ma_snapshot") { const result=snapshot(args.projectId); result.defaultReplyAgentId=sessionStorage.getItem(`fixture.reply-preference.${args.projectId}`); if((params.get("activity")==="1" || workQueueFixture || formalApprovals)&&args.projectId==="A"){result.runtimeEvents=activityEvents;result.approvals=activityApprovals;result.artifacts=formalArtifacts;} if(resumedDelivery && args.projectId==="A")result.approvals=[resumedDelivery]; if(params.has("logs-only"))result.runLogs=[]; return structuredClone(result); }
+    if (command === "git_status" && params.has("team-auto")) return {
+      entries: [
+        { path: "local.txt", staged: true, unstaged: true, untracked: false },
+        { path: "new.txt", untracked: true },
+      ],
+      committedEntries: [],
+    };
+    if (command === "git_diff" && params.has("team-auto") && args.area !== "commit") return `+${args.area} ${args.path}`;
     if (command === "git_diff" && params.has("formal-delivery")) return "diff --git a/formal.txt b/formal.txt\n+FORMAL-OK";
     if (command === "git_diff" && params.has("team-auto")) return "diff --git a/search.ts b/search.ts\n--- a/search.ts\n+++ b/search.ts\n@@ -1 +1 @@\n-search(query)\n+matchPinyin(query)";
     if (command === "workspace_list_directory" && params.has("team-auto")) return [

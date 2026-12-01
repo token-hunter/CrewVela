@@ -15,12 +15,12 @@ export async function checkSidebarStartLayout({ fullApp = false, cycles = 10 } =
   const measurements = [];
   for (let cycle = 0; cycle < cycles; cycle++) {
     toggle().click();
-    await wait(() => cards().length === 5 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "sidebar did not expand");
+    await wait(() => cards().length === 7 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "sidebar did not expand");
     await pause(200); // Include completion of the real App's 160ms expansion transition.
     const grid = document.querySelector(".right-sidebar-start-tools");
     const heights = cards().map(button => button.getBoundingClientRect().height);
     assert(heights.every(height => height >= 44 && height <= 48), `cycle ${cycle}: incorrect menu rows ${heights}`);
-    assert(grid.getBoundingClientRect().height <= 240, `cycle ${cycle}: inflated entry list`);
+    assert(grid.getBoundingClientRect().height <= 342, `cycle ${cycle}: inflated entry list`);
     const hostRect = document.querySelector(".right-sidebar-start").getBoundingClientRect();
     const menuRect = grid.getBoundingClientRect();
     if (hostRect.height >= 500) {
@@ -35,18 +35,18 @@ export async function checkSidebarStartLayout({ fullApp = false, cycles = 10 } =
     toggle().click();
     await wait(() => !document.querySelector(".right-sidebar-start"), "start page did not unmount on collapse");
   }
-  // Also exercise the five real component callbacks and the no-workspace state.
+  // Also exercise the real component callbacks and the no-workspace state.
   if (!fullApp) {
     toggle().click();
-    await wait(() => cards().length === 5 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "fixture did not reopen");
-    const expected = ["files", /mac/i.test(navigator.platform) ? "zsh" : "powershell", "browser", "git", "multi_agent"];
+    await wait(() => cards().length === 7 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "fixture did not reopen");
+    const expected = ["changes", "files", /mac/i.test(navigator.platform) ? "zsh" : "powershell", "browser", "git", "multi_agent", "bots"];
     for (let index = 0; index < expected.length; index++) {
       cards()[index].click();
       await wait(() => document.querySelector('[data-testid="last-tool"]').textContent === expected[index], `entry ${index} callback failed`);
     }
     document.querySelector('[aria-label="有工作区"]').click();
-    await wait(() => cards()[0].disabled && cards()[1].disabled, "workspace-dependent entries not disabled");
-    assert(cards().slice(2).every(button => !button.disabled), "independent entries disabled");
+    await wait(() => cards().slice(0, 3).every(button => button.disabled), "workspace-dependent entries not disabled");
+    assert(cards().slice(3).every(button => !button.disabled), "independent entries disabled");
     const label = cards()[0].querySelector("span");
     label.textContent = "较长的工作区入口名称，应按内容增高而不是裁切。".repeat(12);
     await pause(50);

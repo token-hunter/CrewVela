@@ -1,6 +1,6 @@
 import type { RightSidebarTab } from "./components/RightSidebarActivityBar";
 
-export type ViewPanel = "files" | "git" | "browser" | "terminal" | "multi_agent";
+export type ViewPanel = "changes" | "files" | "git" | "browser" | "terminal" | "multi_agent";
 export interface AppViewMenuProps {
   leftSidebarVisible: boolean;
   rightSidebarVisible: boolean;

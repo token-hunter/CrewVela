@@ -7,14 +7,15 @@ const settings = readFileSync(new URL("../src/components/SettingsDialog.tsx", im
 const backend = readFileSync(new URL("../src-tauri/src/git_source_control.rs", import.meta.url), "utf8");
 const lib = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+const tools = readFileSync(new URL("../src/components/WorkspaceToolPanel.tsx", import.meta.url), "utf8");
 const activityBar = readFileSync(new URL("../src/components/RightSidebarActivityBar.tsx", import.meta.url), "utf8");
 
 test("Git 工作台位于主界面右侧，设置页只保留 Git 配置", () => {
   assert.match(settings, /id:\s*"git"[\s\S]{0,100}label:\s*"Git"/);
   assert.match(settings, /<GitSettingsPanel/);
   assert.match(settings, /title:\s*"Git 设置"/);
-  assert.match(app, /const MemoGitSourceControlPanel = memo\(GitSourceControlPanel\)/);
-  assert.match(app, /<MemoGitSourceControlPanel[\s\S]{0,160}variant="sidebar"/);
+  assert.match(app, /<WorkspaceToolPanel tool="git"/);
+  assert.match(tools, /<GitSourceControlPanel[^>]*variant="sidebar"/);
   assert.match(activityBar, /\["git", "源代码控制"\]/);
   assert.match(app, /<RightSidebarActivityBar[\s\S]{0,220}onSelect=\{\(tab\) => void selectRightSidebarTab\(tab\)\}/);
   assert.match(panel, /export function GitSourceControlPanel/);

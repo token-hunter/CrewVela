@@ -114,6 +114,7 @@
 }
 .team-workspace-tools-resizer:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
 .team-workspace-tools-tabs { display: flex; flex: none; min-height: 44px; padding-inline: 8px; border-bottom: 1px solid var(--border); }
+.team-workspace-tool-selectors { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .team-workspace-tools-tabs button {
   display: inline-flex;
   align-items: center;
@@ -126,16 +127,26 @@
   white-space: nowrap;
 }
 .team-workspace-tools-tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
-.team-workspace-tools-close { margin-inline-start: auto; }
+.team-workspace-tools-close { margin-inline-start: auto; flex: none; }
 .team-workspace-tool-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px; }
-.team-workspace-tool-files, .team-workspace-tool-browser { display: flex; padding: 0; overflow: hidden; }
-.team-workspace-tool-files > *, .team-workspace-tool-browser > * { flex: 1; min-width: 0; min-height: 0; }
+.team-workspace-tool-files, .team-workspace-tool-browser, .team-workspace-tool-terminal, .team-workspace-tool-git { display: flex; padding: 0; overflow: hidden; }
+.team-workspace-tool-content:not(.team-workspace-tool-changes) > * { flex: 1; min-width: 0; min-height: 0; }
+.workspace-tool-empty { display: grid; place-items: center; }
+.workspace-diff-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.workspace-diff-toolbar .team-workspace-commit { margin: 0; }
+.team-workspace-changed-files small { margin-inline-start: 4px; color: var(--text-dim); }
 .team-workspace-tool-files .file-explorer-panel { grid-template-columns: minmax(0, 1fr); }
 .team-workspace-tool-files .file-preview-divider,
 .team-workspace-tool-files .file-preview-pane:not(:has(> header)),
 .team-workspace-tool-files .file-explorer-panel:has(.file-preview-pane > header) .file-explorer-browser { display: none; }
 .team-workspace-tool-files .file-explorer-browser { border-inline-start: 0; }
-.team-workspace-commit { font-size: 12px; color: var(--text-dim); margin: 0 0 10px; }
+.team-workspace-commit { font-size: 12px; font-weight: inherit; color: var(--text-dim); margin: 0 0 10px; }
+.team-workspace-commit:focus {
+  color: var(--text);
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
 .team-workspace-changed-files { display: grid; gap: 3px; }
 .team-workspace-changed-files button {
   overflow: hidden;

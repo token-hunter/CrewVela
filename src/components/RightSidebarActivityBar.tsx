@@ -2,6 +2,7 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
+import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import { isTerminalShell, terminalShells, shellLabel } from "../platform";
 import type { RightSidebarStartStyle, TerminalShell } from "../types";
@@ -19,8 +20,8 @@ import {
   RightSidebarStartStyleCorner,
 } from "./RightSidebarStartCreative";
 
-export type RightSidebarTab = "multi_agent" | "bots" | "files" | "git" | "browser" | "start" | `terminal:${string}` | `${"files" | "git" | "browser" | "multi_agent"}:${string}`;
-export type SidebarTool = "files" | "browser" | "multi_agent" | "bots" | "git" | TerminalShell;
+export type RightSidebarTab = "multi_agent" | "bots" | "changes" | "files" | "git" | "browser" | "start" | `terminal:${string}` | `${"files" | "git" | "browser" | "multi_agent"}:${string}`;
+export type SidebarTool = "changes" | "files" | "browser" | "multi_agent" | "bots" | "git" | TerminalShell;
 export interface SidebarResourceTab { id: RightSidebarTab; label: string }
 interface Props {
   activeTab: RightSidebarTab;
@@ -38,6 +39,7 @@ interface Props {
 export function sidebarTabKind(id: string): string { return id.split(":", 1)[0]; }
 function ResourceIcon({ id }: { id: string }) {
   id = sidebarTabKind(id);
+  if (id === "changes") return <GitDiffIcon size={16} />;
   if (id === "files") return <FolderSimpleIcon size={16} />;
   if (id === "browser") return <GlobeIcon size={16} />;
   if (id === "git") return <GitBranchIcon size={16} weight="regular" />;
@@ -89,10 +91,10 @@ export function RightSidebarActivityBar(props: Props) {
           buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
         }}>
           {([
-            ["files", "工作区文件"], ...terminalShells().map(shell => [shell, `新建 ${shellLabel(shell)} 终端`] as const),
+            ["changes", t("工作区改动")], ["files", "工作区文件"], ...terminalShells().map(shell => [shell, `新建 ${shellLabel(shell)} 终端`] as const),
             ["browser", "浏览器"], ["git", "源代码控制"], ["multi_agent", "多智能体"],
           ] as const).map(([tool, label]) => <button key={tool} role="menuitem" type="button"
-            disabled={!props.hasWorkspace && (tool === "files" || isTerminalShell(tool))}
+            disabled={!props.hasWorkspace && (tool === "changes" || tool === "files" || isTerminalShell(tool))}
             onClick={() => { closeMenu(); props.onOpenTool(tool); }}>
             <ResourceIcon id={isTerminalShell(tool) ? "terminal:new" : tool} />{label}
           </button>)}
@@ -129,6 +131,7 @@ export function RightSidebarStart({
   return (
     <nav className="right-sidebar-start right-sidebar-start--minimal" aria-label={t("工作区工具")} data-workspace-root={root ?? undefined} data-start-style="minimal">
       <div className="right-sidebar-start-tools">
+        <button type="button" disabled={!root} title={t("工作区改动")} onClick={() => onOpenTool("changes")}><i className="right-sidebar-start-icon" aria-hidden="true"><GitDiffIcon size={17} /></i><span>{t("改动")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
         <button type="button" disabled={!root} title={t("浏览工作区文件")} onClick={() => onOpenTool("files")}><i className="right-sidebar-start-icon" aria-hidden="true"><FolderSimpleIcon size={17} /></i><span>{t("文件")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
         <button type="button" disabled={!root} title={`在当前工作区运行 ${shellLabel(terminalShells()[0])}`} onClick={() => onOpenTool(terminalShells()[0])}><i className="right-sidebar-start-icon" aria-hidden="true"><TerminalIcon size={17} /></i><span>{t("终端")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>
         <button type="button" title={t("打开网页或搜索内容")} onClick={() => onOpenTool("browser")}><i className="right-sidebar-start-icon" aria-hidden="true"><GlobeIcon size={17} /></i><span>{t("浏览器")}</span><i className="right-sidebar-start-arrow-pill" aria-hidden="true"><CaretRightIcon className="right-sidebar-start-arrow" size={14} /></i></button>

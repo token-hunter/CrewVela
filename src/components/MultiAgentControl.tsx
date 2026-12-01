@@ -133,7 +133,14 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
   const [workTarget, setWorkTarget] = useState<CollaborationWorkItem | null>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const workLayout = useRef<HTMLDivElement>(null);
+  const commitHeading = useRef<HTMLHeadingElement>(null);
   const workRailId = useId();
+  useLayoutEffect(() => {
+    const heading = commitHeading.current;
+    if (!inspectedCommit || !heading) return;
+    heading.scrollIntoView({ block: "nearest", inline: "nearest" });
+    heading.focus({ preventScroll: true });
+  }, [inspectedCommit]);
   useLayoutEffect(() => {
     const node = workLayout.current;
     if (!node) return;
@@ -1832,7 +1839,7 @@ export function MultiAgentControl({ sessions = [], active = true, defaultCwd, fo
     </section>
     {projectOverview && <CollaborationWorkspaceTools active={active} visible={showWorkspaceTools} tab={workspaceTool}
       root={workspaceArtifact?.uri ?? workspaceRoot} artifact={workspaceArtifact} onTab={setWorkspaceTool}
-      onClose={() => setWorkspaceToolsOpen(false)} />}
+      commitHeadingRef={commitHeading} onClose={() => setWorkspaceToolsOpen(false)} />}
     {showWorkRail && conversation && projectId && <CollaborationWorkRail id={workRailId} items={workItems}
       agents={snapshot?.agents ?? []} currentId={conversation.conversation.id} compact={!wideWorkArea} disabled={busy || !healthy}
       onOpen={item => void openWork(item)} onClose={() => {

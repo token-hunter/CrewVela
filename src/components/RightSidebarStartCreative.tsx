@@ -3,6 +3,7 @@ import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
+import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
@@ -21,7 +22,7 @@ import type { SidebarTool } from "./RightSidebarActivityBar";
 import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 
 interface StartToolEntry {
-  key: "files" | "terminal" | "browser" | "git" | "multi_agent" | "bots";
+  key: "changes" | "files" | "terminal" | "browser" | "git" | "multi_agent" | "bots";
   tool: SidebarTool;
   label: string;
   code: string;
@@ -146,11 +147,22 @@ export function RightSidebarStartCreative({
   const defaultShell = terminalShells()[0];
   const tools: StartToolEntry[] = [
     {
+      key: "changes",
+      tool: "changes",
+      label: "改动",
+      code: "DIFF",
+      num: "01",
+      title: "工作区改动",
+      disabled: !root,
+      accentColor: "#d9a13b",
+      icon: <GitDiffIcon size={17} />,
+    },
+    {
       key: "files",
       tool: "files",
       label: "文件",
       code: "FILES",
-      num: "01",
+      num: "02",
       title: "浏览工作区文件",
       disabled: !root,
       accentColor: "#d97757",
@@ -161,7 +173,7 @@ export function RightSidebarStartCreative({
       tool: defaultShell,
       label: "终端",
       code: "SHELL",
-      num: "02",
+      num: "03",
       title: `在当前工作区运行 ${shellLabel(defaultShell)}`,
       disabled: !root,
       accentColor: "#5fbf77",
@@ -172,7 +184,7 @@ export function RightSidebarStartCreative({
       tool: "browser",
       label: "浏览器",
       code: "WEB",
-      num: "03",
+      num: "04",
       title: "打开网页或搜索内容",
       disabled: false,
       accentColor: "#5ca0d3",
@@ -183,7 +195,7 @@ export function RightSidebarStartCreative({
       tool: "git",
       label: "Git",
       code: "GIT",
-      num: "04",
+      num: "05",
       title: "查看 Git 更改与提交记录",
       disabled: false,
       accentColor: "#d9a13b",
@@ -194,7 +206,7 @@ export function RightSidebarStartCreative({
       tool: "multi_agent",
       label: "多智能体",
       code: "CREW",
-      num: "05",
+      num: "06",
       title: "协调智能体任务与协作进度",
       disabled: false,
       accentColor: "#9b7af0",
@@ -205,7 +217,7 @@ export function RightSidebarStartCreative({
       tool: "bots",
       label: "Bots",
       code: "BOTS",
-      num: "06",
+      num: "07",
       title: "打开 Bots 对话",
       disabled: false,
       accentColor: "#d97757",
@@ -444,26 +456,19 @@ export function RightSidebarStartCreative({
         <div className="rs-clothesline-stage">
           <div className="rs-clothesline-caption">DAILY GEAR LINE · 顺手摘下一件开工</div>
           <div className="right-sidebar-start-tools rs-clothesline-rows">
-            <div className="rs-clothes-row">
-              <svg className="rs-clothes-wire" viewBox="0 0 400 34" preserveAspectRatio="none" aria-hidden="true">
-                <circle cx="8" cy="11" r="3" fill="var(--border-strong)" />
-                <circle cx="392" cy="11" r="3" fill="var(--border-strong)" />
-                <path d="M8 11 Q200 30 392 11" stroke="var(--border-strong)" strokeWidth="1.5" fill="none" />
-              </svg>
-              <div className="rs-hanger-grid">
-                {tools.slice(0, 3).map((item, index) => renderHanger(item, index, index === 1 ? 4 : 0))}
-              </div>
-            </div>
-            <div className="rs-clothes-row">
-              <svg className="rs-clothes-wire" viewBox="0 0 400 34" preserveAspectRatio="none" aria-hidden="true">
-                <circle cx="28" cy="11" r="3" fill="var(--border-strong)" />
-                <circle cx="372" cy="11" r="3" fill="var(--border-strong)" />
-                <path d="M28 11 Q200 28 372 11" stroke="var(--border-strong)" strokeWidth="1.5" fill="none" />
-              </svg>
-              <div className="rs-hanger-grid rs-hanger-grid-bottom">
-                {tools.slice(3, 5).map((item, index) => renderHanger(item, index + 3))}
-              </div>
-            </div>
+            {[0, 3, 5].map((start, row) => {
+              const inset = row === 0 ? 8 : 28;
+              return <div className="rs-clothes-row" key={start}>
+                <svg className="rs-clothes-wire" viewBox="0 0 400 34" preserveAspectRatio="none" aria-hidden="true">
+                  <circle cx={inset} cy="11" r="3" fill="var(--border-strong)" />
+                  <circle cx={400 - inset} cy="11" r="3" fill="var(--border-strong)" />
+                  <path d={`M${inset} 11 Q200 ${row === 0 ? 30 : 28} ${400 - inset} 11`} stroke="var(--border-strong)" strokeWidth="1.5" fill="none" />
+                </svg>
+                <div className={`rs-hanger-grid${row > 0 ? " rs-hanger-grid-bottom" : ""}`}>
+                  {tools.slice(start, row === 0 ? 3 : start + 2).map((item, index) => renderHanger(item, start + index, row === 0 && index === 1 ? 4 : 0))}
+                </div>
+              </div>;
+            })}
           </div>
           <div className="rs-clothesline-controls">
             <button type="button" className="rs-mini-toy-btn" onClick={triggerWindGust}>
@@ -479,7 +484,7 @@ export function RightSidebarStartCreative({
     );
   }
 
-  const activeTape = tools.find((item) => item.key === loadedTape) ?? tools[3];
+  const activeTape = tools.find((item) => item.key === loadedTape) ?? tools[0];
   return (
     <nav
       className="right-sidebar-start right-sidebar-start--cassette"
@@ -489,7 +494,7 @@ export function RightSidebarStartCreative({
     >
       <div className="rs-cassette-stage">
         <div className="rs-cassette-header">
-          <span>TAPE ARCHIVE // 5 MIXTAPES</span>
+          <span>TAPE ARCHIVE // {tools.length} MIXTAPES</span>
           <small>悬停抽拉 · 点击装入</small>
         </div>
 

@@ -49,6 +49,8 @@ interface Props {
   variant?: "workbench" | "sidebar";
   onClose?: () => void;
   preview?: boolean;
+  root?: string;
+  scoped?: boolean;
 }
 
 interface GitWorkspaceOption {
@@ -137,13 +139,15 @@ export function GitSourceControlPanel({
   variant = "workbench",
   onClose,
   preview = false,
+  root,
+  scoped = false,
 }: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled, error: runtimeError } = useRuntimeAvailability();
   const [agentProjects, setAgentProjects] = useState<MultiAgentProject[]>([]);
   const [agentSnapshots, setAgentSnapshots] = useState<MultiAgentSnapshot[]>([]);
   const [settings, setSettings] = useState<GitSettings>(DEFAULT_SETTINGS);
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(root ? "tool-root" : null);
   const [status, setStatus] = useState<GitStatusSnapshot | null>(null);
   const [statusScope, setStatusScope] = useState("");
   const [workspaceStatuses, setWorkspaceStatuses] = useState<Record<string, GitStatusSnapshot | null>>({});
@@ -182,7 +186,7 @@ export function GitSourceControlPanel({
     let cancelled = false;
     Promise.all([
       invoke<GitSettings>("git_settings_get"),
-      invoke<MultiAgentProject[]>("ma_list_projects"),
+      scoped ? Promise.resolve([]) : invoke<MultiAgentProject[]>("ma_list_projects"),
     ])
       .then(async ([nextSettings, nextProjects]) => {
         const snapshots = await Promise.all(
@@ -198,7 +202,7 @@ export function GitSourceControlPanel({
       })
       .catch((reason) => !cancelled && setError(String(reason)));
     return () => { cancelled = true; };
-  }, [preview]);
+  }, [preview, scoped]);
 
   const workspaces = useMemo(() => {
     const items: GitWorkspaceOption[] = [];
@@ -209,6 +213,9 @@ export function GitSourceControlPanel({
       seen.add(key);
       items.push(item);
     };
+    if (root) append({ id: "tool-root", kind: "project", label: root.split(/[\\/]/u).filter(Boolean).pop() ?? root,
+      detail: "工作区", cwd: root });
+    if (scoped) return items;
     projects.forEach((project) => append({
       id: `project:${project.id}`,
       kind: "project",
@@ -249,7 +256,7 @@ export function GitSourceControlPanel({
       });
     });
     return items;
-  }, [agentProjects, agentSnapshots, projects, sessions]);
+  }, [agentProjects, agentSnapshots, projects, root, scoped, sessions]);
 
   useEffect(() => {
     if (!selectedWorkspaceId && workspaces[0]) setSelectedWorkspaceId(workspaces[0].id);

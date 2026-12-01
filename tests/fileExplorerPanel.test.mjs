@@ -5,11 +5,12 @@ import { knownFilePreviewKind } from "../src/fileTypes.ts";
 
 const panel = readFileSync(new URL("../src/components/FileExplorerPanel.tsx", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+const tools = readFileSync(new URL("../src/components/WorkspaceToolPanel.tsx", import.meta.url), "utf8");
 
 test("项目文件页签接入工作区文件树和受限读取命令", () => {
   assert.match(app, /sidebarTabKind\(tab\) === "files"/);
-  assert.match(app, /<MemoFileExplorerPanel/);
-  assert.match(app, /root=\{activeWorkspaceRoot\}/);
+  assert.match(app, /<WorkspaceToolPanel tool="files"\s*root=\{target\?\.cwd \?\? activeWorkspaceRoot\}/);
+  assert.match(tools, /case "files": return <FileExplorerPanel root=\{root\} active=\{active\} openFile=\{openFile\}/);
   assert.match(panel, /workspace_list_directory/);
   assert.match(panel, /workspace_read_text/);
   assert.match(panel, /workspace_search_files/);

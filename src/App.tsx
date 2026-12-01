@@ -60,7 +60,6 @@ import {
 import { AppSidebar } from "./components/AppSidebar";
 import { CommunicationDiscoveryHint, CommunicationGuide } from "./components/CommunicationGuide";
 import { COMMUNICATION_GUIDE_EVENT, communicationSessions, markCommunicationGuideSeen, resolveCommunicationGuideRequest, type CommunicationGuideRequest, type CommunicationScope } from "./communicationGuide";
-import { TerminalPane } from "./components/TerminalPane";
 import { usePtyPolling } from "./ptyPolling";
 import { keepIfUnchanged } from "./stablePollState";
 import { MultiTerminal } from "./components/MultiTerminal";
@@ -92,9 +91,8 @@ import {
   type SettingsSection,
 } from "./components/SettingsDialog";
 import { ControlSidebar } from "./components/ControlSidebar";
-import { GitSourceControlPanel } from "./components/GitSettingsPanel";
-import { FileExplorerPanel, type WorkspaceFileEntry } from "./components/FileExplorerPanel";
-import { BrowserPanel } from "./components/BrowserPanel";
+import type { WorkspaceFileEntry } from "./components/FileExplorerPanel";
+import { WorkspaceToolContext, WorkspaceToolPanel } from "./components/WorkspaceToolPanel";
 import { saveBrowserPanelState } from "./browserPanelState";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
 import type { CollaborationSettingsRequest, CollaborationSettingsTarget } from "./collaborationTasks";
@@ -139,9 +137,6 @@ import {
 } from "./workspaceTabs";
 
 const MemoControlSidebar = memo(ControlSidebar);
-const MemoGitSourceControlPanel = memo(GitSourceControlPanel);
-const MemoFileExplorerPanel = memo(FileExplorerPanel);
-const MemoBrowserPanel = memo(BrowserPanel);
 const MemoAppSidebar = memo(AppSidebar);
 const MemoMultiTerminal = memo(MultiTerminal);
 const MemoWorkspaceTabs = memo(WorkspaceTabs);
@@ -493,6 +488,7 @@ export default function App() {
   const [openRightSidebarTabs, setOpenRightSidebarTabs] = useState<RightSidebarTab[]>(["start"]);
   const [extraRightSidebarTab, setExtraRightSidebarTab] = useState<RightSidebarTab | null>(null);
   const [sidebarTerminalIds, setSidebarTerminalIds] = useState<string[]>([]);
+  const [collaborationTerminalIds, setCollaborationTerminalIds] = useState<Record<string, string>>({});
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [appToolsMenuOpen, setAppToolsMenuOpen] = useState(false);
   const [sidebarMaximized, setSidebarMaximized] = useState(false);
@@ -2050,7 +2046,7 @@ export default function App() {
         setExtraRightSidebarTab(tab);
         return;
       }
-      if (tab === "start" || tab === "bots" || tab.startsWith("terminal:")) {
+      if (tab === "start" || tab === "bots" || tab === "changes" || tab.startsWith("terminal:")) {
         setControlOpen(false); setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
         setExtraRightSidebarTab(tab);
         if (tab === "bots") void reloadBots();
@@ -2262,35 +2258,39 @@ export default function App() {
     setSettingsOpen(false);
     window.dispatchEvent(new CustomEvent("crewvela:browse", { detail: { url } }));
   };
-  usePtyPolling(handleSessionSnapshot, openRightSidebarTabs.some(tab => tab.startsWith("terminal:")) && !UI_PREVIEW);
+  usePtyPolling(handleSessionSnapshot, !UI_PREVIEW && (openRightSidebarTabs.some(tab => tab.startsWith("terminal:"))
+    || Object.keys(collaborationTerminalIds).length > 0));
+  const launchWorkspaceTerminal = async (shell: TerminalShell, cwd: string, projectId?: string) => {
+    if (sidebarTerminalLaunchRef.current) return;
+    sidebarTerminalLaunchRef.current = true;
+    try {
+      const launched = UI_PREVIEW
+        ? { ...PREVIEW_SESSIONS[0], id: `preview-sidebar-${Date.now()}`, kind: "terminal" as const,
+            shell, agentRuntimeKind: null, providerName: shellLabel(shell),
+            title: shellLabel(shell), cwd, ptyId: Date.now(), status: "running" as const }
+        : await invoke<SessionRecord>("launch_terminal", { shell, cwd, ...(projectId && { projectId }) });
+      setSidebarTerminalIds(current => [...current, launched.id]);
+      setSessions(current => [launched, ...current.filter(item => item.id !== launched.id)]);
+      return launched;
+    } catch (error) {
+      showError(`启动终端失败：${String(error)}`);
+    } finally {
+      sidebarTerminalLaunchRef.current = false;
+    }
+  };
   const openSidebarTool = async (tool: SidebarTool) => {
     if (tool === "bots") {
       await selectRightSidebarTab("bots");
       return;
     }
     if (!isTerminalShell(tool)) {
-      await selectRightSidebarTab(tool === "multi_agent" ? "multi_agent" : `${tool}:${crypto.randomUUID()}`);
+      await selectRightSidebarTab(tool === "multi_agent" || tool === "changes" ? tool : `${tool}:${crypto.randomUUID()}`);
       return;
     }
     if (!activeWorkspaceRoot) { showError("请先打开一个工作区"); return; }
-    if (sidebarTerminalLaunchRef.current) return;
-    sidebarTerminalLaunchRef.current = true;
-    try {
-      const directory = resolveSessionDirectory(activeWorkspaceRoot, activeProjects, activeProjectId);
-      const launched = UI_PREVIEW
-        ? { ...PREVIEW_SESSIONS[0], id: `preview-sidebar-${Date.now()}`, kind: "terminal" as const,
-            shell: tool, agentRuntimeKind: null, providerName: shellLabel(tool),
-            title: shellLabel(tool), cwd: activeWorkspaceRoot, ptyId: Date.now(), status: "running" as const }
-        : await invoke<SessionRecord>("launch_terminal", { shell: tool, cwd: directory.path,
-          ...(directory.id && { projectId: directory.id }) });
-      setSidebarTerminalIds(current => [...current, launched.id]);
-      setSessions(current => [launched, ...current.filter(item => item.id !== launched.id)]);
-      await selectRightSidebarTab(`terminal:${launched.id}`);
-    } catch (error) {
-      showError(`启动终端失败：${String(error)}`);
-    } finally {
-      sidebarTerminalLaunchRef.current = false;
-    }
+    const directory = resolveSessionDirectory(activeWorkspaceRoot, activeProjects, activeProjectId);
+    const launched = await launchWorkspaceTerminal(tool, directory.path, directory.id ?? undefined);
+    if (launched) await selectRightSidebarTab(`terminal:${launched.id}`);
   };
 
   const closeSidebarResource = async (tab: RightSidebarTab) => {
@@ -2302,17 +2302,18 @@ export default function App() {
           const updated = await invoke<SessionRecord>("stop_session", { sessionId: id });
           setSessions(current => current.map(item => item.id === id ? updated : item));
         }
-      } catch (error) { showError(`关闭终端失败：${String(error)}`); return; }
+      } catch (error) { showError(`关闭终端失败：${String(error)}`); return false; }
       setMountedRightSidebarTabs(current => { const next = new Set(current); next.delete(tab); return next; });
       // 保留 ownership，避免停止的右侧终端突然出现在主网格。
     }
     if (sidebarTabKind(tab) === "browser" && !UI_PREVIEW) {
       try { await invoke("browser_panel_close", { panelId: tab === "browser" ? null : tab.slice(8) }); }
-      catch (error) { showError(`关闭浏览器失败：${String(error)}`); return; }
+      catch (error) { showError(`关闭浏览器失败：${String(error)}`); return false; }
     }
     setMountedRightSidebarTabs(current => { const next = new Set(current); next.delete(tab); return next; });
     if (sidebarTabKind(tab) === "files") setTerminalFile(current => current?.tab === tab ? null : current);
     const currentTabs = openRightSidebarTabsRef.current;
+    if (!currentTabs.includes(tab)) return true;
     const remaining = currentTabs.filter(item => item !== tab);
     openRightSidebarTabsRef.current = remaining.length ? remaining : ["start"];
     setOpenRightSidebarTabs(current => {
@@ -2323,6 +2324,19 @@ export default function App() {
       const index = currentTabs.indexOf(tab);
       await selectRightSidebarTab(remaining[Math.max(0, index - 1)] ?? "start");
     }
+    return true;
+  };
+  const workspaceToolHost = {
+    sessions, projects, theme, preview: UI_PREVIEW, terminalByRoot: collaborationTerminalIds,
+    launchTerminal: async (root: string) => {
+      const launched = await launchWorkspaceTerminal(terminalShells()[0], root);
+      if (launched) setCollaborationTerminalIds(current => ({ ...current, [root]: launched.id }));
+    },
+    closeTerminal: async (root: string, sessionId: string) => {
+      if (!await closeSidebarResource(`terminal:${sessionId}`)) return;
+      setCollaborationTerminalIds(current => Object.fromEntries(Object.entries(current)
+        .filter(([cwd, id]) => cwd !== root || id !== sessionId)));
+    },
   };
 
   // 渲染层回调（useCallback 保持引用稳定，配合 memo 组件跳过重渲染）。
@@ -2728,7 +2742,7 @@ export default function App() {
                   {!collaborationOverviewOpen && <RightSidebarActivityBar
                     activeTab={activeRightSidebarTab ?? lastRightSidebarTab}
                     onSelect={(tab) => void selectRightSidebarTab(tab)}
-                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "bots" ? "Bots" : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : sidebarTabKind(id ?? "") === "multi_agent" ? t("多智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
+                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "bots" ? "Bots" : id === "changes" ? t("改动") : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : sidebarTabKind(id ?? "") === "multi_agent" ? t("多智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
                     onCloseTab={tab => void closeSidebarResource(tab)}
                     maximized={sidebarMaximized}
                     onToggleMaximize={toggleSidebarMaximized}
@@ -2738,6 +2752,7 @@ export default function App() {
                     onOpenTool={tool => void openSidebarTool(tool)}
                     hasWorkspace={!!activeWorkspaceRoot}
                   />}
+                  <WorkspaceToolContext.Provider value={workspaceToolHost}>
                   <div className="unified-right-sidebar-content">
                     {activeRightSidebarTab === "start" && (
                       <RightSidebarStart
@@ -2768,10 +2783,8 @@ export default function App() {
                       const session = sessions.find(item => item.id === id);
                       if (!mountedRightSidebarTabs.has(tab) || !session) return null;
                       return <div key={id} className={`right-sidebar-panel right-sidebar-terminal${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        {session.ptyId !== null ? <TerminalPane sessionId={session.ptyId} title={session.title} providerName={session.providerName}
-                          kind={session.kind} shell={session.shell} cwd={session.cwd} status={session.status} theme={theme}
-                          preview={UI_PREVIEW} hidden={activeRightSidebarTab !== tab} onClose={() => void closeSidebarResource(tab)} />
-                          : <div className="right-sidebar-loading">{t("终端已停止。通过「＋」新建终端。")}</div>}
+                        <WorkspaceToolPanel tool="terminal" root={session.cwd} terminalSession={session}
+                          active={activeRightSidebarTab === tab} onClose={() => void closeSidebarResource(tab)} />
                       </div>;
                     })}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "multi_agent").map(tab => (
@@ -2801,15 +2814,8 @@ export default function App() {
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "git").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        <MemoGitSourceControlPanel
-                        providers={[]}
-                        variant="sidebar"
-                        sessions={sessions}
-                        projects={projects}
-                                        keyStates={keyStates}
-                        onClose={closeRightSidebar}
-                        preview={UI_PREVIEW}
-                      />
+                        <WorkspaceToolPanel tool="git" root={activeWorkspaceRoot}
+                          active={!guideRequest && activeRightSidebarTab === tab} onClose={closeRightSidebar} />
                       </div>
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "files").map(tab => {
@@ -2817,7 +2823,7 @@ export default function App() {
                         && terminalFile.workspaceRoot === activeWorkspaceRoot ? terminalFile : null;
                       return (
                         <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                          <MemoFileExplorerPanel
+                          <WorkspaceToolPanel tool="files"
                             root={target?.cwd ?? activeWorkspaceRoot}
                             openFile={target?.entry}
                             active={!guideRequest && activeRightSidebarTab === tab}
@@ -2827,13 +2833,23 @@ export default function App() {
                     })}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        <MemoBrowserPanel panelId={tab === "browser" ? undefined : tab.slice(8)} active={!guideRequest && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
+                        <WorkspaceToolPanel tool="browser" root={null} browserId={tab === "browser" ? undefined : tab.slice(8)}
+                          active={!guideRequest && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
+                    {mountedRightSidebarTabs.has("changes") && (
+                      <div className={`right-sidebar-panel${activeRightSidebarTab === "changes" ? " active" : ""}`}>
+                        <div className="team-workspace-tool-content team-workspace-tool-changes">
+                          <WorkspaceToolPanel tool="changes" root={activeWorkspaceRoot}
+                            active={!guideRequest && activeRightSidebarTab === "changes"} />
+                        </div>
+                      </div>
+                    )}
                     {activeRightSidebarTab && !mountedRightSidebarTabs.has(activeRightSidebarTab) && (
                       <div className="right-sidebar-loading">{t("正在打开…")}</div>
                     )}
                   </div>
+                  </WorkspaceToolContext.Provider>
                 </aside>
                 </>
               )}

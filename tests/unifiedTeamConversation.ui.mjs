@@ -53,7 +53,12 @@ try {
   await delivery.getByText("npm test", { exact: true }).waitFor();
   assert.equal(await delivery.getByText("开发成员称候选提交未生成", { exact: true }).isVisible(), false);
   await tools.getByRole("button", { name: "改动", exact: true }).waitFor();
+  const commit = tools.getByText(/提交 a{12}/);
+  await commit.waitFor();
+  await tools.getByText(/\+matchPinyin\(query\)/).waitFor();
   await delivery.getByText("查看改动", { exact: true }).click();
+  assert.equal(await commit.evaluate(element => element === document.activeElement), true,
+    "查看改动 focuses the displayed commit even when its diff is already open");
   await tools.getByRole("button", { name: "search.ts", exact: true }).waitFor();
   await tools.getByText(/\+matchPinyin\(query\)/).waitFor();
   assert.equal(await delivery.getByText(/\+matchPinyin\(query\)/).count(), 0);
@@ -78,7 +83,7 @@ try {
   assert.equal(sent[0].expectedConversationId, sent[1].expectedConversationId);
   assert.deepEqual(sent[1].participantAgentIds, ["codex", "claude"]);
   assert.ok(!calls.some(call => call.command === "ma_conversation_execute_plan"));
-  assert.equal(calls.find(call => call.command === "git_diff").args.cwd, "/fixture/team-worktree");
+  assert.equal(calls.find(call => call.command === "git_diff" && call.args.area === "commit").args.cwd, "/fixture/team-worktree");
   await page.screenshot({ path: "output/playwright/unified-team-conversation.png" });
   await tools.getByRole("button", { name: "文件", exact: true }).click();
   await page.waitForFunction(() => window.conversationMock.calls.some(call =>
@@ -90,8 +95,9 @@ try {
   await tools.getByRole("complementary", { name: "项目文件树" }).waitFor();
   await tools.getByRole("button", { name: "收起协作工作面板" }).click();
   await tools.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "协作工作面板", exact: true }).click();
+  await delivery.getByText("查看改动", { exact: true }).click();
   await tools.waitFor();
+  assert.equal(await commit.evaluate(element => element === document.activeElement), true);
   await page.goto(url.href.replace("team-auto=ready", "team-auto=running"));
   await editor.fill("修复导航");
   await send.click();
@@ -138,6 +144,22 @@ try {
   assert.equal(await unavailable.getAttribute("aria-disabled"), "true");
   await page.goto(url.href + "&app=1&ui-preview=1&sessions=empty");
   await page.getByRole("button", { name: "切换右侧栏", exact: true }).click();
+  const start = page.locator(".right-sidebar-start");
+  const startRoot = await start.getAttribute("data-workspace-root");
+  assert.ok(startRoot);
+  await start.getByRole("button", { name: "改动", exact: true }).click();
+  await page.getByRole("heading", { name: "工作区改动", exact: true }).waitFor();
+  await page.getByText("+staged local.txt", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "local.txt 未暂存", exact: true }).click();
+  await page.getByText("+unstaged local.txt", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "new.txt 未跟踪", exact: true }).click();
+  await page.getByText("+untracked new.txt", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.conversationMock.calls.find(call => call.command === "git_status").args.cwd), startRoot);
+  await page.getByRole("tab", { name: "开始", exact: true }).click();
+  await start.getByRole("button", { name: "终端", exact: true }).click();
+  await page.locator(".right-sidebar-terminal.active .terminal-preview").waitFor();
+  assert.ok((await page.locator(".right-sidebar-terminal.active .pane-id").textContent()).includes(startRoot));
+  await page.getByRole("tab", { name: "开始", exact: true }).click();
   const shortcut = page.getByRole("button", { name: "多智能体", exact: true });
   await shortcut.click();
   const topics = page.getByRole("navigation", { name: "最近话题" });
@@ -151,6 +173,22 @@ try {
   await topics.getByRole("button", { name: "快捷入口恢复话题验证" }).waitFor();
   assert.equal(await page.locator(".collaboration-project-host").count(), 1);
   assert.equal(await page.evaluate(() => window.conversationMock.calls.filter(call => call.command === "ma_conversation_new").length), 1);
+  await editor.fill("把设置页的搜索做成支持拼音首字母");
+  await send.click();
+  await delivery.getByText("查看改动", { exact: true }).click();
+  await tools.getByText(/\+matchPinyin\(query\)/).waitFor();
+  await tools.getByRole("button", { name: "Git", exact: true }).click();
+  const gitWorkspace = tools.getByRole("combobox", { name: "选择 Git 工作区" });
+  await gitWorkspace.getByRole("option", { name: "team-worktree · 工作区" }).waitFor({ state: "attached" });
+  assert.equal(await gitWorkspace.getByRole("option").count(), 1);
+  await tools.getByRole("button", { name: "浏览器", exact: true }).click();
+  await tools.getByLabel("地址栏", { exact: true }).waitFor();
+  await tools.getByRole("button", { name: "终端", exact: true }).click();
+  assert.equal(await tools.locator(".pane-term").count(), 0);
+  await tools.getByRole("button", { name: "打开终端", exact: true }).click();
+  await tools.locator(".pane-id").getByText("/fixture/team-worktree", { exact: false }).waitFor();
+  await tools.getByTitle("停止会话").click();
+  await tools.getByRole("button", { name: "打开终端", exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Single composer, readonly request, automatic pair delivery, scoped stop and default team passed");
 } finally {

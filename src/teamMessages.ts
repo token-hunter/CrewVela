@@ -69,8 +69,8 @@ export function buildTeamMessages(snapshot: MultiAgentSnapshot, evidence: Delive
   return items.sort((left, right) => left.at - right.at || left.id.localeCompare(right.id));
 }
 
-export function normalizeRightSidebarTab(value: string | null): "multi_agent" | "files" | "git" | "browser" {
-  return value === "files" || value === "git" || value === "browser" ? value : "multi_agent";
+export function normalizeRightSidebarTab(value: string | null): "multi_agent" | "changes" | "files" | "git" | "browser" {
+  return value === "changes" || value === "files" || value === "git" || value === "browser" ? value : "multi_agent";
 }
 
 export function summarizeTeamSend(outcomes: PromiseSettledResult<unknown>[], sessionIds: string[]) {

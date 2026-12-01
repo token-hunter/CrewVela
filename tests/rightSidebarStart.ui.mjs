@@ -17,9 +17,9 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${base}/tests/fixtures/right-sidebar-start-ui.html`);
     results[platform] = await page.evaluate(checkSidebarStartLayout);
-    const terminal = page.locator('.right-sidebar-start-tools > button').nth(1);
+    const terminal = page.getByRole("button", { name: "终端", exact: true });
     assert.ok((await terminal.getAttribute("title")).includes(expectedTerminal === "powershell" ? "PowerShell" : "zsh"));
-    await page.locator('.right-sidebar-start-tools > button').nth(2).focus();
+    await page.getByRole("button", { name: "浏览器", exact: true }).focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector('[data-testid="last-tool"]').textContent === "browser");
     await page.screenshot({ path: `${output}/${platform}-adaptive.png` });
