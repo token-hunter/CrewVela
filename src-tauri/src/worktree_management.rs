@@ -4,7 +4,6 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::multi_agent::MultiAgentStore;
 use crate::sessions::{NewRuntimeSession, SessionManager, SessionRecord, SessionStatus};
 use crate::worktree::{self, SessionWorktree, WorktreeOptions};
 use crate::{worktree_lifecycle as lifecycle, PtyManager};
@@ -161,6 +160,7 @@ pub(crate) fn create_chat(
 }
 
 pub(crate) fn verify_start(record: &SessionRecord, sessions: &SessionManager) -> Result<()> {
+    ensure!(!record.retired_agent_runtime, "此会话仅保留历史记录，不能恢复运行");
     verify_process_owner(record)?;
     if let Some(owner_id) = &record.worktree_source_session_id {
         let owner = sessions.get(owner_id).context("此工作树的所有者已删除")?;
@@ -258,14 +258,11 @@ pub(crate) fn unshared(
     Ok(())
 }
 
-fn project_paths(store: Option<&MultiAgentStore>) -> Result<Vec<String>> {
+fn project_paths() -> Result<Vec<String>> {
     let mut paths: Vec<_> = crate::projects::list()?
         .into_iter()
         .map(|project| project.path)
         .collect();
-    if let Some(store) = store {
-        paths.extend(store.referenced_workspaces()?);
-    }
     Ok(paths)
 }
 
@@ -331,12 +328,11 @@ fn guard_runtime<R: tauri::Runtime>(app: &AppHandle<R>, record: &SessionRecord) 
 pub(crate) fn worktree_overview(
     app: AppHandle,
     session_state: State<'_, SessionManager>,
-    multi_agent_store: State<'_, MultiAgentStore>,
 ) -> Result<WorktreeOverview, String> {
     let mut records = session_state.list();
     records.extend(session_state.list_archived());
     let projects = crate::projects::list().map_err(crate::to_err)?;
-    let protected_paths = project_paths(Some(&multi_agent_store)).map_err(crate::to_err)?;
+    let protected_paths = project_paths().map_err(crate::to_err)?;
     let mut entries = Vec::new();
     for record in &records {
         let Some(tree) = &record.worktree else {
@@ -346,7 +342,6 @@ pub(crate) fn worktree_overview(
         let blocked = (|| -> Result<()> {
             ensure!(present, "目录未检出");
             guard_runtime(&app, record)?;
-            crate::session_switch::protect_delete(&record.id, &session_state)?;
             unshared(&records, &record.id, tree)?;
             guard_projects(tree, &protected_paths)?;
             worktree::ensure_removable(tree, &record.id)
@@ -379,35 +374,6 @@ pub(crate) fn worktree_overview(
             blocked,
         });
     }
-    let formal_root = crate::providers::config_dir()
-        .map_err(crate::to_err)?
-        .join("worktrees");
-    for (project, title, repo, project_id, task_id, run_id, cwd) in multi_agent_store
-        .task_worktree_locations()
-        .map_err(crate::to_err)?
-    {
-        let path = formal_root.join(&project_id).join(&task_id).join(&run_id);
-        if !path.join(".git").is_file() && !cwd.as_ref().is_some_and(|cwd| inside(cwd, &path)) {
-            continue;
-        }
-        let present = path.is_dir();
-        entries.push(WorktreeEntry {
-            session_id: None,
-            title,
-            project: Some(project),
-            repo_root: repo,
-            path: path.display().to_string(),
-            cwd: cwd
-                .filter(|cwd| inside(cwd, &path))
-                .unwrap_or_else(|| path.display().to_string()),
-            branch: None,
-            base_ref: None,
-            runtime: None,
-            archived: false,
-            present,
-            blocked: Some("协作任务保留此工作树及交付历史".into()),
-        });
-    }
     Ok(WorktreeOverview {
         root: worktree::active_root().map_err(crate::to_err)?,
         entries,
@@ -419,17 +385,15 @@ pub(crate) fn worktree_overview(
 pub(crate) fn clean_locked(
     sessions: &SessionManager,
     record: &SessionRecord,
-    store: Option<&MultiAgentStore>,
 ) -> Result<()> {
     verify_process_owner(record)?;
     let tree = record.worktree.as_ref().context("该会话没有独立工作树")?;
-    crate::session_switch::protect_delete(&record.id, sessions)?;
-    guard_projects(tree, &project_paths(store)?)?;
+    guard_projects(tree, &project_paths()?)?;
     sessions.with_worktree_records(|records| unshared(records, &record.id, tree))?;
     worktree::ensure_removable(tree, &record.id)?;
     let snapshot = lifecycle::snapshot_for_cleanup(tree, &record.id)?;
     lifecycle::verify_cleanup_snapshot(&snapshot)?;
-    guard_projects(tree, &project_paths(store)?)?;
+    guard_projects(tree, &project_paths()?)?;
     sessions.with_worktree_records(|records| {
         unshared(records, &record.id, tree)?;
         worktree::remove_at_commit(tree, &record.id, Some(&snapshot.commit))
@@ -455,8 +419,7 @@ pub(crate) fn after_archive<R: tauri::Runtime>(
             return Ok(());
         }
         guard_runtime(app, record)?;
-        let store = app.try_state::<MultiAgentStore>();
-        clean_locked(sessions, record, store.as_deref())
+        clean_locked(sessions, record)
     };
     attempt().map_err(|error| format!("会话已归档，自动清理保留了工作树：{error}"))
 }
@@ -466,13 +429,12 @@ pub(crate) fn worktree_clean(
     app: AppHandle,
     session_id: String,
     session_state: State<'_, SessionManager>,
-    multi_agent_store: State<'_, MultiAgentStore>,
 ) -> Result<(), String> {
     let lock = session_state.lifecycle_lock(&session_id);
     let _guard = lock.lock().unwrap();
     let record = session_state.get(&session_id).ok_or("会话已删除")?;
     guard_runtime(&app, &record).map_err(crate::to_err)?;
-    clean_locked(&session_state, &record, Some(&multi_agent_store)).map_err(crate::to_err)
+    clean_locked(&session_state, &record).map_err(crate::to_err)
 }
 
 #[tauri::command(async)]
@@ -485,7 +447,6 @@ pub(crate) fn worktree_lifecycle_prepare(
     let _guard = lock.lock().unwrap();
     let record = session_state.get(&session_id).ok_or("会话已删除")?;
     guard_runtime(&app, &record).map_err(crate::to_err)?;
-    crate::session_switch::protect_delete(&session_id, &session_state).map_err(crate::to_err)?;
     let tree = record.worktree.as_ref().ok_or("会话没有独立工作树")?;
     let mut records = session_state.list();
     records.extend(session_state.list_archived());
@@ -577,7 +538,7 @@ mod tests {
             .unwrap();
         // Each peer reports the OS process cwd before it performs its normal protocol handshake.
         let target =
-            serde_json::to_string(&crate::multi_agent::external_command_path(&file)).unwrap();
+            serde_json::to_string(&crate::runtime::external_command_path(&file)).unwrap();
         let script = r#"
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -866,7 +827,7 @@ await import(pathToFileURL(FIXTURE_PATH).href);
         assert_eq!(second.worktree_source_session_id.as_ref(), Some(&owner.id));
         sessions.archive(&second.id).unwrap();
         sessions.delete(&first.id).unwrap();
-        assert!(clean_locked(&sessions, &owner, None)
+        assert!(clean_locked(&sessions, &owner)
             .unwrap_err()
             .to_string()
             .contains("仍引用"));
@@ -874,8 +835,8 @@ await import(pathToFileURL(FIXTURE_PATH).href);
         sessions.delete(&second.id).unwrap();
         let mut unconfirmed = owner.clone();
         unconfirmed.worktree_runtime_owner = Some("interrupted-app-process".into());
-        assert!(clean_locked(&sessions, &unconfirmed, None).is_err());
-        clean_locked(&sessions, &owner, None).unwrap();
+        assert!(clean_locked(&sessions, &unconfirmed).is_err());
+        clean_locked(&sessions, &owner).unwrap();
         assert!(!Path::new(&tree.path).exists());
         assert!(sessions.get(&owner.id).unwrap().worktree.is_some());
         assert!(verify_start(&owner, &sessions).is_err());

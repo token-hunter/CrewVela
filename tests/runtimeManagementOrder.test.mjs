@@ -28,7 +28,7 @@ function harness() {
         useEffect() {},
       };
       if (id === "react/jsx-runtime") return { jsx, jsxs: jsx };
-      if (id === "@tauri-apps/api/core") return { invoke: (command) => assert.fail(`Unexpected runtime IPC: ${command}`) };
+      if (id === "@tauri-apps/api/core") return { isTauri: () => false, invoke: (command) => assert.fail(`Unexpected runtime IPC: ${command}`) };
       if (id === "./LocalizedErrorText") return { LocalizedErrorText: "localized-error" };
       if (id === "../useInterfaceLanguage") return {
         useTranslation: () => (source, values) => source.replace(/\{(\w+)\}/g, (token, key) => values?.[key] ?? token),
@@ -40,12 +40,13 @@ function harness() {
       if (id === "../runtimeAvailability") return { useRuntimeAvailability: () => ({ prefs: { disabledRuntimes: [...disabled] }, ready: true, error: null, isRuntimeEnabled: (kind) => !disabled.has(kind), setRuntimeEnabled: async (...args) => toggles.push(args) }) };
       if (id === "../runtimeLogos") return { RUNTIME_LABELS: labels, RUNTIME_LOGOS: {} };
       if (id === "../runtimeTaxonomy") return taxonomy;
+      if (id === "../sessionCapabilities" || id === "../newSessionAgents" || id === "../runtimePreferences") return {};
       if (id === "./ui/Modal") return { Modal: "modal" };
       if (id.endsWith(".css")) return {};
       throw new Error(`Unexpected import: ${id}`);
     },
   });
-  return { render: (props) => { hookIndex = 0; return exports.RuntimeManagementDialog({ onClose() {}, ...props }); }, toggles };
+  return { render: (props) => { hookIndex = 0; const component = exports.RuntimeManagementDialog({ onClose() {}, ...props }); return component.type(component.props); }, toggles };
 }
 function nodes(root) {
   if (Array.isArray(root)) return root.flatMap(nodes);
@@ -105,10 +106,10 @@ test("七种 CLI 管理入口进入和返回不改变开关或排序", () => {
   const order = Object.freeze(["claude_code", "codex", "kimi_code", "pi", "opencode", "zcode_cli", "antigravity"]);
   const props = { order, onReorder() { assert.fail("opening installation must not reorder runtimes"); } };
   let tree = h.render(props);
-  const entries = nodes(tree).filter(node => node.type === "button" && node.props.className?.includes("collab-runtime-install-entry"));
+  const entries = nodes(tree).filter(node => node.type === "button" && node.props.className?.includes("runtime-install-entry"));
   assert.equal(entries.length, 7);
   for (const kind of order) {
-    nodes(row(tree, kind)).find(node => node.type === "button" && node.props.className?.includes("collab-runtime-install-entry")).props.onClick();
+    nodes(row(tree, kind)).find(node => node.type === "button" && node.props.className?.includes("runtime-install-entry")).props.onClick();
     tree = h.render(props);
     const installer = nodes(tree).find(node => node.type === "runtime-installer");
     assert.equal(installer.props.kind, kind);

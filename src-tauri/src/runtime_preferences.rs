@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::multi_agent::AgentRuntimeKind;
+use crate::runtime::AgentRuntimeKind;
 use crate::sessions::{SessionKind, SessionRecord};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,7 +50,7 @@ fn validate(kind: AgentRuntimeKind, preferences: &RuntimePreferences) -> Result<
     }
     if preferences.disabled_runtimes.contains(&kind) {
         return Err(anyhow!(
-            "{} 已全局禁用，请先在协作中心启用 Runtime",
+            "{} 已全局禁用，请先在设置中启用运行时",
             kind.as_str()
         ));
     }
@@ -317,6 +317,7 @@ pub(crate) fn session_runtime(record: &SessionRecord) -> Result<Option<AgentRunt
 }
 
 pub(crate) fn ensure_session_available(record: &SessionRecord) -> Result<()> {
+    anyhow::ensure!(!record.retired_agent_runtime, "该历史会话的运行时已退役");
     if let Some(kind) = session_runtime(record)? {
         ensure_available(kind)?;
     }
@@ -433,7 +434,7 @@ mod tests {
     fn runtime_preferences_disabled_session_rejects_creation_spawn_and_delivery_preserves_history_and_terminal(
     ) {
         use crate::sessions::{
-            NewAgentSession, NewRuntimeSession, NewTerminalSession, SessionManager, TerminalShell,
+            NewRuntimeSession, NewTerminalSession, SessionManager, TerminalShell,
         };
         let path = temporary_path();
         let policy = Arc::new(RuntimePolicy::open_at(path.clone()).unwrap());
@@ -465,16 +466,7 @@ mod tests {
                 project_id: None
             })
             .is_err());
-        assert!(sessions
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project".into(),
-                agent_id: "agent".into(),
-                runtime_kind: "codex".into(),
-                agent_name: "member".into(),
-                cwd: ".".into()
-            })
-            .is_err());
+
         assert!(sessions.begin_runtime_start(&history.id).is_err());
         assert!(sessions
             .queue_runtime_delivery(&history.id, "message", "hello")

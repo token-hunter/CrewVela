@@ -46,7 +46,7 @@ test("环境示例不携带默认秘密，也不声明向前端公开的变量",
   const assignments = example.split(/\r?\n/)
     .map((line) => line.replace(/^\s*#\s?/, "").trim())
     .filter((line) => /^[A-Z][A-Z0-9_]*\s*=/.test(line));
-  assert.ok(assignments.some((line) => line.startsWith("AI_MEMORY_AUTH_TOKEN=")));
+  assert.ok(assignments.some((line) => line.startsWith("ZCODE_CREDENTIAL_SECRET=")));
   for (const line of assignments) {
     assert.match(line, /^[A-Z][A-Z0-9_]*=$/);
     assert.ok(!line.startsWith("VITE_"), "秘密不能通过 Vite 注入前端");

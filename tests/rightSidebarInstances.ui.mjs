@@ -12,7 +12,7 @@ try {
     await sidebar.getByRole("button", { name: "新建工作面板标签", exact: true }).click();
     await sidebar.getByRole("menuitem", { name: menuName, exact: true }).click();
   };
-  for (const [menu, label] of [["工作区文件", "文件"], ["源代码控制", "Git"], ["多智能体", "多智能体"], ["浏览器", "浏览器"]]) {
+  for (const [menu, label] of [["工作区文件", "文件"], ["源代码控制", "Git"], ["浏览器", "浏览器"]]) {
     await create(menu);
     await create(menu);
     const tabs = sidebar.getByRole("tab", { name: label, exact: true });
@@ -21,19 +21,10 @@ try {
     await tabs.nth(0).click();
     assert.equal(await tabs.nth(0).getAttribute("aria-selected"), "true");
     assert.equal(await tabs.nth(1).getAttribute("aria-selected"), "false");
-    if (label === "多智能体") {
+    if (label === "文件") {
       await page.getByRole("button", { name: "切换右侧栏", exact: true }).click();
       await page.getByRole("button", { name: "切换右侧栏", exact: true }).click();
       assert.equal(await tabs.nth(0).getAttribute("aria-selected"), "true", "collapse/reopen retains the instance");
-      const mode = sidebar.locator(".right-sidebar-panel.active").getByRole("button", { name: "协作自动确认模式", exact: true });
-      await mode.click();
-      assert.equal(await mode.getAttribute("aria-pressed"), "true");
-      await tabs.nth(1).click();
-      const otherMode = sidebar.locator(".right-sidebar-panel.active").getByRole("button", { name: "协作自动确认模式", exact: true });
-      assert.equal(await otherMode.getAttribute("aria-pressed"), "true", "Auto is shared for the same project");
-      await otherMode.click();
-      await tabs.nth(0).click();
-      assert.equal(await mode.getAttribute("aria-pressed"), "false", "turning Auto off synchronizes hidden instances");
     }
     if (label === "浏览器") {
       const address = sidebar.locator(".right-sidebar-panel.active").getByRole("textbox", { name: "地址栏" });
@@ -55,5 +46,5 @@ try {
     await tabs.nth(0).click();
     assert.equal(await tabs.nth(0).getAttribute("aria-selected"), "true");
   }
-  console.log("PASS: repeat create, independent selection/browser URL state, close sibling retention for files/Git/multi-agent/browser (preview; native WebView not exercised)");
+  console.log("PASS: repeat create, independent selection/browser URL state, close sibling retention for files/Git/browser (preview; native WebView not exercised)");
 } finally { await browser.close(); }

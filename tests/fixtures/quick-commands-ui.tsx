@@ -30,7 +30,6 @@ if (params.get("design") === "1") {
   })) as SessionRecord[];
 }
 const calls: any[] = [];
-const evidence: any[] = [];
 (window as any).__quickCalls = calls;
 let releaseProbe: (() => void) | undefined;
 let probeGate = params.has("holdProbe") ? new Promise<void>(resolve => { releaseProbe = resolve; }) : Promise.resolve();
@@ -39,17 +38,16 @@ let probeGate = params.has("holdProbe") ? new Promise<void>(resolve => { release
 (window as any).__quickFailProbe = false;
 (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(method: string, args: any) {
   calls.push({ method, args });
-  if (method === "ma_probe_runtimes") {
+  if (method === "runtime_probe_all") {
     await probeGate;
     if ((window as any).__quickFailProbe) throw Error("隔离测试：检测失败");
     return (params.get("design") === "1" ? ["claude_code", "codex", "kimi_code", "pi", "opencode", "zcode_cli"] : ["claude_code", "codex"]).map(kind => ({ kind, installed: true, error: null }));
   }
   if (method === "session_snapshot") return structuredClone(sessions);
   if (method === "get_key_state") return false;
-  if (method === "list_communication_evidence") return evidence;
-  if (method === "send_session_message") {
+  if (method === "submit_session_prompt" || (method.startsWith("send_") && method.endsWith("_message"))) {
     if (params.get("fail") === "1" && args.sessionId === "codex") throw Error("隔离测试：目标投递失败");
-    evidence.push({ id: args.requestId, toSessionId: args.sessionId, stage: "text_written" }); return "accepted";
+    return;
   }
   if (method === "delete_session") { sessions = sessions.filter(s => s.id !== args.sessionId); return; }
   if (method === "stop_session") { sessions = sessions.map(s => s.id === args.sessionId ? { ...s, status: "stopped", ptyId: null } : s); return; }

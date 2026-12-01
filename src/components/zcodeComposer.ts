@@ -1,4 +1,4 @@
-export type ComposerItem = { id: string; kind: "skills" | "plugins" | "commands"; name: string; label: string; description: string; canonical: string; disabled?: boolean; appAction?: "new-side-session" };
+export type ComposerItem = { id: string; kind: "skills" | "plugins" | "commands"; name: string; label: string; description: string; canonical: string; disabled?: boolean };
 export type ComposerCatalog = Record<"skills" | "plugins" | "commands", { items: Record<string, unknown>[]; error?: string; notice?: string }>;
 const labelEscape = (value: string) => value.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
 const destinationEscape = (value: string) => value.replace(/\\/g, "\\\\").replace(/>/g, "\\>");
@@ -30,8 +30,6 @@ export function composerItems(catalog: ComposerCatalog): ComposerItem[] {
   for (const command of catalog.commands.items) {
     if (typeof command.name !== "string") continue;
     const name = command.name.replace(/^\//, "");
-    // 仅 side/btw 是 App 合成入口（见 appSideCommands），不作为可发送命令重复出现；
-    // goal/compact/plan/init 等内置命令随消息文本交给 runtime 执行（原生 composer 同款）。
     if (["side", "btw"].includes(name.toLowerCase())) continue;
     items.push({ id: `slash:${name}`, kind: "commands", name, label: `/${name}`, description: String(command.description ?? ""), canonical: `/${name}` });
   }
@@ -54,9 +52,6 @@ export function submissionOutcome(snapshot: { connected: boolean; busy: boolean;
   return "pending";
 }
 
-/** App 层合成命令（对齐 ZCode 原生 composer 的 /side、/btw）：
- * 不进入消息正文，选择时触发新建辅助会话动作。 */
-export type AppSlashAction = "new-side-session";
 
 /** 技能转 / 命令展示：技能在 / 面板以 /name 形态可见，选择即引用该技能（$ 语义）。 */
 export function skillSlashCommands(catalog: ComposerCatalog, reservedNames: Set<string>): ComposerItem[] {
@@ -81,19 +76,6 @@ export function skillSlashCommands(catalog: ComposerCatalog, reservedNames: Set<
   return items;
 }
 
-/** App 合成的 /side、/btw 入口；与既有命令重名时让位。 */
-export function appSideCommands(reservedNames: Set<string>): ComposerItem[] {
-  const description = "新建并打开一个辅助对话";
-  return ["side", "btw"].filter(name => !reservedNames.has(name)).map(name => ({
-    id: `app:${name}`,
-    kind: "commands" as const,
-    name,
-    label: `/${name}`,
-    description,
-    canonical: "",
-    appAction: "new-side-session" as const,
-  }));
-}
 
 /** 原生桌面在发送前消费的可见斜杠命令（packages/ui v4 slashCommands.ts 同语义移植）：
  * 命中项走类型化 v4/command 信封（sendGoalCommand/compact/resumeGoal），未命中项

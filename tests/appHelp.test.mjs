@@ -12,7 +12,7 @@ test('update actions accept only a validated tag of the configured repository',(
 });
 test('backend and about links use the same project and privacy stays bundled',()=>{
  const backend=readFileSync('src-tauri/src/app_help.rs','utf8');assert.ok(backend.includes(`const REPOSITORY: &str = "${APP_REPOSITORY_URL}"`));
- const privacy=readFileSync('docs/privacy.md','utf8');for(const scope of ['CLI','记忆服务','手动检查应用更新','分别管理'])assert.ok(privacy.includes(scope));
+ const privacy=readFileSync('docs/privacy.md','utf8');for(const scope of ['CLI','模型服务','手动检查应用更新','分别管理'])assert.ok(privacy.includes(scope));
  assert.doesNotMatch(privacy,/所有数据绝不离开本机|保证.*加密|GDPR.*合规/);
 });
 

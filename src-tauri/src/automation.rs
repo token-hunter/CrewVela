@@ -1,5 +1,5 @@
 //! 自动化任务：时间触发（一次性/间隔/每天/每周/cron）+ 会话事件触发（完成/失败时），
-//! 三种动作（起新会话/发给现有会话/广播）。
+//! 动作可启动新会话，或提交指令到指定会话。
 //! 调度 tick 由 pty_poll_all 驱动，执行在 lib.rs；本模块只管模型、持久化与调度推进。
 //! 护栏：max_runs 限制总触发次数，连续失败 max_consecutive_failures 次自动熔断停用；
 //! 每次执行写 recent_runs 历史（最多 20 条），UI 可见——无人值守烧 token 必须可审计。
@@ -13,8 +13,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 mod execution;
-mod templates;
-pub(crate) use templates::{TemplateAction, TemplateReceipt, TemplateRuntime};
 #[cfg(test)]
 mod execution_tests;
 #[cfg(test)]
@@ -57,8 +55,6 @@ pub struct Automation {
     pub overlap_policy: OverlapPolicy,
     #[serde(default)]
     pub active_session_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_scan: Option<BotGithubScan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,29 +74,10 @@ pub enum AutomationTrigger {
     },
     /// cron 高级模式：5 段（分 时 日 月 周）自动补秒位，6/7 段原样使用。
     Cron { expr: String },
-    /// Bots calendar plans share the scheduler and can use a fixed UTC offset.
-    #[serde(rename_all = "camelCase")]
-    BotCalendar { weekdays: Vec<u32>, hour: u32, minute: u32, offset_minutes: Option<i32> },
-    #[serde(rename_all = "camelCase")]
-    BotGithub { repository: String, branch: String, event: BotGithubEvent },
     /// 会话状态事件：任一会话执行完成/失败时触发；一轮 poll 的一批事件合并触发一次。
     OnSessionEvent { event: SessionEventKind },
     #[serde(rename_all = "camelCase")]
-    OnSessionEventFiltered { event: SessionEventKind, runtime_kind: Option<crate::multi_agent::AgentRuntimeKind>, project_id: Option<String>, session_id: Option<String> },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BotGithubEvent { CiFailed, ReviewRequested }
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BotGithubScan {
-    pub checked_at: u64,
-    pub error: Option<String>,
-    pub initialized: bool,
-    #[serde(default)]
-    seen: std::collections::HashSet<String>,
+    OnSessionEventFiltered { event: SessionEventKind, runtime_kind: Option<crate::runtime::AgentRuntimeKind>, project_id: Option<String>, session_id: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,15 +92,10 @@ pub enum SessionEventKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AutomationAction {
-    ConversationTemplate(TemplateAction),
     #[serde(rename_all = "camelCase")]
-    BotConversation { bot_id: String, group_id: Option<String>, body: String },
+    RunAgent { runtime_kind: crate::runtime::AgentRuntimeKind, #[serde(skip)] provider_id: Option<String>, #[serde(skip)] model: Option<String>, cwd: String, prompt: String },
     #[serde(rename_all = "camelCase")]
-    RunAgent { runtime_kind: crate::multi_agent::AgentRuntimeKind, #[serde(skip)] provider_id: Option<String>, #[serde(skip)] model: Option<String>, cwd: String, prompt: String },
-    #[serde(rename_all = "camelCase")]
-    SendAgent { runtime_kind: crate::multi_agent::AgentRuntimeKind, session_id: String, body: String, project_id: Option<String>, agent_id: Option<String> },
-    #[serde(rename_all = "camelCase")]
-    BroadcastAgent { runtime_kind: crate::multi_agent::AgentRuntimeKind, body: String },
+    SendAgent { runtime_kind: crate::runtime::AgentRuntimeKind, session_id: String, body: String, project_id: Option<String>, agent_id: Option<String> },
     /// 用指定 provider 起一个新会话并投初始 prompt（默认模式，非 yolo/auto、无 worktree）。
     // 枚举级 rename_all 只作用于变体名；字段需按变体声明 camelCase 才与前端契约一致。
     #[serde(rename_all = "camelCase")]
@@ -149,15 +121,11 @@ pub enum AutomationAction {
         #[serde(default)]
         agent_id: Option<String>,
     },
-    /// 广播给全部运行中的 claude 会话。
-    Broadcast { body: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRun {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) topic: Option<TemplateReceipt>,
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -192,7 +160,7 @@ pub fn is_active_stage(stage: &str) -> bool {
 }
 
 fn new_run(now: u64, origin: &str, retry_of: Option<String>) -> AutomationRun {
-    AutomationRun { id: uuid::Uuid::new_v4().to_string(), origin: origin.into(), retry_of, topic: None,
+    AutomationRun { id: uuid::Uuid::new_v4().to_string(), origin: origin.into(), retry_of,
         targets: Vec::new(), updated_at: now, stage: Some("dispatching".into()), at: now, ok: true,
         detail: "执行已登记，正在准备派发".into() }
 }
@@ -232,11 +200,11 @@ pub struct NewAutomation {
 #[derive(Serialize, Deserialize)]
 struct AutomationFile {
     version: u32,
-    items: Vec<Automation>,
+    items: Vec<serde_json::Value>,
 }
 
 pub struct AutomationManager {
-    pub(crate) template_runtime: std::sync::OnceLock<TemplateRuntime>,
+    historical_items: Vec<serde_json::Value>,
     items: Mutex<Vec<Automation>>,
     path: Option<PathBuf>,
     dispatching: Mutex<std::collections::HashSet<String>>,
@@ -298,16 +266,6 @@ fn next_weekly_after(weekdays: &[u32], hour: u32, minute: u32, after_ms: u64) ->
     let after = Local.timestamp_millis_opt(i64::try_from(after_ms).ok()?).single()?;
     next_calendar_after(Some(weekdays), hour, minute, after_ms, after.date_naive(), |candidate| {
         Local.from_local_datetime(candidate).map(|dt| dt.timestamp_millis())
-    })
-}
-
-fn next_bot_calendar(weekdays: &[u32], hour: u32, minute: u32, offset: Option<i32>, after_ms: u64) -> Option<u64> {
-    use chrono::{FixedOffset, TimeZone};
-    let Some(offset) = offset else { return next_weekly_after(weekdays, hour, minute, after_ms); };
-    let zone = FixedOffset::east_opt(offset.checked_mul(60)?)?;
-    let after = zone.timestamp_millis_opt(i64::try_from(after_ms).ok()?).single()?;
-    next_calendar_after(Some(weekdays), hour, minute, after_ms, after.date_naive(), |candidate| {
-        zone.from_local_datetime(candidate).map(|dt| dt.timestamp_millis())
     })
 }
 
@@ -459,8 +417,8 @@ fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
             minute,
         } => next_weekly_after(weekdays, *hour, *minute, now),
         AutomationTrigger::Cron { expr } => next_cron_after(expr, now),
-        AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => next_bot_calendar(weekdays, *hour, *minute, *offset_minutes, now),
-        AutomationTrigger::BotGithub { .. } | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
+
+        AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
     }
 }
 
@@ -475,7 +433,7 @@ fn advance_after_run(
         return None;
     }
     match trigger {
-        AutomationTrigger::Once { .. } | AutomationTrigger::BotGithub { .. }
+        AutomationTrigger::Once { .. }
         | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
         AutomationTrigger::Interval { minutes } => Some(now + u64::from(*minutes) * 60_000),
         AutomationTrigger::Daily { hour, minute } => next_daily_after(*hour, *minute, now),
@@ -485,7 +443,7 @@ fn advance_after_run(
             minute,
         } => next_weekly_after(weekdays, *hour, *minute, now),
         AutomationTrigger::Cron { expr } => next_cron_after(expr, now),
-        AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => next_bot_calendar(weekdays, *hour, *minute, *offset_minutes, now),
+
     }
 }
 
@@ -522,7 +480,7 @@ impl AutomationManager {
     #[cfg(test)]
     pub fn new() -> Self {
         Self {
-            template_runtime: Default::default(),
+            historical_items: Vec::new(),
             items: Mutex::new(Vec::new()),
             path: None,
             dispatching: Mutex::new(std::collections::HashSet::new()),
@@ -538,16 +496,27 @@ impl AutomationManager {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("创建自动化配置目录失败: {}", parent.display()))?;
         }
-        let (mut items, migrate) = match std::fs::read_to_string(&path) {
+        let (mut items, historical_items, migrate) = match std::fs::read_to_string(&path) {
             Ok(raw) => {
                 let file = serde_json::from_str::<AutomationFile>(&raw)
                     .with_context(|| format!("解析自动化配置失败: {}", path.display()))?;
                 if file.version > AUTOMATION_FILE_VERSION {
                     return Err(anyhow!("自动化配置版本 {} 高于当前支持的版本 {}，请升级应用；原文件未修改", file.version, AUTOMATION_FILE_VERSION));
                 }
-                (file.items, file.version < 2)
+                {
+                    let mut active = Vec::new();
+                    let mut historical = Vec::new();
+                    for row in file.items {
+                        let action = &row["action"];
+                        let retired = matches!(action["kind"].as_str(), Some("broadcast" | "broadcast_agent" | "conversation_template" | "bot_conversation"))
+                            || ["projectId", "agentId", "project_id", "agent_id"].iter().any(|key| !action[*key].is_null())
+                            || matches!(row["trigger"]["kind"].as_str(), Some("bot_calendar" | "bot_github"));
+                        if retired { historical.push(row); } else { active.push(serde_json::from_value::<Automation>(row).context("解析单会话自动化失败")?); }
+                    }
+                    (active, historical, file.version < 2)
+                }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), Vec::new(), false),
             Err(error) => {
                 return Err(error).with_context(|| format!("读取自动化配置失败: {}", path.display()))
             }
@@ -555,12 +524,6 @@ impl AutomationManager {
         if migrate { migrate_legacy_cron_schedules(&mut items, now); }
         let mut recovered = false;
         for item in &mut items {
-            if matches!(item.action, AutomationAction::BotConversation { .. }) && item.enabled && item.next_run_at.is_some_and(|at| at < now) {
-                let due = item.next_run_at.unwrap_or(now);
-                item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
-                append_skipped_with_reason(item, due, "到点时 CrewVela 未运行，已跳过");
-                recovered = true;
-            }
             for run in &mut item.recent_runs {
                 if run.id.is_empty() { run.id = uuid::Uuid::new_v4().to_string(); recovered = true; }
                 if run.updated_at == 0 { run.updated_at = run.at; recovered = true; }
@@ -574,7 +537,7 @@ impl AutomationManager {
             }
         }
         let manager = Self {
-            template_runtime: Default::default(),
+            historical_items,
             items: Mutex::new(items),
             path: Some(path),
             dispatching: Mutex::new(std::collections::HashSet::new()),
@@ -589,7 +552,7 @@ impl AutomationManager {
         };
         let file = AutomationFile {
             version: AUTOMATION_FILE_VERSION,
-            items: snapshot.to_vec(),
+            items: snapshot.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?.into_iter().chain(self.historical_items.iter().cloned()).collect(),
         };
         let bytes = serde_json::to_vec(&file).context("序列化自动化配置失败")?;
         let temp = path.with_extension(format!("crewvela-{}.tmp", uuid::Uuid::new_v4()));
@@ -624,17 +587,7 @@ impl AutomationManager {
             Ok(())
         };
         match &input.trigger {
-            AutomationTrigger::BotGithub { repository, branch, .. } => {
-                let valid_repository = repository.split_once('/').is_some_and(|(owner, repo)| {
-                    !owner.is_empty() && owner.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-                        && !repo.is_empty() && repo != "." && repo != ".."
-                        && repo.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-                });
-                anyhow::ensure!(valid_repository && repository.len() <= 200, "请输入 OWNER/REPO 格式的 GitHub 仓库");
-                anyhow::ensure!(!branch.is_empty() && branch.len() <= 200 && !branch.chars().any(|c| c.is_control() || c.is_whitespace()),
-                    "请输入完整的 GitHub 分支名");
-                anyhow::ensure!(matches!(input.action, AutomationAction::BotConversation { .. }), "此 GitHub 触发器只适用于 Bot 计划");
-            }
+
             AutomationTrigger::OnSessionEventFiltered { runtime_kind, project_id, session_id, .. } => {
                 let count = usize::from(runtime_kind.is_some()) + usize::from(project_id.is_some()) + usize::from(session_id.is_some());
                 if count != 1 || project_id.as_ref().is_some_and(|id| id.trim().is_empty()) || session_id.as_ref().is_some_and(|id| id.trim().is_empty()) {
@@ -663,39 +616,33 @@ impl AutomationManager {
                 // 必须可解析且存在未来触发点（如「2 月 31 号」这种永不触发的要拦住）。
                 cron_next_runs(expr, now, 1)?;
             }
-            AutomationTrigger::BotCalendar { weekdays, hour, minute, offset_minutes } => {
-                validate_clock(*hour, *minute)?;
-                anyhow::ensure!(!weekdays.is_empty() && weekdays.iter().all(|day| (1..=7).contains(day)), "请选择有效的运行日期");
-                anyhow::ensure!(offset_minutes.is_none_or(|offset| (-720..=840).contains(&offset)), "无效的 UTC 偏移");
-            }
+
             _ => {}
         }
         match &input.action {
-            AutomationAction::BotConversation { .. } => anyhow::ensure!(matches!(input.trigger, AutomationTrigger::BotCalendar { .. } | AutomationTrigger::BotGithub { .. }), "请选择 Bots 计划的触发方式"),
-            AutomationAction::ConversationTemplate(template) => {
-                if let Some(id) = &template.creation_id { uuid::Uuid::parse_str(id).context("无效的模板计划编号")?; }
-                if matches!(&input.trigger, AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. }) {
-                    return Err(anyhow!("话题模板需要时间触发"));
-                }
-            }
+
             AutomationAction::RunAgent { runtime_kind, provider_id, model, cwd, .. } => {
                 crate::automation_runtime::validate_launch(*runtime_kind, provider_id.as_deref(), model.as_deref(), cwd)?;
             }
             AutomationAction::SendAgent { runtime_kind, session_id, project_id, agent_id, .. } => {
                 if runtime_kind.is_retired() { return Err(anyhow!("该 Agent 不受支持")); }
-                if project_id.is_some() != agent_id.is_some() || (agent_id.is_none() && session_id.trim().is_empty()) { return Err(anyhow!("请选择有效的会话或项目成员")); }
+                if project_id.is_some() || agent_id.is_some() || session_id.trim().is_empty() { return Err(anyhow!("请选择有效的会话或项目成员")); }
             }
-            AutomationAction::BroadcastAgent { runtime_kind, .. } if runtime_kind.is_retired() => return Err(anyhow!("该 Agent 不受支持")),
+
             _ => {}
         }
+        if matches!(&input.action,
+            AutomationAction::Launch { project_id: Some(_), .. } | AutomationAction::Launch { agent_id: Some(_), .. } |
+            AutomationAction::Message { project_id: Some(_), .. } | AutomationAction::Message { agent_id: Some(_), .. }) {
+            return Err(anyhow!("请选择独立会话"));
+        }
         let body = match &input.action {
-            AutomationAction::ConversationTemplate(template) => &template.body,
-            AutomationAction::BotConversation { body, .. } => body,
+
             AutomationAction::RunAgent { prompt, .. } => prompt,
-            AutomationAction::SendAgent { body, .. } | AutomationAction::BroadcastAgent { body, .. } => body,
+            AutomationAction::SendAgent { body, .. } => body,
             AutomationAction::Launch { prompt, .. } => prompt,
             AutomationAction::Message { body, .. } => body,
-            AutomationAction::Broadcast { body } => body,
+
         };
         if body.trim().is_empty() {
             return Err(anyhow!("自动化的 Prompt/消息内容不能为空"));
@@ -718,17 +665,9 @@ impl AutomationManager {
     pub fn create(&self, input: NewAutomation, now: u64) -> Result<Automation> {
         Self::validate(&input, now)?;
         let mut items = self.items.lock().unwrap();
-        let requested_id = match &input.action { AutomationAction::ConversationTemplate(action) => action.creation_id.clone(), _ => None };
-        if let Some(existing) = requested_id.as_ref().and_then(|id| items.iter().find(|item| item.id == *id)) {
-            if serde_json::to_value(&existing.action)? != serde_json::to_value(&input.action)?
-                || serde_json::to_value(&existing.trigger)? != serde_json::to_value(&input.trigger)? {
-                return Err(anyhow!("相同的模板计划编号已用于其他内容"));
-            }
-            return Ok(existing.clone());
-        }
         let automation = Automation {
             request_receipts: Default::default(),
-            id: requested_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            id: uuid::Uuid::new_v4().to_string(),
             name: input.name.trim().to_string(),
             enabled: true,
             next_run_at: schedule_initial(&input.trigger, now),
@@ -745,7 +684,7 @@ impl AutomationManager {
             recent_runs: Vec::new(),
             overlap_policy: input.overlap_policy,
             active_session_ids: Vec::new(),
-            github_scan: None,
+
         };
         let mut updated = items.clone();
         updated.push(automation.clone());
@@ -767,7 +706,7 @@ impl AutomationManager {
         }
         let reschedule = trigger_changed || item.max_runs != input.max_runs;
         item.name = input.name.trim().into();
-        if trigger_changed { item.github_scan = None; }
+
         item.trigger = input.trigger;
         item.action = input.action;
         item.max_runs = input.max_runs;
@@ -797,7 +736,6 @@ impl AutomationManager {
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or_else(|| anyhow!("未找到自动化任务: {id}"))?;
-            let was_enabled = item.enabled;
             item.enabled = enabled;
             item.next_run_at = if enabled {
                 // 一次性已跑过的任务重新启用没有意义，保持 None。
@@ -811,9 +749,6 @@ impl AutomationManager {
             };
             if enabled {
                 item.consecutive_failures = 0;
-                if !was_enabled && matches!(item.trigger, AutomationTrigger::BotGithub { .. }) {
-                    item.github_scan = None;
-                }
             }
             item.clone()
         };
@@ -843,9 +778,6 @@ impl AutomationManager {
         self.collect_due_with_busy(now, &std::collections::HashSet::new())
     }
     pub fn collect_due_with_busy(&self, now: u64, busy: &std::collections::HashSet<String>) -> Result<Vec<(String, String, AutomationAction)>> {
-        self.collect_due_for_projects(now, busy, None)
-    }
-    pub(crate) fn collect_due_for_projects(&self, now: u64, busy: &std::collections::HashSet<String>, store: Option<&crate::multi_agent::MultiAgentStore>) -> Result<Vec<(String, String, AutomationAction)>> {
         let mut due = Vec::new();
         let mut items = self.items.lock().unwrap();
         let mut snapshot = items.clone();
@@ -858,20 +790,6 @@ impl AutomationManager {
                 continue;
             }
             changed = true;
-            if matches!(item.action, AutomationAction::BotConversation { .. })
-                && item.next_run_at.is_some_and(|at| now.saturating_sub(at) >= 60_000) {
-                let due = item.next_run_at.unwrap_or(now);
-                item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
-                append_skipped_with_reason(item, due, "到点时本机未能执行，已跳过");
-                continue;
-            }
-            if let (AutomationAction::ConversationTemplate(template), Some(store)) = (&item.action, store) {
-                if let Some(reason) = store.template_schedule_hold(&template.project_id)? {
-                    item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
-                    append_skipped_with_reason(item, now, reason);
-                    continue;
-                }
-            }
             if item.recent_runs.iter().filter(|r| is_active_stage(r.stage.as_deref().unwrap_or("unconfirmed"))).count() >= MAX_RECENT_RUNS || (item.overlap_policy == OverlapPolicy::Skip && (busy.contains(&item.id) || self.dispatching.lock().unwrap().contains(&item.id))) {
                 item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
                 append_skipped(item, now);
@@ -911,7 +829,7 @@ impl AutomationManager {
                 AutomationTrigger::OnSessionEvent { event: kind } => *kind == event,
                 AutomationTrigger::OnSessionEventFiltered { event: kind, runtime_kind, project_id, session_id } => *kind == event && sources.iter().any(|s| {
                     runtime_kind.is_none_or(|kind| crate::automation_runtime::session_runtime(s) == Some(kind)) &&
-                    project_id.as_ref().is_none_or(|id| s.multi_agent_project_id.as_ref() == Some(id) || s.project_id.as_ref() == Some(id)) &&
+                    project_id.as_ref().is_none_or(|id| s.project_id.as_ref() == Some(id)) &&
                     session_id.as_ref().is_none_or(|id| &s.id == id)
                 }),
                 _ => false,
@@ -965,32 +883,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bot_plan_keeps_destination_and_skips_missed_occurrences() {
-        let root = std::env::temp_dir().join(format!("crewvela-bot-schedule-{}", uuid::Uuid::new_v4()));
+    fn mixed_legacy_actions_are_preserved_without_dispatching() {
+        let root = std::env::temp_dir().join(format!("crewvela-legacy-plans-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
         let path = root.join("automations.json");
-        let now = chrono::DateTime::parse_from_rfc3339("2026-11-30T00:00:00Z").unwrap().timestamp_millis() as u64;
-        let first_due = now + 60 * 60_000;
-        let manager = AutomationManager::open_at_time(path.clone(), now).unwrap();
-        let mut draft = input(
-            AutomationTrigger::BotCalendar { weekdays: vec![1,2,3,4,5], hour: 9, minute: 0, offset_minutes: Some(480) },
-            AutomationAction::BotConversation { bot_id: "bot".into(), group_id: Some("group".into()), body: "read CI".into() },
-        );
-        draft.overlap_policy = OverlapPolicy::Skip;
-        let plan = manager.create(draft, now).unwrap();
-        assert_eq!(plan.next_run_at, Some(first_due));
-        assert!(manager.collect_due(first_due - 1).unwrap().is_empty());
-        let due = manager.collect_due(first_due).unwrap();
-        assert!(matches!(&due[..], [(id, _, AutomationAction::BotConversation { bot_id, group_id: Some(group_id), .. })]
-            if id == &plan.id && bot_id == "bot" && group_id == "group"));
-        assert!(manager.collect_due(first_due).unwrap().is_empty());
+        let manager = AutomationManager::open_at(path.clone()).unwrap();
+        let draft = input(AutomationTrigger::Once { at: 10 }, AutomationAction::Message {
+            session_id: "one".into(), body: "ordinary".into(), project_id: None, agent_id: None,
+        });
+        let ordinary = manager.create(draft, 1).unwrap();
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut legacy = Vec::new();
+        for (index, action) in [
+            serde_json::json!({"kind":"broadcast","body":"old"}),
+            serde_json::json!({"kind":"bot_conversation","botId":"bot","body":"old"}),
+            serde_json::json!({"kind":"conversation_template","extension":{"details":42}}),
+            serde_json::json!({"kind":"send_agent","sessionId":"one","agentId":"former-member","body":"old"}),
+            serde_json::json!({"kind":"launch","agent_id":"former-member","prompt":"old"}),
+        ].into_iter().enumerate() {
+            let mut row = file["items"][0].clone();
+            row["id"] = format!("legacy-{index}").into();
+            row["action"] = action;
+            file["items"].as_array_mut().unwrap().push(row.clone());
+            legacy.push(row);
+        }
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let manager = AutomationManager::open_at_time(path.clone(), 1).unwrap();
+        assert_eq!(manager.list().len(), 1);
+        let due = manager.collect_due(10).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, ordinary.id);
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for row in legacy { assert!(file["items"].as_array().unwrap().contains(&row)); }
         drop(manager);
-        let restarted = AutomationManager::open_at_time(path, first_due + 2 * 86_400_000 + 90_000).unwrap();
-        let row = &restarted.list()[0];
-        assert!(row.recent_runs.iter().any(|run| run.stage.as_deref() == Some("skipped")));
-        assert_eq!(row.next_run_at, Some(first_due + 3 * 86_400_000));
-        assert!(restarted.collect_due(first_due + 2 * 86_400_000 + 90_000).unwrap().is_empty());
-        std::fs::remove_file(root.join("automations.json")).unwrap();
-        std::fs::remove_dir(root).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1000,7 +926,7 @@ mod tests {
         let manager = AutomationManager::open_at(file.clone()).unwrap();
         manager.create(input(
             AutomationTrigger::OnSessionEvent { event: SessionEventKind::Failed },
-            AutomationAction::Broadcast { body: "test dispatch".into() },
+            AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "test dispatch".into() },
         ), 1).unwrap();
         assert!(!manager.has_live_execution());
         assert_eq!(manager.collect_event(SessionEventKind::Failed, 2).unwrap().len(), 1);
@@ -1081,7 +1007,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Interval { minutes: 10 },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "检查构建".into(),
                     },
                 ),
@@ -1111,7 +1037,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Once { at: t0 + 1000 },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "一次性任务".into(),
                     },
                 ),
@@ -1134,7 +1060,7 @@ mod tests {
         let t0 = now_millis();
         let mut new = input(
             AutomationTrigger::Interval { minutes: 1 },
-            AutomationAction::Broadcast {
+            AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                 body: "限次".into(),
             },
         );
@@ -1220,7 +1146,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Interval { minutes: 5 },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "历史".into(),
                     },
                 ),
@@ -1483,7 +1409,7 @@ mod tests {
                 hour: 9,
                 minute: 0,
             },
-            AutomationAction::Broadcast { body: "x".into() },
+            AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "x".into() },
         );
         assert!(manager.create(bad.clone(), t0).is_err());
         bad.trigger = AutomationTrigger::Weekly {
@@ -1511,16 +1437,16 @@ mod tests {
         let t0 = now_millis();
         let mut bad = input(
             AutomationTrigger::Interval { minutes: 0 },
-            AutomationAction::Broadcast { body: "x".into() },
+            AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "x".into() },
         );
         assert!(manager.create(bad.clone(), t0).is_err());
         bad.trigger = AutomationTrigger::Interval { minutes: 10 };
         bad.name = "  ".into();
         assert!(manager.create(bad.clone(), t0).is_err());
         bad.name = "正常".into();
-        bad.action = AutomationAction::Broadcast { body: "  ".into() };
+        bad.action = AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "  ".into() };
         assert!(manager.create(bad.clone(), t0).is_err());
-        bad.action = AutomationAction::Broadcast { body: "正常".into() };
+        bad.action = AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "正常".into() };
         bad.max_runs = Some(0);
         assert!(manager.create(bad, t0).is_err());
     }
@@ -1535,7 +1461,7 @@ mod tests {
                     AutomationTrigger::OnSessionEvent {
                         event: SessionEventKind::Completed,
                     },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "有会话完成了".into(),
                     },
                 ),
@@ -1573,7 +1499,7 @@ mod tests {
             AutomationTrigger::OnSessionEvent {
                 event: SessionEventKind::Failed,
             },
-            AutomationAction::Broadcast {
+            AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                 body: "有会话失败".into(),
             },
         );
@@ -1623,7 +1549,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Interval { minutes: 30 },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "持久化".into(),
                     },
                 ),
@@ -1651,7 +1577,7 @@ mod tests {
         let manager = Arc::new(AutomationManager::new());
         let automation = manager.create(
             input(AutomationTrigger::Interval { minutes: 1 },
-                AutomationAction::Broadcast { body: "exactly once".into() }), 0,
+                AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "exactly once".into() }), 0,
         ).unwrap();
         let due = automation.next_run_at.unwrap();
         let barrier = Arc::new(Barrier::new(8));
@@ -1678,7 +1604,7 @@ mod tests {
     fn legacy_cron_item(expr: &str, next: u64) -> Automation {
         let mut item = AutomationManager::new().create(
             input(AutomationTrigger::Cron { expr: expr.into() },
-                AutomationAction::Broadcast { body: "迁移测试".into() }),
+                AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "迁移测试".into() }),
             cron_migration_time(2026, 6, 1, 12),
         ).unwrap();
         item.next_run_at = Some(next);
@@ -1695,7 +1621,7 @@ mod tests {
             legacy_cron_item("0 13 1 * MON", cron_migration_time(2027, 2, 1, 13)),
             legacy_cron_item("0 0 13 1 * MON 2027", cron_migration_time(2027, 11, 1, 13)),
         ];
-        std::fs::write(&path, serde_json::to_vec(&AutomationFile { version: 1, items: old }).unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&AutomationFile { version: 1, items: old.iter().map(|item| serde_json::to_value(item).unwrap()).collect() }).unwrap()).unwrap();
         let manager = AutomationManager::open_at_time(path.clone(), cron_migration_time(2026, 6, 20, 12)).unwrap();
         assert_eq!(manager.list().iter().map(|item| item.next_run_at).collect::<Vec<_>>(), vec![
             Some(cron_migration_time(2026, 6, 22, 13)),
@@ -1810,7 +1736,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Interval { minutes: 1 },
-                    AutomationAction::Broadcast {
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "tick".into(),
                     },
                 ),
@@ -1843,7 +1769,7 @@ mod tests {
                                 AutomationTrigger::OnSessionEvent {
                                     event: SessionEventKind::Failed,
                                 },
-                                AutomationAction::Broadcast {
+                                AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                                     body: format!("new {index}"),
                                 },
                             ),
@@ -1878,7 +1804,7 @@ mod tests {
             .create(
                 input(
                     AutomationTrigger::Once { at: 2 },
-                    AutomationAction::Broadcast { body: "x".into() },
+                    AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "x".into() },
                 ),
                 1
             )
@@ -1891,7 +1817,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("automation-agent-{}", uuid::Uuid::new_v4()));
         let path = root.join("automation.json");
         let manager = AutomationManager::open_at(path.clone()).unwrap();
-        let mut new = input(AutomationTrigger::Interval { minutes: 1 }, AutomationAction::BroadcastAgent { runtime_kind: crate::multi_agent::AgentRuntimeKind::Codex, body: "inspect".into() });
+        let mut new = input(AutomationTrigger::Interval { minutes: 1 }, AutomationAction::SendAgent { runtime_kind: crate::runtime::AgentRuntimeKind::Codex, session_id: "session".into(), project_id: None, agent_id: None, body: "inspect".into() });
         new.overlap_policy = OverlapPolicy::Skip;
         let task = manager.create(new, 1_000).unwrap();
         assert_eq!(manager.collect_due(61_000).unwrap().len(), 1);
@@ -1914,7 +1840,7 @@ mod tests {
 
     #[test]
     fn agent_automation_filtered_events_and_contracts() {
-        use crate::{multi_agent::AgentRuntimeKind as K, sessions::{SessionManager, NewRuntimeSession}};
+        use crate::{runtime::AgentRuntimeKind as K, sessions::{SessionManager, NewRuntimeSession}};
         let root = std::env::temp_dir().join(format!("automation-sources-{}", uuid::Uuid::new_v4()));
         let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
         let source = sessions.create_runtime(NewRuntimeSession { runtime_kind:"codex".into(), cwd:root.display().to_string(), project_id:Some("project-a".into()) }).unwrap();
@@ -1928,7 +1854,7 @@ mod tests {
         assert!(manager.collect_event_filtered(SessionEventKind::Failed, 3, &[source.clone()], &busy).unwrap().is_empty());
         assert_eq!(manager.collect_event_filtered(SessionEventKind::Completed, 4, &[source], &busy).unwrap().len(), 3);
         let invalid = AutomationTrigger::OnSessionEventFiltered { event:SessionEventKind::Failed,runtime_kind:None,project_id:None,session_id:None };
-        assert!(manager.create(input(invalid, AutomationAction::Broadcast { body:"x".into() }), 1).is_err());
+        assert!(manager.create(input(invalid, AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body:"x".into() }), 1).is_err());
         let action: AutomationAction = serde_json::from_value(serde_json::json!({"kind":"run_agent","runtimeKind":"codex","providerId":null,"model":null,"cwd":root.display().to_string(),"prompt":"literal"})).unwrap();
         let json = serde_json::to_value(action).unwrap();
         assert_eq!(json["runtimeKind"], "codex");
@@ -1941,7 +1867,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("automation-v2-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let manager = AutomationManager::new();
-        let task = manager.create(input(AutomationTrigger::Cron { expr:"0 9 * * 1".into() }, AutomationAction::Broadcast { body:"legacy".into() }), now_millis()).unwrap();
+        let task = manager.create(input(AutomationTrigger::Cron { expr:"0 9 * * 1".into() }, AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body:"legacy".into() }), now_millis()).unwrap();
         let mut old = serde_json::to_value(&task).unwrap();
         old.as_object_mut().unwrap().remove("overlapPolicy");
         old.as_object_mut().unwrap().remove("activeSessionIds");

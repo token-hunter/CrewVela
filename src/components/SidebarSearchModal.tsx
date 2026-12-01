@@ -458,7 +458,6 @@ export function SidebarSearchModal({
                               <TerminalIcon size={16} />
                             ) : item.session.agentRuntimeKind ? (
                               <AgentAvatar
-                                avatarId={item.session.agentAvatarId ?? undefined}
                                 runtimeKind={item.session.agentRuntimeKind}
                                 decorative
                               />

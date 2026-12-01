@@ -24,8 +24,8 @@ try {
   await page.getByText(/已保存并应用/).waitFor();
   assert.equal(await save.isEnabled(), false);
   const search = page.getByRole("searchbox", { name: "搜索设置", exact: true });
-  await search.fill("mcp");
-  assert.deepEqual(await page.locator(".settings-nav-item").allTextContents(), ["MCP"]);
+  await search.fill("worktrees");
+  assert.deepEqual(await page.locator(".settings-nav-item").allTextContents(), ["Worktrees"]);
   await search.fill("不存在的设置");
   await page.getByText("没有匹配的设置", { exact: true }).waitFor();
   await search.press("Escape");
@@ -35,19 +35,6 @@ try {
   await page.goto(`${base}/tests/fixtures/crewvela-settings-frame-ui.html?ui-preview=1&theme=light&archive=long`);
   await opener.click();
   const nav = page.getByRole("navigation", { name: "设置分类" });
-  await nav.getByRole("button", { name: "协作中心", exact: true }).click();
-  await page.getByRole("button", { name: "创建项目", exact: true }).click();
-  const project = page.getByRole("dialog", { name: "创建协作项目" });
-  await project.waitFor();
-  assert.equal(await project.evaluate(el => el.closest(".settings-native") === null), true);
-  await project.getByLabel("项目名称", { exact: true }).press("Escape");
-  assert.equal(await project.count(), 0);
-  assert.equal(await page.locator(".settings-native").count(), 1);
-  await page.getByRole("tab", { name: /团队/ }).click();
-  await page.getByRole("button", { name: "新增成员", exact: true }).click();
-  await page.getByRole("dialog", { name: "新增团队成员" }).waitFor();
-  await page.getByRole("button", { name: "关闭成员编辑", exact: true }).click();
-  assert.equal(await page.getByRole("dialog", { name: "新增团队成员" }).count(), 0);
   await nav.getByRole("button", { name: "归档会话", exact: true }).click();
   assert.equal(await page.locator(".archived-settings-row").count(), 100);
   await page.locator(".settings-content").evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -55,5 +42,5 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollTop), 0);
   assert.equal(await page.getByRole("button", { name: "关闭设置", exact: true }).isVisible(), true);
   assert.deepEqual(errors, []);
-  console.log("PASS: settings validation/save/error retry, search, focus return, nested dialogs and independent archive scrolling");
+  console.log("PASS: settings validation/save/error retry, search, focus return, independent archive scrolling");
 } finally { await browser.close(); }

@@ -29,8 +29,6 @@ interface HeaderCase {
   kind: SessionKind;
   shell: TerminalShell | null;
   agentRuntimeKind?: AgentRuntimeKind | null;
-  multiAgentProjectId?: string;
-  multiAgentAgentId?: string;
 }
 
 const cases: HeaderCase[] = [
@@ -40,7 +38,7 @@ const cases: HeaderCase[] = [
   { id: "opencode", title: "OpenCode", providerName: "OpenCode", kind: "terminal", shell: null, agentRuntimeKind: "opencode" },
   { id: "pi", title: "Pi", providerName: "Pi", kind: "terminal", shell: null, agentRuntimeKind: "pi" },
   { id: "legacy-claude", title: "Claude Code", providerName: "GLM", kind: "claude", shell: null },
-  { id: "collaboration-claude", title: "Claude Code · Claude 架构师", providerName: "Claude Code", kind: "terminal", shell: null, agentRuntimeKind: "claude_code", multiAgentProjectId: "fixture-project", multiAgentAgentId: "fixture-claude" },
+  { id: "claude-cli", title: "Claude Code CLI", providerName: "Claude Code", kind: "terminal", shell: null, agentRuntimeKind: "claude_code" },
   { id: "zcode-native", title: "ZCode", providerName: "ZCode", kind: "terminal", shell: null, agentRuntimeKind: "zcode" },
   { id: "unsupported-runtime", title: "已停用 CLI", providerName: "已停用 CLI", kind: "terminal", shell: null, agentRuntimeKind: "removed_runtime" as AgentRuntimeKind },
   { id: "powershell", title: "PowerShell", providerName: "PowerShell", kind: "terminal", shell: "powershell" },
@@ -73,15 +71,12 @@ function PreviewCase({
           kind={item.kind}
           shell={item.shell}
           agentRuntimeKind={item.agentRuntimeKind ?? null}
-          multiAgentProjectId={item.multiAgentProjectId}
-          multiAgentAgentId={item.multiAgentAgentId}
           cwd="C:\\workspace\\app"
           status={status}
           theme={"dark" satisfies AppTheme}
           preview={!usePolledWork}
           hidden={hidden}
           maximized={maximized}
-          onSwitchAgent={() => {}}
           onToggleMaximize={() => setMaximized((value) => !value)}
           onClose={() => setClosed(true)}
         />

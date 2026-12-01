@@ -30,8 +30,6 @@ import type {
   GitSettings,
   GitSettingsStyle,
   GitStatusSnapshot,
-  MultiAgentProject,
-  MultiAgentSnapshot,
   Project,
   ProviderConfig,
   SessionRecord,
@@ -50,12 +48,11 @@ interface Props {
   onClose?: () => void;
   preview?: boolean;
   root?: string;
-  scoped?: boolean;
 }
 
 interface GitWorkspaceOption {
   id: string;
-  kind: "project" | "session" | "agent";
+  kind: "project" | "session";
   label: string;
   detail: string;
   cwd: string;
@@ -140,12 +137,9 @@ export function GitSourceControlPanel({
   onClose,
   preview = false,
   root,
-  scoped = false,
 }: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled, error: runtimeError } = useRuntimeAvailability();
-  const [agentProjects, setAgentProjects] = useState<MultiAgentProject[]>([]);
-  const [agentSnapshots, setAgentSnapshots] = useState<MultiAgentSnapshot[]>([]);
   const [settings, setSettings] = useState<GitSettings>(DEFAULT_SETTINGS);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(root ? "tool-root" : null);
   const [status, setStatus] = useState<GitStatusSnapshot | null>(null);
@@ -184,25 +178,14 @@ export function GitSourceControlPanel({
       return;
     }
     let cancelled = false;
-    Promise.all([
-      invoke<GitSettings>("git_settings_get"),
-      scoped ? Promise.resolve([]) : invoke<MultiAgentProject[]>("ma_list_projects"),
-    ])
-      .then(async ([nextSettings, nextProjects]) => {
-        const snapshots = await Promise.all(
-          nextProjects.map((project) =>
-            invoke<MultiAgentSnapshot>("ma_snapshot", { projectId: project.id }).catch(() => null),
-          ),
-        );
+    invoke<GitSettings>("git_settings_get").then(nextSettings => {
         if (cancelled) return;
         setSettings(nextSettings);
         setSettingsReady(true);
-        setAgentProjects(nextProjects);
-        setAgentSnapshots(snapshots.filter((item): item is MultiAgentSnapshot => item !== null));
       })
       .catch((reason) => !cancelled && setError(String(reason)));
     return () => { cancelled = true; };
-  }, [preview, scoped]);
+  }, [preview]);
 
   const workspaces = useMemo(() => {
     const items: GitWorkspaceOption[] = [];
@@ -215,20 +198,12 @@ export function GitSourceControlPanel({
     };
     if (root) append({ id: "tool-root", kind: "project", label: root.split(/[\\/]/u).filter(Boolean).pop() ?? root,
       detail: "工作区", cwd: root });
-    if (scoped) return items;
     projects.forEach((project) => append({
       id: `project:${project.id}`,
       kind: "project",
       label: project.name,
       detail: "项目仓库",
       cwd: project.path,
-    }));
-    agentProjects.forEach((project) => append({
-      id: `agent-project:${project.id}`,
-      kind: "project",
-      label: project.name,
-      detail: "协作项目仓库",
-      cwd: project.rootPath,
     }));
     sessions.forEach((session) => {
       if (!session.worktree) return;
@@ -240,23 +215,8 @@ export function GitSourceControlPanel({
         cwd: session.worktree.path,
       });
     });
-    agentSnapshots.forEach((snapshot) => {
-      snapshot.runs.forEach((run) => {
-        const cwd = typeof run.sessionLocator?.cwd === "string" ? run.sessionLocator.cwd : null;
-        if (!cwd || workspaceKey(cwd) === workspaceKey(snapshot.project.rootPath)) return;
-        const task = snapshot.tasks.find((item) => item.id === run.taskId);
-        const agent = snapshot.agents.find((item) => item.id === run.agentId);
-        append({
-          id: `agent-run:${run.id}`,
-          kind: "agent",
-          label: task?.title ?? `任务 ${run.attempt}`,
-          detail: `${agent?.name ?? "Agent"} · Run ${run.attempt}`,
-          cwd,
-        });
-      });
-    });
     return items;
-  }, [agentProjects, agentSnapshots, projects, root, scoped, sessions]);
+  }, [projects, root, sessions]);
 
   useEffect(() => {
     if (!selectedWorkspaceId && workspaces[0]) setSelectedWorkspaceId(workspaces[0].id);

@@ -4,22 +4,25 @@ import { buildAutomationAction, buildEditedAutomationAction, automationFormFromA
 const base = {runtime:"codex",mode:"new",source:"local",providerId:"",model:"",cwd:"/fixture/project",prompt:"inspect literal $text",sessionId:"",projectId:"",agentId:""};
 const enabled = () => true;
 const build = (patch={}, sessions=[], agents=[]) => buildAutomationAction({...base,...patch}, enabled, [{id:"provider",hidden:false}], sessions, agents);
-test("编辑回填六种动作，原会话/成员路由与旧 Provider 不隐式迁移", () => {
- const sessions=[{id:"target",kind:"claude",agentRuntimeKind:"codex"}];
- const agents=[{id:"member",projectId:"project",runtimeKind:"claude_code",enabled:true}];
+test("编辑单会话自动化保留目标与旧 Provider", () => {
+ const sessions=[{id:"target",kind:"terminal",agentRuntimeKind:"codex"}];
  const actions=[
   {kind:"run_agent",runtimeKind:"codex",providerId:null,model:null,cwd:"/fixture",prompt:"original"},
-  {kind:"send_agent",runtimeKind:"codex",sessionId:"target",projectId:null,agentId:null,body:"original"},
-  {kind:"send_agent",runtimeKind:"claude_code",sessionId:"",projectId:"project",agentId:"member",body:"original"},
-  {kind:"broadcast_agent",runtimeKind:"pi",body:"original"},
-  {kind:"launch",providerId:"saved-provider",cwd:"/fixture",projectId:null,agentId:null,prompt:"original"},
-  {kind:"message",sessionId:"target",projectId:null,agentId:null,body:"original"},
-  {kind:"broadcast",body:"original"},
+  {kind:"send_agent",runtimeKind:"codex",sessionId:"target",body:"original"},
+  {kind:"launch",providerId:"saved-provider",cwd:"/fixture",prompt:"original"},
+  {kind:"message",sessionId:"target",body:"original"},
  ];
- for(const action of actions){const form=automationFormFromAction(action,sessions,agents);assert.equal(form.prompt,"original");const next=buildEditedAutomationAction({...form,prompt:"edited"},action,form.runtime,enabled,[],sessions,agents);assert.equal(next.kind,action.kind);assert.equal(next.body??next.prompt,"edited");if(action.kind==="launch")assert.equal(next.providerId,"saved-provider");if(action.kind==="send_agent")assert.equal(next.agentId,action.agentId);}
- const legacy=actions[4],form=automationFormFromAction(legacy,sessions,agents);
- assert.equal(buildEditedAutomationAction({...form,runtime:"codex"},legacy,form.runtime,enabled,[],sessions,agents).kind,"run_agent");
- assert.throws(()=>automationFormFromAction({...legacy,projectId:"missing",agentId:"missing"},[],[]),/成员不存在/);
+ for(const action of actions){
+  const form=automationFormFromAction(action,sessions);
+  assert.equal(form.prompt,"original");
+  const next=buildEditedAutomationAction({...form,prompt:"edited"},action,form.runtime,enabled,[],sessions);
+  assert.equal(next.kind,action.kind);
+  assert.equal(next.body??next.prompt,"edited");
+  if(action.sessionId) assert.equal(next.sessionId,action.sessionId);
+  if(action.kind==="launch") assert.equal(next.providerId,"saved-provider");
+ }
+ const legacy=actions[2],form=automationFormFromAction(legacy,sessions);
+ assert.equal(buildEditedAutomationAction({...form,runtime:"codex"},legacy,form.runtime,enabled,[],sessions).kind,"run_agent");
 });
 test("Agent 新建默认沿用本地配置，不写模型和 Provider", () => {
  for (const runtime of ["claude_code","codex","kimi_code","pi","opencode","zcode_cli"]) {
@@ -43,17 +46,23 @@ test("复用时核对会话类型，归档和命令宿主不可误选", () => {
  assert.equal(build({mode:"session",sessionId:"target"},rows).model,undefined);
  assert.throws(()=>build({mode:"session",sessionId:"chat"},rows),/类型匹配/);
 });
-test("项目成员类型和启用状态必须匹配；广播显式限定 Agent", () => {
- const agents=[{id:"member",projectId:"project",runtimeKind:"codex",enabled:true}];
- assert.equal(build({mode:"member",projectId:"project",agentId:"member"},[],agents).agentId,"member");
- assert.throws(()=>build({mode:"member",projectId:"wrong",agentId:"member"},[],agents),/匹配/);
- assert.throws(()=>build({mode:"member",projectId:"project",agentId:"member"},[],[{...agents[0],enabled:false}]),/启用/);
- assert.throws(()=>build({mode:"member",runtime:"codex_chat",projectId:"project",agentId:"member"},[],agents),/原生聊天/);
- assert.deepEqual(build({mode:"broadcast"}),{kind:"broadcast_agent",runtimeKind:"codex",body:base.prompt});
-});
 test("事件必须绑定明确来源，不再默认监听任意会话", () => {
  assert.deepEqual(eventAutomationTrigger("completed","runtime","","codex"),{kind:"on_session_event_filtered",event:"completed",runtimeKind:"codex",sessionId:null,projectId:null});
  assert.equal(eventAutomationTrigger("failed","session","source","codex").sessionId,"source");
  assert.equal(eventAutomationTrigger("completed","project","project","codex").projectId,"project");
  assert.throws(()=>eventAutomationTrigger("failed","session","","codex"),/具体事件来源/);
+});
+
+test("旧成员和广播动作不能借由编辑转换为普通会话输入", () => {
+ const sessions = [{id:"real",kind:"terminal",agentRuntimeKind:"codex"}];
+ const actions = [
+  {kind:"send_agent",runtimeKind:"codex",sessionId:"real",agentId:"old",body:"stored"},
+  {kind:"launch",providerId:"saved",agent_id:"old",cwd:"/fixture",prompt:"stored"},
+  {kind:"broadcast_agent",runtimeKind:"codex",body:"stored"},
+ ];
+ for (const action of actions) {
+  assert.throws(() => automationFormFromAction(action,sessions), /已停用/);
+  assert.throws(() => buildEditedAutomationAction(base,action,"codex",enabled,[],sessions), /已停用/);
+ }
+ assert.throws(() => build({mode:"broadcast",sessionId:"real"},sessions), /请选择新建会话或指定会话/);
 });

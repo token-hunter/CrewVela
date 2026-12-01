@@ -8,7 +8,7 @@ const errors=[],timings=[];
 try {
  const page=await browser.newPage({viewport:{width:1280,height:960}});page.on('pageerror',e=>errors.push(e.message));
  await page.goto(`${base}/tests/fixtures/runtime-installer-ui.html?installed=1&previous-job=1&slow-local=1&slow-updates=1`);
- const open=page.locator('.collab-runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')}).getByRole('button',{name:'安装与版本',exact:true});
+ const open=page.locator('.runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')}).getByRole('button',{name:'安装与版本',exact:true});
  const measured=await open.evaluate(async button=>{
   const started=performance.now();button.click();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -30,7 +30,7 @@ try {
  // Local installation facts must not wait for slow official-version queries.
  for (const theme of ['dark','light']) {
   await page.goto(`${base}/tests/fixtures/runtime-installer-ui.html?installed=1&slow-updates=1&theme=${theme}`);
-  const row=page.locator('.collab-runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')});
+  const row=page.locator('.runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')});
   const started=Date.now();await row.getByRole('button',{name:'安装与版本',exact:true}).click();
   await page.getByRole('button',{name:'升级或修复安装',exact:true}).waitFor();
   assert.ok(Date.now()-started<500,'local checks cannot wait for official network lookup');
@@ -39,7 +39,7 @@ try {
   await page.getByText('C:/fixture/official/claude_code.exe',{exact:true}).waitFor();
   await page.screenshot({path:`${output}/${theme}.png`});
   await page.getByRole('button',{name:'返回 Runtime 列表',exact:true}).click();
-  const codex=page.locator('.collab-runtime-management-row').filter({has:page.locator('img[data-runtime="codex"]')});
+  const codex=page.locator('.runtime-management-row').filter({has:page.locator('img[data-runtime="codex"]')});
   await codex.getByRole('button',{name:'安装与版本',exact:true}).click();
   await page.getByText('官方版本 0.169.0',{exact:true}).waitFor();
   assert.equal(await page.getByText('官方版本 2.1.325',{exact:true}).count(),0,'late previous-runtime lookup must not overwrite the current runtime');
@@ -49,7 +49,7 @@ try {
   await page.setViewportSize({width:1280,height:960});
  }
  await page.goto(`${base}/tests/fixtures/runtime-installer-ui.html?installed=1&update-fails=1`);
- await page.locator('.collab-runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')}).getByRole('button',{name:'安装与版本',exact:true}).click();
+ await page.locator('.runtime-management-row').filter({has:page.locator('img[data-runtime="claude_code"]')}).getByRole('button',{name:'安装与版本',exact:true}).click();
  await page.getByText(/官方版本暂未确认：.*fixture official version unavailable/).waitFor();
  assert.equal(await page.getByRole('button',{name:'升级或修复安装',exact:true}).isEnabled(),true,'official lookup failure does not erase a verified local installation');
  assert.equal(await page.getByText('官方版本 尚未确认',{exact:true}).count(),1);

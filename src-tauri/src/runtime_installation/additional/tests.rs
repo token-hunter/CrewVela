@@ -142,7 +142,7 @@ fn additional_live_official_packages_work_in_isolated_storage() {
         let executable = prepared.join(relative_executable(kind).unwrap());
         let home = directory.join("test-home"); fs::create_dir(&home).unwrap();
         for args in [["--version"], ["--help"]] {
-            let mut command = crate::multi_agent::command_for_path(&executable);
+            let mut command = crate::runtime::command_for_path(&executable);
             command.args(args).current_dir(&home).env("HOME", &home).env("USERPROFILE", &home)
                 .env("XDG_CONFIG_HOME", &home).env("XDG_DATA_HOME", &home).env("XDG_CACHE_HOME", &home)
                 .env("APPDATA", &home).env("LOCALAPPDATA", &home).env("PI_CODING_AGENT_DIR", &home)
@@ -150,7 +150,7 @@ fn additional_live_official_packages_work_in_isolated_storage() {
             let output = crate::title_summary::run_cli_with_timeout(command, None, Duration::from_secs(45), 256*1024, "isolated CLI verification").unwrap();
             assert!(output.status.success(), "{} {:?}: {}", kind.as_str(), args, String::from_utf8_lossy(&output.stderr));
             let text = cli_text(&output);
-            if args[0] == "--version" { assert_eq!(crate::multi_agent::version_number(&text).as_deref(), Some(release.version.as_str())); }
+            if args[0] == "--version" { assert_eq!(crate::runtime::version_number(&text).as_deref(), Some(release.version.as_str())); }
             else { verify_help(kind, &text).unwrap(); }
         }
         let path = publish(&directory, &prepared, kind, &release.version).unwrap();

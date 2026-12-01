@@ -67,7 +67,7 @@ export function validateBrowserControlSettings(
 
 /** 覆盖范围说明（面板固定文案，单独导出便于单测与未来扩展）。 */
 export const BROWSER_CONTROL_COVERAGE =
-  "开启后，原生聊天（Claude/Codex/Kimi/DSH）、多智能体与 Claude/Codex 终端会话中的 Agent 都可以驱动浏览器；Kimi 终端会话暂不支持。";
+  "开启后，原生聊天（Claude/Codex/Kimi/DSH）与 Claude/Codex 终端会话中的 Agent 都可以驱动浏览器；Kimi 终端会话暂不支持。";
 
 /** 面板优先模式说明。 */
 export const BROWSER_CONTROL_PANEL_HINT =

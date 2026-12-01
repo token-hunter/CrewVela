@@ -1,0 +1,28 @@
+.workspace-tool-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px; }
+.workspace-diff-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.workspace-diff-toolbar .workspace-commit { margin: 0; }
+.workspace-changed-files small { margin-inline-start: 4px; color: var(--text-dim); }
+.workspace-commit { font-size: 12px; font-weight: inherit; color: var(--text-dim); margin: 0 0 10px; }
+.workspace-commit:focus {
+  color: var(--text);
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.workspace-changed-files { display: grid; gap: 3px; }
+.workspace-changed-files button {
+  overflow: hidden;
+  padding: 7px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text);
+  background: transparent;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-changed-files button[aria-pressed="true"] { background: var(--bg-hover); }
+.workspace-diff pre { overflow-x: auto; padding: 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.workspace-diff code > span { display: block; width: max-content; min-width: 100%; }
+.workspace-diff [data-line="added"] { background: color-mix(in srgb, var(--success) 14%, transparent); }
+.workspace-diff [data-line="removed"] { background: color-mix(in srgb, var(--danger) 14%, transparent); }

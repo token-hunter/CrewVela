@@ -6,7 +6,6 @@ import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GitDiffIcon } from "@phosphor-icons/react/dist/csr/GitDiff";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
-import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
@@ -19,10 +18,9 @@ import {
 import { shellLabel, terminalShells } from "../platform";
 import type { RightSidebarStartStyle } from "../types";
 import type { SidebarTool } from "./RightSidebarActivityBar";
-import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 
 interface StartToolEntry {
-  key: "changes" | "files" | "terminal" | "browser" | "git" | "multi_agent" | "bots";
+  key: "changes" | "files" | "terminal" | "browser" | "git";
   tool: SidebarTool;
   label: string;
   code: string;
@@ -200,28 +198,6 @@ export function RightSidebarStartCreative({
       disabled: false,
       accentColor: "#d9a13b",
       icon: <GitBranchIcon size={17} weight="regular" />,
-    },
-    {
-      key: "multi_agent",
-      tool: "multi_agent",
-      label: "多智能体",
-      code: "CREW",
-      num: "06",
-      title: "协调智能体任务与协作进度",
-      disabled: false,
-      accentColor: "#9b7af0",
-      icon: <RobotIcon size={17} />,
-    },
-    {
-      key: "bots",
-      tool: "bots",
-      label: "Bots",
-      code: "BOTS",
-      num: "07",
-      title: "打开 Bots 对话",
-      disabled: false,
-      accentColor: "#d97757",
-      icon: <ChatCircleDotsIcon size={17} />,
     },
   ];
 

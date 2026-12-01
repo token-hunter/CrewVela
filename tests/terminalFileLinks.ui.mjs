@@ -18,6 +18,9 @@ try {
     contentType: "video/webm",
   }));
   await page.goto(new URL("/tests/fixtures/app-session-async-ui.html?terminal-files=1", base).href);
+  await page.getByRole("button", { name: "总览", exact: true }).click();
+  await page.locator(".xterm:visible").nth(1).waitFor();
+  assert.equal(await page.locator(".xterm:visible").count(), 2);
   await page.waitForFunction(() => window.terminalFiles.terminals.length === 2);
 
   async function clickTerminalText(index, text, x, y) {

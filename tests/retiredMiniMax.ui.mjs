@@ -21,25 +21,10 @@ try {
   mkdirSync(".scratch/minimax-retirement", { recursive: true });
   const errors = [];
   page.on("pageerror", e => { errors.push(e.message); console.error(e.message); });
-  await page.goto(new URL("/tests/fixtures/retired-minimax.html?ui-preview=1", url).href);
-  const toggle = page.getByRole("checkbox", { name: /启用成员/ });
-  await toggle.waitFor();
-  assert.equal(await toggle.isDisabled(), true);
-  assert.equal(await toggle.isChecked(), false);
-  const runtime = page.getByRole("combobox", { name: "Runtime", exact: true });
-  assert.equal(await runtime.inputValue(), "minimax_code");
-  assert.equal(await runtime.locator('option[value="minimax_code"]').evaluate(option => option.disabled), true);
-  await page.screenshot({ path: ".scratch/minimax-retirement/legacy-member.png" });
-  await runtime.selectOption("codex");
-  await toggle.check();
-  await page.getByRole("button", { name: "保存成员", exact: true }).click();
-  const saved = JSON.parse(await page.locator("output").innerText());
-  assert.equal(saved.runtimeKind, "codex");
-  assert.equal(saved.enabled, true);
   await page.goto(new URL("/tests/fixtures/retired-minimax.html?ui-preview=1&mode=manage", url).href);
   assert.equal(await page.getByRole("checkbox").count(), 2);
   assert.equal(await page.getByRole("checkbox", { name: /停用|MiniMax/ }).count(), 0);
-  console.log("PASS: legacy edit and management controls");
+
   await page.goto(new URL("/?ui-preview=1", url).href);
   await page.locator(".sidebar-new-session-button").waitFor();
   await page.locator(".sidebar-new-session-button").click();
@@ -48,5 +33,5 @@ try {
   assert.equal(await menu.getByRole("menuitem", { name: /MiniMax|MCode/ }).count(), 0);
   await page.screenshot({ path: ".scratch/minimax-retirement/new-menu.png" });
   assert.deepEqual(errors, []);
-  console.log("PASS: legacy member is disabled, can migrate to Codex, and stale management/new-session entries cannot expose the removed CLI");
+  console.log("PASS: stale runtime order is filtered in management and new-session menus");
 } finally { await browser.close(); }

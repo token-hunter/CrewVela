@@ -184,6 +184,7 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
   return (
     <div className="empty-state">
       <section ref={cardRef} className="ews-card" aria-label={t("新建会话")}>
+        <h1 className="desk-empty-heading">{t("新建会话")}</h1>
         <div className="ews-projects" role="radiogroup" aria-label={t("工作目录")}>
           {projects.map((project) => (
             <label key={project.id} className="ews-row" title={project.path}>

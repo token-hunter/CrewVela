@@ -1,14 +1,14 @@
 use super::*;
 
 fn input(trigger: AutomationTrigger) -> NewAutomation {
-    NewAutomation { name: "edited".into(), trigger, action: AutomationAction::Broadcast { body: "new prompt".into() }, max_runs: None, max_consecutive_failures: Some(4), overlap_policy: OverlapPolicy::Skip }
+    NewAutomation { name: "edited".into(), trigger, action: AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "new prompt".into() }, max_runs: None, max_consecutive_failures: Some(4), overlap_policy: OverlapPolicy::Skip }
 }
 
 #[test]
 fn edit_preserves_running_receipts_counters_and_original_dispatch() {
     let manager = AutomationManager::new();
     let mut original = input(AutomationTrigger::Interval { minutes: 10 });
-    original.action = AutomationAction::Broadcast { body: "original prompt".into() };
+    original.action = AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None, body: "original prompt".into() };
     let item = manager.create(original, 100).unwrap();
     let dispatched = manager.collect_due(600_100).unwrap();
     let before = serde_json::to_value(&manager.list()[0]).unwrap();
@@ -16,8 +16,8 @@ fn edit_preserves_running_receipts_counters_and_original_dispatch() {
     let after = serde_json::to_value(&updated).unwrap();
     for field in ["id","enabled","runCount","consecutiveFailures","createdAt","lastRunAt","nextRunAt","recentRuns","requestReceipts","activeSessionIds"] { assert_eq!(before[field], after[field], "{field}"); }
     assert_eq!(manager.list().len(), 1);
-    assert!(matches!(&dispatched[0].2, AutomationAction::Broadcast { body } if body == "original prompt"));
-    assert!(matches!(updated.action, AutomationAction::Broadcast { body } if body == "new prompt"));
+    assert!(matches!(&dispatched[0].2, AutomationAction::Message { body, .. } if body == "original prompt"));
+    assert!(matches!(updated.action, AutomationAction::Message { body, .. } if body == "new prompt"));
 }
 
 #[test]

@@ -35,12 +35,10 @@ try {
       const rect = element.getBoundingClientRect();
       return {
         pet: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
-        handoff: bounds(".pane-switch-agent"),
         maximize: bounds(".pane-maximize"),
         close: bounds(".pane-close"),
       };
     });
-    assert.ok(geometry.handoff.right <= geometry.pet.left || geometry.pet.right <= geometry.handoff.left, `${runtime} does not overlap the handoff button`);
     assert.ok(geometry.pet.right <= geometry.maximize.left, `${runtime} does not overlap maximize`);
     assert.ok(geometry.pet.right <= geometry.close.left, `${runtime} does not overlap close`);
   }

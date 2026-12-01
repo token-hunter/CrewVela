@@ -1,10 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { RuntimeManagementDialog } from '../../src/components/RuntimeManagementDialog';
-import { COLLABORATION_RUNTIMES, CHAT_RUNTIMES } from '../../src/runtimeTaxonomy';
+import { TERMINAL_RUNTIMES, CHAT_RUNTIMES } from '../../src/runtimeTaxonomy';
 import { reorderRuntimeOrder } from '../../src/runtimePreferences';
 import '../../src/styles.css';
-import '../../src/styles/collaboration-overview.css';
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'light' ? 'light' : 'dark';
 document.documentElement.setAttribute('data-theme', theme);
@@ -37,6 +36,7 @@ if (params.get('previous-job') === '1') state.job = { id:'previous-ready', kind:
 (window as any).runtimeInstallerFixture = state;
 (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
   state.calls.push({ command, args });
+  if (command === 'runtime_probe_all' || command === 'session_snapshot') return [];
   if (command === 'get_runtime_preferences') return { disabledRuntimes: [] };
   if (command === 'set_runtime_enabled') return { disabledRuntimes: args.enabled ? [] : [args.kind] };
   if (command === 'runtime_chat_dependencies') return Object.fromEntries(Object.keys(chatLabels).map(kind => {
@@ -93,12 +93,12 @@ if (params.get('previous-job') === '1') state.job = { id:'previous-ready', kind:
   throw Error(`unsupported fixture IPC: ${command}`);
 } };
 function Fixture() {
-  const [order, setOrder] = useState(Array.from(new Set([...COLLABORATION_RUNTIMES, ...CHAT_RUNTIMES])));
+  const [order, setOrder] = useState(Array.from(new Set([...TERMINAL_RUNTIMES, ...CHAT_RUNTIMES])));
   const [open, setOpen] = useState(true);
   return <main style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--text)' }}>
     <div style={{ padding: 24 }}>CrewVela · Runtime 安装隔离回归</div>
     {!open && <button onClick={() => setOpen(true)}>重新打开管理</button>}
-    {open && <div className="settings-dialog settings-native" style={{ display: 'contents' }}><div className="collab-overview-page" style={{ display: 'contents' }}><RuntimeManagementDialog order={order} onClose={() => setOpen(false)} onReorder={(kind, target, position) => setOrder(current => reorderRuntimeOrder(current, kind, target, position))} /></div></div>}
+    {open && <div className="settings-dialog settings-native" style={{ display: 'contents' }}><RuntimeManagementDialog order={order} onClose={() => setOpen(false)} onReorder={(kind, target, position) => setOrder(current => reorderRuntimeOrder(current, kind, target, position))} /></div>}
   </main>;
 }
 const fixtureRoot = import.meta.hot?.data.root ?? createRoot(document.getElementById('root')!);

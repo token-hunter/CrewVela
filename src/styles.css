@@ -1,14 +1,15 @@
 /* Domain-split entry file. Import order == cascade order; do not reorder.
    Split by scripts in tmp/ (stage 2); verify with concat-diff against the pre-split file. */
 @import "./styles/tokens.css";
-@import "./styles/multi-agent.css";
+@import "./styles/runtime-logos.css";
 @import "./styles/panels.css";
-@import "./styles/control.css";
+@import "./styles/dialogs.css";
 @import "./styles/settings.css";
 @import "./styles/workspace.css";
-@import "./styles/master-control.css";
+@import "./styles/workspace-changes.css";
+@import "./styles/workspace-shell.css";
 @import "./styles/git.css";
-@import "./styles/control-chat.css";
+@import "./styles/navigation.css";
 @import "./styles/settings-page.css";
 @import "./styles/notifications.css";
 @import "./styles/appearance-transparency.css";
@@ -23,26 +24,6 @@
 @import "./styles/skill-card-library.css";
 @import "./styles/quick-commands.css";
 @import "./styles/automation-agent-first.css";
-/* 普通会话 Agent 接力；作用域限定到显式入口和弹窗。 */
-.pane-switch-agent { border: 1px solid var(--border); background: transparent; color: inherit; border-radius: 5px; padding: 3px 7px; cursor: pointer; font-size: 11px; white-space: nowrap; }
-.pane-handoff-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; }
-.pane-handoff-icon:hover { background: var(--bg-hover); }
-.pane-handoff-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.session-switch-dialog { width: min(560px, 90vw); max-height: 85vh; overflow: auto; }
-.session-switch-dialog h2 { margin-top: 0; }
-.session-switch-dialog p { margin: 8px 0; line-height: 1.6; }
-.session-switch-cwd code { overflow-wrap: anywhere; }
-.session-switch-context { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-.session-switch-batons { border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; font-size: 12px; background: color-mix(in srgb, var(--accent, #a78bfa) 8%, transparent); }
-.session-switch-fallback { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0; line-height: 1.6; }
-.session-switch-fallback input { margin-top: 5px; flex-shrink: 0; }
-.session-switch-dialog .editor-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.session-switch-recovery { margin: 6px; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.terminal-wrap:has(> .session-switch-recovery) > .empty-state { position: relative; inset: auto; flex: 1; min-height: 0; }
-.session-switch-recovery > button:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.session-switch-dialog select { max-width: 100%; margin-left: 8px; }
-.session-switch-dialog code { overflow-wrap: anywhere; }
-
 /* Standalone ACP conversation shares the main workspace height and theme. */
 .harness-chat { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; height:100%; color:var(--text); background:var(--bg); font-family:var(--display-font); }
 .harness-chat-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 24px; border-bottom:1px solid var(--border); }

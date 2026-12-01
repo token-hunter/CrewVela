@@ -365,6 +365,9 @@ pub enum ApprovalPolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    /// Older ZCode CLI chats keep their structured history in the native ZCode store.
+    #[serde(default)]
+    pub native_zcode_cli: bool,
     pub id: String,
     pub claude_session_id: String,
     #[serde(default)]
@@ -381,12 +384,6 @@ pub struct SessionRecord {
     pub retired_agent_runtime: bool,
     #[serde(default)]
     pub agent_avatar_id: Option<String>,
-    /// 一次性任务的 PTY 是命令/日志宿主，不能接收聊天输入。
-    #[serde(default)]
-    pub runtime_command_host: bool,
-    /// 协作自动启动的 PTY，默认隐藏，仍可由用户手动打开。
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub background_chat_host: bool,
     #[serde(default, skip_serializing_if = "crate::codex_storage::CodexStorage::is_personal")]
     pub codex_storage: crate::codex_storage::CodexStorage,
     /// 归属的项目（projects.json）；None 表示未分组。
@@ -473,15 +470,6 @@ pub(crate) fn is_standalone_codex_chat(session: &SessionRecord) -> bool {
         && session.multi_agent_agent_id.is_none()
 }
 
-pub(crate) fn can_host_antigravity_bot(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal
-        && session.agent_runtime_kind.as_deref() == Some("antigravity")
-        && session.provider_id == "local-runtime-antigravity"
-        && session.multi_agent_project_id.is_none()
-        && session.multi_agent_agent_id.is_none()
-        && session.pty_id.is_none()
-}
-
 pub(crate) fn is_standalone_pi_chat(session: &SessionRecord) -> bool {
     session.kind == SessionKind::Terminal
         && session.agent_runtime_kind.as_deref() == Some("pi_chat")
@@ -491,10 +479,9 @@ pub(crate) fn is_standalone_pi_chat(session: &SessionRecord) -> bool {
 }
 
 pub(crate) fn is_standalone_zcode(session: &SessionRecord) -> bool {
-    session.kind == SessionKind::Terminal && (session.agent_runtime_kind.as_deref() == Some("zcode") || (session.agent_runtime_kind.as_deref() == Some("zcode_cli") && crate::session_switch::structured_zcode_cli(&session.id)))
+    session.kind == SessionKind::Terminal && (session.agent_runtime_kind.as_deref() == Some("zcode") || (session.agent_runtime_kind.as_deref() == Some("zcode_cli") && session.native_zcode_cli))
         && matches!(session.provider_id.as_str(), "local-runtime-zcode" | "local-runtime-zcode_cli") && session.multi_agent_project_id.is_none() && session.multi_agent_agent_id.is_none()
 }
-
 
 pub struct NewSession {
     pub provider_id: String,
@@ -515,15 +502,6 @@ pub struct NewRuntimeSession {
     pub runtime_kind: String,
     pub cwd: String,
     pub project_id: Option<String>,
-}
-
-pub struct NewAgentSession {
-    pub avatar_id: Option<String>,
-    pub project_id: String,
-    pub agent_id: String,
-    pub runtime_kind: String,
-    pub agent_name: String,
-    pub cwd: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -556,13 +534,13 @@ pub fn load_records(path: &std::path::Path) -> Result<Vec<SessionRecord>> {
 
 fn retire_removed_runtime(record: &mut SessionRecord) -> bool {
     let Some(runtime) = record.agent_runtime_kind.as_deref() else { return false; };
-    let kind: crate::multi_agent::AgentRuntimeKind = serde_json::from_value(serde_json::json!(runtime))
-        .unwrap_or(crate::multi_agent::AgentRuntimeKind::Unsupported);
+    let kind: crate::runtime::AgentRuntimeKind = serde_json::from_value(serde_json::json!(runtime))
+        .unwrap_or(crate::runtime::AgentRuntimeKind::Unsupported);
     if !kind.is_retired() { return false; }
     let changed = !record.retired_agent_runtime || record.pty_id.is_some() || record.status != SessionStatus::Stopped;
     record.retired_agent_runtime = true;
     record.pty_id = None;
-    record.runtime_command_host = false;
+
     record.status = SessionStatus::Stopped;
     record.last_error = Some("该 CLI 已移除；历史记录保留，请使用其他 Runtime 新建会话".into());
     changed
@@ -719,11 +697,26 @@ impl SessionManager {
         } else {
             SessionsFile::default()
         };
+        let native_file = path.with_file_name("zcode-sessions.json");
+        let native_zcode_ids: HashSet<String> = if native_file.is_file() && data.sessions.iter().any(|s| s.agent_runtime_kind.as_deref() == Some("zcode_cli")) {
+            let raw: serde_json::Value = serde_json::from_slice(&fs::read(native_file)?)?;
+            raw["sessions"].as_object().into_iter().flat_map(|sessions| sessions.keys().cloned()).collect()
+        } else { HashSet::new() };
         let mut recovered = false;
         for session in &mut data.sessions {
+            if session.agent_runtime_kind.as_deref() == Some("zcode_cli") && native_zcode_ids.contains(&session.id) && !session.native_zcode_cli {
+                session.native_zcode_cli = true;
+                recovered = true;
+            }
+            if (session.multi_agent_project_id.is_some() || session.multi_agent_agent_id.is_some()) && !session.retired_agent_runtime {
+                session.retired_agent_runtime = true;
+
+                session.status = SessionStatus::Stopped;
+                recovered = true;
+            }
             recovered |= retire_removed_runtime(session);
             if session.pty_id.take().is_some() {
-                session.background_chat_host = false;
+
                 session.status = SessionStatus::Stopped;
                 session.updated_at = now_millis();
                 recovered = true;
@@ -766,9 +759,11 @@ impl SessionManager {
     }
 
     pub(crate) fn create_claude_in(&self, input: NewSession, id: String, worktree: Option<SessionWorktree>) -> Result<SessionRecord> {
-        crate::multi_agent::AgentRuntimeKind::ClaudeCode.ensure_available()?;
+        crate::runtime::AgentRuntimeKind::ClaudeCode.ensure_available()?;
         let now = now_millis();
         let record = SessionRecord {
+
+            native_zcode_cli: false,
 
             id: id.clone(),
             claude_session_id: id,
@@ -779,8 +774,7 @@ impl SessionManager {
             agent_runtime_kind: None,
             retired_agent_runtime: false,
             agent_avatar_id: None,
-            runtime_command_host: false,
-            background_chat_host: false,
+
             codex_storage: Default::default(),
             project_id: input.project_id,
             worktree,
@@ -816,6 +810,8 @@ impl SessionManager {
         let shell_name = input.shell.display_name();
         let record = SessionRecord {
 
+            native_zcode_cli: false,
+
             id: id.clone(),
             claude_session_id: String::new(),
             kind: SessionKind::Terminal,
@@ -825,9 +821,9 @@ impl SessionManager {
             agent_runtime_kind: None,
             retired_agent_runtime: false,
             agent_avatar_id: None,
-            runtime_command_host: false,
+
             codex_storage: Default::default(),
-            background_chat_host: false,
+
             project_id: input.project_id,
             worktree: None,
             worktree_source_session_id: None,
@@ -879,7 +875,7 @@ impl SessionManager {
     }
 
     pub(crate) fn create_runtime_in(&self, input: NewRuntimeSession, id: String, launch_mode: Option<String>, worktree: Option<SessionWorktree>, worktree_source_session_id: Option<String>) -> Result<SessionRecord> {
-        let kind: crate::multi_agent::AgentRuntimeKind =
+        let kind: crate::runtime::AgentRuntimeKind =
             serde_json::from_value(serde_json::Value::String(input.runtime_kind.clone()))
                 .context("Runtime 类型无效")?;
         kind.ensure_available()?;
@@ -916,6 +912,8 @@ impl SessionManager {
         let now = now_millis();
         let record = SessionRecord {
 
+            native_zcode_cli: false,
+
             id,
             claude_session_id: String::new(),
             kind: SessionKind::Terminal,
@@ -925,9 +923,9 @@ impl SessionManager {
             agent_runtime_kind: Some(runtime_kind.to_string()),
             retired_agent_runtime: false,
             agent_avatar_id: None,
-            runtime_command_host: false,
+
             codex_storage: Default::default(),
-            background_chat_host: false,
+
             project_id: input.project_id,
             worktree,
             worktree_source_session_id,
@@ -947,91 +945,6 @@ impl SessionManager {
             waiting_reason: None,
             waiting_since: None,
             title_locked: false,
-            exit_code: None,
-            last_error: None,
-            archived_at: None,
-            created_at: now,
-            updated_at: now,
-        };
-        self.insert_session(record)
-    }
-
-    pub fn create_agent(&self, input: NewAgentSession) -> Result<SessionRecord> {
-        let kind: crate::multi_agent::AgentRuntimeKind =
-            serde_json::from_value(serde_json::Value::String(input.runtime_kind.clone()))
-                .context("Runtime 类型无效")?;
-        kind.ensure_available()?;
-        crate::multi_agent::validate_agent_avatar(input.avatar_id.as_deref())?;
-        if matches!(input.runtime_kind.as_str(), "oh_my_pi" | "minimax_code") {
-            return Err(anyhow!("该 CLI 已移除，不能创建 Agent 会话"));
-        }
-        if let Some(existing) = self
-            .data
-            .lock()
-            .unwrap()
-            .sessions
-            .iter()
-            .find(|session| {
-                session.multi_agent_project_id.as_deref() == Some(input.project_id.as_str())
-                    && session.multi_agent_agent_id.as_deref() == Some(input.agent_id.as_str())
-                    && !session.retired_agent_runtime
-                    && session.archived_at.is_none()
-                    && session.agent_runtime_kind.as_deref() == Some(input.runtime_kind.as_str())
-            })
-            .cloned()
-        {
-            return Ok(existing);
-        }
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = now_millis();
-        let runtime_label = match input.runtime_kind.as_str() {
-            "claude_code" => "Claude Code".to_string(),
-            "codex" => "Codex".to_string(),
-            "kimi_code" => "Kimi Code".to_string(),
-            "pi" => "Pi".to_string(),
-            "opencode" => "OpenCode".to_string(),
-            "deepseek_harness" => "DeepSeek Harness".to_string(),
-            "zcode" => "ZCode Desktop".to_string(),
-            "zcode_cli" => "ZCode CLI".to_string(),
-            "antigravity" => "Antigravity CLI".to_string(),
-            _ => input.runtime_kind.clone(),
-        };
-        let record = SessionRecord {
-
-            id,
-            claude_session_id: String::new(),
-            kind: SessionKind::Terminal,
-            shell: Some(TerminalShell::agent_host_default()),
-            multi_agent_project_id: Some(input.project_id),
-            multi_agent_agent_id: Some(input.agent_id),
-            codex_storage: if kind == crate::multi_agent::AgentRuntimeKind::Codex {
-                crate::codex_storage::CodexStorage::CrewVela
-            } else { Default::default() },
-            agent_runtime_kind: Some(input.runtime_kind),
-            retired_agent_runtime: false,
-            agent_avatar_id: input.avatar_id,
-            runtime_command_host: false,
-            background_chat_host: false,
-            project_id: None,
-            worktree: None,
-            worktree_source_session_id: None,
-            worktree_runtime_owner: None,
-            provider_id: "multi-agent-runtime".into(),
-            provider_name: format!("{runtime_label} · {}", input.agent_name),
-            cwd: input.cwd,
-            title: format!("{runtime_label} · {}", input.agent_name),
-            status: SessionStatus::Pending,
-            pty_id: None,
-            yolo: false,
-            auto_mode: false,
-            permission_mode: None,
-            cli_launch_mode: None,
-            permission_mode_revision: 0,
-            approval_policy: ApprovalPolicy::default(),
-            waiting_reason: None,
-            waiting_since: None,
-            title_locked: true,
             exit_code: None,
             last_error: None,
             archived_at: None,
@@ -1202,82 +1115,6 @@ impl SessionManager {
             .cloned()
     }
 
-    /// 旧原生会话作为只读历史保留；不可再成为成员的可执行收件箱。
-    pub fn retire_agent_runtime_sessions(
-        &self,
-        project_id: &str,
-        agent_id: &str,
-    ) -> Result<Vec<SessionRecord>> {
-        let _approval_registry = self.approval_registry.write().unwrap();
-        let mut stored = self.data.lock().unwrap();
-        let mut data = stored.clone();
-        let now = now_millis();
-        let mut retired = Vec::new();
-        for session in &mut data.sessions {
-            if session.multi_agent_project_id.as_deref() == Some(project_id)
-                && session.multi_agent_agent_id.as_deref() == Some(agent_id)
-                && !session.retired_agent_runtime
-            {
-                retired.push(session.clone());
-                session.retired_agent_runtime = true;
-                session.archived_at = Some(now);
-                session.status = SessionStatus::Stopped;
-                session.pty_id = None;
-                session.updated_at = now;
-            }
-        }
-        self.persist_candidate(&mut stored, data)?;
-        drop(stored);
-        for session in &retired {
-            self.ready_for_prompt.lock().unwrap().remove(&session.id);
-            self.runtime_prompt_buffers.lock().unwrap().remove(&session.id);
-            self.runtime_prompt_blockers.lock().unwrap().remove(&session.id);
-        }
-        Ok(retired)
-    }
-
-    pub fn sync_agent_profile(&self, profile: &crate::multi_agent::AgentProfile) -> Result<()> {
-        let mut stored = self.data.lock().unwrap();
-        let mut data = stored.clone();
-        let runtime_label = match profile.runtime_kind {
-            crate::multi_agent::AgentRuntimeKind::ClaudeCode => "Claude Code",
-            crate::multi_agent::AgentRuntimeKind::Codex => "Codex",
-            crate::multi_agent::AgentRuntimeKind::KimiCode => "Kimi Code",
-            crate::multi_agent::AgentRuntimeKind::MiniMaxCode | crate::multi_agent::AgentRuntimeKind::Unsupported => "已停用的 CLI",
-            crate::multi_agent::AgentRuntimeKind::Pi => "Pi",
-            crate::multi_agent::AgentRuntimeKind::OpenCode => "OpenCode",
-            crate::multi_agent::AgentRuntimeKind::ClaudeChat => "Claude Code Chat",
-            crate::multi_agent::AgentRuntimeKind::KimiChat => "Kimi Code Chat",
-            crate::multi_agent::AgentRuntimeKind::OpenCodeChat => "OpenCode Chat",
-            crate::multi_agent::AgentRuntimeKind::PiChat => "Pi Chat",
-            crate::multi_agent::AgentRuntimeKind::CodexChat => "Codex Chat",
-            crate::multi_agent::AgentRuntimeKind::DeepSeekHarness => "DeepSeek Harness",
-            crate::multi_agent::AgentRuntimeKind::ZCode => "ZCode Desktop",
-            crate::multi_agent::AgentRuntimeKind::ZCodeCli => "ZCode CLI",
-            crate::multi_agent::AgentRuntimeKind::Antigravity => "Antigravity CLI",
-            crate::multi_agent::AgentRuntimeKind::OhMyPi => "Oh My Pi（已移除）",
-        };
-        let label = format!("{runtime_label} · {}", profile.name);
-        let mut changed = false;
-        for session in &mut data.sessions {
-            if session.multi_agent_agent_id.as_deref() == Some(profile.id.as_str())
-                && session.multi_agent_project_id.as_deref() == Some(profile.project_id.as_str())
-                && !session.retired_agent_runtime
-                && session.agent_runtime_kind.as_deref() == Some(profile.runtime_kind.as_str())
-            {
-                session.agent_avatar_id = profile.avatar_id.clone();
-                session.title = label.clone();
-                session.provider_name = label.clone();
-                session.updated_at = now_millis();
-                changed = true;
-            }
-        }
-        if changed {
-            self.persist_candidate(&mut stored, data)?;
-        }
-        Ok(())
-    }
-
     pub fn rename(&self, id: &str, title: &str) -> Result<SessionRecord> {
         let title = title.trim();
         if title.is_empty() {
@@ -1320,7 +1157,6 @@ impl SessionManager {
 
     /// 设置会话的权限审批策略。只影响之后的等待；已出卡片的当前等待仍由人工决定。
     pub fn set_approval_policy(&self, id: &str, policy: ApprovalPolicy) -> Result<SessionRecord> {
-        crate::session_switch::check_approval(id, policy)?;
         let mut stored = self.data.lock().unwrap();
         let mut data = stored.clone();
         let session = data
@@ -1360,7 +1196,7 @@ impl SessionManager {
 
     pub fn native_title_candidates(&self) -> Vec<SummaryRequest> {
         let generated = self.data.lock().unwrap().generated_titles.clone();
-        self.list().into_iter().filter(|record| !generated.contains(&record.id) && !record.title_locked && !record.retired_agent_runtime && !record.runtime_command_host && record.archived_at.is_none()
+        self.list().into_iter().filter(|record| !generated.contains(&record.id) && !record.title_locked && !record.retired_agent_runtime && record.archived_at.is_none()
             && matches!(record.agent_runtime_kind.as_deref(), Some("codex" | "kimi_code" | "opencode")))
             .filter_map(|record| {
                 let locator = self.runtime_history_locator(&record).ok().flatten().or_else(|| (!record.claude_session_id.is_empty()).then(|| record.claude_session_id.clone()))?;
@@ -1374,7 +1210,7 @@ impl SessionManager {
         if prompt.trim().is_empty() || prompt.trim_start().starts_with('/') { return; }
         let data = self.data.lock().unwrap();
         let Some(record) = data.sessions.iter().find(|record| record.id == id) else { return; };
-        if record.title_locked || record.retired_agent_runtime || record.runtime_command_host
+        if record.title_locked || record.retired_agent_runtime
             || data.generated_titles.contains(id) || record.archived_at.is_some()
             || matches!(record.agent_runtime_kind.as_deref(), Some("zcode" | "zcode_cli")) { return; }
         if !self.summarized_sessions.lock().unwrap().insert(id.to_string()) { return; }
@@ -1471,12 +1307,6 @@ impl SessionManager {
     }
 
     pub fn attach_runtime(&self, id: &str, pty_id: u32) -> Result<SessionRecord> {
-        self.attach_runtime_in(id, pty_id, None, false)
-    }
-
-    // A member reuses its app panel across tasks. Bind the new native process
-    // to the real task worktree before validating any provider hook or thread.
-    pub(crate) fn attach_runtime_in(&self, id: &str, pty_id: u32, managed_cwd: Option<&std::path::Path>, background_chat_host: bool) -> Result<SessionRecord> {
         let _approval_registry = self.approval_registry.read().unwrap();
         let approval_gate = self.approval_lock(id);
         let _approval_gate = approval_gate.lock().unwrap();
@@ -1490,15 +1320,8 @@ impl SessionManager {
             .iter_mut()
             .find(|session| session.id == id)
             .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
-        if let Some(cwd) = managed_cwd {
-            anyhow::ensure!(session.multi_agent_agent_id.is_some(), "托管终端缺少成员身份");
-            session.cwd = cwd.to_string_lossy().into_owned();
-            session.claude_session_id.clear();
-            session.waiting_since = None;
-            session.waiting_reason = None;
-        }
         session.pty_id = Some(pty_id);
-        session.background_chat_host = background_chat_host;
+
         session.status = if session.kind == SessionKind::Terminal {
             SessionStatus::Running
         } else {
@@ -1550,41 +1373,6 @@ impl SessionManager {
         Ok(Some(updated))
     }
 
-    pub fn mark_agent_activity(
-        &self,
-        id: &str,
-        status: SessionStatus,
-        error: Option<String>,
-    ) -> Result<SessionRecord> {
-        let _approval_registry = self.approval_registry.read().unwrap();
-        let approval_gate = self.approval_lock(id);
-        let _approval_gate = approval_gate.lock().unwrap();
-        let mut data = self.data.lock().unwrap();
-        let session = data
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == id)
-            .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
-        if session.multi_agent_agent_id.is_none() {
-            return Err(anyhow!("会话不是多 Agent 可视终端: {id}"));
-        }
-        let previous = session.clone();
-        session.status = status;
-        session.last_error = error;
-        if status != SessionStatus::Waiting {
-            session.waiting_reason = None;
-            session.waiting_since = None;
-        }
-        session.updated_at = now_millis();
-        let updated = session.clone();
-        if let Err(error) = self.save(&data) {
-            *data.sessions.iter_mut().find(|session| session.id == id).unwrap() = previous;
-            return Err(error);
-        }
-        self.record_transition(id, previous.status, updated.status);
-        Ok(updated)
-    }
-
     pub(crate) fn mark_native_runtime_status(
         &self,
         id: &str,
@@ -1602,7 +1390,7 @@ impl SessionManager {
             .find(|session| session.id == id)
             .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
         let zcode_cli_projection = session.agent_runtime_kind.as_deref() == Some("zcode_cli") && session.provider_id == "local-runtime-zcode_cli" && session.multi_agent_project_id.is_none() && session.multi_agent_agent_id.is_none() && session.pty_id.is_none();
-        if !is_standalone_deepseek_harness(session) && !is_standalone_zcode(session) && !zcode_cli_projection && !is_standalone_claude_chat(session) && !is_standalone_kimi_chat(session) && !is_standalone_codex_chat(session) && !is_standalone_pi_chat(session) && !is_standalone_opencode_chat(session) && !can_host_antigravity_bot(session) {
+        if !is_standalone_deepseek_harness(session) && !is_standalone_zcode(session) && !zcode_cli_projection && !is_standalone_claude_chat(session) && !is_standalone_kimi_chat(session) && !is_standalone_codex_chat(session) && !is_standalone_pi_chat(session) && !is_standalone_opencode_chat(session) {
             return Err(anyhow!("会话不是独立原生 Agent 会话: {id}"));
         }
         let previous = session.clone();
@@ -1897,62 +1685,24 @@ impl SessionManager {
         if value["runtime"].as_str() != record.agent_runtime_kind.as_deref() { return Err(anyhow!("原生历史运行时身份不匹配")); }
         Ok(value["locator"].as_str().map(str::to_owned))
     }
-    pub(crate) fn bind_codex_thread(
-        &self, id: &str, storage: crate::codex_storage::CodexStorage, native_id: Option<&str>, cwd: &Path,
-    ) -> Result<()> {
-        if let Some(native_id) = native_id {
-            anyhow::ensure!(uuid::Uuid::parse_str(native_id).is_ok(), "Codex 返回的原生会话 ID 无效");
-        }
-        let mut stored = self.data.lock().unwrap();
-        let mut data = stored.clone();
-        let record = data.sessions.iter_mut().find(|r| r.id == id).context("未找到 Codex 成员会话")?;
-        anyhow::ensure!(record.agent_runtime_kind.as_deref() == Some("codex") && record.multi_agent_agent_id.is_some(),
-            "只有项目 Codex 成员可绑定协作原生会话");
-        // The home, identity and working directory are one persisted binding.
-        let id = native_id.unwrap_or_default();
-        let cwd = cwd.to_string_lossy();
-        if record.codex_storage == storage && record.claude_session_id == id && record.cwd == cwd { return Ok(()); }
-        record.codex_storage = storage;
-        record.claude_session_id = id.into();
-        record.cwd = cwd.into_owned();
-        self.persist_candidate(&mut stored, data)
-    }
+
     pub fn configure_runtime_resume(
         &self,
         command: &mut std::process::Command,
         record: &SessionRecord,
     ) -> Result<()> {
-        if (crate::session_switch::is_handoff_target(&record.id)? || crate::session_switch::is_handoff_source(&record.id)?) && matches!(record.agent_runtime_kind.as_deref(), Some("claude_code" | "codex" | "kimi_code" | "opencode")) {
-            // Fresh handoff targets have no native history yet. Later launches
-            // must recover the exact native identity instead of creating anew.
-            if record.agent_runtime_kind.as_deref() == Some("codex") {
-                match crate::session_switch::codex_handoff_resume(&record.id)? {
-                    Some(crate::session_switch::CodexHandoffResume::Thread(thread)) => { command.arg("resume").arg(thread); return Ok(()); }
-                    Some(crate::session_switch::CodexHandoffResume::Fresh) if self.runtime_history_locator(record)?.is_none() => return Ok(()),
-                    _ => {}
-                }
-            }
-            if record.status == SessionStatus::Pending && record.created_at == record.updated_at { return Ok(()); }
-            if record.agent_runtime_kind.as_deref() == Some("codex") && crate::session_switch::handoff_imported_thread(&record.id)?.is_some() { return Ok(()); }
-            let locator = crate::session_switch_history::resume_locator(record, self)?;
-            if locator.is_empty() || locator.len() > 256 || !locator.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
-                return Err(anyhow!("原生会话 ID 格式无效，拒绝恢复"));
-            }
-            match record.agent_runtime_kind.as_deref() {
-                Some("claude_code") => { command.arg("--resume").arg(locator); },
-                Some("codex") => { command.arg("resume").arg(locator); },
-                _ => { command.arg("--session").arg(locator); },
-            }
-            return Ok(());
-        }
-        if record.agent_runtime_kind.as_deref() == Some("codex") && record.multi_agent_agent_id.is_some() {
-            if let Some(id) = self.runtime_history_locator(record)? {
-                anyhow::ensure!(uuid::Uuid::parse_str(&id).is_ok(), "Codex 成员原生会话 ID 无效，未创建替代会话");
-                command.arg("resume").arg(id);
-            }
-            return Ok(());
-        }
         if crate::worktree_runtime::configure(command, record, self)? { return Ok(()); }
+        if let Some(kind @ ("codex" | "kimi_code" | "opencode" | "claude_code")) = record.agent_runtime_kind.as_deref() {
+            if let Some(locator) = self.runtime_history_locator(record)? {
+                anyhow::ensure!(!locator.is_empty() && locator.len() <= 256 && locator.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')), "原生会话 ID 无效");
+                match kind {
+                    "codex" => { command.arg("resume").arg(locator); }
+                    "claude_code" => { command.arg("--resume").arg(locator); }
+                    _ => { command.arg("--session").arg(locator); }
+                }
+                return Ok(());
+            }
+        }
         let Some(kind @ "pi") = record.agent_runtime_kind.as_deref() else {
             return Ok(());
         };
@@ -2091,7 +1841,7 @@ impl SessionManager {
                     == event
                         .get("runtime_kind")
                         .and_then(serde_json::Value::as_str)
-                && !record.runtime_command_host
+
                 && record.pty_id.is_some()
         }) else {
             return Ok(None);
@@ -2207,7 +1957,6 @@ impl SessionManager {
             .get(APP_SESSION_ID_FIELD)
             .and_then(|value| value.as_str());
 
-
         let _approval_registry = self.approval_registry.read().unwrap();
         let target_id = {
             let data = self.data.lock().unwrap();
@@ -2267,14 +2016,14 @@ impl SessionManager {
             && app_session_id == Some(session.id.as_str())
             && session.agent_runtime_kind.as_deref() == Some("codex");
         if codex_completion && session.claude_session_id != claude_session_id
-            && !crate::session_switch_history::codex_interactive_identity(session, claude_session_id, codex_home, self.path.parent())?
+            && !crate::native_cli_history::codex_interactive_identity(session, claude_session_id, codex_home)?
         {
             return Ok(None);
         }
         if session.claude_session_id != claude_session_id {
             let can_rebind = matches!(event_name, "SessionStart" | "AgentTurnComplete")
                 && app_session_id.is_some_and(|app_id| session.id == app_id)
-                && (event_name == "SessionStart" || codex_completion || session.multi_agent_agent_id.is_some());
+                && (event_name == "SessionStart" || codex_completion);
             if !can_rebind {
                 return Ok(None);
             }
@@ -2309,15 +2058,6 @@ impl SessionManager {
             }
             "UserPromptSubmit" => {
                 session.status = SessionStatus::Running;
-                if session.multi_agent_agent_id.is_some() {
-                    if let Some(prompt) = event.get("prompt").and_then(serde_json::Value::as_str) {
-                        let prompt = claude_pasted_transcript_text(prompt);
-                        self.active_agent_prompts
-                            .lock()
-                            .unwrap()
-                            .insert(session.id.clone(), prompt.to_string());
-                    }
-                }
                 if !session.title_locked {
                     if let Some(prompt) = event.get("prompt").and_then(|value| value.as_str()) {
                         if session.title == "新会话" {
@@ -2361,18 +2101,6 @@ impl SessionManager {
                     }
                     active_background_sessions.remove(&session.id);
                     session.status = SessionStatus::Completed;
-                    if session.multi_agent_agent_id.is_some() {
-                        self.record_agent_turn_completion(
-                            &session.id,
-                            event_summary(event).unwrap_or_default(),
-                            self.active_agent_prompts
-                                .lock()
-                                .unwrap()
-                                .remove(&session.id)
-                                .or_else(|| event_prompt(event))
-                                .unwrap_or_default(),
-                        );
-                    }
                     // 首轮完成：把首条消息转成摘要请求，只触发一次。
                     if !session.title_locked {
                         let session_id = session.id.clone();
@@ -2398,7 +2126,7 @@ impl SessionManager {
                     Some(true)
                 }
             }
-            "AgentTurnComplete" if session.multi_agent_agent_id.is_some() => {
+            "AgentTurnComplete" if codex_completion => {
                 let reported_prompt = event_prompt(event);
                 active_background_sessions.remove(&session.id);
                 session.status = SessionStatus::Completed;
@@ -2556,16 +2284,6 @@ impl SessionManager {
                 );
             }
             remove_ingested_event(&path)?;
-            if let Ok(Some(record)) = &outcome {
-                let prompt = match event_name {
-                    "UserPromptSubmit" => event["prompt"].as_str(),
-                    "AgentTurnComplete" => event["input_prompt"].as_str(),
-                    _ => None,
-                };
-                if let Some(prompt) = prompt {
-                    crate::ai_memory::embedded::capture_prompt(record, prompt);
-                }
-            }
             ingested += 1;
         }
         Ok(ingested)
@@ -2596,9 +2314,6 @@ impl SessionManager {
             }
             let kind = session.agent_runtime_kind.as_deref();
             let working = match kind {
-                Some("codex" | "kimi_code" | "zcode_cli" | "opencode" | "pi") if session.runtime_command_host => {
-                    session.status == SessionStatus::Running
-                }
                 Some("pi") => bridge.get(&session.id).is_some_and(|(_, _, working)| *working),
                 Some("opencode") => buffers.get(&session.id).is_some_and(|state| state.opencode_working),
                 Some("codex" | "kimi_code" | "zcode_cli") => {
@@ -2626,7 +2341,7 @@ impl SessionManager {
             let data = self.data.lock().unwrap();
             let session = data.sessions.iter().find(|session| session.id == id).ok_or_else(|| anyhow!("审批会话已不存在"))?;
             let claude = session.kind == SessionKind::Claude || session.agent_runtime_kind.as_deref() == Some("claude_code");
-            if !claude || session.runtime_command_host || session.archived_at.is_some() || session.retired_agent_runtime
+            if !claude || session.archived_at.is_some() || session.retired_agent_runtime
                 || session.status != SessionStatus::Waiting || session.pty_id != Some(expected_pty_id)
                 || session.waiting_since != Some(expected_waiting_since)
                 || data.approval_consumed.get(id).is_some_and(|consumed| *consumed >= expected_waiting_since)
@@ -2681,40 +2396,8 @@ impl SessionManager {
             _runtime_lease: runtime_lease,
         };
         drop(starting);
-        self.set_runtime_command_host(id, false)?;
+
         Ok(guard)
-    }
-
-    /// Startup has no PTY yet; it is not an exited legacy command host.
-    pub(crate) fn migrate_inactive_runtime_command_host(
-        &self,
-        id: &str,
-        is_running: impl FnOnce(u32) -> bool,
-    ) -> Result<bool> {
-        let _approval_registry = self.approval_registry.read().unwrap();
-        let approval_gate = self.approval_lock(id);
-        let _approval_gate = approval_gate.lock().unwrap();
-        let starting = self.starting_runtimes.lock().unwrap();
-        if starting.contains(id) {
-            return Ok(false);
-        }
-        drop(starting);
-        let Some(record) = self.get(id) else {
-            return Ok(false);
-        };
-        if record.runtime_command_host || record.pty_id.is_some_and(is_running) {
-            return Ok(false);
-        }
-        self.set_runtime_command_host_inner(id, true)?;
-        Ok(true)
-    }
-
-    /// 配置记录只是启动证据，不等同于子进程已读到环境变量或桥已确认。
-    pub(crate) fn communication_bridge_evidence(&self, id: &str) -> serde_json::Value {
-        serde_json::json!({
-            "configured": self.runtime_bridge_tokens.lock().unwrap().contains_key(id),
-            "error": self.runtime_bridge_errors.lock().unwrap().get(id).cloned(),
-        })
     }
 
     pub fn mark_runtime_prompt_ready(&self, id: &str) -> bool {
@@ -2723,7 +2406,7 @@ impl SessionManager {
             session.id == id
                 && session.kind == SessionKind::Terminal
                 && session.agent_runtime_kind.is_some()
-                && !session.runtime_command_host
+
                 && session.pty_id.is_some()
         });
         if !eligible { return false; }
@@ -2770,7 +2453,7 @@ impl SessionManager {
             self.ready_for_prompt.lock().unwrap().remove(id);
             if blocked {
                 self.runtime_prompt_blockers.lock().unwrap().insert(id.to_string(),
-                    if crate::multi_agent::interactive_runtime_prompt_busy(&screen) { RuntimePromptBlocker::Busy } else { RuntimePromptBlocker::Dialog });
+                    if crate::runtime::interactive_runtime_prompt_busy(&screen) { RuntimePromptBlocker::Busy } else { RuntimePromptBlocker::Dialog });
             }
             return false;
         }
@@ -2790,12 +2473,12 @@ impl SessionManager {
             let parser = state.opencode_screen();
             parser.process(data.as_bytes());
             let visible = parser.screen().contents();
-            if crate::multi_agent::interactive_runtime_prompt_busy(&visible) {
+            if crate::runtime::interactive_runtime_prompt_busy(&visible) {
                 state.opencode_working = true;
             } else {
                 let visible = visible.to_ascii_lowercase();
                 if (visible.contains("ctrl+p") && visible.contains("commands"))
-                    || crate::multi_agent::interactive_runtime_prompt_blocked(&visible) {
+                    || crate::runtime::interactive_runtime_prompt_blocked(&visible) {
                     state.opencode_working = false;
                 }
             }
@@ -2810,9 +2493,9 @@ impl SessionManager {
             buffer.drain(..start);
         }
         let blocked = is_blocked(buffer);
-        let busy = blocked && crate::multi_agent::interactive_runtime_prompt_busy(buffer);
+        let busy = blocked && crate::runtime::interactive_runtime_prompt_busy(buffer);
         if is_codex {
-            if let Some((ready, end)) = crate::multi_agent::codex_terminal_state(buffer) {
+            if let Some((ready, end)) = crate::runtime::codex_terminal_state(buffer) {
                 let mut readiness = self.ready_for_prompt.lock().unwrap();
                 let mut blockers = self.runtime_prompt_blockers.lock().unwrap();
                 if !ready {
@@ -2825,7 +2508,7 @@ impl SessionManager {
                 // hooks, even when the TUI does not repaint its composer.
                 // It cannot dismiss login/permission dialogs or a later blocker.
                 if (!blocked || busy)
-                    && !crate::multi_agent::interactive_runtime_prompt_blocked(&buffer[end..])
+                    && !crate::runtime::interactive_runtime_prompt_blocked(&buffer[end..])
                     && blockers.get(id) != Some(&RuntimePromptBlocker::Dialog) {
                     blockers.remove(id);
                     readiness.insert(id.to_string());
@@ -2836,7 +2519,7 @@ impl SessionManager {
             }
         }
         if blocked {
-            let blocker = if is_codex && crate::multi_agent::codex_native_update_prompt(buffer) {
+            let blocker = if is_codex && crate::runtime::codex_native_update_prompt(buffer) {
                 RuntimePromptBlocker::Update
             } else if busy {
                 RuntimePromptBlocker::Busy
@@ -2880,8 +2563,8 @@ impl SessionManager {
         if let Some(state) = buffers.get_mut(id).filter(|state| state.zcode_screen.is_some()) {
             // Keep the terminal's cell state for incremental redraws, but an
             // unchanged idle screen cannot authorize a second paste.
-            state.awaiting_composer_change = crate::multi_agent::interactive_runtime_prompt_ready(
-                crate::multi_agent::AgentRuntimeKind::ZCodeCli, &state.zcode_screen().screen().contents());
+            state.awaiting_composer_change = crate::runtime::interactive_runtime_prompt_ready(
+                crate::runtime::AgentRuntimeKind::ZCodeCli, &state.zcode_screen().screen().contents());
         } else if let Some(state) = buffers.get_mut(id).filter(|state| state.opencode_screen.is_some()) {
             state.raw.clear();
         } else {
@@ -2900,31 +2583,6 @@ impl SessionManager {
         screen(self.runtime_prompt_buffers.lock().unwrap().entry(id.to_string()).or_default()).set_size(rows, cols);
     }
 
-    pub fn set_runtime_command_host(&self, id: &str, enabled: bool) -> Result<()> {
-        let _approval_registry = self.approval_registry.read().unwrap();
-        let approval_gate = self.approval_lock(id);
-        let _approval_gate = approval_gate.lock().unwrap();
-        self.set_runtime_command_host_inner(id, enabled)
-    }
-
-    fn set_runtime_command_host_inner(&self, id: &str, enabled: bool) -> Result<()> {
-        let mut stored = self.data.lock().unwrap();
-        let mut data = stored.clone();
-        let session = data
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == id)
-            .ok_or_else(|| anyhow!("未找到会话: {id}"))?;
-        let clear_prompt = enabled || session.runtime_command_host != enabled;
-        session.runtime_command_host = enabled;
-        self.persist_candidate(&mut stored, data)?;
-        drop(stored);
-        if clear_prompt {
-            self.mark_prompt_dispatched(id);
-        }
-        Ok(())
-    }
-
     pub fn register_agent_prompt(&self, id: &str, prompt: &str) {
         self.ready_for_prompt.lock().unwrap().remove(id);
         self.active_agent_prompts
@@ -2935,18 +2593,6 @@ impl SessionManager {
 
     pub fn clear_agent_prompt(&self, id: &str) {
         self.active_agent_prompts.lock().unwrap().remove(id);
-    }
-
-    pub fn complete_agent_turn_fallback(
-        &self,
-        id: &str,
-        prompt: &str,
-        summary: &str,
-    ) -> Result<SessionRecord> {
-        self.record_agent_turn_completion(id, summary.to_string(), prompt.to_string());
-        self.active_agent_prompts.lock().unwrap().remove(id);
-        self.ready_for_prompt.lock().unwrap().insert(id.to_string());
-        self.mark_agent_activity(id, SessionStatus::Completed, None)
     }
 
     pub fn agent_turn_revision(&self, id: &str) -> u64 {
@@ -3034,13 +2680,6 @@ impl SessionManager {
         turn.prompt = prompt;
     }
 
-    pub(crate) fn set_handoff_plan(&self, id: &str) -> Result<()> {
-        let mut stored = self.data.lock().unwrap();
-        let mut data = stored.clone();
-        let session = data.sessions.iter_mut().find(|session| session.id == id).context("接手会话不存在")?;
-        session.permission_mode = Some(PermissionMode::Plan);
-        self.persist_candidate(&mut stored, data)
-    }
     pub fn predict_permission_mode_if_revision(
         &self,
         id: &str,
@@ -3252,7 +2891,7 @@ mod tests {
                         for sequence in 1..=200 {
                             barrier.wait();
                             if submitter {
-                                if kind == "pi" { manager.set_runtime_command_host(&session.id, false)?; manager.mark_terminal_submission(123)?; }
+                                if kind == "pi" { manager.mark_terminal_submission(123)?; }
                                 else { manager.mark_terminal_submission(123)?; }
                             } else {
                                 if kind == "pi" { manager.register_agent_prompt(&session.id, "completed fixture prompt"); }
@@ -3269,7 +2908,6 @@ mod tests {
             for _ in 0..2 { completed.recv_timeout(Duration::from_secs(15)).expect("hook/input lock order deadlocked").unwrap(); }
             for worker in workers { worker.join().unwrap(); }
             if kind == "pi" { assert!(!manager.drain_summary_requests().is_empty(), "successful Pi completion did not reach title queue"); }
-            manager.set_runtime_command_host(&session.id, false).unwrap();
             manager.mark_prompt_dispatched(&session.id);
             assert!(!manager.is_ready_for_prompt(&session.id));
             fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -3396,8 +3034,44 @@ mod tests {
     }
 
     #[test]
+    fn legacy_members_are_read_only_and_zcode_cli_recovers_only_its_native_store() {
+        let (path, events) = test_paths("legacy-session-history");
+        let root = path.parent().unwrap();
+        let initial = SessionManager::open_at(path.clone(), events.clone()).unwrap();
+        let create = || initial.create_runtime(NewRuntimeSession { runtime_kind: "zcode_cli".into(), cwd: root.display().to_string(), project_id: None }).unwrap();
+        let structured = create(); let terminal = create(); let legacy = create();
+        drop(initial);
+        let native_path = root.join("zcode-sessions.json");
+        let historical = serde_json::json!({"version":1, "sessions":{structured.id.clone():{
+            "cwd":structured.cwd, "nativeSessionId":"native-id", "rows":[{"kind":"assistantMessage","text":"preserved text"}]
+        }}});
+        std::fs::write(&native_path, serde_json::to_vec(&historical).unwrap()).unwrap();
+        let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for row in saved["sessions"].as_array_mut().unwrap() {
+            row.as_object_mut().unwrap().remove("nativeZcodeCli");
+            if row["id"] == legacy.id {
+                row["multiAgentAgentId"] = "former-member".into();
+                row["multiAgentProjectId"] = "former-project".into();
+            }
+        }
+        std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let reopened = SessionManager::open_at(path.clone(), events).unwrap();
+        assert!(reopened.get(&structured.id).unwrap().native_zcode_cli);
+        assert!(!reopened.get(&terminal.id).unwrap().native_zcode_cli);
+        let retired = reopened.get(&legacy.id).unwrap();
+        assert!(retired.retired_agent_runtime);
+        assert!(crate::worktree_management::verify_start(&retired, &reopened).is_err());
+        let native = crate::native_zcode_sessions::NativeZCodeSessions::open_at(native_path.clone()).unwrap();
+        assert_eq!(native.history(&structured.id).unwrap()[0].text, "preserved text");
+        assert!(native.history(&terminal.id).is_err());
+        assert_eq!(std::fs::read(&native_path).unwrap(), serde_json::to_vec(&historical).unwrap());
+        drop(reopened); drop(native);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn session_create_failures_leave_no_phantom_records_and_allow_retry() {
-        for kind in ["claude", "terminal", "runtime", "agent"] {
+        for kind in ["claude", "terminal", "runtime"] {
             let (path, events) = test_paths(&format!("create-failure-{kind}"));
             let manager = SessionManager::open_at(path.clone(), events.clone()).unwrap();
             manager.save(&manager.data.lock().unwrap()).unwrap();
@@ -3412,10 +3086,7 @@ mod tests {
                 "runtime" => manager.create_runtime(NewRuntimeSession {
                     runtime_kind: "codex".into(), cwd: ".".into(), project_id: None,
                 }),
-                _ => manager.create_agent(NewAgentSession {
-                    avatar_id: None, project_id: "project".into(), agent_id: "agent".into(),
-                    runtime_kind: "codex".into(), agent_name: "Fixture".into(), cwd: ".".into(),
-                }),
+                _ => unreachable!(),
             };
             fail_session_write(&manager, create);
             assert!(manager.list().is_empty());
@@ -3429,13 +3100,10 @@ mod tests {
 
     #[test]
     fn session_management_failures_preserve_records_and_allow_retry() {
-        for operation in ["rename", "archive", "restore", "archive-project", "clear-project", "worktree", "approval", "handoff", "retire", "profile", "command-host"] {
+        for operation in ["rename", "archive", "restore", "archive-project", "clear-project", "worktree", "approval"] {
             let (path, events) = test_paths(&format!("management-failure-{operation}"));
             let manager = SessionManager::open_at(path.clone(), events).unwrap();
-            let record = manager.create_agent(NewAgentSession {
-                avatar_id: None, project_id: "project".into(), agent_id: "agent".into(),
-                runtime_kind: "codex".into(), agent_name: "Fixture".into(), cwd: ".".into(),
-            }).unwrap();
+            let record = manager.create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "codex".into(), cwd: ".".into(), project_id: None }).unwrap();
             {
                 let mut data = manager.data.lock().unwrap();
                 data.sessions.iter_mut().find(|session| session.id == record.id).unwrap().project_id = Some("project".into());
@@ -3455,14 +3123,6 @@ mod tests {
                         repo_root: ".".into(), path: "isolated-worktree".into(), branch: "task".into(), binding: None,
                     })?; }
                     "approval" => { manager.set_approval_policy(&record.id, ApprovalPolicy::Deny)?; }
-                    "handoff" => { manager.set_handoff_plan(&record.id)?; }
-                    "retire" => { manager.retire_agent_runtime_sessions("project", "agent")?; }
-                    "command-host" => { manager.set_runtime_command_host(&record.id, true)?; }
-                    "profile" => { manager.sync_agent_profile(&serde_json::from_value(serde_json::json!({
-                        "id": "agent", "projectId": "project", "name": "Updated member", "runtimeKind": "codex",
-                        "role": "worker", "description": "Fixture", "permissionProfile": "default",
-                        "maxConcurrency": 1, "enabled": true, "createdAt": 1, "updatedAt": 2,
-                    }))?)?; }
                     _ => unreachable!(),
                 }
                 Ok(())
@@ -3524,161 +3184,6 @@ mod tests {
         assert!(manager.summary_requests.lock().unwrap().is_empty());
         assert!(SessionManager::open_at(path.clone(), events).unwrap().get(&record.id).is_none());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn agent_avatar_session_legacy_and_retired_history_are_preserved() {
-        let root = std::env::temp_dir().join(format!("cc-avatar-session-{}", uuid::Uuid::new_v4()));
-        let manager =
-            SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
-        let old = manager
-            .create_agent(NewAgentSession {
-                avatar_id: Some("orbit".into()),
-                project_id: "project".into(),
-                agent_id: "agent".into(),
-                runtime_kind: "codex".into(),
-                agent_name: "member".into(),
-                cwd: ".".into(),
-            })
-            .unwrap();
-        let mut legacy = serde_json::to_value(&old).unwrap();
-        legacy.as_object_mut().unwrap().remove("agentAvatarId");
-        assert_eq!(
-            serde_json::from_value::<SessionRecord>(legacy)
-                .unwrap()
-                .agent_avatar_id,
-            None
-        );
-        manager
-            .retire_agent_runtime_sessions("project", "agent")
-            .unwrap();
-        let fresh = manager
-            .create_agent(NewAgentSession {
-                avatar_id: Some("sprout".into()),
-                project_id: "project".into(),
-                agent_id: "agent".into(),
-                runtime_kind: "pi".into(),
-                agent_name: "member".into(),
-                cwd: ".".into(),
-            })
-            .unwrap();
-        assert_eq!(fresh.agent_avatar_id.as_deref(), Some("sprout"));
-        assert_eq!(
-            manager.get(&old.id).unwrap().agent_avatar_id.as_deref(),
-            Some("orbit")
-        );
-        assert!(manager
-            .create_agent(NewAgentSession {
-                avatar_id: Some("unknown".into()),
-                project_id: "project".into(),
-                agent_id: "bad".into(),
-                runtime_kind: "pi".into(),
-                agent_name: "member".into(),
-                cwd: ".".into()
-            })
-            .is_err());
-        drop(manager);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn runtime_switch_retires_history_and_switching_back_creates_a_fresh_session() {
-        let (path, events) = test_paths("runtime-switch-history");
-        let manager = SessionManager::open_at(path.clone(), events).unwrap();
-        let create = |runtime: &str| NewAgentSession {
-            avatar_id: None,
-            project_id: "project".into(),
-            agent_id: "agent".into(),
-            runtime_kind: runtime.into(),
-            agent_name: "成员".into(),
-            cwd: "root".into(),
-        };
-        let original = manager.create_agent(create("codex")).unwrap();
-        manager
-            .retire_agent_runtime_sessions("project", "agent")
-            .unwrap();
-        let pi = manager.create_agent(create("pi")).unwrap();
-        assert_ne!(pi.id, original.id);
-        assert_eq!(pi.agent_runtime_kind.as_deref(), Some("pi"));
-        for event_name in ["Stop", "AgentTurnComplete", "SessionStart"] {
-            assert!(manager.apply_hook_value(&serde_json::json!({"session_id": original.id, APP_SESSION_ID_FIELD:original.id, "hook_event_name":event_name})).unwrap().is_none());
-        }
-        let old = manager.get(&original.id).unwrap();
-        assert!(old.retired_agent_runtime);
-        assert!(old.archived_at.is_some());
-        assert_eq!(old.title, original.title);
-        assert_eq!(old.agent_runtime_kind, original.agent_runtime_kind);
-        assert_eq!(old.multi_agent_agent_id, original.multi_agent_agent_id);
-        assert_eq!(manager.list().len(), 1);
-        assert_eq!(manager.list_archived().len(), 1);
-        manager.attach_runtime(&pi.id, 99).unwrap();
-        let mut command = std::process::Command::new("pi");
-        let token = manager
-            .configure_pi_readiness(&mut command, &pi.id)
-            .unwrap();
-        manager
-            .retire_agent_runtime_sessions("project", "agent")
-            .unwrap();
-        assert!(manager.apply_hook_value(&serde_json::json!({"session_id":pi.id,APP_SESSION_ID_FIELD:pi.id,"hook_event_name":"RuntimePromptState","runtime_kind":"pi","runtime_token":token,"runtime_sequence":1,"ready":true})).unwrap().is_none());
-        assert_eq!(manager.get(&pi.id).unwrap().status, SessionStatus::Stopped);
-        let switched_back = manager.create_agent(create("codex")).unwrap();
-        assert_ne!(switched_back.id, original.id);
-        assert_ne!(switched_back.id, pi.id);
-        assert!(switched_back.claude_session_id.is_empty());
-        assert!(switched_back.pty_id.is_none());
-        assert_eq!(manager.list_archived().len(), 2);
-        manager.restore(&original.id).unwrap();
-        assert!(manager.get(&original.id).unwrap().retired_agent_runtime);
-        assert_eq!(
-            manager.create_agent(create("codex")).unwrap().id,
-            switched_back.id
-        );
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn member_profile_rename_keeps_session_identity_and_native_history() {
-        let (path, events) = test_paths("member-rename");
-        let manager = SessionManager::open_at(path.clone(), events).unwrap();
-        let original = manager
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project".into(),
-                agent_id: "agent".into(),
-                runtime_kind: "pi".into(),
-                agent_name: "旧名字".into(),
-                cwd: "project-root".into(),
-            })
-            .unwrap();
-        let profile = crate::multi_agent::AgentProfile {
-            avatar_id: None,
-            id: "agent".into(),
-            project_id: "project".into(),
-            name: "接口审查".into(),
-            runtime_kind: crate::multi_agent::AgentRuntimeKind::Pi,
-            role: crate::multi_agent::AgentRole::Reviewer,
-            description: "只读审查".into(),
-            persona: Default::default(),
-            persona_custom: String::new(),
-            model: Some("next-model".into()),
-            permission_profile: crate::multi_agent::PermissionProfile::Default,
-            max_concurrency: 1,
-            capabilities: vec![],
-            enabled: true,
-            removed_at: None,
-            created_at: 0,
-            updated_at: 0,
-        };
-        manager.sync_agent_profile(&profile).unwrap();
-        let updated = manager.get(&original.id).unwrap();
-        assert_eq!(updated.id, original.id);
-        assert_eq!(updated.title, "Pi · 接口审查");
-        assert_eq!(updated.provider_name, updated.title);
-        assert_eq!(updated.cwd, original.cwd);
-        assert_eq!(updated.claude_session_id, original.claude_session_id);
-        assert_eq!(updated.agent_runtime_kind, original.agent_runtime_kind);
-        assert_eq!(updated.multi_agent_agent_id, original.multi_agent_agent_id);
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
@@ -4088,43 +3593,6 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].prompt, "第一条消息");
 
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn multi_agent_session_keeps_visual_runtime_identity() {
-        let (path, events_dir) = test_paths("multi-agent-session");
-        let manager = SessionManager::open_at(path.clone(), events_dir).unwrap();
-        let created = manager
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project-1".into(),
-                agent_id: "agent-codex".into(),
-                runtime_kind: "codex".into(),
-                agent_name: "后端开发".into(),
-                cwd: "F:\\project\\demo".into(),
-            })
-            .unwrap();
-
-        assert_eq!(created.kind, SessionKind::Terminal);
-        assert_eq!(created.provider_name, "Codex · 后端开发");
-        assert_eq!(created.multi_agent_project_id.as_deref(), Some("project-1"));
-        assert_eq!(created.multi_agent_agent_id.as_deref(), Some("agent-codex"));
-        assert_eq!(created.agent_runtime_kind.as_deref(), Some("codex"));
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn failed_member_activity_persistence_keeps_status_and_does_not_publish_event() {
-        let (path, events) = test_paths("member-event-save-failure");
-        let sessions = SessionManager::open_at(path.clone(), events).unwrap();
-        let record = sessions.create_agent(NewAgentSession { avatar_id: None, project_id: "project".into(), agent_id: "member".into(), runtime_kind: "pi".into(), agent_name: "Pi".into(), cwd: ".".into() }).unwrap();
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        assert!(sessions.mark_agent_activity(&record.id, SessionStatus::Error, Some("failed".into())).is_err());
-        assert_eq!(sessions.get(&record.id).unwrap().status, record.status);
-        assert!(sessions.drain_transitions().is_empty());
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -4657,62 +4125,6 @@ mod tests {
     }
 
     #[test]
-    fn background_chat_host_visibility_follows_the_attached_pty() {
-        let (path, events) = test_paths("pi-background-chat-host");
-        let sessions = SessionManager::open_at(path.clone(), events.clone()).unwrap();
-        let member = sessions.create_agent(NewAgentSession {
-            project_id: "project".into(), agent_id: "member".into(), runtime_kind: "pi".into(),
-            agent_name: "Pi".into(), cwd: ".".into(), avatar_id: None,
-        }).unwrap();
-        assert!(serde_json::to_value(&member).unwrap().get("backgroundChatHost").is_none());
-        sessions.set_runtime_command_host(&member.id, true).unwrap();
-        let chat = sessions.attach_runtime_in(&member.id, 9, None, true).unwrap();
-        assert!(chat.background_chat_host && chat.runtime_command_host);
-        assert_eq!(chat.pty_id, Some(9));
-        sessions.set_runtime_command_host(&chat.id, false).unwrap();
-        let native = sessions.get(&chat.id).unwrap();
-        assert!(native.background_chat_host && !native.runtime_command_host);
-        sessions.set_runtime_command_host(&chat.id, true).unwrap();
-        sessions.mark_agent_activity(&chat.id, SessionStatus::Completed, None).unwrap();
-        assert!(sessions.get(&chat.id).unwrap().background_chat_host);
-        let foreground = sessions.attach_runtime(&chat.id, 9).unwrap();
-        assert!(foreground.runtime_command_host && !foreground.background_chat_host);
-        sessions.attach_runtime_in(&member.id, 10, None, true).unwrap();
-        let reopened = SessionManager::open_at(path.clone(), events).unwrap();
-        let stopped = reopened.get(&chat.id).unwrap();
-        assert!(!stopped.background_chat_host && stopped.runtime_command_host);
-        assert_eq!(stopped.pty_id, None);
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn runtime_prompt_lifecycle_and_command_host_survive_reopen() {
-        let (path, events_dir) = test_paths("runtime-messaging-lifecycle");
-        let manager = SessionManager::open_at(path.clone(), events_dir.clone()).unwrap();
-        let session = manager
-            .create_runtime(NewRuntimeSession {
-                runtime_kind: "opencode".into(),
-                cwd: ".".into(),
-                project_id: None,
-            })
-            .unwrap();
-        manager.attach_runtime(&session.id, 13).unwrap();
-        assert!(manager.observe_runtime_prompt_output(&session.id, "idle", |text| text == "idle"));
-        assert!(manager.is_ready_for_prompt(&session.id));
-        manager.observe_runtime_prompt_output(&session.id, "busy", |_| false);
-        assert!(!manager.is_ready_for_prompt(&session.id));
-        manager.mark_runtime_prompt_ready(&session.id);
-        manager.mark_terminal_submission(13).unwrap();
-        assert!(!manager.is_ready_for_prompt(&session.id));
-        manager.set_runtime_command_host(&session.id, true).unwrap();
-        assert!(!manager.mark_runtime_prompt_ready(&session.id));
-        let reopened = SessionManager::open_at(path.clone(), events_dir).unwrap();
-        assert!(reopened.get(&session.id).unwrap().runtime_command_host);
-        assert!(!reopened.mark_runtime_prompt_ready(&session.id));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
     fn bridge_resume_uses_only_verified_native_locator_and_never_falls_back_to_fresh() {
         for kind in ["pi"] {
             let (path, events) = test_paths("bridge-native-resume");
@@ -4820,16 +4232,8 @@ mod tests {
         let (path, events) = test_paths("pi-first-launch");
         let manager = SessionManager::open_at(path.clone(), events.clone()).unwrap();
         let record = manager
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project".into(),
-                agent_id: "pi-agent".into(),
-                runtime_kind: "pi".into(),
-                agent_name: "Pi".into(),
-                cwd: ".".into(),
-            })
+            .create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "pi".into(), cwd: ".".into(), project_id: None })
             .unwrap();
-        manager.set_runtime_command_host(&record.id, true).unwrap();
         let starting = manager.begin_runtime_start(&record.id).unwrap();
         let mut command = std::process::Command::new("pi");
         let token = manager
@@ -4843,17 +4247,11 @@ mod tests {
         // Force the exact interleaving: event + legacy migration before open() returns.
         assert_eq!(manager.ingest_events().unwrap(), 0);
         assert!(early.exists());
-        assert!(!manager
-            .migrate_inactive_runtime_command_host(&record.id, |_| false)
-            .unwrap());
-        assert!(!manager.get(&record.id).unwrap().runtime_command_host);
+
         assert!(!manager.is_ready_for_prompt(&record.id));
         manager.attach_runtime(&record.id, 42).unwrap();
         assert_eq!(manager.ingest_events().unwrap(), 0);
         drop(starting);
-        assert!(!manager
-            .migrate_inactive_runtime_command_host(&record.id, |id| id == 42)
-            .unwrap());
         assert_eq!(manager.ingest_events().unwrap(), 1);
         assert!(!early.exists());
         assert!(manager.is_ready_for_prompt(&record.id));
@@ -4871,46 +4269,13 @@ mod tests {
     }
 
     #[test]
-    fn runtime_start_failure_releases_migration_and_duplicate_start_fails() {
-        let (path, events) = test_paths("runtime-start-failure");
-        let manager = SessionManager::open_at(path.clone(), events).unwrap();
-        let record = manager
-            .create_runtime(NewRuntimeSession {
-                runtime_kind: "pi".into(),
-                cwd: ".".into(),
-                project_id: None,
-            })
-            .unwrap();
-        let launch = manager.begin_runtime_start(&record.id).unwrap();
-        assert!(manager.begin_runtime_start(&record.id).is_err());
-        assert!(!manager
-            .migrate_inactive_runtime_command_host(&record.id, |_| false)
-            .unwrap());
-        drop(launch); // spawn error exits the scope through the same RAII path
-        assert!(manager
-            .migrate_inactive_runtime_command_host(&record.id, |_| false)
-            .unwrap());
-        assert!(manager.get(&record.id).unwrap().runtime_command_host);
-        assert!(!manager.is_ready_for_prompt(&record.id));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
     fn pi_native_completion_requires_authenticated_matching_task_and_keeps_inbox_ready() {
         let (path, events) = test_paths("pi-native-turn");
         let manager = SessionManager::open_at(path.clone(), events).unwrap();
         let record = manager
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project".into(),
-                agent_id: "pi-agent".into(),
-                runtime_kind: "pi".into(),
-                agent_name: "Pi".into(),
-                cwd: ".".into(),
-            })
+            .create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "pi".into(), cwd: ".".into(), project_id: None })
             .unwrap();
         manager.attach_runtime(&record.id, 13).unwrap();
-        manager.set_runtime_command_host(&record.id, false).unwrap();
         let mut command = std::process::Command::new("pi");
         let token = manager
             .configure_pi_readiness(&mut command, &record.id)
@@ -4934,7 +4299,7 @@ mod tests {
             Some("done".into())
         );
         assert!(manager.is_ready_for_prompt(&record.id));
-        assert!(!manager.get(&record.id).unwrap().runtime_command_host);
+
         assert!(manager
             .queue_runtime_delivery(&record.id, "next-message", "hello")
             .unwrap());
@@ -4986,8 +4351,8 @@ mod tests {
         manager.attach_runtime(&session.id, 14).unwrap();
         manager.resize_runtime_prompt(&session.id, 12, 80);
         let observe = |raw: &str| manager.observe_runtime_prompt_output_with_blocker(&session.id, raw,
-            |text| crate::multi_agent::interactive_runtime_prompt_ready(crate::multi_agent::AgentRuntimeKind::ZCodeCli, text),
-            crate::multi_agent::interactive_runtime_prompt_blocked);
+            |text| crate::runtime::interactive_runtime_prompt_ready(crate::runtime::AgentRuntimeKind::ZCodeCli, text),
+            crate::runtime::interactive_runtime_prompt_blocked);
         assert!(observe("\x1b[2J\x1b[10;1HType a prompt"));
         manager.mark_prompt_dispatched(&session.id);
         assert!(!observe("\x1b[1;1HZCODE"), "an unchanged idle composer cannot authorize another paste");
@@ -5032,12 +4397,12 @@ mod tests {
                 &session.id,
                 data,
                 |text| {
-                    crate::multi_agent::interactive_runtime_prompt_ready(
-                        crate::multi_agent::AgentRuntimeKind::KimiCode,
+                    crate::runtime::interactive_runtime_prompt_ready(
+                        crate::runtime::AgentRuntimeKind::KimiCode,
                         text,
                     )
                 },
-                crate::multi_agent::interactive_runtime_prompt_blocked,
+                crate::runtime::interactive_runtime_prompt_blocked,
             )
         };
         assert!(!observe("Working (esc to "));
@@ -5064,10 +4429,10 @@ mod tests {
         manager.attach_runtime(&record.id, 51).unwrap();
         let observe = |output: &str| manager.observe_runtime_prompt_output_with_blocker(
             &record.id, output,
-            |text| crate::multi_agent::interactive_runtime_prompt_ready(
-                crate::multi_agent::AgentRuntimeKind::Codex, text,
+            |text| crate::runtime::interactive_runtime_prompt_ready(
+                crate::runtime::AgentRuntimeKind::Codex, text,
             ),
-            crate::multi_agent::interactive_runtime_prompt_blocked,
+            crate::runtime::interactive_runtime_prompt_blocked,
         );
         assert!(observe("Worked for 10s · 14:41\n› Ask Codex to do anything\n"));
         for fragment in ["\x1b[?25h", "\x1b[0m", "\r\n \t", "  GPT-6.1-", "Sol medium", " · C:\\fixture", "\r\n"] {
@@ -5088,8 +4453,8 @@ mod tests {
         manager.attach_runtime(&record.id, 61).unwrap();
         let observe = |output: &str| manager.observe_runtime_prompt_output_with_blocker(
             &record.id, output,
-            |text| crate::multi_agent::interactive_runtime_prompt_ready(crate::multi_agent::AgentRuntimeKind::Codex, text),
-            crate::multi_agent::interactive_runtime_prompt_blocked,
+            |text| crate::runtime::interactive_runtime_prompt_ready(crate::runtime::AgentRuntimeKind::Codex, text),
+            crate::runtime::interactive_runtime_prompt_blocked,
         );
         // The 0.167 TUI paints incrementally, and need not redraw its composer
         // after initialization. An idle marker before the dialog cannot open it.
@@ -5115,10 +4480,10 @@ mod tests {
         manager.attach_runtime(&record.id, 52).unwrap();
         let observe = |output: &str| manager.observe_runtime_prompt_output_with_blocker(
             &record.id, output,
-            |text| crate::multi_agent::interactive_runtime_prompt_ready(
-                crate::multi_agent::AgentRuntimeKind::Codex, text,
+            |text| crate::runtime::interactive_runtime_prompt_ready(
+                crate::runtime::AgentRuntimeKind::Codex, text,
             ),
-            crate::multi_agent::interactive_runtime_prompt_blocked,
+            crate::runtime::interactive_runtime_prompt_blocked,
         );
         let composer = "\x1b[2J\x1b[HWorked for 10s · 14:41\n› Ask Codex to do anything\n";
         for blocker in [
@@ -5153,10 +4518,10 @@ mod tests {
         manager.attach_runtime(&record.id, 53).unwrap();
         let observe = |output: &str| manager.observe_runtime_prompt_output_with_blocker(
             &record.id, output,
-            |text| crate::multi_agent::interactive_runtime_prompt_ready(
-                crate::multi_agent::AgentRuntimeKind::Codex, text,
+            |text| crate::runtime::interactive_runtime_prompt_ready(
+                crate::runtime::AgentRuntimeKind::Codex, text,
             ),
-            crate::multi_agent::interactive_runtime_prompt_blocked,
+            crate::runtime::interactive_runtime_prompt_blocked,
         );
         let composer = "Worked for 10s · 14:41\n› Ask Codex to do anything\n";
         assert!(observe(composer));
@@ -5392,35 +4757,6 @@ mod tests {
         for text in ["prefix <pasted_content id=\"08a7\">hello</pasted_content>", "<pasted_content id=\"08a7\">hello</pasted_content id=\"other\">", "<pasted_content id=\"08a7\">hello", "<pasted_content id=\"08a7\">hello</pasted_content> suffix"] {
             assert_eq!(claude_pasted_transcript_text(text), text);
         }
-    }
-
-    #[test]
-    fn claude_pasted_transcript_stop_releases_next_message_and_rejects_stale_turn() {
-        let (path, events) = test_paths("claude-pasted-stop");
-        let manager = SessionManager::open_at(path.clone(), events).unwrap();
-        let session = manager.create_agent(NewAgentSession {
-            avatar_id: None, project_id: "project".into(), agent_id: "agent".into(),
-            runtime_kind: "claude_code".into(), agent_name: "Claude".into(), cwd: path.parent().unwrap().display().to_string(),
-        }).unwrap();
-        manager.attach_runtime(&session.id, 19).unwrap();
-        let prompt = "[CrewVela 多 Agent 协作消息]\n仅回复 READY";
-        let transcript = path.parent().unwrap().join("native-claude.jsonl");
-        let pasted_prompt = format!("\n\n<pasted_content id=\"08a7\">\n{prompt}\n</pasted_content id=\"08a7\">\n\n");
-        fs::write(&transcript, serde_json::json!({"type":"user","message":{"content":pasted_prompt}}).to_string()).unwrap();
-        manager.apply_hook_value(&serde_json::json!({APP_SESSION_ID_FIELD:session.id,"session_id":"native-claude","hook_event_name":"SessionStart"})).unwrap().expect("bind native identity before the turn");
-        let submit = |prompt: &str| serde_json::json!({APP_SESSION_ID_FIELD:session.id,"session_id":"native-claude", "hook_event_name":"UserPromptSubmit","prompt":prompt});
-        manager.apply_hook_value(&submit(&pasted_prompt)).unwrap().expect("real submit must be accepted");
-        let mut stop = serde_json::json!({APP_SESSION_ID_FIELD:session.id,"session_id":"native-claude", "hook_event_name":"Stop","transcript_path":transcript,"last_assistant_message":"READY"});
-        enrich_stop_event_summary(&mut stop);
-        manager.apply_hook_value(&stop).unwrap();
-        assert!(manager.is_ready_for_prompt(&session.id), "native paste wrapper must not strand the next queued message");
-        assert_eq!(manager.agent_turn_revision(&session.id), 1);
-        manager.apply_hook_value(&submit("newer turn")).unwrap();
-        manager.apply_hook_value(&stop).unwrap();
-        assert!(!manager.is_ready_for_prompt(&session.id), "an old stop must not complete the newer turn");
-        assert_eq!(manager.agent_turn_revision(&session.id), 1);
-        drop(manager);
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -5724,55 +5060,6 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
-    #[test]
-    fn codex_turn_notification_completes_visible_agent_session() {
-        let (path, events_dir) = test_paths("codex-agent-turn");
-        let manager = SessionManager::open_at(path.clone(), events_dir.clone()).unwrap();
-        let codex_home = path.parent().unwrap().join("codex-home");
-        let created = manager
-            .create_agent(NewAgentSession {
-                avatar_id: None,
-                project_id: "project-1".into(),
-                agent_id: "codex-1".into(),
-                runtime_kind: "codex".into(),
-                agent_name: "后端".into(),
-                cwd: path.parent().unwrap().display().to_string(),
-            })
-            .unwrap();
-        manager.attach_runtime(&created.id, 31).unwrap();
-        manager.register_agent_prompt(&created.id, "实现后端接口");
-        write_codex_test_thread(&codex_home, "thread-123", "cli", &created.cwd);
-        let payload = serde_json::json!({
-            "type": "agent-turn-complete",
-            "thread-id": "thread-123",
-            "input-messages": ["实现后端接口"],
-            "last-assistant-message": "后端接口已完成"
-        })
-        .to_string();
-
-        run_agent_turn_hook(&events_dir, &created.id, &payload).unwrap();
-        let queued = fs::read_dir(&events_dir).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
-        assert_eq!(queued.len(), 1);
-        let event = serde_json::from_slice(&fs::read(&queued[0]).unwrap()).unwrap();
-        assert!(manager.apply_hook_value_with_codex_home(&event, Some(&codex_home)).unwrap().is_some());
-        let completed = manager.get(&created.id).unwrap();
-        assert_eq!(completed.status, SessionStatus::Completed);
-        assert_eq!(completed.claude_session_id, "thread-123");
-        assert!(manager.is_ready_for_prompt(&created.id));
-        assert_eq!(manager.agent_turn_revision(&created.id), 1);
-        assert!(manager
-            .agent_turn_summary_after(&created.id, 0, "上一轮任务")
-            .is_none());
-        assert_eq!(
-            manager
-                .agent_turn_summary_after(&created.id, 0, "实现后端接口")
-                .as_deref(),
-            Some("后端接口已完成")
-        );
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
     fn write_codex_test_thread(home: &std::path::Path, id: &str, source: &str, cwd: &str) {
         let directory = home.join("sessions/2026/11/06");
         fs::create_dir_all(&directory).unwrap();
@@ -5787,10 +5074,7 @@ mod tests {
         let manager = SessionManager::open_at(path.clone(), events).unwrap();
         let root = path.parent().unwrap();
         let codex_home = root.join("codex-home");
-        let session = manager.create_agent(NewAgentSession {
-            avatar_id: None, project_id: "project".into(), agent_id: "agent".into(),
-            runtime_kind: "codex".into(), agent_name: "Codex".into(), cwd: root.display().to_string(),
-        }).unwrap();
+        let session = manager.create_runtime(crate::sessions::NewRuntimeSession { runtime_kind: "codex".into(), cwd: root.display().to_string(), project_id: None }).unwrap();
         manager.attach_runtime(&session.id, 41).unwrap();
         let event = |id: &str, prompt: &str, summary: &str| serde_json::json!({
             APP_SESSION_ID_FIELD: session.id, "session_id": id,
@@ -5840,17 +5124,12 @@ mod tests {
         assert_eq!(manager.get(&session.id).unwrap().claude_session_id, "new-main");
         assert_eq!(manager.get(&session.id).unwrap().pty_id, Some(41));
 
-        // Read-only CLI turns use their exact per-member scratch cwd, which
-        // intentionally differs from the business cwd stored in the session.
-        let scratch = root.join("multi-agent-readonly/project/agent");
-        fs::create_dir_all(&scratch).unwrap();
-        write_codex_test_thread(&codex_home, "readonly-main", "cli", &scratch.display().to_string());
+        let other = root.join("unrelated-project");
+        fs::create_dir_all(&other).unwrap();
+        write_codex_test_thread(&codex_home, "foreign", "cli", &other.display().to_string());
         manager.attach_runtime(&session.id, 42).unwrap();
-        manager.register_agent_prompt(&session.id, "readonly task");
-        assert!(manager.apply_hook_value_with_codex_home(&event("readonly-main", "readonly task", "readonly result"), Some(&codex_home)).unwrap().is_some());
-        assert_eq!(manager.get(&session.id).unwrap().claude_session_id, "readonly-main");
-        assert_eq!(manager.get(&session.id).unwrap().pty_id, Some(42));
-        assert_eq!(manager.agent_turn_revision(&session.id), 3);
+        assert!(manager.apply_hook_value_with_codex_home(&event("foreign", "new task", "foreign"), Some(&codex_home)).unwrap().is_none());
+        assert_eq!(manager.get(&session.id).unwrap().claude_session_id, "new-main");
         drop(manager);
         fs::remove_dir_all(root).unwrap();
     }

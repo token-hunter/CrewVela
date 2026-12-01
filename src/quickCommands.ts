@@ -85,7 +85,8 @@ export function isQuickAgentSession(s: SessionRecord): boolean {
 export function isQuickSessionLive(s: SessionRecord): boolean {
   // Native chat processes use no PTY. Completed means idle, not stopped.
   return isQuickAgentSession(s) && s.status !== "stopped" && s.status !== "error" &&
-    (s.ptyId !== null || ["running", "completed", "waiting"].includes(s.status));
+    (s.ptyId !== null || ((CHAT_RUNTIMES.includes(sessionRuntime(s)!) || s.nativeZcodeCli === true)
+      && ["running", "completed", "waiting"].includes(s.status)));
 }
 export function scopeSessions(sessions: readonly SessionRecord[], scope: QuickScope, context: QuickContext, action: QuickAction): SessionRecord[] {
   const candidates = sessions.filter(action === "delete" ? isQuickAgentSession : isQuickSessionLive);
@@ -110,5 +111,5 @@ export function quickCommandCatalog(probes: RuntimeProbe[], providers: ProviderC
   return commands;
 }
 export function targetIdentity(s: SessionRecord): string {
-  return JSON.stringify([s.id, s.kind, s.agentRuntimeKind ?? null, s.providerId, s.cwd, s.projectId ?? null, s.multiAgentProjectId ?? null, s.multiAgentAgentId ?? null]);
+  return JSON.stringify([s.id, s.kind, s.agentRuntimeKind ?? null, s.providerId, s.cwd, s.projectId ?? null, s.nativeZcodeCli === true]);
 }

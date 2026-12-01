@@ -11,7 +11,6 @@ import {
   DEFAULT_PRIVACY_SETTINGS_STYLE,
   DEFAULT_WORKTREE_SETTINGS_STYLE,
   loadAppearance,
-  loadMultiAgentRailCollapsed,
   resolveArchivedSessionsSettingsStyle,
   resolveAutomationSettingsStyle,
   resolveBrowserControlSettingsStyle,
@@ -21,7 +20,6 @@ import {
   resolvePrivacySettingsStyle,
   resolveWorktreeSettingsStyle,
   saveAppearance,
-  saveMultiAgentRailCollapsed,
 } from "../src/appearance.ts";
 
 function withMockStorage(fn) {
@@ -123,15 +121,5 @@ test("非法、损坏或已移除的旧页面风格缓存值自动回退到经�
     assert.equal(resolveBrowserControlSettingsStyle(loaded), "classic");
     assert.equal(resolveArchivedSessionsSettingsStyle(loaded), "classic");
     assert.equal(resolvePrivacySettingsStyle(loaded), "classic");
-  });
-});
-
-test("多智能体左栏极简图标轨折叠状态可持久化", () => {
-  withMockStorage(() => {
-    assert.equal(loadMultiAgentRailCollapsed(), false);
-    saveMultiAgentRailCollapsed(true);
-    assert.equal(loadMultiAgentRailCollapsed(), true);
-    saveMultiAgentRailCollapsed(false);
-    assert.equal(loadMultiAgentRailCollapsed(), false);
   });
 });

@@ -10,7 +10,7 @@ mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const failures = [];
 const evidence = [];
-const menus = ["常规", "Git", "通知", "外观", "陪伴", "协作中心", "共享记忆", "自动化", "快捷指令",
+const menus = ["常规", "Git", "通知", "外观", "陪伴", "运行环境", "项目管理", "自动化", "快捷指令",
   "浏览器控制", "Skills", "归档会话", "隐私"];
 const sizes = [
   { width: 687, height: 903 },
@@ -58,7 +58,6 @@ try {
       const entry = page.locator(".settings-nav").getByRole("button", { name: menu, exact: true });
       if (!await entry.isVisible()) { failures.push(`${label}/${menu}: navigation hidden`); continue; }
       await entry.click();
-      // The collaboration page supplies its own heading inside the common shell.
       await page.locator("#settings-title").filter({ hasText: menu }).waitFor({ state: "attached" });
       // Compare the common shell at its scroll origin; long sections must scroll only their body.
       await page.locator(".settings-content").evaluate(el => { el.scrollTop = 0; });

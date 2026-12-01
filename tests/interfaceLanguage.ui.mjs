@@ -35,15 +35,8 @@ try {
   await page.getByRole("button", { name: "Where your data is stored", exact: true }).click();
   await page.getByRole("heading", { name: "Local application records", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close privacy information", exact: true }).click();
-  await search.fill("shared memory");
-  await page.getByRole("button", { name: "Shared memory", exact: true }).click();
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Legacy shared memory", exact: true }).click();
-  await page.getByRole("button", { name: "Advanced settings", exact: true }).click();
-  await page.getByRole("heading", { name: "Local service information", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByRole("button", { name: "New", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Dismiss messaging tip" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Pin Project management to main sidebar" }).waitFor();
   await page.getByRole("button", { name: "Pin Quick commands to main sidebar" }).waitFor();
@@ -53,10 +46,9 @@ try {
   const runtimePage = await context.newPage();
   await runtimePage.goto(new URL("/tests/fixtures/app-session-async-ui.html?cli-launch=1", base).href);
   await runtimePage.waitForFunction(() => window.appSessionMock?.nativeLanguageUpdates.at(-1) === "en");
-  await runtimePage.getByRole("button", { name: "Select agent" }).click();
-  await runtimePage.getByRole("button", { name: "Manage agents" }).click();
-  const runtimes = runtimePage.getByRole("dialog", { name: "Manage runtimes" });
-  await runtimes.getByRole("heading", { name: "Manage runtimes" }).waitFor();
+  await runtimePage.getByRole("button", { name: "Settings", exact: true }).click();
+  await runtimePage.getByRole("button", { name: "Runtimes", exact: true }).click();
+  await runtimePage.getByRole("heading", { name: "Runtimes", exact: true }).waitFor();
 
   const failedTrayUpdate = await context.newPage();
   await failedTrayUpdate.goto(new URL("/tests/fixtures/app-session-async-ui.html?cli-launch=1&tray-language-failure=1", base).href);
@@ -68,10 +60,6 @@ try {
   await details.waitFor();
   await failedTrayUpdate.close();
 
-  const teamPage = await context.newPage();
-  await teamPage.goto(new URL("/tests/fixtures/collaboration-conversation-ui.html", base).href);
-  await teamPage.getByRole("tab", { name: "Team chat" }).waitFor();
-  await teamPage.getByRole("button", { name: /Planning and auto-management · \d+ selected/ }).waitFor();
 
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -83,7 +71,6 @@ try {
   await language.selectOption("zh-CN");
   await runtimePage.waitForFunction(() => window.appSessionMock?.nativeLanguageUpdates.at(-1) === "zh-CN");
   await runtimePage.close();
-  await teamPage.getByRole("tab", { name: "团队聊天" }).waitFor();
   await page.getByRole("combobox", { name: "界面语言" }).waitFor();
   await page.getByRole("button", { name: "关闭设置" }).click();
   await page.getByRole("button", { name: "新建", exact: true }).waitFor();

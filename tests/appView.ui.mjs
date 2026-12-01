@@ -14,11 +14,11 @@ async function openView(page) {
 async function viewPanel(page,name) {
   const sidebar=page.getByRole("complementary",{name:"右侧栏",exact:true});
   if (!await sidebar.isVisible()) await page.getByRole("button",{name:"切换右侧栏",exact:true}).click();
-  const label={"文件":"文件","Git 更改":"Git","浏览器":"浏览器","终端":"PowerShell","多智能体":"多智能体"}[name];
+  const label={"文件":"文件","Git 更改":"Git","浏览器":"浏览器","终端":"PowerShell"}[name];
   const tab=sidebar.getByRole("tab",{name:label,exact:true});
   if (await tab.count()) { await tab.first().click(); return; }
   await sidebar.getByRole("button",{name:"新建工作面板标签",exact:true}).click();
-  const tool={"文件":"工作区文件","Git 更改":"源代码控制","浏览器":"浏览器","终端":"新建 PowerShell 终端","多智能体":"多智能体"}[name];
+  const tool={"文件":"工作区文件","Git 更改":"源代码控制","浏览器":"浏览器","终端":"新建 PowerShell 终端"}[name];
   await sidebar.getByRole("menuitem",{name:tool,exact:true}).click();
 }
 try {
@@ -39,7 +39,7 @@ try {
         if(command==="plugin:event|listen")return next;
         if(command==="workspace_list_directory")return [];
         if(command==="get_runtime_preferences")return {disabledRuntimes:[]};
-        if(command.startsWith("ma_list_") || command==="ma_probe_runtimes")return [];
+        if(command==="runtime_probe_all")return [];
         if(command==="browser_panel_current_url")return "";
         return null;
       }};
@@ -61,7 +61,7 @@ try {
 
   const sidebar=page.getByRole("complementary",{name:"右侧栏",exact:true});
   const sidebarToggle=page.getByRole("button",{name:"切换右侧栏",exact:true});
-  for(const [name,label] of [["文件","文件"],["Git 更改","Git"],["浏览器","浏览器"],["终端","PowerShell"],["多智能体","多智能体"]]) {
+  for(const [name,label] of [["文件","文件"],["Git 更改","Git"],["浏览器","浏览器"],["终端","PowerShell"]]) {
     await viewPanel(page,name);
     const tab=sidebar.getByRole("tab",{name:label,exact:true});await tab.waitFor();
     assert.equal(await tab.count(),1);

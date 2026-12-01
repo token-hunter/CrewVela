@@ -4,6 +4,21 @@ import { chromium } from "playwright";
 const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1420";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
+  const preview = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await preview.goto(new URL("/?ui-preview=1", base).href);
+  const sampleProject = preview.locator(".session-project-open").filter({ hasText: /^crewvela$/i });
+  await sampleProject.waitFor();
+  const bounds = await sampleProject.boundingBox();
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  await preview.mouse.move(center.x, center.y);
+  await preview.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await sampleProject.evaluate((button, point) =>
+    button.contains(document.elementFromPoint(point.x, point.y)), center), true,
+    "hovering must preserve the original project-name hit target");
+  await preview.mouse.click(center.x, center.y);
+  await preview.getByRole("tab", { name: /^crewvela/i, selected: true }).waitFor();
+  assert.equal(await preview.getByRole("alert").count(), 0);
+  await preview.close();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -19,12 +34,6 @@ try {
     mock.cliLaunch.pickerValue = "F:\\project-fixture";
     mock.invoke = async (command, args = {}) => {
       if (command === "list_projects") return structuredClone(projects);
-      if (command === "ma_list_projects") return [
-        { id: "team", name: "本地项目协作", rootPath: "F:\\project-fixture" },
-        ...Array.from({ length: 60 }, (_, index) => ({
-          id: `team-${index + 1}`, name: `协作项目 ${index + 1}`, rootPath: `F:\\project-fixture-${index + 1}`,
-        })),
-      ];
       if (command === "create_project") {
         const added = { id: "added", name: args.name, path: args.path, createdAt: Date.now() };
         projects.push(added);
@@ -42,7 +51,6 @@ try {
         if (edit.kind === "launch") project.launch = edit.config;
         if (edit.kind === "archive") project.archivedAt = edit.archived ? Date.now() : undefined;
         if (edit.kind === "opened") project.lastOpenedAt = Date.now();
-        if (edit.kind === "collaboration") project.collaborationProjectIds = edit.ids;
         return structuredClone(project);
       }
       if (command === "local_project_service_statuses") return structuredClone(states);
@@ -60,8 +68,8 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const nav = page.locator(".settings-nav");
   await nav.getByRole("button", { name: "项目管理", exact: true }).click();
-  assert.deepEqual(await nav.locator(".settings-nav-group", { hasText: "协作中心" }).getByRole("button").allTextContents(),
-    ["协作中心", "项目管理", "共享记忆", "自动化", "快捷指令"]);
+  assert.deepEqual(await nav.locator(".settings-nav-group").filter({ has: page.getByRole("button", { name: "项目管理", exact: true }) }).locator(".settings-nav-item").allTextContents(),
+    ["项目管理", "自动化", "快捷指令"]);
   const panel = page.locator(".project-management");
   const card = name => panel.locator("article", { has: page.getByRole("button", { name, exact: true }) });
   const assertCollapsed = async () => {
@@ -139,38 +147,6 @@ try {
   assert.equal(await page.evaluate(() => window.projectManagementMock.calls.filter(call => call.command === "local_project_service_start" && call.id === "fixture-project").length), 2);
   await card("单位换算器").getByRole("button", { name: "停止项目", exact: true }).click();
   await card("单位换算器").getByText("未运行", { exact: true }).waitFor();
-  await page.setViewportSize({ width: 820, height: 500 });
-  const linkButton = card("单位换算器").getByRole("button", { name: "关联协作", exact: true });
-  await linkButton.click();
-  const linkDialog = page.getByRole("dialog", { name: "关联协作项目", exact: true });
-  const list = linkDialog.locator(".project-management-links");
-  const firstProject = list.getByRole("checkbox", { name: /本地项目协作/ });
-  await firstProject.waitFor();
-  const cancelLink = linkDialog.getByRole("button", { name: "取消", exact: true });
-  const saveLink = linkDialog.getByRole("button", { name: "保存", exact: true });
-  const footer = linkDialog.locator("footer");
-  const footerBeforeScroll = await footer.boundingBox();
-  assert.ok(footerBeforeScroll.y + footerBeforeScroll.height <= 500, "footer is visible before scrolling");
-  assert.ok(await list.evaluate(node => node.scrollHeight > node.clientHeight), "only the project list needs scrolling");
-  await firstProject.check();
-  await cancelLink.click();
-  await linkDialog.waitFor({ state: "detached" });
-  await linkButton.click();
-  await firstProject.waitFor();
-  assert.equal(await firstProject.isChecked(), false);
-  await firstProject.check();
-  await list.hover();
-  await page.mouse.wheel(0, 10000);
-  await list.getByRole("checkbox", { name: /协作项目 60/ }).waitFor();
-  await page.waitForFunction(() => {
-    const list = document.querySelector(".project-management-links");
-    return list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
-  });
-  assert.deepEqual(await footer.boundingBox(), footerBeforeScroll, "footer stays in place as the list scrolls");
-  await saveLink.click();
-  await linkDialog.waitFor({ state: "detached" });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await card("单位换算器").getByRole("button", { name: "本地项目协作" }).waitFor();
 
   await menu("单位换算器", "归档");
   const archive = page.getByRole("dialog", { name: "归档项目" });
@@ -187,7 +163,7 @@ try {
   await nav.getByRole("button", { name: "项目管理", exact: true }).click();
   await assertCollapsed();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-  await page.getByRole("button", { name: "新建会话", exact: true }).first().click();
+  await page.getByRole("button", { name: "新建", exact: true }).click();
   await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
   const launcher = page.getByRole("dialog", { name: "新建会话", exact: true });
   assert.equal(await launcher.getByRole("combobox", { name: "工作目录", exact: true }).inputValue(), "fixture-project");

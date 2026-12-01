@@ -1,5 +1,5 @@
 // Run against Vite: node tests/pollIdleRender.ui.mjs
-// 常驻轮询（Agent 接力记录 2s、token 用量 5s）内容没变时不能让整棵 App 重渲染；内容一变必须立刻反映到界面。
+// 常驻轮询（token 用量）内容没变时不能让整棵 App 重渲染；内容一变必须立刻反映到界面。
 // IPC 每次都返回全新对象，且 token 用量的键顺序随机（Rust HashMap 的序列化顺序就是如此）。
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -59,20 +59,9 @@ try {
   const idleWithUsage = await idleCommits(6000);
   assert.equal(idleWithUsage, 0, `idle polls with unchanged usages re-rendered the app ${idleWithUsage} times`);
 
-  // 接力记录变化会改变侧栏投影（one 被 two 接力取代），撤销后恢复。
-  await page.evaluate(() => {
-    const source = { id: "one", title: "fixture-one", kind: "terminal", shell: "powershell", claudeSessionId: "", providerId: "local-terminal", providerName: "PowerShell", cwd: "C:\\fixture", status: "stopped", ptyId: null, yolo: false, autoMode: false, permissionMode: null, titleLocked: true, exitCode: 0, lastError: null, createdAt: 0, updatedAt: 0 };
-    window.appSessionMock.switchRecords = [{ id: "relay-1", source, sourcePosition: 0, sourcePty: null, targetId: "two", threadId: null, state: "done", historyMode: "handoff", context: "", error: null }];
-  });
-  await page.waitForFunction(() => document.querySelectorAll(".session-item").length === 1, null, { timeout: 6000 });
-  assert.match(await items.first().innerText(), /fixture-two/);
-  const idleWithRecord = await idleCommits(6000);
-  assert.equal(idleWithRecord, 0, `idle polls with an unchanged relay record re-rendered the app ${idleWithRecord} times`);
-  await page.evaluate(() => { window.appSessionMock.switchRecords = []; });
-  await page.waitForFunction(() => document.querySelectorAll(".session-item").length === 2, null, { timeout: 6000 });
 
   assert.deepEqual(pageErrors, []);
-  console.log("PASS: unchanged polls cause zero commits; changed usages and relay records still reach the UI");
+  console.log("PASS: unchanged polls cause zero commits; updated token usage reaches the UI");
 } finally {
   await browser.close();
 }

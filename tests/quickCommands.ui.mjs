@@ -16,17 +16,30 @@ const callCount = method => page.evaluate(method => window.__quickCalls.filter(c
 const waitReady = async () => { await page.getByRole("button", { name: "启动 Codex CLI 本地配置", exact: true }).waitFor(); };
 try {
   await page.goto(base + fixture); await waitReady();
-  assert.equal(await page.getByRole("checkbox").count(), 2);
+  const targets = page.getByRole("radio");
+  assert.equal(await targets.count(), 2);
   assert.equal(await page.getByRole("button", { name: "确认发送", exact: true }).isEnabled(), false);
-  await page.getByRole("button", { name: "选择此范围全部", exact: true }).click();
-  await page.screenshot({ path: `${out}/palette-dark.png` });
-  await page.getByRole("button", { name: "确认发送", exact: true }).click();
-  await page.getByRole("region", { name: "执行结果" }).getByText("内容已写入", { exact: true }).first().waitFor();
-  assert.equal(await callCount("send_session_message"), 2);
-  assert.equal(await callCount("interpret_control_message"), 0);
-  const ids = await page.evaluate(() => window.__quickCalls.filter(c => c.method === "send_session_message").map(c => c.args.sessionId));
+  await targets.nth(1).check();
+  await targets.nth(0).check();
+  assert.equal(await targets.nth(1).isChecked(), false);
+  await page.screenshot({ path: out + "/palette-dark.png" });
+  const send = page.getByRole("button", { name: "确认发送", exact: true });
+  const promptText = await page.getByRole("textbox", { name: "消息内容", exact: true }).inputValue();
+  await send.click();
+  const results = page.getByRole("region", { name: "执行结果" });
+  await results.getByText("已排队", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__quickCalls.find(c => c.method === "submit_session_prompt").args.text), promptText);
+  assert.equal(await callCount("submit_session_prompt"), 1);
+  assert.equal(await callCount("send_codex_chat_message"), 0);
+  await targets.nth(1).check();
+  await send.click();
+  await page.waitForFunction(() => window.__quickCalls.some(call => call.method === "send_codex_chat_message"));
+  await results.getByText("已提交", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__quickCalls.find(c => c.method === "send_codex_chat_message").args.message), promptText);
+  const ids = await page.evaluate(() => window.__quickCalls.filter(c =>
+    c.method === "submit_session_prompt" || c.method === "send_codex_chat_message").map(c => c.args.sessionId));
   assert.deepEqual(ids, ["claude", "codex"]);
-  checks.push("结构化发送覆盖 CLI 与空闲原生聊天，精确工作区排除同目录会话，状态不冒充任务完成");
+  checks.push("每次发送只到选中的会话，CLI 与原生聊天各用自己的输入接口");
 
   await page.getByRole("button", { name: "新建自定义指令", exact: true }).click();
   await page.getByLabel("指令名称", { exact: true }).fill("每日进度");
@@ -35,7 +48,7 @@ try {
   await page.getByRole("button", { name: "收藏 每日进度", exact: true }).click();
   await page.getByRole("button", { name: "配置", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "设置分类" });
-  const order = await nav.getByRole("button").allTextContents();
+  const order = await nav.locator(".settings-nav-item").allTextContents();
   assert.equal(order.indexOf("快捷指令"), order.indexOf("自动化") + 1);
   await page.getByRole("tab", { name: "收藏", exact: true }).click();
   await page.getByRole("button", { name: "每日进度 自定义", exact: true }).click();
@@ -94,11 +107,12 @@ try {
   checks.push("Esc 关闭和焦点归还正常");
 
   await page.goto(base + fixture + "&fail=1"); await waitReady();
-  await page.getByRole("button", { name: "选择此范围全部", exact: true }).click();
+  await page.getByRole("radio").nth(1).check();
   await page.getByRole("button", { name: "确认发送", exact: true }).click();
   await page.getByRole("region", { name: "执行结果" }).getByText("失败", { exact: true }).waitFor();
-  assert.equal(await callCount("send_session_message"), 2);
-  checks.push("单目标投递失败显式显示，其他目标保留独立成功证据");
+  assert.equal(await callCount("send_codex_chat_message"), 1);
+  assert.equal(await callCount("submit_session_prompt"), 0);
+  checks.push("选中的原生会话提交失败时显示错误，另一个会话没有收到输入");
 
   for (const theme of ["dark", "light"]) for (const size of [{ width: 1440, height: 1000 }, { width: 760, height: 600 }]) {
     await page.setViewportSize(size);

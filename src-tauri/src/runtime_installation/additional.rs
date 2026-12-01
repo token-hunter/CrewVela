@@ -106,7 +106,7 @@ pub(super) fn dependencies(kind: AgentRuntimeKind) -> Result<String> {
         let bash = if let Some(path) = configured {
             if !path.is_absolute() || !path.is_file() { bail!("KIMI_SHELL_PATH 无效，请指定 Git Bash 的绝对路径"); }
             Some(path)
-        } else { crate::multi_agent::git_bash_executable() };
+        } else { crate::runtime::git_bash_executable() };
         if bash.is_none() { bail!("Kimi Code 需要 Git for Windows / Git Bash；安装后重新检查"); }
         return Ok("已检测到 Git Bash，不需要 Node/npm".into());
     }

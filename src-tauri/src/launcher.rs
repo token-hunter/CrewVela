@@ -77,7 +77,6 @@ fn append_absolute_paths(paths: &mut Vec<PathBuf>, candidates: impl IntoIterator
 /// 启动 Claude Code 前必须从继承环境移除的变量。
 /// Provider 路由会由当前会话重新注入，NO_COLOR 会关闭终端颜色。
 
-
 /// 探测 claude 可执行文件路径，优先返回原生 claude.exe。
 ///
 /// `which claude` 在 Windows 上通常返回 npm 生成的 shim（claude.cmd / claude.ps1
@@ -85,7 +84,7 @@ fn append_absolute_paths(paths: &mut Vec<PathBuf>, candidates: impl IntoIterator
 /// 下的 claude.exe。直接 spawn 该 .exe 可绕过 cmd.exe 中间层，避免 conpty 下
 /// claude 的 TUI 不渲染、启动后卡住的问题。
 pub fn resolve_claude() -> Result<PathBuf> {
-    if let Some(path) = crate::runtime_installation::managed_executable(crate::multi_agent::AgentRuntimeKind::ClaudeCode)? { return Ok(path); }
+    if let Some(path) = crate::runtime_installation::managed_executable(crate::runtime::AgentRuntimeKind::ClaudeCode)? { return Ok(path); }
     let raw = which("claude")
         .map_err(|_| anyhow!("未在 PATH 中找到 claude，请先安装 Claude Code CLI"))?;
 

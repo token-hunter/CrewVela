@@ -5,7 +5,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, PathBuf}, process::Command, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}}, time::Duration};
-use crate::multi_agent::AgentRuntimeKind;
+use crate::runtime::AgentRuntimeKind;
 mod additional;
 mod chat;
 pub(crate) mod zcode_cli;
@@ -101,7 +101,7 @@ pub(crate) fn configure_managed_antigravity(command: &mut Command, executable: &
 }
 
 fn output(executable: &Path, args: &[&str], limit: usize) -> Result<std::process::Output> {
-    let mut command = crate::multi_agent::command_for_path(executable);
+    let mut command = crate::runtime::command_for_path(executable);
     command.args(args);
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
     crate::title_summary::run_cli_with_timeout(command, None, Duration::from_secs(10), limit, "CLI 自检")
@@ -110,7 +110,7 @@ fn verify(executable: &Path, kind: AgentRuntimeKind, expected: Option<&str>) -> 
     let version = output(executable, &["--version"], 16 * 1024)?;
     if !version.status.success() { bail!("CLI 版本自检失败，原安装已保留"); }
     let text = cli_text(&version);
-    let found = crate::multi_agent::version_number(&text).context("CLI 未返回有效版本号，原安装已保留")?;
+    let found = crate::runtime::version_number(&text).context("CLI 未返回有效版本号，原安装已保留")?;
     if !valid_version(&found) || expected.is_some_and(|value| found != value) { bail!("CLI 返回的版本与安装包不符，原安装已保留"); }
     if matches!(kind, AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex)
         && !text.to_ascii_lowercase().contains(if kind == AgentRuntimeKind::Codex { "codex" } else { "claude" }) { bail!("CLI 版本身份不符，原安装已保留"); }
@@ -191,7 +191,7 @@ fn inspect_environment(kind: AgentRuntimeKind) -> Result<Environment, String> {
     if !supported_kind(kind) { return Err("此 Runtime 保留现有官方安装方式".into()); }
     let dependency = additional::dependencies(kind);
     let supported = platform().is_ok() && dependency.is_ok();
-    let path = crate::multi_agent::resolve_runtime_executable_checked(kind);
+    let path = crate::runtime::resolve_runtime_executable_checked(kind);
     let (executable, version, auth, error, source) = match path {
         Ok(path) => {
             let owned = managed_executable(kind).ok().flatten().as_ref() == Some(&path);
@@ -282,7 +282,7 @@ async fn install_cli(base: &Path, kind: AgentRuntimeKind, id: &str, cancel: &Arc
     let _guard = tokio::select! { lock = lock.lock() => lock, _ = wake.notified() => bail!("安装已取消") };
     check_cancel(cancel)?;
     if only_if_missing {
-        if let Ok(path) = crate::multi_agent::resolve_runtime_executable_checked(kind) { return Ok((String::new(), path)); }
+        if let Ok(path) = crate::runtime::resolve_runtime_executable_checked(kind) { return Ok((String::new(), path)); }
     }
     install(base, kind, id, cancel, wake).await
 }
@@ -290,10 +290,10 @@ async fn install_cli(base: &Path, kind: AgentRuntimeKind, id: &str, cancel: &Arc
 async fn install(base: &Path, kind: AgentRuntimeKind, id: &str, cancel: &Arc<AtomicBool>, wake: &tokio::sync::Notify) -> Result<(String, PathBuf)> {
     let release = tokio::select! { result = release(kind) => result?, _ = wake.notified() => bail!("安装已取消") };
     check_cancel(cancel)?;
-    if let Ok(existing) = crate::multi_agent::resolve_runtime_executable_checked(kind) {
+    if let Ok(existing) = crate::runtime::resolve_runtime_executable_checked(kind) {
         if let Ok(version) = output(&existing, &["--version"], 16 * 1024) {
-            if let Some(current) = crate::multi_agent::version_number(&String::from_utf8_lossy(&version.stdout)) {
-                if crate::multi_agent::version_is_newer(&current, &release.version) { bail!("本机 CLI 版本高于官方稳定版本，不会自动降级；请保留原安装"); }
+            if let Some(current) = crate::runtime::version_number(&String::from_utf8_lossy(&version.stdout)) {
+                if crate::runtime::version_is_newer(&current, &release.version) { bail!("本机 CLI 版本高于官方稳定版本，不会自动降级；请保留原安装"); }
             }
         }
     }
@@ -526,21 +526,21 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let (version, path) = runtime.block_on(install(&base, kind, &id,
             &Arc::new(AtomicBool::new(false)), &Arc::new(tokio::sync::Notify::new()))).unwrap();
-        assert_eq!(crate::multi_agent::resolve_runtime_executable_checked(kind).unwrap(), path);
+        assert_eq!(crate::runtime::resolve_runtime_executable_checked(kind).unwrap(), path);
         assert_eq!(verify(&path, kind, Some(&version)).unwrap(), version);
-        let mut command = crate::multi_agent::command_for_path(&path);
+        let mut command = crate::runtime::command_for_path(&path);
         configure_managed_antigravity(&mut command, &path);
         assert!(command.get_envs().any(|(key, value)| key == "AGY_CLI_DISABLE_AUTO_UPDATE" && value == Some(std::ffi::OsStr::new("true"))));
         eprintln!("official isolated Antigravity CLI installed and resolved: {version}");
 
-        let zcode = crate::multi_agent::zcode::cli_executable().unwrap();
+        let zcode = crate::runtime::zcode::cli_executable().unwrap();
         let selected = zcode_cli::configure(Some(zcode.clone())).unwrap_or_else(|error| panic!("{}: {error:#}", zcode.display()));
         assert!(selected.version.is_some() && selected.error.is_none());
         assert_eq!(selected.source, "手动选择");
-        assert_eq!(crate::multi_agent::zcode::cli_executable().unwrap(), zcode);
-        assert!(crate::multi_agent::zcode::cli_tui_command().is_ok());
+        assert_eq!(crate::runtime::zcode::cli_executable().unwrap(), zcode);
+        assert!(crate::runtime::zcode::cli_tui_command().is_ok());
         assert!(zcode_cli::configure(Some(profile.join("missing.exe"))).is_err());
-        assert_eq!(crate::multi_agent::zcode::cli_executable().unwrap(), zcode);
+        assert_eq!(crate::runtime::zcode::cli_executable().unwrap(), zcode);
         assert_eq!(zcode_cli::configure(None).unwrap().source, "本机 PATH");
         eprintln!("real ZCode CLI selected, verified and restored: {:?}", selected.version);
         fs::remove_dir_all(profile).unwrap();
@@ -572,7 +572,7 @@ pub(crate) fn open_login(kind: AgentRuntimeKind) -> Result<(), String> {
     let for_chat = chat::supports(kind);
     let kind = chat::cli_kind(kind).unwrap_or(kind);
     if !supported_kind(kind) { return Err("不支持此 CLI 的登录引导".into()); }
-    let executable = crate::multi_agent::resolve_runtime_executable_checked(kind)?;
+    let executable = crate::runtime::resolve_runtime_executable_checked(kind)?;
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
         let path = executable.display().to_string().replace('\'', "''");

@@ -1,8 +1,8 @@
-//! Native CLI launch choices shared by the standalone and collaboration launchers.
+//! Launch modes and model options for local CLI sessions.
 use anyhow::{bail, ensure, Result};
 use serde::Deserialize;
 use std::{collections::BTreeMap, process::Command, sync::OnceLock};
-use crate::multi_agent::conversation_models::Selection;
+use crate::runtime::models::Selection;
 
 #[derive(Debug, Deserialize)]
 pub struct Choice { pub id: String, pub label: String, pub description: String }

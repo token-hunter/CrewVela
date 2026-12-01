@@ -60,11 +60,10 @@ pub(crate) fn configure(
                     .context("尚未捕获 Codex 原生会话 ID，已保留工作树和历史")?;
                 let home = record.codex_storage.home()?;
                 ensure!(
-                    crate::session_switch_history::codex_interactive_identity(
+                    crate::native_cli_history::codex_interactive_identity(
                         record,
                         &id,
-                        Some(&home),
-                        None
+                        Some(&home)
                     )?,
                     "找不到该工作树的 Codex 原生会话，已保留工作树和历史"
                 );

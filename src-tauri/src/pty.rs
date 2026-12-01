@@ -361,14 +361,10 @@ impl PtyManager {
         } = options;
         let claude = resolve_claude()?;
         // 注入会话身份：格子内的 agent 凭 CREWVELA_SESSION_ID 标识发送方、
-        // 凭 CREWVELA_CLI 找到本程序，用 `send` 子命令与其他会话互发消息。
         // 放进 env map 后 build_settings_json 会把它带进 --settings（最高优先级），
         // 进程 env 也带一份，双保险。
         let mut env = std::collections::HashMap::new();
         env.insert("CREWVELA_SESSION_ID".into(), app_session_id.to_string());
-        if let Ok(executable) = std::env::current_exe() {
-            env.insert("CREWVELA_CLI".into(), executable.display().to_string());
-        }
 
         let work_dir = match cwd {
             Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
@@ -428,11 +424,7 @@ impl PtyManager {
         let mut cmd = CommandBuilder::new(executable);
         cmd.cwd(work_dir);
         cmd.env("TERM", "xterm-256color");
-        // 终端会话同样注入身份，人在 shell 里也能直接用 send 子命令。
         cmd.env("CREWVELA_SESSION_ID", app_session_id);
-        if let Ok(executable) = std::env::current_exe() {
-            cmd.env("CREWVELA_CLI", executable.display().to_string());
-        }
         if shell == TerminalShell::Powershell {
             cmd.arg("-NoLogo");
         } else if matches!(shell, TerminalShell::Zsh | TerminalShell::Bash) {
@@ -485,27 +477,17 @@ impl PtyManager {
         app_session_id: &str,
         auto_confirm_workspace_trust: bool,
     ) -> Result<u32> {
-        self.open_agent_program_with_handoff(command, app_session_id, auto_confirm_workspace_trust, None)
-    }
-
-    pub(crate) fn open_agent_program_with_handoff(&self, command: &Command, app_session_id: &str, auto_confirm_workspace_trust: bool,
-        handoff: Option<&crate::control::codex_handoff::Launch>) -> Result<u32> {
         let mut cmd = build_agent_program_command(command);
         inject_crewvela_identity(&mut cmd, app_session_id);
-        self.spawn_with_handoff(cmd, app_session_id, auto_confirm_workspace_trust, handoff)
+        self.spawn_command(cmd, app_session_id, auto_confirm_workspace_trust)
     }
 
     fn spawn_command(
         &self,
-        cmd: CommandBuilder,
+        mut cmd: CommandBuilder,
         app_session_id: &str,
         auto_confirm_workspace_trust: bool,
     ) -> Result<u32> {
-        self.spawn_with_handoff(cmd, app_session_id, auto_confirm_workspace_trust, None)
-    }
-
-    fn spawn_with_handoff(&self, mut cmd: CommandBuilder, app_session_id: &str, auto_confirm_workspace_trust: bool,
-        handoff: Option<&crate::control::codex_handoff::Launch>) -> Result<u32> {
         let _admission = self.admission.admit()?;
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -522,14 +504,11 @@ impl PtyManager {
             use std::os::windows::io::AsRawHandle;
             cmd.set_windows_job(process_job.as_handle().as_raw_handle() as usize);
         }
-        if let Some(handoff) = handoff { handoff.arm()?; }
         let child = match pair.slave.spawn_command(cmd) {
             Ok(child) => child,
             Err(error) => {
                 // Our Windows ConPTY backend returns Err only before, or on a
                 // failed CreateProcessW. A later setup/attach failure is ambiguous.
-                #[cfg(windows)]
-                if let Some(handoff) = handoff { handoff.not_started()?; }
                 return Err(error).context("启动终端进程失败");
             }
         };
@@ -1110,25 +1089,6 @@ fn handle_detected_workspace_trust(
 
 fn inject_crewvela_identity(command: &mut CommandBuilder, app_session_id: &str) {
     command.env("CREWVELA_SESSION_ID", app_session_id);
-    if let Ok(executable) = std::env::current_exe() {
-        command.env("CREWVELA_CLI", executable.display().to_string());
-    }
-}
-
-/// Codex 工具命令会重新构造环境；仅给 Codex 进程设置 env 不足以保证转发。
-pub(crate) fn configure_codex_cli_identity(
-    command: &mut Command,
-    app_session_id: &str,
-) -> Result<()> {
-    let executable = std::env::current_exe().context("无法确定 CrewVela 可执行文件")?;
-    for (key, value) in [
-        ("CREWVELA_SESSION_ID", app_session_id.to_string()),
-        ("CREWVELA_CLI", executable.display().to_string()),
-    ] {
-        configure_codex_tool_env(command, key, &value)?;
-    }
-
-    Ok(())
 }
 
 pub(crate) fn configure_codex_tool_env(command: &mut Command, key: &str, value: &str) -> Result<()> {
@@ -1143,7 +1103,7 @@ fn build_agent_program_command(command: &Command) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(command.get_program());
     if let Some(cwd) = command.get_current_dir() {
         #[cfg(windows)]
-        cmd.cwd(crate::multi_agent::external_command_path(cwd));
+        cmd.cwd(crate::runtime::external_command_path(cwd));
         #[cfg(not(windows))]
         cmd.cwd(cwd);
     }
@@ -1468,53 +1428,18 @@ mod tests {
     }
 
     #[test]
-    fn collaboration_agent_program_receives_cli_identity() {
+    fn terminal_program_receives_its_session_id() {
         let mut command = CommandBuilder::new("agent-cli");
         inject_crewvela_identity(&mut command, "session-a");
         assert_eq!(
             command.get_env("CREWVELA_SESSION_ID"),
             Some(std::ffi::OsStr::new("session-a"))
         );
-        assert!(command.get_env("CREWVELA_CLI").is_some());
+        assert!(command.get_env("CREWVELA_CLI").is_none());
     }
 
     #[test]
-    fn codex_tool_shell_receives_explicit_cli_identity_without_widening_permissions() {
-        let mut command = Command::new("codex");
-        command.args(["-a", "on-request", "-s", "workspace-write"]);
-        let identity = "session with spaces-\"quoted\"";
-        configure_codex_cli_identity(&mut command, identity).unwrap();
-        let args = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(&args[..4], ["-a", "on-request", "-s", "workspace-write"]);
-        let overrides = args[4..]
-            .chunks_exact(2)
-            .map(|pair| {
-                assert_eq!(pair[0], "-c");
-                let (key, value) = pair[1].split_once('=').unwrap();
-                (
-                    key.to_string(),
-                    serde_json::from_str::<String>(value).unwrap(),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        assert_eq!(overrides.len(), 2);
-        assert_eq!(
-            overrides["shell_environment_policy.set.CREWVELA_SESSION_ID"],
-            identity
-        );
-        assert_eq!(
-            overrides["shell_environment_policy.set.CREWVELA_CLI"],
-            std::env::current_exe().unwrap().display().to_string()
-        );
-        assert!(!args
-            .iter()
-            .any(|arg| arg.contains("inherit=") || arg.contains("include_only=")));
-    }
-    #[test]
-    fn collaboration_agent_program_enables_truecolor_and_clears_no_color() {
+    fn terminal_program_enables_truecolor_and_clears_no_color() {
         let mut command = Command::new("agent-cli");
         command.env("NO_COLOR", "1");
 

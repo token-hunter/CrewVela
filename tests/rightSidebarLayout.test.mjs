@@ -7,8 +7,8 @@ const sidebar = readFileSync(new URL("../src/components/AppSidebar.tsx", import.
 const activity = readFileSync(new URL("../src/components/RightSidebarActivityBar.tsx", import.meta.url), "utf8");
 const tabs = readFileSync(new URL("../src/components/WorkspaceTabs.tsx", import.meta.url), "utf8");
 
-test("多智能体、项目文件和 Git 统一进入右侧栏页签", () => {
-  for (const label of ["多智能体", "工作区文件", "源代码控制"]) {
+test("工作区改动、文件和 Git 从右侧栏进入", () => {
+  for (const label of ["工作区改动", "工作区文件", "源代码控制"]) {
     assert.match(activity, new RegExp(label));
   }
   assert.doesNotMatch(activity, /Claude Code/);
@@ -18,7 +18,7 @@ test("多智能体、项目文件和 Git 统一进入右侧栏页签", () => {
   assert.match(app, /unified-right-sidebar/);
   assert.doesNotMatch(sidebar, /sidebar-claude-shortcut/);
   assert.doesNotMatch(sidebar, /aria-label="Bot 模式"/);
-  assert.match(activity, /"Bot模式"/);
+  assert.doesNotMatch(activity, /"Bot模式"|onOpenTool\("(?:bots|multi_agent)"\)/);
   assert.doesNotMatch(sidebar, /sidebar-git-shortcut/);
 });
 

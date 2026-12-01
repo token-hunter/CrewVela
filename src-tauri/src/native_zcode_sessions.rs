@@ -1,6 +1,6 @@
 //! Independent ZCode conversations. ZCode owns the Agent loop and native history.
 use crate::{
-    multi_agent::{
+    runtime::{
         zcode::{self, DesktopConnection},
         AgentRuntimeKind,
     },
@@ -107,9 +107,6 @@ pub struct ZCodeSnapshot {
     pub queue_auto_drain: bool,
     pub can_queue: bool,
     pub input_routing: Option<String>,
-    pub child_detail: Option<Value>,
-    /// /side|/btw 辅助对话分栏（childSessionId/rows/loading/error），None = 未打开。
-    pub side_detail: Option<Value>,
     /// 上下文用量（used/size/cache/breakdown），None = 尚未收到 usage 事实。
     pub context_usage: Option<Value>,
 }
@@ -127,13 +124,10 @@ struct View {
     queue_auto_drain: bool,
     can_queue: bool,
     input_routing: Option<String>,
-    child_detail: Option<Value>,
-    side_detail: Option<Value>,
     context_usage: Option<Value>,
 }
 enum Action {
     Edit(u64, String, String, mpsc::SyncSender<std::result::Result<String, String>>),
-    Child(String, String, bool, mpsc::SyncSender<std::result::Result<(), String>>),
     SendInput(
         String,
         Vec<Value>,
@@ -153,12 +147,6 @@ enum Action {
         Option<String>,
         mpsc::SyncSender<std::result::Result<(), String>>,
     ),
-    SideOpen(
-        Option<String>,
-        mpsc::SyncSender<std::result::Result<String, String>>,
-    ),
-    SideSend(String, mpsc::SyncSender<std::result::Result<(), String>>),
-    SideClose(mpsc::SyncSender<std::result::Result<(), String>>),
     Catalog(String, mpsc::SyncSender<Value>),
     Cancel,
     SetModel(String, mpsc::SyncSender<std::result::Result<(), String>>),
@@ -286,13 +274,7 @@ impl NativeZCodeSessions {
         })
     }
     pub(crate) fn contains(&self, id: &str) -> bool { self.store.lock().is_ok_and(|store| store.sessions.contains_key(id)) }
-    pub(crate) fn prepare_handoff(&self, id: &str) -> Result<()> {
-        self.mutate(|store| { store.sessions.get_mut(id).context("接手定位不存在")?.permission_mode = Some("build".into()); Ok(()) })
-    }
-    pub(crate) fn send_handoff(&self, id: &str, command_id: &str, text: &str) -> Result<String> {
-        uuid::Uuid::parse_str(command_id)?;
-        self.submit_input_with_id(id, text, &[], false, Some(command_id))
-    }
+
     fn locator(&self, id: &str) -> Result<Locator> {
         uuid::Uuid::parse_str(id)?;
         self.store
@@ -321,6 +303,19 @@ impl NativeZCodeSessions {
         Ok(worker.as_ref().is_some_and(|worker| !worker.is_finished()))
     }
 
+    pub(crate) fn history(&self, id: &str) -> Result<Vec<crate::transcript::TranscriptMessage>> {
+        let rows = self.locator(id)?.rows;
+        let start = rows.len().saturating_sub(200);
+        Ok(rows.into_iter().skip(start).filter_map(|row| {
+            let role = row["role"].as_str().or_else(|| row["kind"].as_str())?;
+            Some(crate::transcript::TranscriptMessage {
+                role: match role { "userInput" => "user", "assistantMessage" | "text" => "assistant", other => other }.into(),
+                text: row["text"].as_str().map(str::to_owned).unwrap_or_else(|| row.to_string()),
+                at: None,
+            })
+        }).collect())
+    }
+
     pub fn snapshot(&self, id: &str) -> Result<ZCodeSnapshot> {
         let live = self.live(id)?;
         let view = live.view.lock().map_err(|_| anyhow!("ZCode Desktop 视图锁损坏"))?;
@@ -341,8 +336,6 @@ impl NativeZCodeSessions {
             queue_auto_drain: view.queue_auto_drain,
             can_queue: view.can_queue,
             input_routing: view.input_routing.clone(),
-            child_detail: view.child_detail.clone(),
-            side_detail: view.side_detail.clone(),
             context_usage: view.context_usage.clone(),
         })
     }
@@ -373,8 +366,6 @@ impl NativeZCodeSessions {
             queue_auto_drain: view.queue_auto_drain,
             can_queue: view.can_queue,
             input_routing: view.input_routing.clone(),
-            child_detail: view.child_detail.clone(),
-            side_detail: view.side_detail.clone(),
             context_usage: view.context_usage.clone(),
         };
         app.emit(
@@ -555,7 +546,7 @@ impl NativeZCodeSessions {
             let outcome = (|| -> Result<()> {
                 // 与其它原生聊天一致：注入启用的 stdio MCP（浏览器/电脑控制），
                 // 启动时只刷新桥接，实际浏览器工具调用才激活面板。
-                let mcp_servers = crate::multi_agent::zcode::zcode_desktop_mcp_servers();
+                let mcp_servers = crate::runtime::zcode::zcode_desktop_mcp_servers();
                 if mcp_servers
                     .iter()
                     .any(|server| server.get("name").and_then(Value::as_str) == Some("browser-control"))
@@ -654,7 +645,7 @@ impl NativeZCodeSessions {
                         return Ok(());
                     }
                     // Commands may poll internally, so also inspect the projection when
-                    // the outer poll has no new frame. Child/side projections are excluded.
+                    // the outer poll has no new frame.
                     if let Some(record) = sync_session_title(
                         &session_manager, &id, connection.session_title(), &mut observed_title,
                     ) {
@@ -873,49 +864,7 @@ impl NativeZCodeSessions {
                                     }
                                 }
                             }
-                            Action::Child(child, owner, open, reply) => {
-                                let result = if open { connection.open_child(&child, &owner, &worker_live.stopped, &mut permission) } else { connection.close_child(Some(&child), Some(&owner), &worker_live.stopped, &mut permission) };
-                                worker_live.view.lock().unwrap().child_detail = connection.child_detail();
-                                worker_live.view.lock().unwrap().side_detail = connection.side_detail();
-                                let _ = reply.send(result.map_err(|error| error.to_string()));
-                                record_native_terminal_outcomes(&session_manager, &id, &connection, &mut observed_outcomes)?;
-                                manager.publish(&event_app, &id, &worker_live, None)?;
-                            }
-                            Action::SideOpen(first_input, reply) => {
-                                let result = connection.create_side_session(first_input.as_deref(), &worker_live.stopped, &mut permission);
-                                worker_live.view.lock().unwrap().side_detail = connection.side_detail();
-                                let _ = reply.send(result.as_ref().map(Clone::clone).map_err(|error| error.to_string()));
-                                record_native_terminal_outcomes(&session_manager, &id, &connection, &mut observed_outcomes)?;
-                                manager.publish(&event_app, &id, &worker_live, None)?;
-                                if let Err(error) = result {
-                                    if (error.downcast_ref::<zcode::CommandRejected>().is_none()
-                                        && error.downcast_ref::<zcode::RequestRejected>().is_none())
-                                    {
-                                        return Err(error);
-                                    }
-                                }
-                            }
-                            Action::SideSend(text, reply) => {
-                                let result = connection.side_send(&text, &worker_live.stopped, &mut permission);
-                                worker_live.view.lock().unwrap().side_detail = connection.side_detail();
-                                let _ = reply.send(result.as_ref().map(|_| ()).map_err(|error| error.to_string()));
-                                record_native_terminal_outcomes(&session_manager, &id, &connection, &mut observed_outcomes)?;
-                                manager.publish(&event_app, &id, &worker_live, None)?;
-                                if let Err(error) = result {
-                                    if (error.downcast_ref::<zcode::CommandRejected>().is_none()
-                                        && error.downcast_ref::<zcode::RequestRejected>().is_none())
-                                    {
-                                        return Err(error);
-                                    }
-                                }
-                            }
-                            Action::SideClose(reply) => {
-                                let result = connection.close_side(&worker_live.stopped, &mut permission);
-                                worker_live.view.lock().unwrap().side_detail = None;
-                                let _ = reply.send(result.map_err(|error| error.to_string()));
-                                record_native_terminal_outcomes(&session_manager, &id, &connection, &mut observed_outcomes)?;
-                                manager.publish(&event_app, &id, &worker_live, None)?;
-                            }
+
                             Action::Catalog(cwd, reply) => {
                                 let catalog = connection.composer_catalog(
                                     &cwd,
@@ -1009,8 +958,6 @@ impl NativeZCodeSessions {
                         }
                     }
                     if connection.poll(&worker_live.stopped, &mut permission)? {
-                        worker_live.view.lock().unwrap().child_detail = connection.child_detail();
-                        worker_live.view.lock().unwrap().side_detail = connection.side_detail();
                         if let Some(error) = connection.take_auth_error() {
                             worker_live.view.lock().unwrap().error = Some(error);
                         }
@@ -1076,8 +1023,6 @@ impl NativeZCodeSessions {
                 view.connected = false;
                 view.busy = false;
                 view.pending = None;
-                view.child_detail = None;
-                view.side_detail = None;
                 view.error = error.clone();
             }
             let _ = ready_tx.try_send(Err(error
@@ -1111,7 +1056,7 @@ impl NativeZCodeSessions {
         self.admit_input(id, text, paths, plan_enabled)?.wait()
     }
     pub(crate) fn admit_input(&self, id: &str, text: &str, paths: &[String], plan_enabled: bool) -> Result<PendingZCodeInput> {
-        self.admit_input_with_id(id, text, paths, plan_enabled, None).map_err(|error| {
+        self.admit_input_with_id(id, text, paths, plan_enabled).map_err(|error| {
             if error.to_string().starts_with("ZCODE_INPUT_") {
                 error
             } else {
@@ -1119,10 +1064,10 @@ impl NativeZCodeSessions {
             }
         })
     }
-    fn submit_input_with_id(&self, id: &str, text: &str, paths: &[String], plan_enabled: bool, handoff_id: Option<&str>) -> Result<String> {
-        self.admit_input_with_id(id, text, paths, plan_enabled, handoff_id)?.wait()
+    fn submit_input_with_id(&self, id: &str, text: &str, paths: &[String], plan_enabled: bool) -> Result<String> {
+        self.admit_input_with_id(id, text, paths, plan_enabled)?.wait()
     }
-    fn admit_input_with_id(&self, id: &str, text: &str, paths: &[String], plan_enabled: bool, handoff_id: Option<&str>) -> Result<PendingZCodeInput> {
+    fn admit_input_with_id(&self, id: &str, text: &str, paths: &[String], plan_enabled: bool) -> Result<PendingZCodeInput> {
         let text = text.trim();
         let attachments = prepare_attachments(paths)?;
         if (text.is_empty() && attachments.is_empty()) || text.chars().count() > 32000 {
@@ -1160,7 +1105,7 @@ impl NativeZCodeSessions {
         }
         view.error = None;
         drop(view);
-        let command_id = handoff_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let command_id = uuid::Uuid::new_v4().to_string();
         self.mutate(|store| {
             store.sessions.get_mut(id).context("ZCode Desktop 会话已删除")?.recoverable_inputs.push(json!({"queueItemId":command_id,"sourceCommandId":command_id,"text":text,"attachments":attachments,"dispatch":{"state":"queued"}}));
             Ok(())
@@ -1317,86 +1262,7 @@ impl NativeZCodeSessions {
             }
         }
     }
-    /// /side|/btw：在父会话同一 ZCode Desktop 进程内派生辅助会话并打开分栏（原生
-    /// selection-side-session 同语义）。不影响父会话队列与运行态，busy 时同样可用。
-    pub fn side_session(&self, id: &str, first_input: Option<&str>) -> Result<ZCodeSnapshot> {
-        let live = self.live(id)?;
-        let _life = live.lifecycle.lock().unwrap();
-        let view = live.view.lock().unwrap();
-        if !view.connected || live.stopped.load(Ordering::Acquire) {
-            bail!("ZCode Desktop 未连接，请恢复会话后重试");
-        }
-        if view.pending.is_some() {
-            bail!("请先处理当前工具审批，再打开辅助对话");
-        }
-        if view.selected_model_id.is_none() {
-            bail!("请先选择 ZCode Desktop 模型");
-        }
-        drop(view);
-        let (tx, rx) = mpsc::sync_channel(1);
-        live.sender
-            .lock()
-            .unwrap()
-            .as_ref()
-            .context("ZCode Desktop 连接已关闭")?
-            .send(Action::SideOpen(first_input.map(str::to_owned), tx))
-            .context("辅助对话请求发送失败")?;
-        drop(_life);
-        rx.recv_timeout(Duration::from_secs(65))
-            .context("辅助对话创建等待超时")?
-            .map_err(anyhow::Error::msg)?;
-        self.snapshot(id)
-    }
-    pub fn side_send_message(&self, id: &str, text: &str) -> Result<ZCodeSnapshot> {
-        let live = self.live(id)?;
-        let _life = live.lifecycle.lock().unwrap();
-        let view = live.view.lock().unwrap();
-        if !view.connected || live.stopped.load(Ordering::Acquire) {
-            bail!("ZCode Desktop 未连接，请恢复会话后重试");
-        }
-        if view.pending.is_some() {
-            bail!("请先处理当前工具审批，再发送辅助对话消息");
-        }
-        if view.side_detail.is_none() {
-            bail!("辅助对话未打开");
-        }
-        drop(view);
-        let (tx, rx) = mpsc::sync_channel(1);
-        live.sender
-            .lock()
-            .unwrap()
-            .as_ref()
-            .context("ZCode Desktop 连接已关闭")?
-            .send(Action::SideSend(text.trim().to_owned(), tx))
-            .context("辅助对话消息发送失败")?;
-        drop(_life);
-        rx.recv_timeout(Duration::from_secs(65))
-            .context("辅助对话消息等待超时")?
-            .map_err(anyhow::Error::msg)?;
-        self.snapshot(id)
-    }
-    pub fn side_close(&self, id: &str) -> Result<ZCodeSnapshot> {
-        let live = self.live(id)?;
-        let _life = live.lifecycle.lock().unwrap();
-        let view = live.view.lock().unwrap();
-        if !view.connected || live.stopped.load(Ordering::Acquire) {
-            bail!("ZCode Desktop 未连接，请恢复会话后重试");
-        }
-        drop(view);
-        let (tx, rx) = mpsc::sync_channel(1);
-        live.sender
-            .lock()
-            .unwrap()
-            .as_ref()
-            .context("ZCode Desktop 连接已关闭")?
-            .send(Action::SideClose(tx))
-            .context("辅助对话关闭请求发送失败")?;
-        drop(_life);
-        rx.recv_timeout(Duration::from_secs(65))
-            .context("辅助对话关闭等待超时")?
-            .map_err(anyhow::Error::msg)?;
-        self.snapshot(id)
-    }
+
     pub fn recover_queue_input(&self, id: &str, item_id: &str, discard: bool) -> Result<Value> {
         self.mutate(|store| {
             let locator = store.sessions.get_mut(id).context("ZCode Desktop 会话已删除")?;
@@ -1412,21 +1278,7 @@ impl NativeZCodeSessions {
             })
         })
     }
-    pub fn child_action(&self, id: &str, child: &str, owner: &str, open: bool) -> Result<()> {
-        if owner.is_empty() || owner.len() > 128 { bail!("子会话订阅标识无效"); }
-        self.locator(id)?;
-        let live = self.live(id)?;
-        let guard = live.lifecycle.lock().unwrap();
-        let view = live.view.lock().unwrap();
-        if !view.connected || (open && view.pending.is_some()) || live.stopped.load(Ordering::Acquire) { bail!("ZCode Desktop 未连接或等待审批，暂不能读取子会话"); }
-        let deferred_close = !open && view.pending.is_some();
-        drop(view);
-        let (tx, rx) = mpsc::sync_channel(1);
-        live.sender.lock().unwrap().as_ref().context("ZCode Desktop 连接已关闭")?.send(Action::Child(child.into(), owner.into(), open, tx)).context("子会话请求发送失败")?;
-        drop(guard);
-        if deferred_close { return Ok(()); } // Retire after approval; never block closing the read-only UI.
-        rx.recv_timeout(Duration::from_secs(65)).context("子会话请求超时")?.map_err(|error| anyhow!(error))
-    }
+
     pub fn composer_catalog(&self, id: &str) -> Result<Value> {
         let cwd = self.locator(id)?.cwd;
         let live = self.live(id)?;
@@ -1564,7 +1416,7 @@ impl NativeZCodeSessions {
     ) -> Result<SessionRecord> {
         self.stop_inner(id, sessions, app)
     }
-    pub(crate) fn stop_for_handoff<R: tauri::Runtime>(&self, id: &str, sessions: &SessionManager, app: &AppHandle<R>) -> Result<SessionRecord> { self.stop_inner(id, sessions, app) }
+
     fn stop_inner<R: tauri::Runtime>(&self, id: &str, sessions: &SessionManager, app: &AppHandle<R>) -> Result<SessionRecord> {
         let live = self.live(id)?;
         let _life = live.lifecycle.lock().unwrap();
@@ -1723,59 +1575,7 @@ mod tests {
         assert_eq!(reopened.get(&record.id).unwrap().title, "新摘要");
         fs::remove_dir_all(root).unwrap();
     }
-    #[test]
-    fn native_zcode_child_close_during_approval_defers_without_blocking() {
-        let (root, manager, sessions, record, app) = fixture("subagents_permission");
-        manager.start(app.handle().clone(), &sessions, &record).unwrap();
-        manager.child_action(&record.id, "child-a", "owner", true).unwrap();
-        manager.send(&record.id, "permission").unwrap();
-        let waiting = wait(&manager, &record.id, |s| s.pending_permission.is_some());
-        let began = Instant::now();
-        manager.child_action(&record.id, "child-a", "owner", false).unwrap();
-        assert!(began.elapsed() < Duration::from_secs(1));
-        assert!(manager.snapshot(&record.id).unwrap().pending_permission.is_some());
-        manager.answer(&record.id, waiting.pending_permission.unwrap()["requestId"].as_str().unwrap(), false).unwrap();
-        wait(&manager, &record.id, |s| s.child_detail.is_none());
-        assert!(manager.snapshot(&record.id).unwrap().connected);
-        manager.stop(&record.id, &sessions, app.handle()).unwrap();
-        fs::remove_dir_all(root).unwrap();
-        let (root, manager, sessions, record, app) = fixture("subagents_bad_ack");
-        manager.start(app.handle().clone(), &sessions, &record).unwrap();
-        assert!(manager.child_action(&record.id, "child-a", "owner", true).is_err());
-        thread::sleep(Duration::from_millis(150));
-        let failed = manager.snapshot(&record.id).unwrap();
-        assert!(failed.connected && failed.child_detail.is_none());
-        manager.stop(&record.id, &sessions, app.handle()).unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
-    #[test]
-    fn native_zcode_child_identity_projection_and_close_are_isolated() {
-        let (root, manager, sessions, record, app) = fixture("subagents");
-        manager.start(app.handle().clone(), &sessions, &record).unwrap();
-        assert!(manager.child_action(&record.id, "unrelated", "test-a", true).is_err());
-        manager.child_action(&record.id, "child-a", "test-a", true).unwrap();
-        let detail = wait(&manager, &record.id, |snapshot| snapshot.child_detail.as_ref().is_some_and(|detail| detail["loading"] == false));
-        assert_eq!(detail.child_detail.unwrap()["rows"][0]["text"], "child answer");
-        assert!(detail.rows.iter().all(|row| row["text"] != "child answer"));
-        manager.child_action(&record.id, "child-b", "test-b", true).unwrap();
-        let next = wait(&manager, &record.id, |snapshot| snapshot.child_detail.as_ref().is_some_and(|detail| detail["childSessionId"] == "child-b" && detail["loading"] == false));
-        assert!(next.child_detail.unwrap()["error"].is_null());
-        manager.child_action(&record.id, "child-a", "test-a", false).unwrap();
-        assert_eq!(manager.snapshot(&record.id).unwrap().child_detail.unwrap()["childSessionId"], "child-b");
-        manager.child_action(&record.id, "child-b", "test-b", false).unwrap();
-        manager.child_action(&record.id, "child-a", "test-old", true).unwrap();
-        manager.child_action(&record.id, "child-a", "test-new", true).unwrap();
-        manager.child_action(&record.id, "child-a", "test-old", false).unwrap();
-        assert!(manager.snapshot(&record.id).unwrap().child_detail.is_some());
-        manager.child_action(&record.id, "child-a", "test-new", false).unwrap();
-        let closed = manager.snapshot(&record.id).unwrap();
-        assert!(closed.connected && closed.child_detail.is_none());
-        thread::sleep(Duration::from_millis(150));
-        assert!(manager.snapshot(&record.id).unwrap().connected);
-        assert_eq!(sessions.get(&record.id).unwrap().title, record.title);
-        manager.stop(&record.id, &sessions, app.handle()).unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
+
     #[test]
     fn native_zcode_failed_status_save_preserves_previous_record() {
         let (root, _manager, sessions, record, _app) = fixture("normal");

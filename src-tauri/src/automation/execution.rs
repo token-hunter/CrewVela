@@ -2,53 +2,6 @@
 use super::*;
 
 impl AutomationManager {
-    pub(crate) fn record_bot_github_scan(
-        &self, watch: &Automation, now: u64, events: Result<&[String], String>,
-    ) -> Result<bool> {
-        let mut items = self.items.lock().unwrap();
-        let mut next = items.clone();
-        let Some(item) = matching_github_watch(&mut next, watch) else { return Ok(false); };
-        let scan = item.github_scan.get_or_insert_with(BotGithubScan::default);
-        scan.checked_at = now;
-        let dispatch = match events {
-            Ok(keys) => {
-                let ready = scan.initialized;
-                if !ready { scan.seen.extend(keys.iter().cloned()); }
-                scan.initialized = true;
-                scan.error = None;
-                ready
-            }
-            Err(error) => { scan.error = Some(error); false }
-        };
-        self.persist(&next)?;
-        *items = next;
-        Ok(dispatch)
-    }
-
-    pub(crate) fn begin_bot_github_event(
-        &self, watch: &Automation, key: &str, now: u64,
-    ) -> Result<Option<(String, AutomationAction)>> {
-        let mut items = self.items.lock().unwrap();
-        let mut next = items.clone();
-        let Some(item) = matching_github_watch(&mut next, watch) else { return Ok(None); };
-        let Some(scan) = item.github_scan.as_mut().filter(|scan| scan.initialized) else { return Ok(None); };
-        if scan.seen.contains(key) || item.max_runs.is_some_and(|maximum| item.run_count >= maximum)
-            || item.recent_runs.iter().any(|run| is_active_stage(run.stage.as_deref().unwrap_or("unconfirmed")))
-        {
-            return Ok(None);
-        }
-        let run = new_run(now, "github", None);
-        let result = (run.id.clone(), item.action.clone());
-        scan.seen.insert(key.into());
-        item.run_count += 1;
-        item.last_run_at = Some(now);
-        item.recent_runs.push(run);
-        trim_history(item);
-        self.persist(&next)?;
-        *items = next;
-        self.dispatching.lock().unwrap().insert(watch.id.clone());
-        Ok(Some(result))
-    }
 
     pub(super) fn report_legacy_result(
         &self,
@@ -194,12 +147,10 @@ impl AutomationManager {
     /// Only exact message/task/run evidence may advance an execution. A ready terminal is not evidence.
     pub fn reconcile(
         &self,
-        queue: &crate::control::SessionActionQueue,
+        queue: &crate::session_input::SessionActionQueue,
         sessions: &crate::sessions::SessionManager,
-        store: &crate::multi_agent::MultiAgentStore,
         now: u64,
     ) -> Result<()> {
-        let evidence = queue.communication_evidence();
         let mut items = self.items.lock().unwrap();
         let mut next = items.clone();
         let mut changed = false;
@@ -210,12 +161,6 @@ impl AutomationManager {
                     || (run.stage.as_deref() == Some("dispatching")
                         && self.dispatching.lock().unwrap().contains(&item.id))
                 {
-                    continue;
-                }
-                if let Some(topic) = run.topic.clone() {
-                    let previous = (run.stage.clone(), run.detail.clone());
-                    if let Some(ok) = topic.reconcile(store, run, now) { settlements.push(ok); }
-                    changed |= (run.stage.clone(), run.detail.clone()) != previous;
                     continue;
                 }
                 if run.targets.is_empty() {
@@ -232,94 +177,14 @@ impl AutomationManager {
                     if matches!(target.stage.as_str(), "completed" | "failed" | "cancelled") {
                         continue;
                     }
-                    let snapshot = match target
-                        .project_id
-                        .as_ref()
-                        .map(|project| store.snapshot(project))
-                        .transpose()
-                    {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => {
-                            target.stage = "unconfirmed".into();
-                            target.detail = format!("读取原项目回执失败：{error:#}");
-                            continue;
-                        }
-                    };
-                    let task = snapshot.and_then(|snapshot| {
-                        let task = snapshot
-                            .tasks
-                            .iter()
-                            .find(|t| Some(&t.id) == target.task_id.as_ref())?
-                            .clone();
-                        let latest = snapshot
-                            .runs
-                            .iter()
-                            .filter(|r| r.task_id == task.id)
-                            .max_by_key(|r| (r.attempt, r.created_at))
-                            .cloned();
-                        Some((task, latest))
-                    });
-                    if let Some((task, latest)) = task {
-                        use crate::multi_agent::{RunStatus, TaskStatus};
-                        target.run_id = latest.as_ref().map(|r| r.id.clone());
-                        target.stage = match task.status {
-                            TaskStatus::Done => "completed",
-                            TaskStatus::Cancelled => "cancelled",
-                            TaskStatus::Failed => "failed",
-                            TaskStatus::WaitingApproval | TaskStatus::InReview => "waiting",
-                            _ => {
-                                if latest.as_ref().is_some_and(|r| {
-                                    matches!(
-                                        r.status,
-                                        RunStatus::WaitingInput | RunStatus::WaitingApproval
-                                    )
-                                }) {
-                                    "waiting"
-                                } else if latest.as_ref().is_some_and(|r| {
-                                    matches!(r.status, RunStatus::Running | RunStatus::Starting)
-                                }) {
-                                    "running"
-                                } else {
-                                    "queued"
-                                }
-                            }
-                        }
-                        .into();
-                        if latest.as_ref().is_some_and(|r| {
-                            r.session_locator
-                                .as_ref()
-                                .is_some_and(|l| l["stopUnverified"] == true)
-                        }) {
-                            target.stage = "unconfirmed".into();
-                        }
-                        target.detail = latest
-                            .and_then(|r| r.error.or(r.output_summary))
-                            .unwrap_or_else(|| format!("项目任务：{:?}", task.status));
-                    } else if let Some((stage, detail)) =
+                    if let Some((stage, detail)) =
                         sessions.automation_message_evidence(&target.message_id)
                     {
                         target.stage = stage;
                         target.detail = detail;
-                    } else if let Some(event) = evidence.iter().rev().find(|e| {
-                        e["id"].as_str() == Some(&target.message_id)
-                            && e["toSessionId"].as_str() == Some(&target.session_id)
-                    }) {
-                        target.stage = match event["stage"].as_str() {
-                            Some("queued") => "queued",
-                            Some("submit_sent" | "text_written") => "submitted",
-                            Some("bridge_received") => "received",
-                            _ => "unconfirmed",
-                        }
-                        .into();
-                        target.detail = if event["held"].as_bool() == Some(true) {
-                            target.stage = "unconfirmed".into();
-                            "重启后暂停重放，请核对原会话"
-                        } else if target.stage == "queued" {
-                            "消息仍在队列中"
-                        } else {
-                            "已观察到投递；缺少与本消息关联的执行结束回执"
-                        }
-                        .into();
+                    } else if let Some(stage) = queue.evidence(&target.session_id, &target.message_id) {
+                        target.stage = stage.into();
+                        target.detail = "等待原会话确认".into();
                     } else {
                         target.stage = "unconfirmed".into();
                         target.detail = "缺少本消息的可靠回执，请检查原会话；不会自动重发".into();
@@ -430,7 +295,7 @@ impl AutomationManager {
         &self,
         id: &str,
         run_id: &str,
-        queue: &crate::control::SessionActionQueue,
+        queue: &crate::session_input::SessionActionQueue,
     ) -> Result<()> {
         let run = self
             .list()
@@ -466,48 +331,12 @@ impl AutomationManager {
         Ok(())
     }
 
-    pub fn mark_stopping(&self, id: &str, run_id: &str) -> Result<()> {
-        let mut items = self.items.lock().unwrap();
-        let mut next = items.clone();
-        let run = next
-            .iter_mut()
-            .find(|a| a.id == id)
-            .and_then(|a| a.recent_runs.iter_mut().find(|r| r.id == run_id))
-            .context("执行不存在")?;
-        run.stage = Some("stopping".into());
-        run.detail = "已请求停止本轮具体 Run，等待退出确认；未暂停后续计划".into();
-        run.updated_at = now_millis();
-        self.persist(&next)?;
-        *items = next;
-        Ok(())
-    }
-
-    pub fn mark_cancelled(&self, id: &str, run_id: &str) -> Result<()> {
-        let mut items = self.items.lock().unwrap();
-        let mut next = items.clone();
-        let run = next
-            .iter_mut()
-            .find(|a| a.id == id)
-            .and_then(|a| a.recent_runs.iter_mut().find(|r| r.id == run_id))
-            .context("执行不存在")?;
-        run.stage = Some("cancelled".into());
-        run.detail = "本轮尚未启动的项目任务已取消；后续计划保持原状态".into();
-        run.updated_at = now_millis();
-        for target in &mut run.targets {
-            target.stage = "cancelled".into();
-        }
-        self.persist(&next)?;
-        *items = next;
-        Ok(())
-    }
-
     /// Explicit human acknowledgement releases uncertainty without claiming success or replaying mail.
     pub fn acknowledge_unknown(
         &self,
         id: &str,
         run_id: &str,
-        queue: &crate::control::SessionActionQueue,
-        store: &crate::multi_agent::MultiAgentStore,
+        queue: &crate::session_input::SessionActionQueue,
     ) -> Result<()> {
         let run = self
             .list()
@@ -518,7 +347,6 @@ impl AutomationManager {
         if run.stage.as_deref() != Some("unconfirmed") {
             anyhow::bail!("仅结果未确认的记录可以人工核对");
         }
-        if let Some(topic) = &run.topic { topic.ensure_acknowledgeable(store)?; }
         for target in &run.targets {
             // Remove any still-unsent exact mail; written/accepted mail cannot be removed here.
             if queue.contains_message(&target.session_id, &target.message_id) {
@@ -526,20 +354,6 @@ impl AutomationManager {
                     target.session_id.clone(),
                     target.message_id.clone(),
                 )])?;
-            }
-            if let Some(project) = &target.project_id {
-                let snapshot = store.snapshot(project)?;
-                if snapshot.tasks.iter().any(|t| {
-                    Some(&t.id) == target.task_id.as_ref()
-                        && !matches!(
-                            t.status,
-                            crate::multi_agent::TaskStatus::Done
-                                | crate::multi_agent::TaskStatus::Failed
-                                | crate::multi_agent::TaskStatus::Cancelled
-                        )
-                }) {
-                    anyhow::bail!("仍有活动项目任务，请先停止本轮并确认原进程退出");
-                }
             }
         }
         let mut items = self.items.lock().unwrap();
@@ -559,11 +373,4 @@ impl AutomationManager {
         *items = next;
         Ok(())
     }
-}
-
-fn matching_github_watch<'a>(items: &'a mut [Automation], watch: &Automation) -> Option<&'a mut Automation> {
-    let AutomationTrigger::BotGithub { repository, branch, event } = &watch.trigger else { return None; };
-    items.iter_mut().find(|item| item.id == watch.id && item.enabled
-        && matches!(&item.trigger, AutomationTrigger::BotGithub { repository: repo, branch: target, event: kind }
-            if repo == repository && target == branch && kind == event))
 }

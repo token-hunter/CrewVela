@@ -12,8 +12,6 @@ const restartBlockerMessage = {
   runtimeTransition: "会话正在启动或退出，请稍后重试。",
   agentSession: "请结束运行中或等待确认的 Agent 会话后再安装。",
   terminal: "请关闭仍打开的终端后再安装。",
-  projectExecution: "请结束正在执行的项目任务后再安装。",
-  teamChat: "请等待团队聊天的当前回复完成后再安装。",
   previewService: "请停止仍在运行的项目预览后再安装。",
   automation: "请等待当前自动化任务结束后再安装。",
 } as const;

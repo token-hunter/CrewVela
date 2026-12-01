@@ -26,6 +26,20 @@ pub struct TranscriptMessage {
     pub at: Option<String>,
 }
 
+pub(crate) fn native_messages(messages: Vec<crate::native_acp_sessions::HarnessChatMessage>) -> Vec<TranscriptMessage> {
+    let skip = messages.len().saturating_sub(200);
+    messages.into_iter().skip(skip).map(|message| {
+        let mut text = message.text;
+        for attachment in message.attachments {
+            text.push_str(&format!("\n[附件：{}]", attachment.name));
+        }
+        let at = i64::try_from(message.created_at).ok()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|time| time.to_rfc3339());
+        TranscriptMessage { role: message.role, text, at }
+    }).collect()
+}
+
 fn cap(text: String, max: usize) -> String {
     if text.chars().count() <= max {
         return text;

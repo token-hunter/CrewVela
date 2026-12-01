@@ -11,9 +11,6 @@ interface HeaderCase {
   kind: SessionKind;
   shell: TerminalShell | null;
   agentRuntimeKind?: AgentRuntimeKind;
-  multiAgentProjectId?: string;
-  multiAgentAgentId?: string;
-  relaySession?: boolean;
   cwd: string;
 }
 
@@ -23,8 +20,6 @@ const cases: HeaderCase[] = [
   { id: "codex-ordinary", title: "Codex CLI", providerName: "Codex CLI", kind: "terminal", shell: null, agentRuntimeKind: "codex", cwd: "C:\\workspace\\app" },
   { id: "kimi-ordinary", title: "Kimi Code", providerName: "Kimi Code", kind: "terminal", shell: null, agentRuntimeKind: "kimi_code", cwd: "C:\\workspace\\app" },
   { id: "zcode-ordinary", title: "ZCode CLI", providerName: "ZCode CLI", kind: "terminal", shell: null, agentRuntimeKind: "zcode_cli", cwd: "C:\\workspace\\app" },
-  { id: "collaboration", title: "代码审查", providerName: "Codex CLI", kind: "terminal", shell: null, agentRuntimeKind: "codex", multiAgentProjectId: "project-1", multiAgentAgentId: "agent-1", cwd: "C:\\workspace\\app" },
-  { id: "relay", title: "接力会话", providerName: "Kimi Code", kind: "terminal", shell: null, agentRuntimeKind: "kimi_code", relaySession: true, cwd: "C:\\workspace\\app" },
   { id: "powershell", title: "PowerShell", providerName: "PowerShell", kind: "terminal", shell: "powershell", cwd: "C:\\workspace\\app" },
 ];
 
@@ -53,15 +48,12 @@ function PreviewCase({ item, sessionId }: { item: HeaderCase; sessionId: number 
           kind={item.kind}
           shell={item.shell}
           agentRuntimeKind={item.agentRuntimeKind ?? null}
-          multiAgentProjectId={item.multiAgentProjectId ?? null}
-          multiAgentAgentId={item.multiAgentAgentId ?? null}
           cwd={item.cwd}
           status={status}
           theme={theme}
           preview
           hidden={false}
           maximized={maximized}
-          relaySession={item.relaySession}
           onToggleMaximize={() => setMaximized((value) => !value)}
           onClose={() => setClosed(true)}
         />

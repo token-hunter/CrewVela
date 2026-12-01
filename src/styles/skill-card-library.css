@@ -1,4 +1,4 @@
-/* Selected Skills prototype: a quiet, content-sized multi-Agent picker and card library. */
+/* Selected Skills prototype: a content-sized runtime picker and card library. */
 .skill-card-library.skill-runtime-first { --skill-card-bg:color-mix(in srgb,var(--text) 4%,var(--settings-canvas,var(--bg-elev))); --skill-card-selected:color-mix(in srgb,var(--text) 68%,var(--border)); --accent-fill:var(--text); --on-accent-fill:var(--settings-canvas,var(--bg-elev)); --accent-fill-hover:color-mix(in srgb,var(--text) 85%,var(--bg-elev)); }
 /* Windows native popups can use a white fallback for transparent option rows. */
 .skill-card-library select option { background-color:var(--bg-elev); color:var(--text); }

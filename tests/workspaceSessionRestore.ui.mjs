@@ -4,6 +4,24 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
+  const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1420";
+  for (const [kind, expectedCommand] of [["pty", "resume_session"], ["chat", "start_codex_chat_session"]]) {
+    const cold = await browser.newPage();
+    cold.setDefaultTimeout(8000);
+    await cold.goto(new URL("/tests/fixtures/app-session-async-ui.html?cold-restore=" + kind, base).href);
+    const continueSession = cold.getByRole("button", { name: "恢复会话", exact: true });
+    for (let launch = 0; launch < 2; launch++) {
+      if (launch > 0) await cold.reload();
+      await cold.getByRole("heading", { name: "fixture-one", level: 1 }).waitFor();
+      await continueSession.waitFor();
+      assert.deepEqual(await cold.evaluate(() => window.appSessionMock.runtimeStarts), [], kind + " must stay stopped when restoring the view");
+    }
+    await continueSession.click();
+    await cold.waitForFunction(() => window.appSessionMock.runtimeStarts.length > 0);
+    assert.deepEqual(await cold.evaluate(() => window.appSessionMock.runtimeStarts), [{ command: expectedCommand, sessionId: "one" }]);
+    await cold.close();
+  }
+  console.log("PASS: cold launch and reload restore the older selected PTY or native chat without starting it, until the user continues");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.setDefaultTimeout(8000);
   page.setDefaultNavigationTimeout(8000);

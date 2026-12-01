@@ -81,9 +81,7 @@ if (params.get("mock") === "automation") {
     (window as any).__automationCalls.push({ command, args });
     if (command === "list_automations") return structuredClone(entries);
     if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
-    if (command === "ma_probe_runtimes") return ["codex", "claude_code", "pi", "deepseek_harness"].map(kind => ({ kind, installed:true, error:null, executable:"/fixture/cli", version:"fixture" }));
-    if (command === "ma_list_projects") return [{id:"fixture-project",name:"示例项目",rootPath:"/fixture/project"}];
-    if (command === "ma_snapshot") return {agents:[{id:"fixture-member",projectId:"fixture-project",name:"审查成员",runtimeKind:"codex",enabled:true}]};
+    if (command === "runtime_probe_all") return ["codex", "claude_code", "pi", "deepseek_harness"].map(kind => ({ kind, installed:true, error:null, executable:"/fixture/cli", version:"fixture" }));
     if (command === "plugin:dialog|open") return "/fixture/project";
     if (command === "preview_cron_trigger") { if (args.expr === "invalid") throw Error("cron 表达式无效"); return [Date.now()+60000,Date.now()+120000]; }
     if (command === "create_automation") {
@@ -136,7 +134,7 @@ function Fixture() {
       onEdit={() => {}} onNew={() => {}} onDelete={() => {}} onSetHidden={() => {}}
       onRestoreDefault={() => {}} onReorder={async () => {}} onRestoreArchivedSession={() => {}}
       onDeleteArchivedSession={() => {}} onViewArchivedTranscript={() => {}} onClose={() => setOpen(false)}
-      initialSection={params.get("section") === "sharedMemory" ? "sharedMemory" : params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "collaboration" ? "collaboration" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
+      initialSection={params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
   </>;
 }
 

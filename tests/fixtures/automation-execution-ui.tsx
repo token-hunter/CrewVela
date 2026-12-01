@@ -42,8 +42,7 @@ const calls:any[]=[]; let fail=q.get('fail')==='1'; let failEdit=q.get('fail-edi
   }
   if(command==='stop_automation_run')throw Error('原会话的停止身份无法确认；请打开会话处理');
   if(command==='acknowledge_automation_run') {const a=entries.find(a=>a.id===args.id);a.recentRuns.find((r:any)=>r.id===args.runId).stage='acknowledged';return structuredClone(entries);}
-   if(command==='ma_probe_runtimes')return ['codex','claude_code','kimi_code','pi','opencode','zcode_cli'].map(kind=>({kind,installed:true,version:'fixture',executable:`C:/fixture/${kind}`}));
-  if(command==='ma_list_projects')return [];
+   if(command==='runtime_probe_all')return ['codex','claude_code','kimi_code','pi','opencode','zcode_cli'].map(kind=>({kind,installed:true,version:'fixture',executable:`C:/fixture/${kind}`}));
    if(command==='preview_cron_trigger')return [now+3600000,now+7200000,now+10800000];
   if(command==='plugin:event|listen')return 1;
   if(command==='plugin:event|unlisten')return;

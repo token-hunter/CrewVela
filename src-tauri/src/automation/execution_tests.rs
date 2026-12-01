@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
-    control::{QueuedMessage, SessionActionQueue},
-    multi_agent::MultiAgentStore,
+    session_input::{QueuedMessage, SessionActionQueue},
     sessions::{NewRuntimeSession, SessionManager},
 };
 
@@ -16,61 +15,11 @@ struct Fixture {
     manager: AutomationManager,
     sessions: SessionManager,
     queue: SessionActionQueue,
-    store: MultiAgentStore,
     id: String,
     session: String,
     _cleanup: Cleanup,
 }
 
-#[test]
-fn conversation_template_schedule_skips_paused_projects_and_reconciles_the_exact_durable_round() {
-    use crate::multi_agent::{CreateProjectInput, ProjectStatus};
-    let f = Fixture::new();
-    let project = f.store.create_project(CreateProjectInput {
-        name: "Schedule test".into(), goal: "Scoped review".into(), root_path: f.root.display().to_string(), default_branch: "main".into(),
-    }).unwrap();
-    let member = f.store.create_agent(serde_json::from_value(serde_json::json!({
-        "projectId": project.id, "name": "Reader", "runtimeKind": "claude_code", "role": "reviewer"
-    })).unwrap()).unwrap();
-    let topic = f.store.conversation_snapshot(&project.id).unwrap().conversation.id;
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let draft: NewAutomation = serde_json::from_value(serde_json::json!({
-        "name":"Review", "trigger":{"kind":"interval","minutes":1}, "overlapPolicy":"skip", "maxRuns":null,
-        "maxConsecutiveFailures":3, "action":{"kind":"conversation_template","projectId":project.id,
-            "conversationId":topic,"agentId":member.id,"templateId":"pr_review","body":"Read the supplied patch.",
-            "creationId": request_id}
-    })).unwrap();
-    let item = f.manager.create(draft.clone(), 1).unwrap();
-    assert_eq!(f.manager.create(draft, 2).unwrap().id, item.id);
-    assert_eq!(item.id, request_id);
-    let due = |at| f.manager.collect_due_for_projects(at, &Default::default(), Some(&f.store)).unwrap();
-    f.store.set_project_status(&project.id, ProjectStatus::Paused).unwrap();
-    assert!(due(60_001).is_empty());
-    let held = f.manager.list().into_iter().find(|a| a.id == item.id).unwrap();
-    assert_eq!(held.run_count, 0);
-    assert_eq!(held.consecutive_failures, 0);
-    assert_eq!(held.recent_runs[0].stage.as_deref(), Some("skipped"));
-    f.store.set_project_status(&project.id, ProjectStatus::Active).unwrap();
-    let (id, run_id, action) = due(120_001).pop().unwrap();
-    assert_eq!(id, item.id);
-    let AutomationAction::ConversationTemplate(action) = action else { panic!("unexpected action") };
-    action.validate(&f.store).unwrap();
-    let input = f.manager.reserve_template(&action, &run_id).unwrap();
-    assert!(f.manager.reserve_template(&action, &run_id).is_err());
-    assert!(!input.native_capabilities);
-    assert_eq!(input.expected_conversation_id.as_deref(), Some(topic.as_str()));
-    assert_eq!(input.participant_agent_ids, [member.id]);
-    let (round, _) = f.store.begin_conversation(input).unwrap();
-    f.manager.finish_dispatch(&id, &run_id, true, "accepted".into(), 120_002).unwrap();
-    let reopened = AutomationManager::open_at(f.root.join("automations.json")).unwrap();
-    let status = || reopened.list().into_iter().find(|a| a.id == id).unwrap().recent_runs.last().unwrap().stage.clone();
-    assert_eq!(status().as_deref(), Some("unconfirmed"));
-    reopened.reconcile(&f.queue, &f.sessions, &f.store, 120_003).unwrap();
-    assert_eq!(status().as_deref(), Some("queued"));
-    f.store.finish_conversation(&round.id, "completed", None).unwrap();
-    reopened.reconcile(&f.queue, &f.sessions, &f.store, 120_004).unwrap();
-    assert_eq!(status().as_deref(), Some("completed"));
-}
 impl Fixture {
     fn new() -> Self {
         let root =
@@ -80,8 +29,7 @@ impl Fixture {
         let sessions =
             SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
         let queue =
-            SessionActionQueue::open_at(root.join("mailbox.json"), root.join("outbox")).unwrap();
-        let store = MultiAgentStore::open_at(root.join("store.db")).unwrap();
+            SessionActionQueue::open_at(root.join("mailbox.json")).unwrap();
         let session = sessions
             .create_runtime(NewRuntimeSession {
                 runtime_kind: "claude_code".into(),
@@ -95,7 +43,7 @@ impl Fixture {
                 NewAutomation {
                     name: "daily".into(),
                     trigger: AutomationTrigger::Daily { hour: 9, minute: 0 },
-                    action: AutomationAction::Broadcast {
+                    action: AutomationAction::Message { session_id: "session-test".into(), project_id: None, agent_id: None,
                         body: "exact".into(),
                     },
                     max_runs: None,
@@ -112,7 +60,6 @@ impl Fixture {
             manager,
             sessions,
             queue,
-            store,
             id,
             session,
             _cleanup,
@@ -124,7 +71,7 @@ impl Fixture {
             .begin_manual(&self.id, &uuid::Uuid::new_v4().to_string(), None, 2)
             .unwrap()
             .unwrap();
-        let mut message = QueuedMessage::new("exact".into(), None);
+        let mut message = QueuedMessage::new("exact".into());
         message.id = format!("automation-{run}-message");
         self.manager
             .register_target(
@@ -169,7 +116,7 @@ impl Fixture {
     }
     fn reconcile(&self) {
         self.manager
-            .reconcile(&self.queue, &self.sessions, &self.store, 10)
+            .reconcile(&self.queue, &self.sessions, 10)
             .unwrap();
     }
 }
@@ -211,7 +158,7 @@ fn automation_queue_receipt_is_not_completion_and_stop_preserves_other_messages(
     f.queue
         .enqueue_messages_durable(vec![(
             f.session.clone(),
-            QueuedMessage::new("other".into(), None),
+            QueuedMessage::new("other".into()),
         )])
         .unwrap();
     f.reconcile();
@@ -227,12 +174,12 @@ fn automation_recovery_holds_mail_and_never_replays_uncertain_delivery() {
     let f = Fixture::new();
     let (run, _) = f.enqueue();
     let reopened =
-        SessionActionQueue::open_at(f.root.join("mailbox.json"), f.root.join("outbox")).unwrap();
+        SessionActionQueue::open_at(f.root.join("mailbox.json")).unwrap();
     assert!(reopened.peek_next(&f.session).is_some());
     assert!(reopened.peek_deliverable(&f.session).is_none());
     let manager = AutomationManager::open_at(f.root.join("automations.json")).unwrap();
     manager
-        .reconcile(&reopened, &f.sessions, &f.store, 10)
+        .reconcile(&reopened, &f.sessions, 10)
         .unwrap();
     assert_eq!(
         manager.list()[0].recent_runs[0].stage.as_deref(),
@@ -297,7 +244,7 @@ fn automation_stop_refuses_entire_batch_when_one_message_already_delivered() {
     f.queue
         .enqueue_messages_durable(vec![(
             f.session.clone(),
-            QueuedMessage::new("other".into(), None),
+            QueuedMessage::new("other".into()),
         )])
         .unwrap();
     assert!(f
@@ -325,95 +272,12 @@ fn automation_dispatch_success_does_not_reset_failure_streak() {
 }
 
 #[test]
-fn automation_project_result_uses_exact_task_run_and_settles_only_once() {
-    use crate::multi_agent::*;
-    let f = Fixture::new();
-    let project = f
-        .store
-        .create_project(CreateProjectInput {
-            name: "automation".into(),
-            goal: "exact evidence".into(),
-            root_path: f.root.display().to_string(),
-            default_branch: "main".into(),
-        })
-        .unwrap();
-    let agent=f.store.create_agent(serde_json::from_value(serde_json::json!({"projectId":project.id,"name":"worker","runtimeKind":"codex","role":"worker"})).unwrap()).unwrap();
-    let (execution, _) = f
-        .manager
-        .begin_manual(&f.id, &uuid::Uuid::new_v4().to_string(), None, 1)
-        .unwrap()
-        .unwrap();
-    let message = format!("automation-{execution}-message");
-    let task = format!("cli-message-{message}");
-    f.manager
-        .register_target(
-            &execution,
-            AutomationTarget {
-                session_id: f.session.clone(),
-                message_id: message.clone(),
-                project_id: Some(project.id.clone()),
-                task_id: Some(task.clone()),
-                run_id: None,
-                stage: "queued".into(),
-                detail: "queued".into(),
-            },
-        )
-        .unwrap();
-    f.manager
-        .finish_dispatch(&f.id, &execution, true, "queued".into(), 2)
-        .unwrap();
-    f.store
-        .enqueue_cli_message_task(&project.id, &agent.id, &message, "exact")
-        .unwrap();
-    let run = f
-        .store
-        .claim_task(ClaimTaskInput {
-            task_id: task.clone(),
-            agent_id: agent.id.clone(),
-            lease_seconds: 60,
-        })
-        .unwrap();
-    f.store
-        .update_run(UpdateRunInput {
-            run_id: run.id.clone(),
-            status: RunStatus::Running,
-            output_summary: None,
-            error: None,
-            session_locator: None,
-        })
-        .unwrap();
-    f.reconcile();
-    assert_eq!(f.stage(), "running");
-    assert_eq!(
-        f.manager.list()[0].recent_runs[0].targets[0]
-            .run_id
-            .as_ref(),
-        Some(&run.id)
-    );
-    f.store
-        .finalize_successful_run(
-            &run.id,
-            &f.root.display().to_string(),
-            "exact result",
-            true,
-            None,
-            None,
-        )
-        .unwrap();
-    f.reconcile();
-    assert_eq!(f.stage(), "completed");
-    assert!(f.manager.list()[0].enabled);
-    f.reconcile();
-    assert_eq!(f.manager.list()[0].recent_runs.len(), 1);
-}
-
-#[test]
 fn automation_acknowledgement_releases_unknown_without_claiming_success_or_replaying() {
     let f = Fixture::new();
     let (run, _) = f.enqueue();
     let manager = AutomationManager::open_at(f.root.join("automations.json")).unwrap();
     manager
-        .acknowledge_unknown(&f.id, &run, &f.queue, &f.store)
+        .acknowledge_unknown(&f.id, &run, &f.queue)
         .unwrap();
     assert_eq!(
         manager.list()[0].recent_runs[0].stage.as_deref(),
@@ -440,7 +304,7 @@ fn automation_missing_cli_completion_becomes_attention_instead_of_fake_success()
     f.sessions
         .bind_automation_message(&f.session, &message, "exact");
     f.manager
-        .reconcile(&f.queue, &f.sessions, &f.store, 60_003)
+        .reconcile(&f.queue, &f.sessions, 60_003)
         .unwrap();
     assert_eq!(f.stage(), "unconfirmed");
     f.hook("UserPromptSubmit", "exact", None);

@@ -13,7 +13,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   } else if (frame.method === "initialize") {
     reply({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, agentInfo: { name: "fake", version: "1" } });
   } else if (["session/new", "session/resume"].includes(frame.method)) {
-    if (!frame.params.mcpServers?.some((server) => server.type === "http" && server.name === "crewvela") || process.env.DSH_PERMISSION_MODE !== process.argv[2]) {
+    if (!frame.params.mcpServers?.some((server) => server.type === "http" && server.name === "fixture-tools") || process.env.DSH_PERMISSION_MODE !== process.argv[2]) {
       send({ jsonrpc: "2.0", id: frame.id, error: { code: -32602, message: "MCP or sandbox mismatch" } });
     } else if (frame.params.sessionId === "missing") {
       send({ jsonrpc: "2.0", id: frame.id, error: { code: -32602, message: "session missing" } });

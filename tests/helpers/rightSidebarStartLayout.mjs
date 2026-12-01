@@ -15,7 +15,7 @@ export async function checkSidebarStartLayout({ fullApp = false, cycles = 10 } =
   const measurements = [];
   for (let cycle = 0; cycle < cycles; cycle++) {
     toggle().click();
-    await wait(() => cards().length === 7 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "sidebar did not expand");
+    await wait(() => cards().length === 5 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "sidebar did not expand");
     await pause(200); // Include completion of the real App's 160ms expansion transition.
     const grid = document.querySelector(".right-sidebar-start-tools");
     const heights = cards().map(button => button.getBoundingClientRect().height);
@@ -38,8 +38,8 @@ export async function checkSidebarStartLayout({ fullApp = false, cycles = 10 } =
   // Also exercise the real component callbacks and the no-workspace state.
   if (!fullApp) {
     toggle().click();
-    await wait(() => cards().length === 7 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "fixture did not reopen");
-    const expected = ["changes", "files", /mac/i.test(navigator.platform) ? "zsh" : "powershell", "browser", "git", "multi_agent", "bots"];
+    await wait(() => cards().length === 5 && document.querySelector(".unified-right-sidebar-content").getBoundingClientRect().width > 300, "fixture did not reopen");
+    const expected = ["changes", "files", /mac/i.test(navigator.platform) ? "zsh" : "powershell", "browser", "git"];
     for (let index = 0; index < expected.length; index++) {
       cards()[index].click();
       await wait(() => document.querySelector('[data-testid="last-tool"]').textContent === expected[index], `entry ${index} callback failed`);

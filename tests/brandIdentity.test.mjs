@@ -11,7 +11,6 @@ const retiredName = /c{2}[ _-]*(?:dock|launcher)|c{2}launcher/i;
 const compatibilityLine = {
   'src-tauri/src/brand.rs': /^pub\(crate\) const LEGACY_/,
   'scripts/legacy-brand.mjs': /^export const LEGACY_NAME/,
-  'scripts/ai-memory-project-hook.ps1': /^\s*\$legacyConfigRoot =/,
 };
 const directories = ["src", "src-tauri/src", "src-tauri/resources", "src-tauri/examples", "scripts", "tools", "skills", "tests", "docs", "issues"];
 const rootFiles = ["README.md", "CLAUDE.md", "AGENTS.md", ".gitignore", ".env.example", "index.html", "pet-preview.html", "package.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json"];

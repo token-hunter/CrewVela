@@ -42,7 +42,7 @@ fn validate_path(path: &Path) -> Result<()> {
 }
 
 fn output(path: &Path, arguments: &[&str]) -> Result<std::process::Output> {
-    let mut command = crate::multi_agent::zcode::command_for_entry(path)?;
+    let mut command = crate::runtime::zcode::command_for_entry(path)?;
     command.args(arguments);
     crate::title_summary::run_cli_with_timeout(command, None, Duration::from_secs(10), 64 * 1024, "ZCode CLI 自检")
 }
@@ -84,7 +84,7 @@ pub(super) fn inspect() -> Result<Environment> {
     let directory = directory()?;
     let can_select = std::env::var_os(OVERRIDE_ENV).is_none();
     let has_selection = read_selection(&directory).map_or(true, |choice| choice.is_some());
-    let (executable, version, diagnosis, error) = match crate::multi_agent::zcode::cli_executable() {
+    let (executable, version, diagnosis, error) = match crate::runtime::zcode::cli_executable() {
         Ok(path) => match version(&path) {
             Ok(version) => {
                 let checked = diagnose(&path, &version);

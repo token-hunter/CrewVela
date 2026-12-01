@@ -2,9 +2,9 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Archive, ArrowSquareOut, CaretDown, CaretRight, DotsThree, FileText, FolderSimple, LinkSimple, MagnifyingGlass, PencilSimple, Play, Plus, Stop, X } from "@phosphor-icons/react";
+import { Archive, ArrowSquareOut, CaretDown, CaretRight, DotsThree, FileText, FolderSimple, MagnifyingGlass, PencilSimple, Play, Plus, Stop, X } from "@phosphor-icons/react";
 import { projectServiceActive, type LocalProjectServices } from "../hooks/useLocalProjectServices";
-import type { MultiAgentProject, Project, LocalProjectServiceStatus, ProjectManagementStyle } from "../types";
+import type { Project, LocalProjectServiceStatus, ProjectManagementStyle } from "../types";
 import {
   ProjectManagementCreativeViews,
   ProjectManagementStyleSwitcher,
@@ -19,17 +19,15 @@ interface Props {
   onAdd?: () => void;
   onChanged?: (project: Project) => void;
   onOpen?: (project: Project) => Promise<void>;
-  onOpenCollaboration?: (id: string) => void;
   onBrowse?: (url: string) => void;
   viewStyle?: ProjectManagementStyle;
   onViewStyleChange?: (style: ProjectManagementStyle) => void;
   onOpenAppearanceSettings?: () => void;
 }
 
-type EditKind = "rename" | "directory" | "archive" | "collaboration";
+type EditKind = "rename" | "directory" | "archive";
 const titles: Record<EditKind, string> = {
   rename: "重命名项目", directory: "修改项目目录", archive: "归档项目",
-  collaboration: "关联协作项目",
 };
 const labels: Record<LocalProjectServiceStatus["state"], string> = {
   idle: "未运行", starting: "正在启动", running: "运行中", completed: "已完成", failed: "启动失败", stopFailed: "停止待确认",
@@ -41,21 +39,12 @@ function ProjectEditDialog({ project, kind, onSaved, onClose }: {
   const t = useTranslation();
   const [name, setName] = useState(project.name);
   const [path, setPath] = useState(project.path);
-  const [linked, setLinked] = useState(project.collaborationProjectIds ?? []);
-  const [available, setAvailable] = useState<MultiAgentProject[] | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const title = kind === "archive" && project.archivedAt != null ? "恢复项目" : titles[kind];
 
-  useEffect(() => {
-    if (kind !== "collaboration") return;
-    let active = true;
-    void invoke<MultiAgentProject[]>("ma_list_projects").then(next => { if (active) setAvailable(next); },
-      reason => { if (active) setError(String(reason)); });
-    return () => { active = false; };
-  }, [kind]);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -68,8 +57,7 @@ function ProjectEditDialog({ project, kind, onSaved, onClose }: {
         return;
       }
       const edit = kind === "directory" ? { kind, path: path.trim() }
-        : kind === "archive" ? { kind, archived: project.archivedAt == null }
-        : { kind, ids: linked.filter(id => available?.some(item => item.id === id)) };
+        : { kind, archived: project.archivedAt == null };
       onSaved(await invoke<Project>("edit_local_project", { id: project.id, edit }));
     } catch (reason) { setError(String(reason)); }
     finally { inFlight.current = false; setSaving(false); }
@@ -86,7 +74,7 @@ function ProjectEditDialog({ project, kind, onSaved, onClose }: {
     finally { inFlight.current = false; setSaving(false); }
   };
 
-  return <Modal className={kind === "collaboration" ? "project-management-dialog project-management-link-dialog" : "project-management-dialog"}
+  return <Modal className="project-management-dialog"
     ariaLabel={title} initialFocusRef={kind === "archive" ? cancel : undefined}
     onClose={() => { if (!inFlight.current) onClose(); }}>
     <form onSubmit={event => void save(event)}>
@@ -98,18 +86,10 @@ function ProjectEditDialog({ project, kind, onSaved, onClose }: {
         <p>新会话使用新目录，已有会话保留原工作目录。</p>
       </>}
       {kind === "archive" && <p>{project.archivedAt == null ? `归档「${project.name}」并从主界面项目列表收起。已有会话和项目文件会保留。` : `将「${project.name}」恢复到主界面项目列表。`}</p>}
-      {kind === "collaboration" && <div className="project-management-links">
-        {!available && !error && <p role="status">正在读取协作项目…</p>}
-        {available?.length === 0 && <p>可以先在协作中心创建协作项目。</p>}
-        {available?.map(item => <label key={item.id}><input type="checkbox" disabled={saving} checked={linked.includes(item.id)}
-          onChange={event => setLinked(event.target.checked ? [...linked, item.id] : linked.filter(id => id !== item.id))} />
-          <span>{item.name}<small>{item.rootPath}</small></span>
-        </label>)}
-      </div>}
       {error && <p className="project-management-error" role="alert">{error}</p>}
       <footer>
         <button ref={cancel} className="btn secondary" type="button" disabled={saving} onClick={onClose}>{t("取消")}</button>
-        <button className="btn" type="submit" disabled={saving || (kind === "rename" && !name.trim()) || (kind === "directory" && !path.trim()) || (kind === "collaboration" && !available)}>{saving ? "处理中…" : kind === "archive" ? title : t("保存")}</button>
+        <button className="btn" type="submit" disabled={saving || (kind === "rename" && !name.trim()) || (kind === "directory" && !path.trim())}>{saving ? "处理中…" : kind === "archive" ? title : t("保存")}</button>
       </footer>
     </form>
   </Modal>;
@@ -149,7 +129,6 @@ export function ProjectManagementPanel({
   onAdd,
   onChanged,
   onOpen,
-  onOpenCollaboration,
   onBrowse,
   viewStyle = "classic",
   onViewStyleChange,
@@ -162,20 +141,12 @@ export function ProjectManagementPanel({
   const [logs, setLogs] = useState<Project | null>(null);
   const [error, setError] = useState("");
   const [opening, setOpening] = useState<string | null>(null);
-  const [collaboration, setCollaboration] = useState<MultiAgentProject[]>([]);
   const listId = useId();
   const search = query.trim().toLocaleLowerCase();
   const matches = [...projects].filter(project => `${project.name} ${project.path}`.toLocaleLowerCase().includes(search))
     .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0) || right.createdAt - left.createdAt);
   const active = matches.filter(project => project.archivedAt == null);
   const archived = matches.filter(project => project.archivedAt != null);
-  const hasLinks = projects.some(project => !!project.collaborationProjectIds?.length);
-  useEffect(() => {
-    if (!hasLinks) return;
-    let active = true;
-    void invoke<MultiAgentProject[]>("ma_list_projects").then(items => { if (active) setCollaboration(items); }, () => {});
-    return () => { active = false; };
-  }, [hasLinks, dialog]);
 
   const openProject = async (project: Project) => {
     if (!onOpen || opening) return;
@@ -239,9 +210,6 @@ export function ProjectManagementPanel({
           {!archived && !running && services && <button className="btn secondary" type="button" disabled={working} onClick={() => void changeService(project.id, "recheck")}>{t("重新识别启动方式")}</button>}
         </div>}
         <div className="project-management-association">
-          <button type="button" onClick={() => setDialog({ project, kind: "collaboration" })}><LinkSimple size={17} />{t("关联协作")}<CaretRight size={14} /></button>
-          {collaboration.filter(item => project.collaborationProjectIds?.includes(item.id)).map(item =>
-            <button key={item.id} type="button" onClick={() => onOpenCollaboration?.(item.id)}>{item.name}<ArrowSquareOut size={14} /></button>)}
         </div>
       </div>
     </article>;
@@ -283,14 +251,12 @@ export function ProjectManagementPanel({
         search={search}
         activeProjectId={activeProjectId}
         services={services}
-        collaboration={collaboration}
         opening={opening}
         onOpenProject={project => void openProject(project)}
         onChangeService={(id, action) => void changeService(id, action)}
         onBrowse={onBrowse}
         onOpenLogs={project => setLogs(project)}
         onOpenDialog={(project, kind) => setDialog({ project, kind })}
-        onOpenCollaboration={onOpenCollaboration}
       />
     )}
     {dialog && <ProjectEditDialog project={dialog.project} kind={dialog.kind} onClose={() => setDialog(null)} onSaved={project => {

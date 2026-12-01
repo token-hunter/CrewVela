@@ -5,17 +5,16 @@ import "../styles/automation-execution.css";
 import "../styles/automation-design.css";
 import "../styles/settings-creative-modes.css";
 import { SettingsStyleMenu } from "./SettingsStyleMenu";
-import { buildAutomationAction, buildEditedAutomationAction, automationFormFromAction, eventAutomationTrigger, automationSessions, automationProjectRuntime, AUTOMATION_LABELS, type AutomationFormAction } from "../automationForm";
+import { isStandaloneAutomationAction, buildAutomationAction, buildEditedAutomationAction, automationFormFromAction, eventAutomationTrigger, automationSessions, AUTOMATION_LABELS, type AutomationFormAction } from "../automationForm";
 import { TERMINAL_RUNTIMES } from "../runtimeTaxonomy";
-import { collaborationTemplates } from "../collaborationTemplates";
 import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Switch } from "./ui/Switch";
-import { CalendarBlank, CheckCircle, XCircle, CircleNotch, MinusCircle, PauseCircle, TerminalWindow, Broadcast, ChatCircleText, ArrowSquareOut, ArrowClockwise, Play, Stop, Info, DotsThree } from "@phosphor-icons/react";
+import { CalendarBlank, CheckCircle, XCircle, CircleNotch, MinusCircle, PauseCircle, TerminalWindow, ChatCircleText, ArrowSquareOut, ArrowClockwise, Play, Stop, Info, DotsThree } from "@phosphor-icons/react";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { CheckSquareIcon } from "@phosphor-icons/react/dist/csr/CheckSquare";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
@@ -33,14 +32,14 @@ import type {
   AutomationTrigger,
   NewAutomation,
   ProviderConfig,
+  Project,
   SessionRecord,
-  AgentProfile,
   AgentRuntimeKind,
   RuntimeProbe,
-  MultiAgentProject,
 } from "../types";
 
 interface Props {
+  projects?: Project[];
   sessions: SessionRecord[];
   providers: ProviderConfig[];
   onClose?: () => void;
@@ -50,6 +49,8 @@ interface Props {
   onViewStyleChange?: (next: AutomationSettingsStyle) => void;
   onOpenAppearanceSettings?: () => void;
 }
+
+const supportedTriggers: readonly AutomationTrigger["kind"][] = ["once", "interval", "daily", "weekly", "cron", "on_session_event", "on_session_event_filtered"];
 
 const AUTOMATION_STYLE_OPTIONS: ReadonlyArray<{ id: AutomationSettingsStyle; label: string }> = [
   { id: "classic", label: "经典列表" },
@@ -109,6 +110,7 @@ function truncate(value: string, max: number): string {
 }
 
 export function AutomationPanel({
+  projects = [],
   sessions,
   providers,
   onClose,
@@ -132,7 +134,16 @@ export function AutomationPanel({
     return () => document.removeEventListener("pointerdown", dismissCardMenus, true);
   }, []);
   const { ready: availabilityReady, error: availabilityError, prefs: runtimePreferences, isRuntimeEnabled } = useRuntimeAvailability();
-  const [automations, setAutomations] = useState<Automation[]>([]);
+  const [records, setRecords] = useState<Automation[]>([]);
+  const { automations, unavailableNames } = useMemo(() => {
+    const automations: Automation[] = [];
+    const unavailableNames: string[] = [];
+    for (const item of records) {
+      if (isStandaloneAutomationAction(item.action) && supportedTriggers.includes(item.trigger?.kind)) automations.push(item);
+      else unavailableNames.push(item.name);
+    }
+    return { automations, unavailableNames };
+  }, [records]);
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<{ item: Automation; initialRuntime: AgentRuntimeKind | "" } | null>(null);
@@ -162,7 +173,7 @@ export function AutomationPanel({
     manualRequests.current.set(key, requestId);
     try {
       const rows = await invoke<Automation[]>(acknowledge ? "acknowledge_automation_run" : stop ? "stop_automation_run" : "run_automation_now", acknowledge ? { id: item.id, runId: run?.id, confirmed: true } : stop ? { id: item.id, runId: run?.id } : { id: item.id, requestId, retryOf: run?.id ?? null });
-      listSequence.current += 1; setAutomations(rows.filter(item => item.action.kind !== "bot_conversation")); manualRequests.current.delete(key); setConfirmUnknownId(null);
+      listSequence.current += 1; setRecords(rows); manualRequests.current.delete(key); setConfirmUnknownId(null);
     } catch (reason) { setError(String(reason)); }
     finally { mutationInFlight.current = false; setBusy(false); }
   };
@@ -182,7 +193,7 @@ export function AutomationPanel({
   const [cronPreview, setCronPreview] = useState<
     { state: "idle" } | { state: "ok"; runs: number[] } | { state: "error"; message: string }
   >({ state: "idle" });
-  const [form, setForm] = useState<AutomationFormAction>({ runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "", projectId: "", agentId: "" });
+  const [form, setForm] = useState<AutomationFormAction>({ runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "" });
   const patchForm = (patch: Partial<AutomationFormAction>) => setForm(current => ({ ...current, ...patch }));
   const [maxRuns, setMaxRuns] = useState("");
   const [maxFailures, setMaxFailures] = useState("3");
@@ -190,8 +201,6 @@ export function AutomationPanel({
   const [eventSource, setEventSource] = useState<"session" | "runtime" | "project" | "any">("session");
   const [eventSourceId, setEventSourceId] = useState("");
   const [eventRuntime, setEventRuntime] = useState<AgentRuntimeKind | "">("");
-  const [targetProjects, setTargetProjects] = useState<MultiAgentProject[]>([]);
-  const [targetAgents, setTargetAgents] = useState<AgentProfile[]>([]);
   const [probes, setProbes] = useState<RuntimeProbe[]>([]);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probeLoading, setProbeLoading] = useState(false);
@@ -199,16 +208,14 @@ export function AutomationPanel({
   const openCreate = () => {
     setEditing(null); setError(null); setName(""); setTriggerKind("daily"); setOnceAt(""); setIntervalMinutes("30");
     setDailyTime("09:00"); setWeekdays([1, 2, 3, 4, 5]); setWeeklyTime("09:00"); setCronExpr(""); setCronPreview({ state: "idle" });
-    setForm({ runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "", projectId: "", agentId: "" });
+    setForm({ runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "" });
     setMaxRuns(""); setMaxFailures("3"); setOverlap("skip"); setEventSource("session"); setEventSourceId(""); setEventRuntime(""); setFormOpen(true);
   };
   const openEdit = async (item: Automation) => {
     if (mutationInFlight.current) return;
     mutationInFlight.current = true; listSequence.current += 1; setBusy(true); setError(null);
     try {
-      const projectId = "projectId" in item.action ? item.action.projectId : null;
-      const agents = projectId ? (await invoke<{ agents: AgentProfile[] }>("ma_snapshot", { projectId })).agents : [];
-      const values = automationFormFromAction(item.action, sessions, agents);
+      const values = automationFormFromAction(item.action, sessions);
       setEditing({ item, initialRuntime: values.runtime }); setName(item.name); setForm(values);
       setMaxRuns(item.maxRuns?.toString() ?? ""); setMaxFailures(String(item.maxConsecutiveFailures)); setOverlap(item.overlapPolicy ?? "allow");
       setCronExpr(""); setCronPreview({ state: "idle" }); setEventSourceId(""); setEventRuntime(""); setEventSource("session");
@@ -233,33 +240,24 @@ export function AutomationPanel({
   const nativeBase: Partial<Record<AgentRuntimeKind, AgentRuntimeKind>> = { claude_chat: "claude_code", codex_chat: "codex", kimi_chat: "kimi_code", pi_chat: "pi", opencode_chat: "opencode" };
   const runtimeOptions = Object.entries(AUTOMATION_LABELS).filter(([kind]) => isRuntimeEnabled(kind as AgentRuntimeKind) && probes.some(p => p.kind === (nativeBase[kind as AgentRuntimeKind] ?? kind) && p.installed && !p.error));
   const availableSessions = form.runtime ? automationSessions(sessions, form.runtime) : [];
-  const availableAgents = targetAgents.filter(a => a.enabled && a.runtimeKind === form.runtime && isRuntimeEnabled(a.runtimeKind));
   useEffect(() => {
     if (!formOpen) return;
     let alive = true;
     setProbeLoading(true); setProbeError(null);
-    void invoke<RuntimeProbe[]>("ma_probe_runtimes").then(value => {
+    void invoke<RuntimeProbe[]>("runtime_probe_all").then(value => {
       if (!alive) return;
       setProbes(value);
       setForm(current => current.runtime ? current : { ...current, runtime: value.find(p => TERMINAL_RUNTIMES.includes(p.kind) && p.installed && !p.error && isRuntimeEnabled(p.kind))?.kind ?? "" });
     }).catch(reason => { if (alive) { setProbes([]); setProbeError(String(reason)); } }).finally(() => { if (alive) setProbeLoading(false); });
-    void invoke<MultiAgentProject[]>("ma_list_projects").then(value => { if (alive) setTargetProjects(value); }).catch(reason => { if (alive) setError(`读取项目失败：${String(reason)}`); });
     return () => { alive = false; };
   }, [formOpen, probeRevision, availabilityReady, runtimePreferences, isRuntimeEnabled]);
-  useEffect(() => {
-    let alive = true;
-    setTargetAgents([]);
-    if (!form.projectId) return;
-    void invoke<{ agents: AgentProfile[] }>("ma_snapshot", { projectId: form.projectId }).then(value => { if (alive) setTargetAgents(value.agents); }).catch(reason => { if (alive) setError(`读取成员失败：${String(reason)}`); });
-    return () => { alive = false; };
-  }, [form.projectId, probeRevision]);
 
   const refresh = useCallback(async () => {
     const sequence = ++listSequence.current;
     try {
       const latest = await invoke<Automation[]>("list_automations");
       if (sequence === listSequence.current) {
-        setAutomations(latest.filter(item => item.action.kind !== "bot_conversation"));
+        setRecords(latest);
         for (const [key,id] of manualRequests.current) if (latest.some(a => a.requestReceipts?.[id])) manualRequests.current.delete(key);
       }
     } catch (reason) {
@@ -334,7 +332,7 @@ export function AutomationPanel({
   const buildAction = (): AutomationAction | string => {
     if (!availabilityReady) return availabilityError ?? "Runtime 启用配置尚未加载";
     if (probeLoading || !runtimeOptions.some(([kind]) => kind === form.runtime)) return "请选择本机可用的 Agent，或重新检测安装状态";
-    try { return editing ? buildEditedAutomationAction(form, editing.item.action, editing.initialRuntime, isRuntimeEnabled, providers, sessions, targetAgents) : buildAutomationAction(form, isRuntimeEnabled, providers, sessions, targetAgents); }
+    try { return editing ? buildEditedAutomationAction(form, editing.item.action, editing.initialRuntime, isRuntimeEnabled, providers, sessions) : buildAutomationAction(form, isRuntimeEnabled, providers, sessions); }
     catch (reason) { return String(reason); }
   };
   const selectDirectory = async () => {
@@ -419,7 +417,7 @@ export function AutomationPanel({
     if (trigger.kind === "daily") {
       return t("每天 {time}", { time: pad(trigger.hour) + ":" + pad(trigger.minute) });
     }
-    if (trigger.kind === "weekly" || trigger.kind === "bot_calendar") {
+    if (trigger.kind === "weekly") {
       const days = [...trigger.weekdays].sort((a, b) => a - b);
       const key = days.join(",");
       const label =
@@ -433,7 +431,6 @@ export function AutomationPanel({
       return `${label} ${pad(trigger.hour)}:${pad(trigger.minute)}`;
     }
     if (trigger.kind === "cron") return `cron · ${trigger.expr}`;
-    if (trigger.kind === "bot_github") return `GitHub · ${trigger.repository} · ${trigger.branch}`;
     if (trigger.kind === "on_session_event" || trigger.kind === "on_session_event_filtered") {
       const scope = trigger.kind === "on_session_event_filtered" ? trigger.sessionId ? ` · 会话 ${trigger.sessionId.slice(0, 8)}` : trigger.projectId ? ` · 项目 ${trigger.projectId.slice(0, 8)}` : ` · ${AUTOMATION_LABELS[trigger.runtimeKind!] ?? "所选 Agent"}` : " · 旧任务：任意会话";
       return t(trigger.event === "completed" ? "会话完成时" : "会话失败时") + scope;
@@ -442,25 +439,14 @@ export function AutomationPanel({
   };
 
   const actionText = (action: AutomationAction): string => {
-    if (action.kind === "conversation_template") return t("{template} · 回复原话题", { template: t(collaborationTemplates[action.templateId].title) });
     if (action.kind === "run_agent") return `${AUTOMATION_LABELS[action.runtimeKind]} · ${action.providerId ? providers.find(p => p.id === action.providerId)?.name ?? action.providerId : "本地配置"}${action.model ? ` · ${action.model}` : ""} · 新建会话 · ${action.cwd}`;
-    if (action.kind === "send_agent") return action.agentId ? `${AUTOMATION_LABELS[action.runtimeKind]} · 项目成员 ${action.agentId.slice(0, 8)}` : `${AUTOMATION_LABELS[action.runtimeKind]} · 复用「${sessions.find(s => s.id === action.sessionId)?.title ?? action.sessionId.slice(0, 8)}」`;
-    if (action.kind === "broadcast_agent") return `${AUTOMATION_LABELS[action.runtimeKind]} · 全部运行会话 · “${truncate(action.body, 24)}”`;
+    if (action.kind === "send_agent") return `${AUTOMATION_LABELS[action.runtimeKind]} · 复用「${sessions.find(s => s.id === action.sessionId)?.title ?? action.sessionId.slice(0, 8)}」`;
     if (action.kind === "launch") {
-      if (action.agentId) {
-        const project = targetProjects.find((item) => item.id === action.projectId);
-        const agent = targetAgents.find((item) => item.id === action.agentId);
-        return `启动「${project?.name ?? action.projectId}」中的 Agent「${agent?.name ?? action.agentId}」· “${truncate(action.prompt, 24)}”`;
-      }
       const provider = providers.find((item) => item.id === action.providerId);
       return `启动新会话（${provider?.name ?? action.providerId}）· “${truncate(action.prompt, 24)}”`;
     }
-    if (action.kind === "message") {
-      if (action.agentId) return `发给项目 Agent「${action.agentId.slice(0, 8)}」· “${truncate(action.body, 24)}”`;
       const target = sessions.find((item) => item.id === action.sessionId);
       return `发给「${target?.title ?? `${action.sessionId.slice(0, 8)}（已删除）`}」· “${truncate(action.body, 24)}”`;
-    }
-    return `广播全部 · “${truncate(action.body, 24)}”`;
   };
 
   const nextRunText = (automation: Automation): string => {
@@ -470,7 +456,7 @@ export function AutomationPanel({
         : t("已停用");
     }
     if (automation.nextRunAt) return formatDateTime(automation.nextRunAt);
-    if (automation.trigger.kind === "on_session_event" || automation.trigger.kind === "on_session_event_filtered" || automation.trigger.kind === "bot_github") return t("等待事件");
+    if (automation.trigger.kind === "on_session_event" || automation.trigger.kind === "on_session_event_filtered") return t("等待事件");
     return t("触发已结束");
   };
 
@@ -479,7 +465,7 @@ export function AutomationPanel({
   const shortId = (run: AutomationRun) => run.id ? run.id.slice(0,8) : "历史记录";
   const displayStage = (stage: string) => stage === "running" ? "进行中" : RUN_LABELS[stage] ?? "结果未确认";
   const statusIcon = (stage: string) => stage === "completed" ? CheckCircle : stage === "failed" ? XCircle : stage === "waiting" ? PauseCircle : ["running","stopping","dispatching"].includes(stage) ? CircleNotch : ["queued","submitted","received"].includes(stage) ? ClockIcon : MinusCircle;
-  const actionIcon = (action: AutomationAction) => action.kind === "run_agent" || action.kind === "launch" ? TerminalWindow : action.kind === "broadcast_agent" || action.kind === "broadcast" ? Broadcast : ChatCircleText;
+  const actionIcon = (action: AutomationAction) => action.kind === "run_agent" || action.kind === "launch" ? TerminalWindow : ChatCircleText;
   const compactAction = (action: AutomationAction) => {
     if (action.kind !== "run_agent") return actionText(action);
     const folder = action.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || action.cwd;
@@ -528,6 +514,7 @@ export function AutomationPanel({
           </div>
 
           <div className="automation-scroll-area">
+            {!!unavailableNames.length && !formOpen && <p role="status">{t("以下旧版自动化保留在本机，当前版本不执行。")} {unavailableNames.join("、")}</p>}
             {error && !formOpen && <p className="automation-error" role="alert"><LocalizedErrorText source={error} /></p>}
 
             {formOpen && (
@@ -546,33 +533,23 @@ export function AutomationPanel({
               </label>
                 </section>
 
-                {editing?.item.action.kind === "conversation_template" ? <section className="automation-section">
-                  <h3><ChatCircleText size={18} aria-hidden="true" />{actionText(editing.item.action)}</h3>
-                  <p>{t("执行成员")} · {targetAgents.find(agent => agent.id === form.agentId)?.name ?? form.agentId}</p>
-                  <label className="automation-setting-row automation-prompt-row"><span>{t("执行任务")}</span><textarea rows={4} maxLength={32000} value={form.prompt} onChange={e => patchForm({ prompt: e.target.value })} /></label>
-                </section> : <><section className="automation-section automation-agent-section">
+                <section className="automation-section automation-agent-section">
                   <h3><StackIcon size={18} aria-hidden="true" />{t("执行 Agent")}</h3>
                   {probeError && <p role="alert" className="automation-error">{t("检测 Agent 失败：")} <LocalizedErrorText source={probeError} /></p>}
                   <label className="automation-setting-row"><span>{t("执行 Agent")}</span><select aria-label={t("执行 Agent")} value={form.runtime} disabled={!availabilityReady || probeLoading} onChange={e => {
                     const runtime = e.target.value as AgentRuntimeKind;
-                    patchForm({ runtime, source: "local", providerId: "", model: "", sessionId: "", agentId: "", mode: (!TERMINAL_RUNTIMES.includes(runtime) && form.mode === "new") || (!automationProjectRuntime(runtime) && form.mode === "member") ? "session" : form.mode });
+                    patchForm({ runtime, source: "local", providerId: "", model: "", sessionId: "", mode: (!TERMINAL_RUNTIMES.includes(runtime) && form.mode === "new") ? "session" : form.mode });
                   }}><option value="">{probeLoading ? t("正在检测本机 Agent…") : t("请选择 Agent")}</option>{form.runtime && !runtimeOptions.some(([kind]) => kind === form.runtime) && <option value={form.runtime} disabled>{t("当前选择不可用")}</option>}{runtimeOptions.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select><small>{t("仅列出本机已安装、已启用的 Agent。")}<button type="button" className="automation-inline" disabled={probeLoading} onClick={() => setProbeRevision(n => n + 1)}>{t("重新检测")}</button></small></label>
                 </section>
                 <section className="automation-section">
                   <h3><LightningIcon size={18} aria-hidden="true" />{t("执行任务")}</h3>
-                  <label className="automation-setting-row"><span>{t("运行方式")}</span><select aria-label={t("运行方式")} value={form.mode} onChange={e => patchForm({ mode: e.target.value as AutomationFormAction["mode"], sessionId: "", agentId: "" })}>
-                    <option value="new" disabled={!form.runtime || !TERMINAL_RUNTIMES.includes(form.runtime)}>{t("每次新建会话")}</option><option value="session">{t("复用指定会话")}</option><option value="member" disabled={!automationProjectRuntime(form.runtime)}>{t("交给项目指定成员")}</option><option value="broadcast">{t("发送到此 Agent 的全部运行会话")}</option>
+                  <label className="automation-setting-row"><span>{t("运行方式")}</span><select aria-label={t("运行方式")} value={form.mode} onChange={e => patchForm({ mode: e.target.value as AutomationFormAction["mode"], sessionId: "" })}>
+                    <option value="new" disabled={!form.runtime || !TERMINAL_RUNTIMES.includes(form.runtime)}>{t("每次新建会话")}</option><option value="session">{t("复用指定会话")}</option>
                   </select><small>{t("启动和排队不代表任务完成。")}</small></label>
                   {form.mode === "new" && <label className="automation-setting-row"><span>{t("工作目录")}</span><div className="automation-directory"><input aria-label={t("工作目录")} value={form.cwd} placeholder={t("选择项目目录的完整路径")} onChange={e => patchForm({ cwd: e.target.value })} /><button type="button" aria-label={t("选择工作目录")} onClick={() => void selectDirectory()}><FolderOpenIcon size={18} /></button></div></label>}
                   {form.mode === "session" && <label className="automation-setting-row"><span>{t("目标会话")}</span><select aria-label={t("目标会话")} value={form.sessionId} onChange={e => patchForm({ sessionId: e.target.value })}><option value="">{t("请选择具体会话")}</option>{availableSessions.map(s => <option key={s.id} value={s.id}>{s.title} · {s.cwd} · {s.status}</option>)}</select><small>{t("已停止的会话需先恢复；执行时会再次核对身份。")}</small></label>}
-                  {form.mode === "member" && <>
-                    <label className="automation-setting-row"><span>{t("目标项目")}</span><select aria-label={t("目标项目")} value={form.projectId} onChange={e => patchForm({ projectId: e.target.value, agentId: "" })}><option value="">{t("请选择项目")}</option>{targetProjects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-                    <label className="automation-setting-row"><span>{t("目标成员")}</span><select aria-label={t("目标成员")} value={form.agentId} onChange={e => patchForm({ agentId: e.target.value })}><option value="">{t("请选择匹配该 Agent 的成员")}</option>{availableAgents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select><small>{t("沿用成员目录；未运行成员交项目调度器执行，已有交互会话保留当前配置。")}</small></label>
-                  </>}
-                  {form.mode === "broadcast" && <p className="automation-scope-note">{t("仅发送到所选 Agent 类型的未归档运行会话；执行时解析目标，包含其他工作区。不会广播给普通 Shell。")}</p>}
                   <label className="automation-setting-row automation-prompt-row"><span>Prompt</span><textarea aria-label={t("执行任务")} rows={3} value={form.prompt} placeholder={t("检查当前项目的代码改动、测试与依赖，汇总问题和下一步建议。")} onChange={e => patchForm({ prompt: e.target.value })} /></label>
                 </section>
-                </>}
                 <section className="automation-section">
                   <h3><ClockIcon size={18} aria-hidden="true" />{t("触发与运行")}</h3>
               <div className="automation-form-row">
@@ -587,8 +564,8 @@ export function AutomationPanel({
                     <option value="daily">{t("每天")}</option>
                     <option value="weekly">{t("每周 / 工作日")}</option>
                     <option value="cron">{t("cron 表达式")}</option>
-                    {editing?.item.action.kind !== "conversation_template" && <><option value="on_completed">{t("会话完成时")}</option>
-                    <option value="on_failed">{t("会话失败时")}</option></>}
+                    <option value="on_completed">{t("会话完成时")}</option>
+                    <option value="on_failed">{t("会话失败时")}</option>
                   </select>
                 </label>
                 {(triggerKind === "on_completed" || triggerKind === "on_failed") && (
@@ -682,7 +659,7 @@ export function AutomationPanel({
                   {(triggerKind === "on_completed" || triggerKind === "on_failed") && <div className="automation-event-source">
                     <label>{t("事件来源")}<select aria-label={t("事件来源")} value={eventSource} onChange={e => { setEventSource(e.target.value as typeof eventSource); setEventSourceId(""); }}><option value="session">{t("指定会话")}</option><option value="runtime">{t("指定 Agent 类型")}</option><option value="project">{t("指定项目")}</option>{editing?.item.trigger.kind === "on_session_event" && <option value="any">{t("全部会话（原有配置）")}</option>}</select></label>
                     {eventSource === "runtime" && <label>{t("来源 Agent")}<select aria-label={t("来源 Agent")} value={eventRuntime} onChange={e => setEventRuntime(e.target.value as AgentRuntimeKind)}><option value="">{t("请选择来源 Agent")}</option>{runtimeOptions.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>}
-                    {eventSource !== "runtime" && eventSource !== "any" && <label>{t("来源目标")}<select aria-label={t("来源目标")} value={eventSourceId} onChange={e => setEventSourceId(e.target.value)}><option value="">{t("请选择具体来源")}</option>{eventSource === "session" ? sessions.filter(s => !s.retiredAgentRuntime && !s.archivedAt && (s.agentRuntimeKind || s.kind === "claude")).map(s => <option key={s.id} value={s.id}>{s.title}</option>) : targetProjects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+                    {eventSource !== "runtime" && eventSource !== "any" && <label>{t("来源目标")}<select aria-label={t("来源目标")} value={eventSourceId} onChange={e => setEventSourceId(e.target.value)}><option value="">{t("请选择具体来源")}</option>{eventSource === "session" ? sessions.filter(s => !s.retiredAgentRuntime && !s.archivedAt && (s.agentRuntimeKind || s.kind === "claude")).map(s => <option key={s.id} value={s.id}>{s.title}</option>) : projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     <p>{t("只响应所选来源的状态事件；请避免任务自身的完成事件不断触发下一轮，可在高级设置中限制次数。")}</p>
                   </div>}
                   <label className="automation-setting-row"><span>{t("上一轮未结束")}</span><select aria-label={t("上一轮未结束")} value={overlap} onChange={e => setOverlap(e.target.value as "skip" | "allow")}><option value="skip">{t("跳过本轮")}</option><option value="allow">{t("允许继续派发")}</option></select><small>{overlap === "skip" ? t("任务或发送队列仍未结束时不重复启动。") : t("可能并行新建会话；复用目标仍按其原生队列执行。")}</small></label>
@@ -941,14 +918,14 @@ export function AutomationPanel({
                 {[...item.recentRuns].reverse().map((run,index) => {
                   const stage=runStage(run), StateIcon=statusIcon(stage);
                   const target=run.targets?.find(t => sessions.some(s => s.id === t.sessionId));
-                  return <details key={run.id ?? index}><summary><span className="automation-history-id" title={run.id}>{shortId(run)}</span><time>{formatDateTime(run.at)}</time><span className={`automation-history-stage tone-${stage}`}><StateIcon size={17} aria-hidden="true" />{t(displayStage(stage))}</span><span className="automation-history-origin">{({manual:t("手动执行"),retry:t("重试"),event:t("事件触发"),schedule:t("计划触发")} as Record<string,string>)[run.origin ?? ""] ?? t("历史记录")}</span><span className="automation-history-detail" title={run.detail}>{run.detail}</span>{target && <button className="automation-history-session" aria-label={`打开执行 ${shortId(run)} 的会话`} onClick={event => {event.preventDefault();event.stopPropagation();openSession(target.sessionId);}}><ArrowSquareOut size={15} />{t("打开会话")}</button>}</summary><p>{t("执行编号：")}{run.id ?? t("旧记录未提供")}{run.retryOf && ` · 重试自 ${run.retryOf}`}</p><p><LocalizedErrorText source={run.detail} fallback="查看原始诊断" /></p>{run.topic && <div className="automation-target-receipt"><strong>{t("原话题")}</strong><code>{run.topic.conversationId}</code><code>{t("消息")} {run.topic.clientMessageId}</code></div>}{run.targets?.map(target => <div className="automation-target-receipt" key={target.messageId}><strong>{t(displayStage(target.stage))}</strong><LocalizedErrorText source={target.detail} fallback="查看原始诊断" /><code>{t("消息")} {target.messageId}</code><code>{t("任务")} {target.taskId ?? t("无项目任务")} · Run {target.runId ?? t("未取得")}</code>{sessions.some(s => s.id === target.sessionId) && <button className="btn" onClick={() => openSession(target.sessionId)}>{t("打开会话")}</button>}</div>)}</details>;
+                  return <details key={run.id ?? index}><summary><span className="automation-history-id" title={run.id}>{shortId(run)}</span><time>{formatDateTime(run.at)}</time><span className={`automation-history-stage tone-${stage}`}><StateIcon size={17} aria-hidden="true" />{t(displayStage(stage))}</span><span className="automation-history-origin">{({manual:t("手动执行"),retry:t("重试"),event:t("事件触发"),schedule:t("计划触发")} as Record<string,string>)[run.origin ?? ""] ?? t("历史记录")}</span><span className="automation-history-detail" title={run.detail}>{run.detail}</span>{target && <button className="automation-history-session" aria-label={`打开执行 ${shortId(run)} 的会话`} onClick={event => {event.preventDefault();event.stopPropagation();openSession(target.sessionId);}}><ArrowSquareOut size={15} />{t("打开会话")}</button>}</summary><p>{t("执行编号：")}{run.id ?? t("旧记录未提供")}{run.retryOf && ` · 重试自 ${run.retryOf}`}</p><p><LocalizedErrorText source={run.detail} fallback="查看原始诊断" /></p>{run.targets?.map(target => <div className="automation-target-receipt" key={target.messageId}><strong>{t(displayStage(target.stage))}</strong><LocalizedErrorText source={target.detail} fallback="查看原始诊断" /><code>{t("消息")} {target.messageId}</code>{sessions.some(s => s.id === target.sessionId) && <button className="btn" onClick={() => openSession(target.sessionId)}>{t("打开会话")}</button>}</div>)}</details>;
                 })}
               </section>)}
             </section>}
           </div>
 
           {formOpen && (
-            <div className={`automation-form-actions${error ? " has-error" : ""}`}>{error && <p className="automation-error" role="alert"><LocalizedErrorText source={error} /></p>}<span className="automation-execution-summary">{AUTOMATION_LABELS[form.runtime as AgentRuntimeKind] ?? t("未选择 Agent")} · {form.mode === "new" ? t("本地配置") : t("沿用目标配置")} · {({ new: t("新建会话"), session: t("指定会话"), member: t("项目成员"), broadcast: t("此 Agent 全部运行会话") })[form.mode]} · {triggerKind === "daily" ? t("每天 {time}", { time: dailyTime }) : triggerKind === "interval" ? t("每隔 {minutes} 分钟", { minutes: intervalMinutes }) : triggerKind === "weekly" ? t("每周 {time}", { time: weeklyTime }) : triggerKind === "cron" ? t("cron 触发") : triggerKind === "once" ? t("一次性触发") : t("指定会话事件")} · {overlap === "skip" ? t("未结束则跳过") : t("允许继续派发")}</span>
+            <div className={`automation-form-actions${error ? " has-error" : ""}`}>{error && <p className="automation-error" role="alert"><LocalizedErrorText source={error} /></p>}<span className="automation-execution-summary">{AUTOMATION_LABELS[form.runtime as AgentRuntimeKind] ?? t("未选择 Agent")} · {form.mode === "new" ? t("本地配置") : t("沿用目标配置")} · {({ new: t("新建会话"), session: t("指定会话") })[form.mode]} · {triggerKind === "daily" ? t("每天 {time}", { time: dailyTime }) : triggerKind === "interval" ? t("每隔 {minutes} 分钟", { minutes: intervalMinutes }) : triggerKind === "weekly" ? t("每周 {time}", { time: weeklyTime }) : triggerKind === "cron" ? t("cron 触发") : triggerKind === "once" ? t("一次性触发") : t("指定会话事件")} · {overlap === "skip" ? t("未结束则跳过") : t("允许继续派发")}</span>
               <button className="btn" disabled={busy} onClick={() => setFormOpen(false)}>{t("取消")}</button>
               <button className="btn automation-primary" disabled={busy} onClick={() => void create()}>
                 {editing ? t("保存修改") : t("保存自动化")}

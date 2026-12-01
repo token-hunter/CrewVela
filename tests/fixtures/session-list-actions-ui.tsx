@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { SessionList } from "../../src/components/SessionList";
 import type { SessionRecord, SessionTypeFilter } from "../../src/types";
 import "../../src/styles.css";
+import "../../src/styles/session-desk.css";
 
 function makeSession(id: string, title: string, kind: SessionRecord["kind"] = "claude", index = 1): SessionRecord {
   return {
@@ -28,7 +29,7 @@ function makeSession(id: string, title: string, kind: SessionRecord["kind"] = "c
 }
 
 const initialSessions = [
-  makeSession("session-main", "为当前项目补充跨模块 Agent 接力与长标题裁切验证的会话", "claude", 1),
+  makeSession("session-main", "为当前项目补充跨模块的集成测试与长标题裁切验证的会话", "claude", 1),
   makeSession("session-shell", "临时终端", "terminal", 2),
   makeSession("session-three", "接口检查", "claude", 3),
   makeSession("session-four", "构建检查", "claude", 4),
@@ -73,9 +74,6 @@ function SessionListActionsFixture() {
         onArchive={record("archive")}
         onDelete={record("delete")}
         onViewTranscript={record("transcript")}
-        onSwitchAgent={record("handoff")}
-        sourceHistory={session => session.id === "session-main" ? session : null}
-        onRelayDetails={record("relay")}
       />
     </aside>
     <section className="fixture-context">

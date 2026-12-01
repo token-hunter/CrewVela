@@ -10,13 +10,13 @@ test("能力检测去重并行读取，60 秒内复用，过期后刷新", async
   const calls: string[] = [];
   const cache = createQuickCapabilityCache(async <T>(method: string) => {
     calls.push(method);
-    if (method === "ma_probe_runtimes") { await gate; return [{ kind: "codex", installed: true }] as T; }
+    if (method === "runtime_probe_all") { await gate; return [{ kind: "codex", installed: true }] as T; }
     return true as T;
   }, () => now);
   const first = cache.load(["b", "a"]);
   const second = cache.load(["a", "b", "a"]);
   assert.equal(first, second);
-  assert.deepEqual(calls, ["ma_probe_runtimes", "get_key_state", "get_key_state"], "凭据状态读取不能排在慢速 CLI 检测后");
+  assert.deepEqual(calls, ["runtime_probe_all", "get_key_state", "get_key_state"], "凭据状态读取不能排在慢速 CLI 检测后");
   finish();
   const data = await first;
   assert.deepEqual(data.keys, { a: true, b: true });
@@ -33,7 +33,7 @@ test("强制检测失败保留展示快照但使其失效，后续读取必须�
   let fail = false;
   let reads = 0;
   const cache = createQuickCapabilityCache(async <T>(method: string) => {
-    if (method === "ma_probe_runtimes") {
+    if (method === "runtime_probe_all") {
       reads++;
       if (fail) throw Error("CLI detection failed");
       return [] as RuntimeProbe[] as T;
@@ -55,7 +55,7 @@ test("不同 Provider 集合不串用凭据状态，慢旧请求不能覆盖新�
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
   const cache = createQuickCapabilityCache(async <T>(method: string, args?: Record<string, unknown>) => {
-    if (method === "ma_probe_runtimes") return [] as T;
+    if (method === "runtime_probe_all") return [] as T;
     if (args?.id === "old") await gate;
     return (args?.id === "new") as T;
   });

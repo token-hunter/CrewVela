@@ -90,34 +90,6 @@
   min-width: 0;
 }
 
-.worktree-filter-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.worktree-filter-tab {
-  border: 0;
-  border-bottom: 1.5px solid transparent;
-  background: transparent;
-  padding: 2px 0 4px;
-  color: var(--text-faint);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease;
-}
-
-.worktree-filter-tab:hover {
-  color: var(--text-dim);
-}
-
-.worktree-filter-tab.active {
-  color: var(--text);
-  border-bottom-color: var(--text);
-  font-weight: 600;
-}
-
 .worktree-actions {
   display: flex;
   align-items: center;

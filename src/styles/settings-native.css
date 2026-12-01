@@ -347,8 +347,6 @@
   min-height: 32px;
   padding: 5px 13px;
 }
-
-/* Notifications, Appearance, Pet & Shared Memory Card Polish */
 .settings-native :is(.mcp-server-card, .mcp-server-form) { padding: 16px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; }
 .settings-native :is(.notification-card, .pet-settings-card, .appearance-settings-section) {
   padding: 16px 20px;
@@ -1375,12 +1373,10 @@
 }
 
 /* Archived Sessions Enhancements */
-.settings-native :is(.git-settings-card h3, .appearance-settings-section h3, .pet-settings-panel h3, .sm-page h3, .automation-section h3) { font-size: 16px; font-weight: 650; }
+.settings-native :is(.git-settings-card h3, .appearance-settings-section h3, .pet-settings-panel h3, .automation-section h3) { font-size: 16px; font-weight: 650; }
 .settings-native :is(.notification-card strong, .git-settings-row strong) { font-size: 14px; font-weight: 550; }
 .settings-native :is(.notification-card small, .git-settings-card p, .pet-settings-panel p) { font-size: 12.5px; color: var(--text-dim); line-height: 1.55; }
 .settings-native :is(.settings-section-tabs, .notification-view-tabs, .sm-tabs, .sm-agent-tabs, .plugin-market-tabs) { gap: 16px; margin-bottom: 18px; }
-.settings-dialog.settings-native .shared-memory-settings.sm-page { --sm-accent: var(--accent); gap: 16px; }
-.settings-native .sm-page .sm-button.sm-primary { color: var(--on-accent-fill, #fff); }
 .settings-native .settings-provider-list { border: 0; border-radius: 0; background: transparent; }
 .settings-native .settings-provider-row { background: transparent; }
 .settings-dialog.settings-native .settings-provider-quota-list { gap: 0; padding-top: 0; }
@@ -1445,51 +1441,12 @@
 .settings-native .pm-summary i.attention { color: var(--warn); }
 
 /* These editors portal to body so they are never clipped by a settings page. */
-.collab-agent-editor { background: var(--bg-elev); color: var(--text); }
-.collab-agent-editor :is(input, textarea, select) { background: var(--bg); }
-.collab-agent-editor :is(p, small) { color: var(--text-dim); }
-
-/* Collaboration is a workspace within settings, sharing the same palette. */
-.settings-native .collab-overview-page { color: var(--text); }
-.settings-native .collab-page-header { height: auto; min-height: 0; margin-bottom: 20px; justify-content: flex-end; }
-.settings-native .collab-page-header > div:first-child { display: none; }
-.settings-native :is(.collab-project-toolbar, .collab-runtime-toolbar, .collab-task-panel, .collab-side-panels > section, .collab-diagnostic-summary, .collab-status, .collab-runtime-chip summary, .collab-agent-card) { background: transparent; border-color: var(--border); color: var(--text); }
-.settings-native .collab-project-toolbar { height: auto; min-height: 64px; padding: 12px 0; gap: 12px; flex-wrap: wrap; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
-.settings-native .collab-project-toolbar select { flex: 1 1 200px; width: 240px; max-width: 100%; background: var(--settings-canvas); color: var(--text); border-color: var(--border-strong); }
-.settings-native .collab-project-actions { flex-wrap: wrap; margin-left: 0; }
-.settings-native .collab-project-counts { gap: 8px; }
-.settings-native .collab-project-counts b { color: var(--text); margin-left: 0; }
-.settings-native .collab-project-state.active { color: var(--success); }
-.settings-native .collab-project-state.active i { background: var(--success); }
-.settings-native .collab-runtime-toolbar { padding: 16px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
-.settings-native .collab-runtime-chips { flex-basis: 100%; }
-.settings-native .collab-runtime-popover { max-width: min(290px, 70vw); }
-.settings-native .collab-tabs { margin-top: 12px; border-color: var(--border); gap: 16px; }
-.settings-native .collab-tabs button { height: 42px; padding: 0 2px; font-size: 14px; color: var(--text-dim); }
-.settings-native .collab-tabs button.active { color: var(--accent); border-color: var(--accent); }
-.settings-native .collab-tabs b { background: var(--bg-hover); color: var(--text-dim); }
-.settings-native .collab-overview-page :is(.btn, .collab-primary) { border-color: var(--border-strong); background: var(--settings-canvas); color: var(--text); }
-.settings-native .collab-overview-page .collab-primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
-.settings-native .collab-overview-page .collab-team-add-btn { border-color: transparent; background: var(--text); color: var(--settings-canvas); }
-.settings-native :is(.collab-team-search input, .collab-runtime-popover, .collab-task-menu > div, .collab-upgrade-menu > button) { background: var(--settings-canvas); color: var(--text); border-color: var(--border); }
-.settings-native :is(.collab-task-filters button.active, .collab-task-row.selected) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.settings-native .collab-team-page-toggle { background: var(--bg-sunken); border-color: var(--border); }
-.settings-native .collab-team-scope { background: transparent; border-color: transparent; color: var(--text-dim); }
-.settings-native .collab-team-scope.active { background: var(--bg-elev); color: var(--text); }
-.settings-native .collab-team-filter-pill { background: transparent; border-color: transparent; color: var(--text-dim); }
-.settings-native .collab-team-filter-pill.active { background: var(--bg-active); border-color: var(--border); color: var(--text); }
-.settings-native :is(.collab-task-columns, .collab-task-panel > header, .collab-side-panels header, .collab-stage-title) { background: transparent; border-color: var(--border); color: var(--text-dim); }
-.settings-native :is(.collab-agent-card h4, .collab-agent-card strong, .collab-task-title, .collab-task-id) { color: var(--text); }
-.settings-native :is(.collab-agent-card p, .collab-agent-card footer, .collab-project-counts, .collab-runtime-popover p, .collab-task-meta, .collab-team-toolbar > p, .collab-diagnostic-summary > span) { color: var(--text-dim); }
-.settings-native :is(.collab-check-updates, .collab-diagnostic-summary button, .collab-side-panels header button) { color: var(--accent); }
-.settings-native .collab-agent-card { border-radius: 7px; }
 
 @media (max-width: 1000px) {
   .settings-native-overlay { padding: 16px; }
   .settings-native-overlay > .settings-dialog.settings-native { width: calc(100vw - 32px); height: calc(100dvh - 32px); grid-template-columns: 200px minmax(0, 1fr); }
   .settings-native-overlay > .settings-dialog.settings-native .settings-content > .settings-content-inner { padding: 24px; }
   .settings-native .settings-heading { flex-wrap: wrap; }
-  .settings-native .collab-agent-card-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
   .settings-native :is(.general-dual-cards-row, .appearance-dual-sections, .appearance-terminal-opacity, .pet-showcase-banner, .git-settings-guarantees) { grid-template-columns: minmax(0, 1fr); }
   .settings-native .pet-choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-native .appearance-more-styles-grid { grid-template-columns: minmax(0, 1fr); }

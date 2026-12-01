@@ -116,7 +116,7 @@ async fn token(client: &reqwest::Client, path: &Path, force: bool) -> Result<Str
 }
 
 pub(crate) fn summarize(prompt: &str, model: Option<&str>) -> Result<String> {
-    let _lease = crate::runtime_preferences::acquire(crate::multi_agent::AgentRuntimeKind::KimiCode)?;
+    let _lease = crate::runtime_preferences::acquire(crate::runtime::AgentRuntimeKind::KimiCode)?;
     let _guard = AUTH_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()

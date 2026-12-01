@@ -41,13 +41,13 @@ try {
     assert.equal(result.hits, 0, `${resizer} must not intercept pointer events above the settings dialog`);
   }
   // 设置导航项正中恰好落在左拖拽条上：必须能正常点击切换。
-  await page.locator(".settings-nav-item").filter({ hasText: "协作中心" }).click({ timeout: 5000 });
-  await page.getByRole("heading", { name: "协作中心", exact: true }).waitFor();
+  await page.locator(".settings-nav-item").filter({ hasText: "项目管理" }).click({ timeout: 5000 });
+  await page.getByRole("heading", { name: "项目管理", exact: true }).waitFor();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.locator(".settings-dialog").waitFor({ state: "detached" });
 
   // 2) 新建会话菜单越过左栏边界时，也应盖在拖拽条之上。
-  await page.getByRole("button", { name: "新建会话", exact: true }).first().click();
+  await page.getByRole("button", { name: "新建", exact: true }).click();
   await page.locator(".rail-new-menu").waitFor();
   const menu = await interceptedBy(".left-sidebar-resizer", ".rail-new-menu");
   assert.ok(menu.outside || menu.hits === 0, `left resizer must not intercept the new-session menu: ${JSON.stringify(menu)}`);

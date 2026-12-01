@@ -1,6 +1,6 @@
 import type { AgentRuntimeKind } from "./types";
 
-/** CLI 终端 Agent：终端格子里的 TUI/CLI 会话，同时也是协作项目的执行 Runtime。 */
+/** CLI 终端 Agent：终端格子里的 TUI/CLI 会话。 */
 export const TERMINAL_RUNTIMES: readonly AgentRuntimeKind[] = [
   "claude_code",
   "codex",
@@ -22,14 +22,6 @@ export const CHAT_RUNTIMES: readonly AgentRuntimeKind[] = [
   "zcode",
 ];
 
-/** 新协作成员使用的 CLI 执行引擎；会话展示分类独立，dsh 仍保留原生聊天界面。 */
-export const COLLABORATION_RUNTIMES: readonly AgentRuntimeKind[] = [
-  ...TERMINAL_RUNTIMES,
-  "deepseek_harness",
-];
-
-/** Existing members retain their original execution path; never create or silently remap one. */
-export function isLegacyCollaborationRuntime(kind: AgentRuntimeKind): boolean { return kind === "zcode"; }
 
 export type RuntimeCategory = "terminal" | "chat";
 

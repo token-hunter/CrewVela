@@ -41,7 +41,6 @@ import { RUNTIME_LOGOS } from "../runtimeLogos";
 import { SessionList } from "./SessionList";
 import { AutomationIcon } from "./AutomationIcon";
 import { ProjectManagementIcon } from "./ProjectManagementIcon";
-import { SharedMemoryIcon } from "./SharedMemoryIcon";
 import { AppToolsIcon, AppToolsMenu } from "./AppToolsMenu";
 import { AppHelpDialog } from "./AppHelpDialog";
 import { Modal } from "./ui/Modal";
@@ -59,16 +58,14 @@ import {
 
 // 与设置页导航保持一致的图标/字重复现；key 即 sidebarShortcuts 的 option id。
 const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
+  runtimes: () => <TerminalWindowIcon size={17} />,
   generalSettings: () => <GearSixIcon size={17} />,
   git: () => <GitBranchIcon size={17} />,
   worktrees: () => <GitBranchIcon size={17} />,
   notifications: () => <BellIcon size={17} />,
   appearance: () => <PaletteIcon size={17} />,
   companionship: () => <HeartIcon size={17} />,
-  collaboration: () => <UsersIcon size={17} />,
-  bots: () => <ChatCircleDotsIcon size={17} />,
   projectManagement: () => <ProjectManagementIcon size={17} />,
-  sharedMemory: () => <SharedMemoryIcon size={17} />,
   automation: () => <AutomationIcon size={17} />,
   quickCommands: () => <TerminalIcon size={17} aria-hidden="true" />,
   browserControl: () => <GlobeIcon size={17} />,
@@ -97,10 +94,6 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onDeleteSession: (session: SessionRecord) => void;
   onArchiveSession: (session: SessionRecord) => void;
   onViewTranscript: (session: SessionRecord) => void;
-  onSwitchAgent?: (session: SessionRecord) => void;
-  sourceHistory?: (session: SessionRecord) => SessionRecord | null;
-  onRelayDetails?: (session: SessionRecord) => void;
-  logicalSessionId?: (id: string) => string;
   onNewClaudeSession: () => void;
   onOpenDeepSeekHarness: () => void;
   onOpenClaudeChat: () => void;
@@ -217,6 +210,7 @@ export function AppSidebar(props: Props) {
   return (
     <aside className="sidebar unified-sidebar">
       <header className="unified-sidebar-header" data-tauri-drag-region>
+        <span className="desk-wordmark" data-tauri-drag-region><img src={new URL("../../src-tauri/icons/32x32.png", import.meta.url).href} alt="" />CrewVela</span>
         <div className="unified-sidebar-header-actions">
           <button
             ref={toolsButtonRef}
@@ -350,10 +344,6 @@ export function AppSidebar(props: Props) {
           onDelete={props.onDeleteSession}
           onArchive={props.onArchiveSession}
           onViewTranscript={props.onViewTranscript}
-          onSwitchAgent={props.onSwitchAgent}
-          sourceHistory={props.sourceHistory}
-          onRelayDetails={props.onRelayDetails}
-          logicalSessionId={props.logicalSessionId}
           onNewSessionInProject={props.onNewSessionInProject}
           onOpenProject={props.onOpenProject}
           onManageProjects={props.onManageProjects}

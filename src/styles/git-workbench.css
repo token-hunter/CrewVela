@@ -655,12 +655,6 @@
   height: 100%;
 }
 
-.unified-right-sidebar-content .control-overlay,
-.unified-right-sidebar-content .control-sidebar {
-  height: 100%;
-}
-
-.unified-right-sidebar-content .control-close,
 .unified-right-sidebar-content button[aria-label="关闭源代码控制"] {
   display: none;
 }

@@ -1,12 +1,11 @@
+import "./styles/session-desk.css";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
+import { canReadSessionTranscript, sessionDisplayTitle } from "./sessionCapabilities";
 import { useInterfaceLanguage, useTranslation } from "./useInterfaceLanguage";
-import { syncDesktopInterfaceLanguage, translateCurrent } from "./interfaceLanguage";
+import { syncDesktopInterfaceLanguage } from "./interfaceLanguage";
 import { attentionOpenMode, type AttentionKind } from "./sidebarAttention";
 import { IS_MAC, isTerminalShell, shellLabel, terminalShells } from "./platform";
 import { existingViewPanel, type AppViewMenuProps, type ViewPanel } from "./appView";
-import { BotsWorkspace } from "./components/BotsWorkspace";
-import { BotAvatarThemeContext } from "./components/BotAvatar";
-import { defaultBotAvatarTheme } from "./bots";
-import { useBotsWorkspace } from "./useBotsWorkspace";
 import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
 import { sidebarTabKind } from "./components/RightSidebarActivityBar";
 import "./components/native-chat-tab-sort.css";
@@ -45,9 +44,7 @@ import type {
   SessionTypeFilter,
   SessionUsage,
   TerminalShell,
-  InterventionRecord,
   AgentRuntimeKind,
-  ConversationOriginalSession,
 } from "./types";
 import {
   applyAppearanceToRoot,
@@ -58,8 +55,6 @@ import {
   saveAppearance,
 } from "./appearance";
 import { AppSidebar } from "./components/AppSidebar";
-import { CommunicationDiscoveryHint, CommunicationGuide } from "./components/CommunicationGuide";
-import { COMMUNICATION_GUIDE_EVENT, communicationSessions, markCommunicationGuideSeen, resolveCommunicationGuideRequest, type CommunicationGuideRequest, type CommunicationScope } from "./communicationGuide";
 import { usePtyPolling } from "./ptyPolling";
 import { keepIfUnchanged } from "./stablePollState";
 import { MultiTerminal } from "./components/MultiTerminal";
@@ -73,36 +68,29 @@ import { DeepSeekHarnessChat } from "./components/DeepSeekHarnessChat";
 import { createNativeAgentConversation, nativeChatTabSessions, type NativeAgentKind } from "./nativeAgentSwitch";
 import { loadNativeChatTabOrders, orderedNativeChatSlots, reorderNativeChatSlots, saveNativeChatTabOrders, type NativeChatTabOrders } from "./nativeChatTabOrder";
 import { NativeChatTabs } from "./components/NativeChatTabs";
-import { HandoffSourceView } from "./components/HandoffSourceView";
 import "./styles/test-profile.css";
 import { RUNTIME_LABELS } from "./runtimeLogos";
-import { MultiAgentWorkspace } from "./components/MultiAgentWorkspace";
 import { CountPrompt } from "./components/CountPrompt";
 import { hasOpenModal } from "./components/ui/Modal";
 import { MultiDirPrompt } from "./components/MultiDirPrompt";
 import type { NewSessionAgent } from "./newSessionAgents";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { TranscriptViewer } from "./components/TranscriptViewer";
-import { SessionSwitchDialog } from "./components/SessionSwitchDialog";
-import { SWITCH_RUNTIME_LABELS, isStructuredZCodeCli, switchRecoveryKind, switchRecoveryInWorkspace, projectSwitchSessions, retainedSwitchSource, switchSlotId, switchSelectionAfterSnapshot, switchWorkspaceAssignment, switchedHistory, type SessionSwitchRecord } from "./sessionSwitch";
-import { isPtySession, isBackgroundChatHost, isWorkspaceTerminal, isForegroundSessionActive, isSessionActive, isNativeChatSession, isStandaloneHarnessSession, isStandaloneClaudeChatSession, isStandaloneCodexChatSession, isStandaloneKimiChatSession, isStandaloneOpenCodeChatSession, isStandalonePiChatSession, isStandaloneZCodeSession } from "./sessionCapabilities";
+import { isPtySession, isSessionActive, isNativeChatSession, isStandaloneHarnessSession, isStandaloneClaudeChatSession, isStandaloneCodexChatSession, isStandaloneKimiChatSession, isStandaloneOpenCodeChatSession, isStandalonePiChatSession, isStandaloneZCodeSession } from "./sessionCapabilities";
 import {
   SettingsDialog,
   type SettingsSection,
 } from "./components/SettingsDialog";
-import { ControlSidebar } from "./components/ControlSidebar";
 import type { WorkspaceFileEntry } from "./components/FileExplorerPanel";
 import { WorkspaceToolContext, WorkspaceToolPanel } from "./components/WorkspaceToolPanel";
 import { saveBrowserPanelState } from "./browserPanelState";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
-import type { CollaborationSettingsRequest, CollaborationSettingsTarget } from "./collaborationTasks";
 import {
   RightSidebarActivityBar,
   RightSidebarStart,
   type SidebarTool,
   type RightSidebarTab,
 } from "./components/RightSidebarActivityBar";
-import { normalizeRightSidebarTab } from "./teamMessages";
 import { ToastStack, type ToastItem } from "./components/Toast";
 import { AppUpdateNotice } from "./components/AppUpdateNotice";
 import { DesktopPet } from "./components/DesktopPet";
@@ -111,16 +99,10 @@ import {
   savePetSettings,
   type PetSettings,
 } from "./petSettings";
-import {
-  loadControlSurface,
-  saveControlSurface,
-  type ControlSurface,
-} from "./controlSurface";
 import { useSessionData } from "./hooks/useSessionData";
 import { notifySessionTransitions } from "./sessionNotifications";
 import {
   initializeNotificationActions,
-  deliverDesktopNotice,
 } from "./notificationCenter";
 import {
   loadNotificationSettings,
@@ -129,14 +111,13 @@ import {
 } from "./notificationSettings";
 import {
   createWorkspaceTab,
-  findWorkspaceSessionBySlot,
+  recentDeskSession,
   loadWorkspaceTabs,
   saveWorkspaceTabs,
   type WorkspaceTab,
   type WorkspaceTabState,
 } from "./workspaceTabs";
 
-const MemoControlSidebar = memo(ControlSidebar);
 const MemoAppSidebar = memo(AppSidebar);
 const MemoMultiTerminal = memo(MultiTerminal);
 const MemoWorkspaceTabs = memo(WorkspaceTabs);
@@ -152,7 +133,7 @@ const CONTROL_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-control-sidebar-width";
 const GIT_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-git-sidebar-width";
 const BROWSER_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-browser-sidebar-width";
 const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-left-sidebar-width";
-const DEFAULT_LEFT_SIDEBAR_WIDTH = 292;
+const DEFAULT_LEFT_SIDEBAR_WIDTH = 248;
 const DEFAULT_RIGHT_SIDEBAR_WIDTH = 380;
 const MIN_MAIN_WORKSPACE_WIDTH = 200;
 
@@ -223,9 +204,8 @@ function loadRightSidebarTab(): RightSidebarTab {
   try {
     const value = window.localStorage.getItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY);
     if (value === null) return "start";
-    const tab = value === "start" || value === "bots" ? value : normalizeRightSidebarTab(value);
-    if (value === "group_chat") window.localStorage.setItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY, sidebarTabKind(tab));
-    return tab;
+    const kind = sidebarTabKind(value);
+    return kind === "changes" || kind === "files" || kind === "git" || kind === "browser" ? kind : "start";
   } catch {
     // 当前窗口仍可使用默认页签。
   }
@@ -324,6 +304,7 @@ const PREVIEW_SESSIONS: SessionRecord[] = [
   },
   {
     id: "preview-harness-session",
+    projectId: "preview-crewvela",
     claudeSessionId: "",
     kind: "terminal",
     shell: null,
@@ -367,8 +348,6 @@ export default function App() {
     return () => { disposed=true; };
   }, []);
   const { isRuntimeEnabled } = useRuntimeAvailability();
-  const botsController = useBotsWorkspace(UI_PREVIEW);
-  const reloadBots = botsController.reload;
   const [providers, setProviders] = useState<ProviderConfig[]>(
     UI_PREVIEW ? PREVIEW_PROVIDERS : [],
   );
@@ -376,50 +355,16 @@ export default function App() {
     UI_PREVIEW ? PREVIEW_KEY_STATES : {},
   );
   const [sessions, setSessions] = useState<SessionRecord[]>(
-    UI_PREVIEW && new URLSearchParams(window.location.search).get("sessions") !== "empty" ? new URLSearchParams(window.location.search).get("communication-preview") === "1" ? [
-      { ...PREVIEW_SESSIONS[0], id: "communication-claude", title: "前端助手", providerName: "Claude Code", cwd: "C:/projects/demo-project" },
-      { ...PREVIEW_SESSIONS[0], id: "communication-codex", title: "代码审查员", kind: "terminal", providerId: "local-runtime-codex", providerName: "Codex CLI", agentRuntimeKind: "codex", ptyId: 9105, cwd: "C:/projects/demo-project" },
-    ] : PREVIEW_SESSIONS : [],
+    UI_PREVIEW && new URLSearchParams(window.location.search).get("sessions") !== "empty" ? PREVIEW_SESSIONS : [],
   );
   const [archivedSessions, setArchivedSessions] = useState<SessionRecord[]>([]);
-  const [switchRecords, setSwitchRecords] = useState<SessionSwitchRecord[]>([]);
-  const [switchRecordsReady, setSwitchRecordsReady] = useState(UI_PREVIEW);
-  const [switchFor, setSwitchFor] = useState<SessionRecord | null>(null);
-  const [switchTarget, setSwitchTarget] = useState<NativeAgentKind | undefined>();
-  const [switchDraft, setSwitchDraft] = useState<SessionSwitchRecord | undefined>();
-  const displaySessions = useMemo(() => projectSwitchSessions(sessions, switchRecords), [sessions, switchRecords]);
-  useEffect(() => {
-    if (UI_PREVIEW) return;
-    let disposed = false;
-    let pending = false;
-    const load = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const items = await invoke<SessionSwitchRecord[]>("session_switch_list");
-        if (!disposed) { setSwitchRecords((current) => keepIfUnchanged(current, items.map(item => current.some(record => record.id === item.id && record.recoveryDismissed) ? { ...item, recoveryDismissed: true } : item))); setSwitchRecordsReady(true); }
-      } catch (error) {
-        console.error("加载 Agent 接力记录失败:", error);
-      } finally { pending = false; }
-    };
-    void load(); const timer = window.setInterval(() => void load(), 2000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, []);
-  const openSwitch = useCallback((source: SessionRecord) => {
-    setSwitchTarget(undefined); setSwitchDraft(retainedSwitchSource(source.id, switchRecords) ?? undefined); setSwitchFor(source);
-  }, [switchRecords]);
-  const sourceHistory = useCallback((session: SessionRecord) => switchedHistory(session.id, switchRecords), [switchRecords]);
-  const logicalSessionId = useCallback((id: string) => switchSlotId(id, switchRecords), [switchRecords]);
-  const openRelayDetails = useCallback((session: SessionRecord) => {
-    const record = retainedSwitchSource(session.id, switchRecords) ?? switchRecords.find((item) => item.targetId === session.id);
-    if (record) { setSwitchDraft(record); setSwitchFor(record.source); }
-  }, [switchRecords]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     UI_PREVIEW && new URLSearchParams(window.location.search).get("harness") === "empty" ? "preview-harness-session" : null,
   );
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const pendingSessionResumes = useRef(new Set<string>());
   const [visitedNativeSessions, setVisitedNativeSessions] = useState<string[]>([]);
+  const [deferredNativeId, setDeferredNativeId] = useState<string | null>(null);
   const [nativeTabOrderError, setNativeTabOrderError] = useState<string | null>(null);
   const [nativeTabOrders, setNativeTabOrders] = useState<NativeChatTabOrders>(() => {
     try { return loadNativeChatTabOrders(window.localStorage); }
@@ -430,32 +375,24 @@ export default function App() {
     catch { setNativeTabOrderError("无法读取聊天标签顺序，当前使用默认顺序。"); }
   }, []);
   const [openNativeSlots, setOpenNativeSlots] = useState<string[]>([]);
-  const restoredHandoffTabs = useRef(false);
   useEffect(() => {
     if (!selectedSessionId || !sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item))) return;
-    const slot = switchSlotId(selectedSessionId, switchRecords);
+    const slot = selectedSessionId;
     setOpenNativeSlots(current => current.includes(slot) ? current : [...current, slot]);
-  }, [selectedSessionId, sessions, switchRecords]);
+  }, [selectedSessionId, sessions]);
   const [switchingNativeAgent, setSwitchingNativeAgent] = useState(false);
   const nativeAgentNavigationPending = useRef(false);
   useEffect(() => {
     setVisitedNativeSessions(previous => {
       const next = previous.filter(id => sessions.some(item => item.id === id && isNativeChatSession(item)));
-      if (selectedSessionId && sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item)) && !next.includes(selectedSessionId)) next.push(selectedSessionId);
+      if (selectedSessionId && selectedSessionId !== deferredNativeId && sessions.some(item => item.id === selectedSessionId && isNativeChatSession(item)) && !next.includes(selectedSessionId)) next.push(selectedSessionId);
       return next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next;
     });
-  }, [sessions, selectedSessionId]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  }, [sessions, selectedSessionId, deferredNativeId]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 680);
   const [sessionTypeFilter, setSessionTypeFilter] =
     useState<SessionTypeFilter>("all");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [guideRequest, setGuideRequest] = useState<(CommunicationGuideRequest & { scope: CommunicationScope; nonce: number }) | null>(null);
-  const guideNonce = useRef(0);
-  const [collaborationInitialTab, setCollaborationInitialTab] = useState<"overview" | "diagnostics">("overview");
-  const [collaborationDiagnosticGlobal, setCollaborationDiagnosticGlobal] = useState(false);
-  const [collaborationInitialProjectId, setCollaborationInitialProjectId] = useState<string | undefined>();
-  const [collaborationSettingsRequest, setCollaborationSettingsRequest] = useState<CollaborationSettingsRequest>();
-  const collaborationSettingsSequence = useRef(0);
   const [settingsTarget, setSettingsTarget] = useState<SettingsSection>("generalSettings");
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(
@@ -466,13 +403,6 @@ export default function App() {
   const [transcriptFor, setTranscriptFor] = useState<SessionRecord | null>(
     null,
   );
-  const [originalTranscript, setOriginalTranscript] = useState<ConversationOriginalSession | null>(null);
-  const [controlOpen, setControlOpen] = useState(false);
-  const [multiAgentWorkspaceProjectId, setMultiAgentWorkspaceProjectId] =
-    useState<string | null>(UI_PREVIEW && new URLSearchParams(window.location.search).get("workspace-preview") === "1" ? "preview-collaboration-project" : null);
-  const [controlDetached, setControlDetached] = useState(false);
-  const [controlSurface, setControlSurface] =
-    useState<ControlSurface>(loadControlSurface);
   const [gitOpen, setGitOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -488,7 +418,6 @@ export default function App() {
   const [openRightSidebarTabs, setOpenRightSidebarTabs] = useState<RightSidebarTab[]>(["start"]);
   const [extraRightSidebarTab, setExtraRightSidebarTab] = useState<RightSidebarTab | null>(null);
   const [sidebarTerminalIds, setSidebarTerminalIds] = useState<string[]>([]);
-  const [collaborationTerminalIds, setCollaborationTerminalIds] = useState<Record<string, string>>({});
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [appToolsMenuOpen, setAppToolsMenuOpen] = useState(false);
   const [sidebarMaximized, setSidebarMaximized] = useState(false);
@@ -500,7 +429,6 @@ export default function App() {
     entry: WorkspaceFileEntry;
   } | null>(null);
   const terminalFileRequest = useRef(0);
-  const focusSidebarModeButton = useRef(false);
   const sidebarTerminalLaunchRef = useRef(false);
   const workspaceRootRef = useRef<string | null>(null);
   const activeRightSidebarTab: RightSidebarTab | null = gitOpen
@@ -509,9 +437,7 @@ export default function App() {
         ? "files"
         : browserOpen
           ? "browser"
-          : controlOpen && !controlDetached
-              ? "multi_agent"
-              : extraRightSidebarTab;
+          : extraRightSidebarTab;
   const activeRightSidebarTabRef = useRef(activeRightSidebarTab);
   activeRightSidebarTabRef.current = activeRightSidebarTab;
   const openRightSidebarTabsRef = useRef(openRightSidebarTabs);
@@ -537,20 +463,11 @@ export default function App() {
   } as CSSProperties;
   const openSettingsSection = useCallback(
     (section: SettingsSection) => {
-      setCollaborationInitialTab("overview");
-      setCollaborationDiagnosticGlobal(false);
-      setCollaborationInitialProjectId(undefined);
-      setCollaborationSettingsRequest(undefined);
       setSettingsTarget(section);
       setSettingsOpen(true);
     },
     [],
   );
-  const openCollaborationSettings = useCallback((projectId?: string, target?: CollaborationSettingsTarget) => {
-    openSettingsSection("collaboration");
-    setCollaborationInitialProjectId(projectId);
-    if (projectId && target) setCollaborationSettingsRequest({ projectId, target, requestId: ++collaborationSettingsSequence.current });
-  }, [openSettingsSection]);
   const toastIdRef = useRef(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const showError = useCallback((message: string) => {
@@ -569,16 +486,6 @@ export default function App() {
   const dismissToast = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
-  useEffect(() => {
-    const openGuide = (event: Event) => {
-      const detail = (event as CustomEvent<CommunicationGuideRequest>).detail ?? {};
-      setGuideRequest({ ...resolveCommunicationGuideRequest(detail, multiAgentWorkspaceProjectId), nonce: ++guideNonce.current });
-      setSettingsOpen(false);
-      try { markCommunicationGuideSeen(); } catch { showError("无法保存通信提示偏好，本次已收起提示，下次启动可能再次显示。"); }
-    };
-    window.addEventListener(COMMUNICATION_GUIDE_EVENT, openGuide);
-    return () => window.removeEventListener(COMMUNICATION_GUIDE_EVENT, openGuide);
-  }, [multiAgentWorkspaceProjectId, showError]);
   useEffect(() => {
     if (UI_PREVIEW) return;
     let disposed = false;
@@ -608,38 +515,8 @@ export default function App() {
     setArchivedSessions,
     setProjects,
     setPresets,
-    setControlDetached,
-    setControlSurface,
-    setLastRightSidebarTab,
-    setFilesOpen,
-    setControlOpen,
   });
 
-  useEffect(() => {
-    if (restoredHandoffTabs.current || !sessionsReady || !switchRecordsReady) return;
-    restoredHandoffTabs.current = true;
-    const retained = switchRecords.filter(item => item.preserveSource && !["preview", "cancelled"].includes(item.state));
-    const slots = retained.flatMap(item => [item.source.id, item.targetId]).filter((id): id is string => !!id && sessions.some(session => session.id === id && isNativeChatSession(session))).map(id => switchSlotId(id, switchRecords));
-    setOpenNativeSlots(current => [...new Set([...current, ...slots])]);
-  }, [sessionsReady, switchRecordsReady, switchRecords, sessions]);
-
-  useEffect(() => {
-    if (UI_PREVIEW) return;
-    let disposed = false;
-    const unlisten = listen<{ projectId: string }>(
-      "multi-agent-workspace-open",
-      (event) => {
-        if (!disposed && event.payload?.projectId)
-          setMultiAgentWorkspaceProjectId(event.payload.projectId);
-      },
-    ).catch(error => {
-      if (!disposed) showError(`协作工作区事件监听失败：${String(error)}`);
-    });
-    return () => {
-      disposed = true;
-      void unlisten.then((dispose) => dispose?.()).catch(error => console.error("释放协作工作区监听失败:", error));
-    };
-  }, [showError]);
   const [appearance, setAppearance] = useState<AppAppearance>(loadAppearance);
   const [petSettings, setPetSettings] = useState<PetSettings>(loadPetSettings);
   const [notificationSettings, setNotificationSettings] =
@@ -686,64 +563,6 @@ export default function App() {
     void initializeNotificationActions();
   }, []);
 
-  const notifiedInterventionsRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (
-      UI_PREVIEW ||
-      !notificationSettings.enabled ||
-      (!notificationSettings.waitingForUser && !notificationSettings.taskFailed)
-    )
-      return;
-    let disposed = false;
-    const poll = async () => {
-      try {
-        const items = await invoke<InterventionRecord[]>(
-          "ma_list_interventions",
-        );
-        if (disposed) return;
-        const openIds = new Set(
-          items.filter((item) => item.status === "open").map((item) => item.id),
-        );
-        for (const id of [...notifiedInterventionsRef.current])
-          if (!openIds.has(id)) notifiedInterventionsRef.current.delete(id);
-        for (const item of items) {
-          if (
-            item.status !== "open" ||
-            notifiedInterventionsRef.current.has(item.id)
-          )
-            continue;
-          notifiedInterventionsRef.current.add(item.id);
-          const isFailure =
-            item.kind === "retry_exhausted" || item.kind === "semantic_review";
-          if (isFailure && !notificationSettings.taskFailed) continue;
-          if (!isFailure && !notificationSettings.waitingForUser) continue;
-          if (notificationSettings.suppressWhenFocused && document.hasFocus())
-            continue;
-          void deliverDesktopNotice({
-            id: `intervention:${item.id}`,
-            title: isFailure
-              ? `CrewVela · ${translateCurrent(item.kind === "semantic_review" ? "审核需要处理" : "任务重试失败")}`
-              : `CrewVela · ${translateCurrent("等待人工处理")}`,
-            body: `${item.projectName}：${item.title}`,
-            category: "intervention",
-          });
-        }
-      } catch {
-        // 后台轮询失败时等待下一轮，不影响会话。
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => void poll(), 5000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [
-    notificationSettings.enabled,
-    notificationSettings.waitingForUser,
-    notificationSettings.taskFailed,
-    notificationSettings.suppressWhenFocused,
-  ]);
   const [countPromptFor, setCountPromptFor] = useState<ProviderConfig | null>(
     null,
   );
@@ -781,10 +600,14 @@ export default function App() {
     saveWorkspaceTabs(workspace);
   }, [workspace]);
   useEffect(() => {
-    selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId === null
-      ? null
-      : switchSlotId(selectedSessionId, switchRecords);
-  }, [selectedSessionId, switchRecords, workspace.activeTabId]);
+    if (!sessionsReady || !selectedSessionId) return;
+    selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId;
+    setWorkspace(current => {
+      const active = current.tabs.find(tab => tab.id === current.activeTabId);
+      if (!active || active.lastSessionId === selectedSessionId) return current;
+      return { ...current, tabs: current.tabs.map(tab => tab === active ? { ...tab, lastSessionId: selectedSessionId } : tab) };
+    });
+  }, [selectedSessionId, sessionsReady, workspace.activeTabId]);
   const nativeViewLocation = useRef({ sessionId: selectedSessionId, tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) });
   nativeViewLocation.current = { sessionId: selectedSessionId, tabId: workspace.activeTabId, tabIds: workspace.tabs.map(tab => tab.id) };
 
@@ -819,11 +642,11 @@ export default function App() {
     };
   }, []);
 
-  // 等待首次会话和接力快照后再清理持久化归属，避免启动时的空数组抹掉工作区。
+  // 等待完整会话快照，避免启动时的空数组抹掉工作区归属。
   useEffect(() => {
-    if (!sessionsReady || !switchRecordsReady) return;
+    if (!sessionsReady) return;
     setWorkspace((current) => {
-      const known = new Set([...sessions.map((session) => session.id), ...switchRecords.filter((item) => item.state !== "cancelled").map((item) => item.source.id)]);
+      const known = new Set(sessions.map(session => session.id));
       const tabIds = new Set(current.tabs.map((tab) => tab.id));
       let changed = false;
       const assignments: Record<string, string> = {};
@@ -836,45 +659,40 @@ export default function App() {
       }
       for (const session of sessions) {
         if (!(session.id in assignments)) {
-          const logicalId = switchSlotId(session.id, switchRecords);
           const projectTab = session.projectId && current.tabs.find(tab => tab.projectId === session.projectId);
-          assignments[session.id] = switchWorkspaceAssignment(logicalId, current.assignments, switchRecords, projectTab ? projectTab.id : current.activeTabId);
+          assignments[session.id] = projectTab ? projectTab.id : current.activeTabId;
           changed = true;
         }
       }
       return changed ? { ...current, assignments } : current;
     });
-  }, [sessions, switchRecords, sessionsReady, switchRecordsReady]);
+  }, [sessions, sessionsReady]);
 
   const tabOf = useCallback(
     (sessionId: string) =>
-      switchWorkspaceAssignment(sessionId, workspace.assignments, switchRecords, workspace.tabs[0].id),
-    [workspace, switchRecords],
+      workspace.assignments[sessionId] ?? workspace.tabs[0].id,
+    [workspace],
   );
   const rememberedWorkspaceSession = useCallback((tabId: string) => {
-    return findWorkspaceSessionBySlot(
-      displaySessions,
-      tabId,
-      selectedSessionByWorkspace.current[tabId],
-      tabOf,
-      (sessionId) => switchSlotId(sessionId, switchRecords),
-    );
-  }, [displaySessions, switchRecords, tabOf]);
+    if (selectedSessionByWorkspace.current[tabId] === null) return undefined;
+    const tab = workspace.tabs.find(item => item.id === tabId);
+    const remembered = selectedSessionByWorkspace.current[tabId] ?? tab?.lastSessionId;
+    return recentDeskSession(sessions, remembered, session => {
+      if (sidebarTerminalIds.includes(session.id)) return false;
+      const owner = workspace.assignments[session.id] ?? workspace.tabs.find(item => session.projectId && item.projectId === session.projectId)?.id;
+      return (owner ?? workspace.activeTabId) === tabId;
+    });
+  }, [sessions, sidebarTerminalIds, workspace]);
 
   const selectTab = useCallback(
     (tabId: string) => {
       if (tabId === workspace.activeTabId) return;
-      selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId === null
-        ? null
-        : switchSlotId(selectedSessionId, switchRecords);
+      selectedSessionByWorkspace.current[workspace.activeTabId] = selectedSessionId;
       const restoredSession = rememberedWorkspaceSession(tabId);
       setWorkspace((current) => ({ ...current, activeTabId: tabId }));
       setSelectedSessionId(restoredSession?.id ?? null);
-      if (restoredSession && (isNativeChatSession(restoredSession) || isStructuredZCodeCli(restoredSession, switchRecords))) {
-        setMultiAgentWorkspaceProjectId(null);
-      }
     },
-    [rememberedWorkspaceSession, selectedSessionId, switchRecords, workspace.activeTabId],
+    [rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId],
   );
 
   const addTab = useCallback(() => {
@@ -888,7 +706,7 @@ export default function App() {
   }, [workspace.tabs]);
 
   const closeTab = useCallback(async (tab: WorkspaceTab) => {
-    if (!sessionsReady || !switchRecordsReady) { showError("会话数据正在加载，请稍后再关闭工作区。"); return; }
+    if (!sessionsReady) { showError("会话数据正在加载，请稍后再关闭工作区。"); return; }
     if (closingWorkspaceRef.current || workspaceRef.current.tabs.length <= 1) return;
     if (!workspaceRef.current.tabs.some(item => item.id === tab.id)) return;
     const owned = sessions.filter((session) => tabOf(session.id) === tab.id);
@@ -950,9 +768,6 @@ export default function App() {
     });
     if (closingActiveTab) {
       setSelectedSessionId(restoredSession?.id ?? null);
-      if (restoredSession && (isNativeChatSession(restoredSession) || isStructuredZCodeCli(restoredSession, switchRecords))) {
-        setMultiAgentWorkspaceProjectId(null);
-      }
     }
     await refreshSessions();
     } finally { closingWorkspaceRef.current = false; }
@@ -960,7 +775,6 @@ export default function App() {
     refreshSessions,
     sessions,
     sessionsReady,
-    switchRecordsReady,
     showError,
     rememberedWorkspaceSession,
     tabOf,
@@ -980,19 +794,16 @@ export default function App() {
   // 派生集合（useMemo 保持引用稳定，配合下方 memo 组件跳过重渲染）。
   const tabSessions = useMemo(
     () =>
-      displaySessions.filter(
+      sessions.filter(
         (session) => tabOf(session.id) === workspace.activeTabId,
       ),
-    [displaySessions, tabOf, workspace.activeTabId],
+    [sessions, tabOf, workspace.activeTabId],
   );
   const liveSessions = useMemo(
     () => tabSessions.filter(item => !sidebarTerminalIds.includes(item.id) && isSessionActive(item)),
     [tabSessions, sidebarTerminalIds],
   );
-  const foregroundLiveSessions = useMemo(() => liveSessions.filter(isForegroundSessionActive), [liveSessions]);
-  const tabHasWorkspaceTerminal = tabSessions.some(item => !sidebarTerminalIds.includes(item.id) && isWorkspaceTerminal(item, selectedSessionId));
-  const backgroundOnlyGrid = !tabHasWorkspaceTerminal && tabSessions.some(isBackgroundChatHost)
-    && !tabSessions.some(item => retainedSwitchSource(item.id, switchRecords));
+  const tabHasWorkspaceTerminal = liveSessions.some(isPtySession);
   const anyLivePtySessions = sessions.some(item => !sidebarTerminalIds.includes(item.id) && isPtySession(item));
   const hiddenSessionIds = useMemo(
     () =>
@@ -1029,8 +840,8 @@ export default function App() {
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      // Agent 提及候选先处理 Esc，避免捕获阶段直接收起整个工作面板。
-      if (event.target instanceof Element && event.target.closest('.multi-agent-composer-editor [role="combobox"][aria-expanded="true"]')) return;
+      if (document.querySelector(".sidebar-search-dialog")) return;
+      if (event.target instanceof Element && event.target.closest(".desk-project-actions")) return;
       // 捕获阶段先放行展开的新建聊天菜单，由其关闭菜单并归还焦点。
       if (event.target instanceof Element && event.target.closest(".native-chat-create")?.querySelector(".native-chat-create-menu")) return;
       // SessionList 的会话操作菜单自行关闭 Esc，避免全局逻辑先清空当前会话选择。
@@ -1044,15 +855,12 @@ export default function App() {
       // 侧栏直接新建菜单先消费 Esc，保留当前会话选择。
       if (document.querySelector(".direct-new-menu")) return;
       if (document.querySelector(".right-sidebar-new-menu")) return;
-      if (document.querySelector(".conversation-composer-tools-menu")) return;
       // Harness 编辑区自行关闭命令菜单，避免输入时退出会话视图。
       if (event.target instanceof Element && event.target.closest(".harness-chat-composer, .harness-goal-dialog")) return;
       // Modal 栈接管的弹窗（ProviderEditor / CountPrompt / MultiDirPrompt /
       // CliLaunchDialog / AddProjectDialog / TranscriptViewer / SettingsDialog）
       // 自行消费 Esc，栈顶先关；栈非空时本链一律放行，保持原有优先级不回退。
       if (hasOpenModal()) return;
-      // ControlSidebar 自行管理 Esc 语义，不拦截。
-      if (controlOpen) return;
       if (selectedSessionId !== null) {
         event.preventDefault();
         event.stopPropagation();
@@ -1062,7 +870,7 @@ export default function App() {
     window.addEventListener("keydown", onEscape, { capture: true });
     return () =>
       window.removeEventListener("keydown", onEscape, { capture: true });
-  }, [controlOpen, selectedSessionId]);
+  }, [selectedSessionId]);
 
   const handleLaunch = (id: string) => {
     const p: ProviderConfig = { ...PREVIEW_PROVIDERS[0], id: "local", name: "Claude Code", baseUrl: "", env: {}, hidden: false };
@@ -1195,15 +1003,23 @@ export default function App() {
     applyProjectEdit(updated);
     const current = workspaceRef.current;
     const existing = current.tabs.find(tab => tab.projectId === project.id);
-    if (existing) {
-      setEmptyDirectories(value => ({ ...value, [existing.id]: updated }));
-      selectTab(existing.id);
-    } else {
-      const tab = { ...createWorkspaceTab(current.tabs), title: project.name, projectId: project.id };
-      setWorkspace(value => ({ ...value, tabs: [...value.tabs, tab], activeTabId: tab.id }));
-      setSelectedSessionId(null);
-    }
-    setMultiAgentWorkspaceProjectId(null);
+    const tab = existing ?? { ...createWorkspaceTab(current.tabs), title: project.name, projectId: project.id };
+    const projectSessions = sessionsRef.current.filter(session => {
+      if (session.archivedAt != null || sidebarTerminalIds.includes(session.id)) return false;
+      const ownerId = current.assignments[session.id];
+      const owner = current.tabs.find(item => item.id === ownerId);
+      if (owner?.projectId && owner.id !== tab.id) return false;
+      return (session.projectId ?? resolveSessionDirectory(session.cwd, [project]).id) === project.id;
+    });
+    const recent = recentDeskSession(projectSessions, existing?.lastSessionId, () => true);
+    setEmptyDirectories(value => ({ ...value, [tab.id]: updated }));
+    setWorkspace(value => {
+      const assignments = { ...value.assignments };
+      for (const session of projectSessions) assignments[session.id] = tab.id;
+      return { ...value, tabs: existing ? value.tabs : [...value.tabs, tab], activeTabId: tab.id, assignments };
+    });
+    if (recent) void selectSession(recent.id);
+    else setSelectedSessionId(null);
     setSettingsOpen(false);
   };
 
@@ -1262,7 +1078,7 @@ export default function App() {
         const tab: RightSidebarTab = `terminal:${id}`;
         setOpenRightSidebarTabs(current => current.includes(tab) ? current : [...current, tab]);
         setMountedRightSidebarTabs(current => new Set([...current, tab]));
-        setControlOpen(false); setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
+        setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
         setExtraRightSidebarTab(tab);
         setSidebarMenuOpen(false);
         setLastRightSidebarTab(tab);
@@ -1272,15 +1088,12 @@ export default function App() {
     const nativeChat = isNativeChatSession(session);
     // 立即响应选择；恢复进程的迟到响应不能抢回用户后来选择的会话或工作区。
     setSelectedSessionId(id);
-    if (nativeChat || isStructuredZCodeCli(session, switchRecords)) setMultiAgentWorkspaceProjectId(null);
-    if (retainedSwitchSource(id, switchRecords)) { setMultiAgentWorkspaceProjectId(null); return; }
     if (nativeChat) {
-      setSelectedSessionId(id);
+      setDeferredNativeId(current => current === id ? null : current);
       // 首次挂载由聊天面板异步连接，并在目标面板显示连接状态和错误。
       if (!visitedNativeSessions.includes(id) && session.agentRuntimeKind !== "zcode") return;
     }
     if (isSessionActive(session)) {
-      if (!nativeChat) setSelectedSessionId(id);
       return;
     }
 
@@ -1303,49 +1116,29 @@ export default function App() {
       pendingSessionResumes.current.delete(id);
       setLoadingSessionId(current => current === id ? null : current);
     }
-  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError, switchRecords, visitedNativeSessions]);
+  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError, visitedNativeSessions]);
 
-  const openConversationSession = useCallback((id: string | null, original?: ConversationOriginalSession) => {
-    if (original) {
-      setTranscriptFor(null);
-      setOriginalTranscript(original);
-      return;
+  const restoredDesk = useRef(false);
+  useEffect(() => {
+    if (restoredDesk.current || !sessionsReady) return;
+    restoredDesk.current = true;
+    if (selectedSessionId) return;
+    const recent = rememberedWorkspaceSession(workspace.activeTabId);
+    if (recent) {
+      if (isNativeChatSession(recent) && !isSessionActive(recent)) setDeferredNativeId(recent.id);
+      setSelectedSessionId(recent.id);
     }
-    const session = displaySessions.find(item => item.id === id);
-    if (!session) throw Error("原会话已移除或仍在加载。");
-    setOriginalTranscript(null);
-    setTranscriptFor(session);
-  }, [displaySessions]);
+  }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId]);
 
   useEffect(() => {
     if (UI_PREVIEW) return;
-    let disposed = false;
     const openAutomationSession = (event: Event) => {
       const id = (event as CustomEvent<{ sessionId: string }>).detail?.sessionId;
       if (id) { setSettingsOpen(false); void selectSession(id); }
     };
     window.addEventListener("crewvela-automation-open-session", openAutomationSession);
-    const subscriptions = [
-      listen<{ sessionId: string | null; original?: ConversationOriginalSession }>("crewvela-conversation-open-session", event => {
-        if (disposed || !event.payload) return;
-        try { openConversationSession(event.payload.sessionId, event.payload.original); }
-        catch (error) { showError(`打开原会话失败：${String(error)}`); }
-        const main = getCurrentWindow();
-        void main.show().then(() => main.setFocus())
-          .catch(error => showError(`显示主窗口失败：${String(error)}`));
-      }),
-      listen<{ projectId?: string; target?: CollaborationSettingsTarget }>("crewvela-conversation-open-settings", event => {
-        if (disposed) return;
-        openCollaborationSettings(event.payload?.projectId, event.payload?.target);
-        if (event.payload?.target === "team") {
-          const main = getCurrentWindow();
-          void main.show().then(() => main.setFocus()).catch(error => showError(`显示主窗口失败：${String(error)}`));
-        }
-      }),
-    ];
-    for (const subscription of subscriptions) void subscription.catch(error => { if (!disposed) showError(`协作窗口事件监听失败：${String(error)}`); });
-    return () => { disposed = true; window.removeEventListener("crewvela-automation-open-session", openAutomationSession); for (const subscription of subscriptions) void subscription.then(unlisten => unlisten()).catch(error => console.error("释放协作窗口监听失败：", error)); };
-  }, [openCollaborationSettings, openConversationSession, selectSession, showError]);
+    return () => window.removeEventListener("crewvela-automation-open-session", openAutomationSession);
+  }, [selectSession]);
 
   const renameSession = useCallback(async (session: SessionRecord) => {
     const title = window.prompt("会话标题", session.title)?.trim();
@@ -1547,7 +1340,6 @@ export default function App() {
       setSessions(items => [launched, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(null);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const picked = project?.path ?? await open({
@@ -1588,7 +1380,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `DeepSeek Harness · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1604,7 +1395,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 DeepSeek Harness 会话失败：${String(error)}`);
@@ -1620,7 +1410,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "zcode", providerId: "local-runtime-zcode", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1636,7 +1425,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1652,7 +1440,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "claude_chat", providerId: "local-runtime-claude_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1668,7 +1455,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1685,7 +1471,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "codex_chat", providerId: "local-runtime-codex_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1701,7 +1486,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1718,7 +1502,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "kimi_chat", providerId: "local-runtime-kimi_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1734,7 +1517,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1751,7 +1533,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "opencode_chat", providerId: "local-runtime-opencode_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1767,7 +1548,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1784,7 +1564,6 @@ export default function App() {
       if (project || !sessions.some(item => item.id === id)) setSessions(items => [{ ...PREVIEW_SESSIONS.find(item => item.id === "preview-harness-session")!, id, agentRuntimeKind: "pi_chat", providerId: "local-runtime-pi_chat", providerName: label, title: label, ...(project ? { cwd: project.path, projectId: project.id ?? null, title: `${label} · ${project.name}` } : {}) }, ...items]);
       setSessionTypeFilter("all");
       setSelectedSessionId(id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     }
     const current = sessions.find((session) => session.id === selectedSessionId);
@@ -1800,7 +1579,6 @@ export default function App() {
       setSessions((items) => [created, ...items.filter((item) => item.id !== created.id)]);
       setSessionTypeFilter("all");
       setSelectedSessionId(created.id);
-      setMultiAgentWorkspaceProjectId(null);
       return true;
     } catch (error) {
       showError(`新建 ${label} 会话失败：${String(error)}`);
@@ -1842,7 +1620,6 @@ export default function App() {
           // 创建期间可能切换工作区或会话；不抢占用户的新选择。
           if (nativeViewLocation.current.tabId === workspaceId && nativeViewLocation.current.sessionId === requestedSelection) {
             setSelectedSessionId(target.id);
-            setMultiAgentWorkspaceProjectId(null);
           }
         });
     } catch (error) {
@@ -1853,52 +1630,14 @@ export default function App() {
     }
   }, [isRuntimeEnabled, tabOf, showError]);
 
-  const [endingSwitchId, setEndingSwitchId] = useState<string | null>(null);
-  const endingSwitchRef = useRef(false);
-  const endStaleSwitch = async (item: SessionSwitchRecord) => {
-    if (endingSwitchRef.current) return;
-    endingSwitchRef.current = true;
-    setEndingSwitchId(item.id);
-    try {
-      const updated = UI_PREVIEW ? { ...item, recoveryDismissed: true }
-        : await invoke<SessionSwitchRecord>("session_switch_dismiss_recovery", { id: item.id });
-      setSwitchRecords(current => current.map(record => record.id === updated.id ? updated : record));
-    } catch (error) { showError(`结束接力失败：${String(error)}`); }
-    finally { endingSwitchRef.current = false; setEndingSwitchId(null); }
-  };
-
   const handleSessionSnapshot = useCallback((snapshot: SessionRecord[]) => {
     setSessions(snapshot);
-    setSelectedSessionId((current) => switchSelectionAfterSnapshot(current, snapshot, switchRecords, switchFor?.id ?? null));
-  }, [switchRecords, switchFor]);
+    setSelectedSessionId(current => snapshot.some(session => session.id === current) ? current : null);
+  }, []);
 
   const handleHarnessSessionRecord = useCallback((record: SessionRecord) => {
     setSessions((items) => items.map((item) => item.id === record.id ? record : item));
   }, []);
-
-  const handleSwitchRecord = useCallback((item: SessionSwitchRecord) => {
-    setSwitchRecords((current) => [...current.filter((record) => record.id !== item.id), item]);
-    if (item.state === "queued" && item.targetId) {
-      if (item.preserveSource) setOpenNativeSlots(current => [...new Set([...current, switchSlotId(item.source.id, switchRecords), item.targetId!])]);
-      setWorkspace((current) => ({ ...current, assignments: {
-        ...current.assignments, [item.targetId!]: current.assignments[item.source.id] ?? current.activeTabId,
-      } }));
-      setSelectedSessionId((current) => current === item.source.id || (current === null && (item.targetRuntime === "zcode_cli" || item.targetRuntime === "zcode" || item.targetRuntime === "deepseek_harness" || item.targetRuntime?.endsWith("_chat"))) ? item.targetId : current);
-      if (UI_PREVIEW) {
-        setSessions((current) => [...current.filter((session) => session.id !== item.source.id && session.id !== item.targetId), ...(item.preserveSource ? [{ ...(current.find(session => session.id === item.source.id) ?? item.source), ptyId: null, status: "stopped" as const }] : []), {
-          ...item.source, id: item.targetId!, kind: "terminal", agentRuntimeKind: item.targetRuntime ?? "codex", claudeSessionId: "",
-          providerId: `local-runtime-${item.targetRuntime ?? "codex"}`, providerName: SWITCH_RUNTIME_LABELS[item.targetRuntime ?? "codex"] ?? "Agent", ptyId: 99, yolo: false,
-          status: "running", worktree: null, archivedAt: null,
-        }]);
-      } else { void refreshSessions(); }
-    } else if (item.targetId && item.state !== "cancelled") {
-      if (!UI_PREVIEW) void refreshSessions();
-    } else if (item.state === "cancelled") {
-      setSelectedSessionId(current => current === item.targetId ? item.source.id : current);
-      if (UI_PREVIEW) setSessions((current) => [...current.filter((session) => session.id !== item.targetId && session.id !== item.source.id), item.preserveSource ? { ...item.source, ptyId: null, status: "stopped" } : item.source]);
-      else void refreshSessions();
-    } else if (item.error && !UI_PREVIEW) { void refreshSessions(); }
-  }, [refreshSessions, switchRecords]);
 
   const rememberRightSidebarTab = useCallback((tab: RightSidebarTab) => {
     setLastRightSidebarTab(tab);
@@ -1920,23 +1659,10 @@ export default function App() {
     });
   }, []);
 
-  const handleControlSurfaceChange = useCallback((surface: ControlSurface) => {
-    setControlSurface(surface);
-    const current = activeRightSidebarTabRef.current;
-    const tab: RightSidebarTab = current && sidebarTabKind(current) === "multi_agent" ? current : "multi_agent";
-    setLastRightSidebarTab(tab);
-    try {
-      window.localStorage.setItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY, sidebarTabKind(tab));
-    } catch {
-      // 当前窗口仍可继续切换。
-    }
-  }, []);
-
   const closeRightSidebar = useCallback(() => {
     setExtraRightSidebarTab(null);
     setSidebarMenuOpen(false);
     setSidebarMaximized(false);
-    setControlOpen(false);
     setGitOpen(false);
     setFilesOpen(false);
     setBrowserOpen(false);
@@ -2031,7 +1757,6 @@ export default function App() {
 
   const selectRightSidebarTab = useCallback(
     async (tab: RightSidebarTab) => {
-      if (sidebarTabKind(tab) === "multi_agent") tab = "multi_agent";
       if (tab === "files" && !workspaceRootRef.current) {
         showError("请先打开一个工作区");
         return;
@@ -2042,38 +1767,15 @@ export default function App() {
       rememberRightSidebarTab(tab);
       mountRightSidebarTab(tab);
       if (tab.includes(":") && !tab.startsWith("terminal:")) {
-        setControlOpen(false); setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
+        setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
         setExtraRightSidebarTab(tab);
         return;
       }
-      if (tab === "start" || tab === "bots" || tab === "changes" || tab.startsWith("terminal:")) {
-        setControlOpen(false); setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
+      if (tab === "start" || tab === "changes" || tab.startsWith("terminal:")) {
+        setGitOpen(false); setFilesOpen(false); setBrowserOpen(false);
         setExtraRightSidebarTab(tab);
-        if (tab === "bots") void reloadBots();
         return;
       }
-    if (tab === "multi_agent") {
-      const surface: ControlSurface = "multi_agent";
-      saveControlSurface(surface);
-      setControlSurface(surface);
-      setGitOpen(false);
-      setFilesOpen(false);
-      setBrowserOpen(false);
-      if (controlDetached && !UI_PREVIEW) {
-        try {
-          await invoke("dock_control_window");
-        } catch (error) {
-          showError(`停靠总控窗口失败：${String(error)}`);
-          return;
-        }
-      }
-      setControlDetached(false);
-      setControlOpen(true);
-      setSidebarMaximized(true);
-      return;
-    }
-    setControlOpen(false);
-    setControlDetached(false);
     if (tab === "files") {
       setGitOpen(false);
       setFilesOpen(true);
@@ -2090,21 +1792,10 @@ export default function App() {
       setBrowserOpen(false);
       setGitOpen(true);
     },
-    [controlDetached, mountRightSidebarTab, rememberRightSidebarTab, reloadBots, showError],
+    [mountRightSidebarTab, rememberRightSidebarTab, showError],
   );
 
-  const collaborationTabActive = sidebarTabKind(activeRightSidebarTab ?? "") === "multi_agent";
-  const collaborationOverviewOpen = sidebarMaximized && collaborationTabActive;
-  const toggleSidebarMaximized = useCallback(() => {
-    focusSidebarModeButton.current = collaborationTabActive;
-    setSidebarMaximized(value => !value);
-  }, [collaborationTabActive]);
-  const sidebarModeButtonRef = useCallback((button: HTMLButtonElement | null) => {
-    if (button && focusSidebarModeButton.current) {
-      focusSidebarModeButton.current = false;
-      button.focus();
-    }
-  }, []);
+  const toggleSidebarMaximized = useCallback(() => setSidebarMaximized(value => !value), []);
 
   useEffect(() => {
     if (activeRightSidebarTab) mountRightSidebarTab(activeRightSidebarTab);
@@ -2180,18 +1871,6 @@ export default function App() {
     };
   }, [selectRightSidebarTab, showError]);
 
-  const detachControl = useCallback(async () => {
-    try {
-      await invoke("open_control_window");
-      setControlDetached(true);
-      setControlOpen(false);
-      setExtraRightSidebarTab(null);
-    } catch (error) {
-      showError(`分离总控窗口失败：${String(error)}`);
-    }
-  }, [showError]);
-
-
   // 按 provider 汇总的累计 token（设置页 provider 卡片展示）。
   const usageByProvider = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -2213,15 +1892,13 @@ export default function App() {
     selectedSessionId === null
       ? null
       : (sessions.find((session) => session.id === selectedSessionId) ?? null);
-  const selectedRelaySource = selectedSession ? retainedSwitchSource(selectedSession.id, switchRecords) : null;
-  const mainTerminalHidden = backgroundOnlyGrid || !!multiAgentWorkspaceProjectId || !!selectedRelaySource
-    || !!(selectedSession && (isNativeChatSession(selectedSession) || isStructuredZCodeCli(selectedSession, switchRecords)));
-  const nativeTabs = nativeChatTabSessions(tabSessions.filter(isNativeChatSession), orderedNativeChatSlots(openNativeSlots, nativeTabOrders[workspace.activeTabId]), id => switchSlotId(id, switchRecords));
+  const mainTerminalHidden = Boolean(selectedSession && isNativeChatSession(selectedSession));
+  const nativeTabs = nativeChatTabSessions(tabSessions.filter(isNativeChatSession), orderedNativeChatSlots(openNativeSlots, nativeTabOrders[workspace.activeTabId]));
   const reorderNativeTab = (source: string, target: string, after: boolean) => {
     const workspaceId = workspace.activeTabId;
     const next = { ...nativeTabOrders, [workspaceId]: reorderNativeChatSlots(
-      nativeTabOrders[workspaceId] ?? [], nativeTabs.map(item => switchSlotId(item.id, switchRecords)),
-      switchSlotId(source, switchRecords), switchSlotId(target, switchRecords), after) };
+      nativeTabOrders[workspaceId] ?? [], nativeTabs.map(item => item.id),
+      source, target, after) };
     try {
       saveNativeChatTabOrders(next, window.localStorage);
       setNativeTabOrders(next);
@@ -2230,8 +1907,7 @@ export default function App() {
   };
   const nativeToolbarSource = selectedSession && isNativeChatSession(selectedSession) ? selectedSession : nativeTabs[0];
   const closeNativeTab = (id: string) => {
-    const slot = switchSlotId(id, switchRecords);
-    setOpenNativeSlots(current => current.filter(item => item !== slot));
+    setOpenNativeSlots(current => current.filter(item => item !== id));
     if (selectedSessionId === id) {
       const index = nativeTabs.findIndex(item => item.id === id);
       const remaining = nativeTabs.filter(item => item.id !== id);
@@ -2247,19 +1923,18 @@ export default function App() {
     ? selectedSession.projectId ?? workspaceProjectId : workspaceProjectId;
   const projectResumeSessions = useMemo(() => {
     const latest = new Map<string, SessionRecord>();
-    for (const session of displaySessions) {
+    for (const session of sessions) {
       if (!session.projectId || session.archivedAt || session.retiredAgentRuntime) continue;
       const previous = latest.get(session.projectId);
       if (!previous || session.updatedAt > previous.updatedAt) latest.set(session.projectId, session);
     }
     return latest;
-  }, [displaySessions]);
+  }, [sessions]);
   const browseProjectService = (url: string) => {
     setSettingsOpen(false);
     window.dispatchEvent(new CustomEvent("crewvela:browse", { detail: { url } }));
   };
-  usePtyPolling(handleSessionSnapshot, !UI_PREVIEW && (openRightSidebarTabs.some(tab => tab.startsWith("terminal:"))
-    || Object.keys(collaborationTerminalIds).length > 0));
+  usePtyPolling(handleSessionSnapshot, !UI_PREVIEW && openRightSidebarTabs.some(tab => tab.startsWith("terminal:")));
   const launchWorkspaceTerminal = async (shell: TerminalShell, cwd: string, projectId?: string) => {
     if (sidebarTerminalLaunchRef.current) return;
     sidebarTerminalLaunchRef.current = true;
@@ -2279,12 +1954,8 @@ export default function App() {
     }
   };
   const openSidebarTool = async (tool: SidebarTool) => {
-    if (tool === "bots") {
-      await selectRightSidebarTab("bots");
-      return;
-    }
     if (!isTerminalShell(tool)) {
-      await selectRightSidebarTab(tool === "multi_agent" || tool === "changes" ? tool : `${tool}:${crypto.randomUUID()}`);
+      await selectRightSidebarTab(tool === "changes" ? tool : `${tool}:${crypto.randomUUID()}`);
       return;
     }
     if (!activeWorkspaceRoot) { showError("请先打开一个工作区"); return; }
@@ -2327,16 +1998,7 @@ export default function App() {
     return true;
   };
   const workspaceToolHost = {
-    sessions, projects, theme, preview: UI_PREVIEW, terminalByRoot: collaborationTerminalIds,
-    launchTerminal: async (root: string) => {
-      const launched = await launchWorkspaceTerminal(terminalShells()[0], root);
-      if (launched) setCollaborationTerminalIds(current => ({ ...current, [root]: launched.id }));
-    },
-    closeTerminal: async (root: string, sessionId: string) => {
-      if (!await closeSidebarResource(`terminal:${sessionId}`)) return;
-      setCollaborationTerminalIds(current => Object.fromEntries(Object.entries(current)
-        .filter(([cwd, id]) => cwd !== root || id !== sessionId)));
-    },
+    sessions, projects, theme, preview: UI_PREVIEW,
   };
 
   // 渲染层回调（useCallback 保持引用稳定，配合 memo 组件跳过重渲染）。
@@ -2346,7 +2008,7 @@ export default function App() {
     [openSettingsSection],
   );
   const openRuntimeSettings = useCallback(
-    () => openSettingsSection("generalSettings"),
+    () => openSettingsSection("runtimes"),
     [openSettingsSection],
   );
   const openAttentionSession = useCallback((session: SessionRecord, kind: AttentionKind) => {
@@ -2385,9 +2047,9 @@ export default function App() {
   const focusFirstLiveSession = useCallback(
     () =>
       setSelectedSessionId(
-        (current) => current ?? foregroundLiveSessions[0]?.id ?? null,
+        (current) => current ?? liveSessions[0]?.id ?? null,
       ),
-    [foregroundLiveSessions],
+    [liveSessions],
   );
   const clearSelectedSession = useCallback(
     () => setSelectedSessionId(null),
@@ -2402,14 +2064,6 @@ export default function App() {
     () => setSidebarCollapsed((current) => !current),
     [],
   );
-  const toggleWorkspaceSidebar = useCallback(() => {
-    if (collaborationOverviewOpen) {
-      setSidebarMaximized(false);
-      setSidebarCollapsed(false);
-    } else {
-      toggleSidebar();
-    }
-  }, [collaborationOverviewOpen, toggleSidebar]);
   const toggleRightSidebar = useCallback(() => {
     if (rightSidebarOpen) closeRightSidebar();
     else void selectRightSidebarTab(openRightSidebarTabs.includes(lastRightSidebarTab) ? lastRightSidebarTab : "start");
@@ -2438,27 +2092,27 @@ export default function App() {
     [],
   );
 
-  const nativeSessionView = Boolean(multiAgentWorkspaceProjectId || (selectedSession && isNativeChatSession(selectedSession)));
+  const nativeSessionView = Boolean((selectedSession && isNativeChatSession(selectedSession)));
   const viewMenu: AppViewMenuProps = {
-    leftSidebarVisible: !sidebarCollapsed && !collaborationOverviewOpen,
+    leftSidebarVisible: !sidebarCollapsed,
     rightSidebarVisible: rightSidebarOpen,
-    activePanel: activeRightSidebarTab && activeRightSidebarTab !== "bots" && sidebarTabKind(activeRightSidebarTab) !== "start" ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
+    activePanel: activeRightSidebarTab && sidebarTabKind(activeRightSidebarTab) !== "start" ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
     filesAvailable: Boolean(activeWorkspaceRoot),
     terminalAvailable: Boolean(activeWorkspaceRoot || existingViewPanel("terminal", openRightSidebarTabs, activeRightSidebarTab, lastRightSidebarTab)),
     focused: selectedSessionId !== null,
-    canFocus: !nativeSessionView && foregroundLiveSessions.some(isPtySession),
+    canFocus: !nativeSessionView && liveSessions.some(isPtySession),
     canOverview: !nativeSessionView,
     fullscreen: windowFullscreen.fullscreen,
     fullscreenPending: windowFullscreen.pending,
     fullscreenAvailable: windowFullscreen.available,
     onToggleLeft: () => {
-      toggleWorkspaceSidebar();
+      toggleSidebar();
       requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('button[aria-label="更多工具"]')?.focus());
     },
     onToggleRight: toggleRightSidebar,
     onPanel: openViewPanel,
     onFocus: () => setSelectedSessionId(current => {
-      const terminals = foregroundLiveSessions.filter(isPtySession);
+      const terminals = liveSessions.filter(isPtySession);
       return terminals.some(session => session.id === current) ? current : terminals[0]?.id ?? null;
     }),
     onOverview: clearSelectedSession,
@@ -2468,8 +2122,7 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
-      data-bot-mode={collaborationOverviewOpen || undefined}
+      className={`app-shell session-desk-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
       style={appShellStyle}
     >
       <MemoAppSidebar
@@ -2492,10 +2145,6 @@ export default function App() {
         onDeleteSession={deleteSession}
         onArchiveSession={archiveSession}
         onViewTranscript={setTranscriptFor}
-        onSwitchAgent={openSwitch}
-        sourceHistory={sourceHistory}
-        logicalSessionId={logicalSessionId}
-        onRelayDetails={openRelayDetails}
         onNewClaudeSession={openNewSessionDialog}
         onOpenDeepSeekHarness={() => startAgentSession("deepseek_harness")}
         onOpenClaudeChat={() => startAgentSession("claude_chat")}
@@ -2536,7 +2185,7 @@ export default function App() {
         onDeleteProject={handleDeleteProject}
         onArchiveProjectSessions={archiveProjectSessions}
         viewFocused={selectedSessionId !== null}
-        viewSwitchDisabled={foregroundLiveSessions.length === 0 && !(selectedSession && isBackgroundChatHost(selectedSession))}
+        viewSwitchDisabled={liveSessions.length === 0}
         onFocusView={focusFirstLiveSession}
         onOverviewView={clearSelectedSession}
         stopAllDisabled={liveSessions.length === 0}
@@ -2548,7 +2197,6 @@ export default function App() {
         onOpenAttentionSession={openAttentionSession}
         viewMenu={viewMenu}
       />
-      <div className="communication-sidebar-hint"><CommunicationDiscoveryHint suppressed={Boolean(guideRequest) || settingsOpen} projectId={multiAgentWorkspaceProjectId ?? undefined} /></div>
       {!sidebarCollapsed && (
         <div
           className="left-sidebar-resizer"
@@ -2572,16 +2220,15 @@ export default function App() {
           <strong>新用户隔离测试</strong><span>仅使用测试数据；真实 Agent、账号与全局集成操作已停用。</span><code title={testProfile.dataDir}>{testProfile.dataDir}</code>
         </aside>}
         <MemoWorkspaceTabs
-          canClose={sessionsReady && switchRecordsReady}
+          canClose={sessionsReady}
           tabs={workspace.tabs}
           activeTabId={workspace.activeTabId}
           onSelect={selectTab}
           onAdd={addTab}
           onClose={closeTab}
           onRename={renameTab}
-          sidebarCollapsed={sidebarCollapsed || collaborationOverviewOpen}
-          onToggleSidebar={toggleWorkspaceSidebar}
-          onOpenSettings={collaborationOverviewOpen ? openGeneralSettings : undefined}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebar}
           rightSidebarOpen={rightSidebarOpen}
           onToggleRightSidebar={toggleRightSidebar}
           viewMenu={viewMenu}
@@ -2596,73 +2243,46 @@ export default function App() {
             .join(" ")}
         >
           <div className="main">
-            <div className={`main-workspace${guideRequest ? " communication-guide-open" : ""}`} style={rightSidebarStyle}>
+            <div className="main-workspace" style={rightSidebarStyle}>
               <div className="terminal-wrap">
-                {!multiAgentWorkspaceProjectId && selectedSession && isNativeChatSession(selectedSession) && <NativeChatTabs
+                {selectedSession && <header className="desk-session-heading">
+                  <ClockCounterClockwiseIcon size={24} aria-hidden="true" />
+                  <div><h1>{sessionDisplayTitle(selectedSession)}</h1>
+                    <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {selectedSession.agentRuntimeKind ? RUNTIME_LABELS[selectedSession.agentRuntimeKind] : selectedSession.providerName}</p>
+                  </div>
+                </header>}
+                {selectedSession && isNativeChatSession(selectedSession) && <NativeChatTabs
                   key={workspace.activeTabId} sessions={nativeTabs} selectedId={selectedSessionId} creating={switchingNativeAgent}
                   onReorder={reorderNativeTab} orderError={nativeTabOrderError}
                   canCreate={Boolean(nativeToolbarSource)}
                   enabledAgents={{ deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }}
-                  onSelect={id => { if (UI_PREVIEW) { setSelectedSessionId(id); setMultiAgentWorkspaceProjectId(null); } else void selectSession(id); }}
-                  onClose={closeNativeTab} onCreate={kind => { if (nativeToolbarSource) void switchNativeAgent(nativeToolbarSource, kind); }}
-                  onHandoff={selectedSession && isNativeChatSession(selectedSession) && !selectedRelaySource ? () => openSwitch(selectedSession) : undefined} />}
-                {!multiAgentWorkspaceProjectId && selectedSession && selectedRelaySource && <div className="native-agent-view"><HandoffSourceView
-                  session={selectedSession} record={selectedRelaySource} target={sessions.find(item => item.id === selectedRelaySource.targetId)} preview={UI_PREVIEW}
-                  onSelectTarget={() => { if (selectedRelaySource.targetId) void selectSession(selectedRelaySource.targetId); }} onDetails={() => openRelayDetails(selectedSession)} onRecord={handleSwitchRecord}
-                /></div>}
-                {!multiAgentWorkspaceProjectId && sessionsReady && switchRecordsReady && switchRecords.filter(item => switchRecoveryInWorkspace(item, workspace.assignments, switchRecords, workspace.activeTabId)).map(item => {
-                  const kind = switchRecoveryKind(item, sessions, [...sessions, ...archivedSessions]);
-                  if (!kind) return null;
-                  return <div key={item.id} className="session-switch-recovery" role="status">
-                    <button className="btn secondary" onClick={() => { setSwitchDraft(item); setSwitchFor(item.source); }}>{kind === "target-missing" ? "接力目标已不存在" : kind === "target-archived" ? "接力目标已归档" : "接力中断待处理"}：{item.source.title}</button>
-                    {kind !== "interrupted" && <button className="btn secondary" disabled={endingSwitchId !== null} title="结束此条失效接力提醒，保留历史，不恢复或启动会话" onClick={() => void endStaleSwitch(item)}>{endingSwitchId === item.id ? "正在结束…" : "结束接力"}</button>}
-                  </div>;
-                })}
-                {sessions.filter(item => !retainedSwitchSource(item.id, switchRecords) && (isNativeChatSession(item) || isStructuredZCodeCli(item, switchRecords)) && (visitedNativeSessions.includes(item.id) || isStructuredZCodeCli(item, switchRecords) || selectedSessionId === item.id)).map(item => {
-                  const active = !multiAgentWorkspaceProjectId && selectedSessionId === item.id;
-                  const props = { managedToolbar: true, session: item, preview: UI_PREVIEW, onSessionRecord: handleHarnessSessionRecord, active, switching: switchingNativeAgent, onHandoffAgent: () => openSwitch(item), onSwitchCli: isStructuredZCodeCli(item, switchRecords) ? () => openSwitch(item) : undefined, enabledAgents: { deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }, onSwitchAgent: isStructuredZCodeCli(item, switchRecords) ? undefined : (kind: NativeAgentKind) => void switchNativeAgent(item, kind) };
+                  onSelect={id => { if (UI_PREVIEW) { setSelectedSessionId(id); } else void selectSession(id); }}
+                  onClose={closeNativeTab} onCreate={kind => { if (nativeToolbarSource) void switchNativeAgent(nativeToolbarSource, kind); }} />}
+                {sessions.filter(item => item.id !== deferredNativeId && isNativeChatSession(item) && (visitedNativeSessions.includes(item.id) || selectedSessionId === item.id)).map(item => {
+                  const active = selectedSessionId === item.id;
+                  const props = { managedToolbar: true, session: item, preview: UI_PREVIEW, onSessionRecord: handleHarnessSessionRecord, active, switching: switchingNativeAgent, enabledAgents: { deepseek_harness: isRuntimeEnabled("deepseek_harness"), claude_chat: isRuntimeEnabled("claude_chat"), codex_chat: isRuntimeEnabled("codex_chat"), kimi_chat: isRuntimeEnabled("kimi_chat"), opencode_chat: isRuntimeEnabled("opencode_chat"), pi_chat: isRuntimeEnabled("pi_chat"), zcode: isRuntimeEnabled("zcode") }, onSwitchAgent: (kind: NativeAgentKind) => void switchNativeAgent(item, kind) };
                   return <div key={item.id} className="native-agent-view" hidden={!active}>{isStandaloneHarnessSession(item) ? <DeepSeekHarnessChat {...props} /> : isStandaloneClaudeChatSession(item) ? <ClaudeChat {...props} /> : isStandaloneCodexChatSession(item) ? <CodexChat {...props} /> : isStandaloneKimiChatSession(item) ? <KimiChat {...props} /> : isStandaloneOpenCodeChatSession(item) ? <OpenCodeChat {...props} /> : isStandalonePiChatSession(item) ? <PiChat {...props} /> : <ZCodeChat {...props} />}</div>;
                 })}
-                {multiAgentWorkspaceProjectId && (
-                  <MultiAgentWorkspace
-                    projectId={multiAgentWorkspaceProjectId}
-                    sessions={sessions.filter(item => !sidebarTerminalIds.includes(item.id))}
-                    theme={theme}
-                    terminalTransparent={
-                      appearance.terminalTransparent === true
-                    }
-                    communicationMotion={!settingsOpen && appearance.communicationMotion === true}
-                    onSessionsChange={handleSessionSnapshot}
-                    onCloseSession={closeSessionById}
-                    onClose={() => setMultiAgentWorkspaceProjectId(null)}
-                  />
-                )}
                 {anyLivePtySessions && (
                   <div className="main-terminal-host" hidden={mainTerminalHidden}>
                     <MemoMultiTerminal
-                      sessions={displaySessions.filter(item => !sidebarTerminalIds.includes(item.id))}
+                      sessions={sessions.filter(item => !sidebarTerminalIds.includes(item.id))}
                       selectedSessionId={selectedSessionId}
                       theme={theme}
                       terminalTransparent={
                         appearance.terminalTransparent === true
                       }
-                      communicationMotion={!mainTerminalHidden && !settingsOpen && appearance.communicationMotion === true}
                       preview={UI_PREVIEW}
                       hiddenSessionIds={hiddenSessionIds}
                       onClose={closeSessionById}
                       onToggleMaximize={toggleMaximizeSession}
                       onSessionsChange={handleSessionSnapshot}
                       onOpenFile={openTerminalFile}
-                      switchRecords={switchRecords}
-                      onSwitchAgent={openSwitch}
-                      onViewSourceHistory={setTranscriptFor}
-                      onRelayDetails={openRelayDetails}
-                      onSwitchRecord={handleSwitchRecord}
                     />
                   </div>
                 )}
-                {!multiAgentWorkspaceProjectId && selectedSession &&
-                !selectedRelaySource && !isNativeChatSession(selectedSession) && !isStructuredZCodeCli(selectedSession, switchRecords) && selectedSession.ptyId === null ? (
+                {selectedSession &&
+                (selectedSession.id === deferredNativeId || (!isNativeChatSession(selectedSession) && selectedSession.ptyId === null)) ? (
                   <div className="session-placeholder">
                     <h2>{selectedSession.title}</h2>
                     <p>{selectedSession.retiredAgentRuntime || isRetiredRuntime(selectedSession.agentRuntimeKind)
@@ -2674,13 +2294,15 @@ export default function App() {
                     >
                       {t("恢复会话")}
                     </button>}
+                    {canReadSessionTranscript(selectedSession) && <button className="btn secondary"
+                      onClick={() => setTranscriptFor(selectedSession)}>{t("查看历史记录")}</button>}
                     {selectedSession.lastError && (
                       <pre className="session-error">
                         {selectedSession.lastError}
                       </pre>
                     )}
                   </div>
-                ) : !multiAgentWorkspaceProjectId && !selectedSession &&
+                ) : !selectedSession &&
                   !tabHasWorkspaceTerminal ? (
                   <EmptyWorkspaceLauncher
                     key={workspace.activeTabId}
@@ -2694,18 +2316,6 @@ export default function App() {
                   />
                 ) : null}
               </div>
-              {guideRequest && <CommunicationGuide key={guideRequest.nonce} initialScope={guideRequest.scope} initialProjectId={guideRequest.projectId}
-                sessions={communicationSessions(sessions)} selectedSessionId={selectedSessionId} preview={UI_PREVIEW} hidden={settingsOpen}
-                sessionName={(id) => displaySessions.find(item => item.id === id)?.title}
-                onOpenSession={(id) => { setGuideRequest(null); void selectSession(id); }}
-                onOpenCollaboration={(projectId) => {
-                  setCollaborationInitialProjectId(projectId); setCollaborationSettingsRequest(undefined);
-                  setCollaborationInitialTab("overview"); setCollaborationDiagnosticGlobal(false); setSettingsTarget("collaboration"); setSettingsOpen(true);
-                }}
-                onClose={() => setGuideRequest(null)} onDiagnostics={(projectId, scope) => {
-                  setCollaborationInitialProjectId(projectId);
-                  setCollaborationSettingsRequest(undefined); setCollaborationInitialTab(scope === "project" && !projectId ? "overview" : "diagnostics"); setCollaborationDiagnosticGlobal(scope === "sessions"); setSettingsTarget("collaboration"); setSettingsOpen(true);
-                }} />}
               {(activeRightSidebarTab || mountedRightSidebarTabs.size > 0) && (
                 <>
                 {activeRightSidebarTab && !sidebarMaximized && (
@@ -2719,7 +2329,7 @@ export default function App() {
                           ? "调整源代码控制侧栏宽度"
                           : sidebarTabKind(activeRightSidebarTab ?? "") === "browser"
                             ? "调整浏览器侧栏宽度"
-                            : "调整总控侧栏宽度"
+                            : "调整右侧栏宽度"
                     }
                     aria-orientation="vertical"
                     aria-valuemin={0}
@@ -2739,19 +2349,18 @@ export default function App() {
                   aria-label={t("右侧栏")}
                   aria-hidden={!activeRightSidebarTab}
                 >
-                  {!collaborationOverviewOpen && <RightSidebarActivityBar
+                  <RightSidebarActivityBar
                     activeTab={activeRightSidebarTab ?? lastRightSidebarTab}
                     onSelect={(tab) => void selectRightSidebarTab(tab)}
-                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "bots" ? "Bots" : id === "changes" ? t("改动") : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : sidebarTabKind(id ?? "") === "multi_agent" ? t("多智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
+                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "changes" ? t("改动") : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
                     onCloseTab={tab => void closeSidebarResource(tab)}
                     maximized={sidebarMaximized}
                     onToggleMaximize={toggleSidebarMaximized}
-                    modeButtonRef={sidebarModeButtonRef}
                     menuOpen={sidebarMenuOpen}
                     onMenuChange={setSidebarMenuOpen}
                     onOpenTool={tool => void openSidebarTool(tool)}
                     hasWorkspace={!!activeWorkspaceRoot}
-                  />}
+                  />
                   <WorkspaceToolContext.Provider value={workspaceToolHost}>
                   <div className="unified-right-sidebar-content">
                     {activeRightSidebarTab === "start" && (
@@ -2765,19 +2374,6 @@ export default function App() {
                         onOpenAppearanceSettings={() => openSettingsSection("appearance")}
                       />
                     )}
-                    {mountedRightSidebarTabs.has("bots") && (
-                      <div className={`right-sidebar-panel${activeRightSidebarTab === "bots" ? " active" : ""}`}>
-                        <BotAvatarThemeContext.Provider value={botsController.workspace.preferences.avatarTheme ?? defaultBotAvatarTheme}>
-                          <BotsWorkspace controller={botsController} projects={activeProjects} preferredProjectId={activeProjectId}
-                            isRuntimeEnabled={isRuntimeEnabled} onOpenSettings={() => openSettingsSection("bots")}
-                            onOpenProject={project => {
-                              const [linked] = project.collaborationProjectIds ?? [];
-                              if (linked) openCollaborationSettings(linked);
-                              else openSettingsSection("projectManagement");
-                            }} />
-                        </BotAvatarThemeContext.Provider>
-                      </div>
-                    )}
                     {sidebarTerminalIds.map(id => {
                       const tab: RightSidebarTab = `terminal:${id}`;
                       const session = sessions.find(item => item.id === id);
@@ -2787,35 +2383,10 @@ export default function App() {
                           active={activeRightSidebarTab === tab} onClose={() => void closeSidebarResource(tab)} />
                       </div>;
                     })}
-                    {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "multi_agent").map(tab => (
-                      <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        <MemoControlSidebar
-                        providers={[]}
-                        open
-                        projectOverview={collaborationOverviewOpen && activeRightSidebarTab === tab}
-                        onReturnToSidebar={collaborationOverviewOpen && activeRightSidebarTab === tab ? toggleSidebarMaximized : undefined}
-                        modeButtonRef={sidebarModeButtonRef}
-                        active={!guideRequest && activeRightSidebarTab === tab && (tab !== "multi_agent" || !controlDetached)}
-                        variant="docked"
-                        sessions={sessions}
-                        defaultCwd={activeWorkspaceRoot}
-                        quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
-                        onOpenQuickSettings={() => openSettingsSection("quickCommands")}
-                        onClose={closeRightSidebar}
-                        onDetach={detachControl}
-                        onSessionsChange={handleSessionSnapshot}
-                        isolatedSurface={tab !== "multi_agent"}
-                        initialSurface={tab === "multi_agent" ? controlSurface : "multi_agent"}
-                        onSurfaceChange={tab === "multi_agent" ? handleControlSurfaceChange : undefined}
-                        onOpenSession={openConversationSession}
-                        onOpenProjectSettings={openCollaborationSettings}
-                      />
-                      </div>
-                    ))}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "git").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <WorkspaceToolPanel tool="git" root={activeWorkspaceRoot}
-                          active={!guideRequest && activeRightSidebarTab === tab} onClose={closeRightSidebar} />
+                          active={activeRightSidebarTab === tab} onClose={closeRightSidebar} />
                       </div>
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "files").map(tab => {
@@ -2826,7 +2397,7 @@ export default function App() {
                           <WorkspaceToolPanel tool="files"
                             root={target?.cwd ?? activeWorkspaceRoot}
                             openFile={target?.entry}
-                            active={!guideRequest && activeRightSidebarTab === tab}
+                            active={activeRightSidebarTab === tab}
                           />
                         </div>
                       );
@@ -2834,14 +2405,14 @@ export default function App() {
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <WorkspaceToolPanel tool="browser" root={null} browserId={tab === "browser" ? undefined : tab.slice(8)}
-                          active={!guideRequest && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
+                          active={activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
                     {mountedRightSidebarTabs.has("changes") && (
                       <div className={`right-sidebar-panel${activeRightSidebarTab === "changes" ? " active" : ""}`}>
-                        <div className="team-workspace-tool-content team-workspace-tool-changes">
+                        <div className="workspace-tool-content workspace-tool-changes">
                           <WorkspaceToolPanel tool="changes" root={activeWorkspaceRoot}
-                            active={!guideRequest && activeRightSidebarTab === "changes"} />
+                            active={activeRightSidebarTab === "changes"} />
                         </div>
                       </div>
                     )}
@@ -2871,18 +2442,14 @@ export default function App() {
             if (started) setCliLaunchRequest(null);
             return started;
           }} />}
-          {switchFor && <SessionSwitchDialog source={switchFor} initialTarget={switchTarget} sourcePosition={Math.max(0, displaySessions.findIndex((session) => session.id === switchFor.id))} record={switchRecords.find(item => item.source.id === switchFor.id && item.codexDelivery && item.state === "queued") ?? switchDraft} preview={UI_PREVIEW} onRecord={handleSwitchRecord} onClose={() => setSwitchFor(null)} />}
-          {originalTranscript ? <TranscriptViewer key={originalTranscript.runId} original={originalTranscript} onClose={() => setOriginalTranscript(null)} /> : transcriptFor && (
+          {transcriptFor && (
             <TranscriptViewer
               session={transcriptFor}
-              relayHistory={switchRecords.some((item) => item.source.id === transcriptFor.id)}
-              preview={UI_PREVIEW && switchRecords.some((item) => item.source.id === transcriptFor.id)}
               onClose={() => setTranscriptFor(null)}
             />
           )}
           {settingsOpen && (
             <SettingsDialog
-              botsController={botsController}
               quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
               onSessionsChange={handleSessionSnapshot}
               sessions={sessions}
@@ -2895,7 +2462,6 @@ export default function App() {
                 onChanged: applyProjectEdit,
                 onOpen: openProjectWorkspace,
                 onBrowse: browseProjectService,
-                onOpenCollaboration: id => { setMultiAgentWorkspaceProjectId(id); setSettingsOpen(false); },
               }}
               appearance={appearance}
               resolvedAppearanceTheme={resolvedAppearanceTheme}
@@ -2912,10 +2478,6 @@ export default function App() {
                 setTranscriptFor(session);
               }}
               initialSection={settingsTarget}
-              initialCollaborationTab={collaborationInitialTab}
-              initialCollaborationDiagnosticGlobal={collaborationDiagnosticGlobal}
-              initialCollaborationProjectId={collaborationInitialProjectId}
-              initialCollaborationSettingsRequest={collaborationSettingsRequest}
               onClose={() => setSettingsOpen(false)}
             />
           )}

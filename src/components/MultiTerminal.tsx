@@ -3,18 +3,14 @@ import { useEffect, useState } from "react";
 import { usePtyPolling } from "../ptyPolling";
 import { TerminalPane } from "./TerminalPane";
 import type { AppTheme, SessionRecord } from "../types";
-import { retainedSwitchSource, sessionSwitchReason, switchSlotId, switchedHistory, type SessionSwitchRecord } from "../sessionSwitch";
-import { HandoffSourceView } from "./HandoffSourceView";
-import { isNativeChatSession, isPtySession, isWorkspaceTerminal } from "../sessionCapabilities";
+import { isPtySession } from "../sessionCapabilities";
 import { isCliRuntime } from "../runtimeLaunch";
-import { TerminalCommunicationMotion } from "./TerminalCommunicationMotion";
 
 interface Props {
   sessions: SessionRecord[];
   selectedSessionId: string | null;
   theme: AppTheme;
   terminalTransparent?: boolean;
-  communicationMotion?: boolean;
   preview?: boolean;
   /** 非当前页签的会话：保持挂载（保住 xterm 缓冲与轮询），仅视觉上隐藏 */
   hiddenSessionIds?: ReadonlySet<string>;
@@ -22,11 +18,6 @@ interface Props {
   onToggleMaximize: (id: string) => void;
   onSessionsChange: (sessions: SessionRecord[]) => void;
   onOpenFile?: (cwd: string, path: string) => void;
-  switchRecords?: SessionSwitchRecord[];
-  onSwitchAgent?: (session: SessionRecord) => void;
-  onViewSourceHistory?: (session: SessionRecord) => void;
-  onRelayDetails?: (session: SessionRecord) => void;
-  onSwitchRecord?: (record: SessionSwitchRecord) => void;
 }
 
 /** N → 网格列数：cols = ceil(sqrt(N))，rows = ceil(N/cols) 由 CSS 自动换行 */
@@ -40,18 +31,12 @@ export function MultiTerminal({
   selectedSessionId,
   theme,
   terminalTransparent = false,
-  communicationMotion = false,
   preview = false,
   hiddenSessionIds,
   onClose,
   onToggleMaximize,
   onSessionsChange,
   onOpenFile,
-  switchRecords = [],
-  onSwitchAgent,
-  onViewSourceHistory,
-  onRelayDetails,
-  onSwitchRecord,
 }: Props) {
   const [slotIds, setSlotIds] = useState<string[]>([]);
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -85,8 +70,8 @@ export function MultiTerminal({
   useEffect(() => {
     setSlotIds((current) => {
       const liveIds = new Set(sessions
-        .filter(session => isWorkspaceTerminal(session, selectedSessionId) || (!isNativeChatSession(session) && retainedSwitchSource(session.id, switchRecords)))
-        .map(session => switchSlotId(session.id, switchRecords)));
+        .filter(isPtySession)
+        .map(session => session.id));
       const next = current.filter((id) => liveIds.has(id));
       const nextIds = new Set(next);
       for (const slotId of liveIds) {
@@ -96,30 +81,20 @@ export function MultiTerminal({
         ? current
         : next;
     });
-  }, [sessions, switchRecords, selectedSessionId]);
+  }, [sessions]);
 
   const visibleCount = hiddenSessionIds
-    ? slotIds.filter((id) => !hiddenSessionIds.has(sessions.find((session) => switchSlotId(session.id, switchRecords) === id)?.id ?? id)).length
+    ? slotIds.filter((id) => !hiddenSessionIds.has(id)).length
     : slotIds.length;
   const cols = selectedSessionId === null ? gridCols(visibleCount) : 1;
-  const showMotion = communicationMotion && selectedSessionId === null && visibleCount > 1 && !draggedId;
-  const motionLayout = showMotion ? JSON.stringify(slotIds.map(id => {
-    const session = sessions.find(item => switchSlotId(item.id, switchRecords) === id);
-    return session && !hiddenSessionIds?.has(session.id) ? [session.id, session.ptyId] : null;
-  })) : "";
 
   return (
-    <div className={`grid${showMotion ? " terminal-communication-grid" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+    <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
       {slotIds.map((id) => {
-        const session = sessions.find((item) => switchSlotId(item.id, switchRecords) === id);
+        const session = sessions.find((item) => item.id === id);
         const hidden =
           (selectedSessionId !== null && selectedSessionId !== session?.id) ||
           (hiddenSessionIds?.has(session?.id ?? id) ?? false);
-        const relay = session && retainedSwitchSource(session.id, switchRecords);
-        if (session && relay) return <div key={id} className={`pane${hidden ? " pane-hidden" : ""}`}><HandoffSourceView
-          session={session} record={relay} target={sessions.find(item => item.id === relay.targetId)} preview={preview}
-          onSelectTarget={() => { if (relay.targetId) onToggleMaximize(relay.targetId); }} onDetails={() => onRelayDetails?.(session)} onRecord={onSwitchRecord}
-        /></div>;
         if (!session || !isPtySession(session) || session.ptyId === null) {
           return <div key={id} className={`pane pane-vacant${hidden ? " pane-hidden" : ""}`} />;
         }
@@ -129,16 +104,12 @@ export function MultiTerminal({
           <TerminalPane
             key={`${session.id}:${session.ptyId}`}
             sessionId={session.ptyId}
-            communicationSessionId={showMotion && interactiveCli && !hidden ? session.id : undefined}
             title={sessionDisplayTitle(session)}
             providerName={sessionDisplayProvider(session)}
             kind={session.kind}
             shell={session.shell}
             agentRuntimeKind={session.agentRuntimeKind ?? null}
-            agentAvatarId={session.agentAvatarId}
             cliLaunchMode={session.cliLaunchMode}
-            multiAgentProjectId={session.multiAgentProjectId ?? null}
-            multiAgentAgentId={session.multiAgentAgentId ?? null}
             cwd={session.cwd}
             status={session.status}
             theme={theme}
@@ -149,10 +120,6 @@ export function MultiTerminal({
             onClose={() => onClose(session.id)}
             onOpenFile={interactiveCli ? onOpenFile : undefined}
             onToggleMaximize={() => onToggleMaximize(session.id)}
-            onSwitchAgent={onSwitchAgent && sessionSwitchReason(session) === null ? () => onSwitchAgent(session) : undefined}
-            onViewSourceHistory={onViewSourceHistory && switchedHistory(session.id, switchRecords) ? () => onViewSourceHistory(switchedHistory(session.id, switchRecords)!) : undefined}
-            relaySession={Boolean(switchedHistory(session.id, switchRecords))}
-            onRelayDetails={onRelayDetails && switchedHistory(session.id, switchRecords) ? () => onRelayDetails(session) : undefined}
             dragged={draggedId === id}
             dropTarget={dropTargetId === id}
             onPaneDragStart={() => {
@@ -173,7 +140,6 @@ export function MultiTerminal({
           />
         );
       })}
-      {showMotion && <TerminalCommunicationMotion key={motionLayout} />}
     </div>
   );
 }

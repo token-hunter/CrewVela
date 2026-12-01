@@ -116,8 +116,7 @@ pub(crate) enum RestartBlocker {
     RuntimeTransition,
     AgentSession,
     Terminal,
-    ProjectExecution,
-    TeamChat,
+
     PreviewService,
     Automation,
 }
@@ -196,7 +195,7 @@ mod desktop {
         let builder = {
             let cleanup = app.clone();
             builder.on_before_exit(move || {
-                crate::ai_memory::embedded::stop_at_exit();
+
                 cleanup.cleanup_before_exit();
             })
         };
@@ -246,10 +245,6 @@ mod desktop {
         let Ok(runtime_shutdown) = admission.begin_shutdown(Duration::ZERO) else {
             return Ok(Some(RestartBlocker::RuntimeTransition));
         };
-        let supervisor = app.state::<crate::MultiAgentSupervisor>();
-        let Ok(supervisor) = supervisor.begin_shutdown() else {
-            return Ok(Some(RestartBlocker::RuntimeTransition));
-        };
         let sessions = app.state::<crate::SessionManager>();
         let agent_busy = sessions.with_worktree_records(|records| Ok(records.iter().any(|session| {
             matches!(session.status, SessionStatus::Running | SessionStatus::Waiting)
@@ -257,16 +252,10 @@ mod desktop {
         if agent_busy {
             return Ok(Some(RestartBlocker::AgentSession));
         }
-        if !supervisor.project_ids.is_empty() {
-            return Ok(Some(RestartBlocker::ProjectExecution));
-        }
         if app.state::<crate::PtyManager>().has_open_terminals() {
             return Ok(Some(RestartBlocker::Terminal));
         }
-        if app.state::<crate::multi_agent::ConversationSupervisor>().has_active_rounds() {
-            return Ok(Some(RestartBlocker::TeamChat));
-        }
-        if app.state::<crate::multi_agent::project_preview::LocalProjectServices>().has_active_services() {
+        if app.state::<crate::project_preview::LocalProjectServices>().has_active_services() {
             return Ok(Some(RestartBlocker::PreviewService));
         }
         if app.state::<crate::automation::AutomationManager>().has_live_execution() {
@@ -279,9 +268,9 @@ mod desktop {
         verified.update.install(&verified.bytes).map_err(|_| "无法启动安装程序，请重试。")?;
         #[cfg(target_os = "macos")]
         {
-            supervisor.commit();
+
             runtime_shutdown.commit();
-            crate::ai_memory::embedded::stop_at_exit();
+
             app.cleanup_before_exit();
             if let Some(instance) = app.try_state::<crate::app_instance::AppInstanceGuard>() {
                 instance.release_for_restart();

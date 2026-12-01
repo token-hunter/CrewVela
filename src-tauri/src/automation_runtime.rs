@@ -1,5 +1,5 @@
 //! Automation capability checks. No credentials or guessed executable paths are persisted here.
-use crate::multi_agent::AgentRuntimeKind;
+use crate::runtime::AgentRuntimeKind;
 use crate::sessions::{SessionKind, SessionRecord, SessionStatus};
 use anyhow::{bail, Result};
 
@@ -14,13 +14,7 @@ pub fn terminal_kind(kind: AgentRuntimeKind) -> bool {
             | AgentRuntimeKind::ZCodeCli
     )
 }
-pub fn project_kind(kind: AgentRuntimeKind) -> bool {
-    terminal_kind(kind)
-        || matches!(
-            kind,
-            AgentRuntimeKind::DeepSeekHarness | AgentRuntimeKind::ZCode
-        )
-}
+
 pub fn validate_launch(
     kind: AgentRuntimeKind,
     _provider: Option<&str>,
@@ -28,7 +22,7 @@ pub fn validate_launch(
     cwd: &str,
 ) -> Result<()> {
     if !terminal_kind(kind) {
-        bail!("该 Agent 不支持自动化新建 CLI 会话，请使用项目成员或已有会话");
+        bail!("该 Agent 不支持自动化新建 CLI 会话，请使用已有会话");
     }
     if cwd.trim().is_empty() || !std::path::Path::new(cwd).is_absolute() {
         bail!("请选择工作目录的完整路径");
@@ -58,7 +52,6 @@ pub fn live_candidate(session: &SessionRecord, kind: AgentRuntimeKind) -> bool {
             SessionStatus::Stopped | SessionStatus::Error
         )
         && (session.pty_id.is_some()
-            || session.runtime_command_host
             || matches!(
                 session.status,
                 SessionStatus::Running | SessionStatus::Completed | SessionStatus::Waiting

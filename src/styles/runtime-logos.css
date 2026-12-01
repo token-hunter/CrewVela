@@ -1,0 +1,17 @@
+.pane-runtime-logo {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  align-self: center;
+}
+:root:not([data-theme="light"])
+  img:is(
+  [data-runtime="pi"],
+  [data-runtime="pi_chat"],
+  [data-runtime="opencode_chat"],
+  [data-runtime="opencode"]
+) {
+  opacity: .86;
+  filter: invert(1);
+}

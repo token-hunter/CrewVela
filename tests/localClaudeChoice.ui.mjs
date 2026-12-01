@@ -8,7 +8,7 @@ const browser = await chromium.launch({channel:'chrome'});
 const errors = [];
 const custom = 'D:\\临时任务\\一个很长的目录名称用于检查窄屏布局\\demo';
 async function choose(page) {
-  await page.getByRole('button',{name:'新建会话',exact:true}).first().click();
+  await page.getByRole('button',{name:'新建',exact:true}).click();
   await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem').filter({has:page.getByText('Claude Code',{exact:true})}).click();
   const dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
   assert.equal(await page.locator('.new-session-dialog').count(),0,'no repeated Agent picker');
@@ -21,7 +21,7 @@ try {
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch=1`);
     await page.waitForFunction(()=>window.appSessionMock);
-    await page.getByTitle('在「Fixture project」下新建会话').waitFor({state:'attached'});
+    await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).waitFor();
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     let dialog=await choose(page);
     assert.equal(await dialog.getByRole('combobox',{name:'工作目录',exact:true}).inputValue(),'fixture-project');
@@ -30,10 +30,10 @@ try {
     let call=await page.evaluate(()=>window.appSessionMock.cliLaunch.calls.at(-1));
     assert.equal(call.args.cwd,'C:\\fixture'); assert.equal(call.args.projectId,'fixture-project');
     assert.equal(await page.evaluate(()=>window.appSessionMock.cliLaunch.pickerCalls.length),0,'launch reuses shown path');
-    await page.locator('.session-project-head').filter({hasText:'Fixture project'}).hover();
+    await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).click();
     await page.getByTitle('在「Fixture project」下新建会话').click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
-    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),13);
+    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),14);
     assert.equal(await dialog.getByRole('combobox',{name:'工作目录',exact:true}).inputValue(),'fixture-project');
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('codex_chat');
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).count(),0,'native Chat does not inherit CLI flags');
@@ -87,7 +87,7 @@ try {
   const page=await browser.newPage(); page.setDefaultTimeout(15000); page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`${base}/?ui-preview=1&sessions=empty`);
   for (const runtime of ['claude_chat','codex_chat','kimi_chat','pi_chat','opencode_chat','deepseek_harness','zcode']) {
-    await page.locator('.session-project-head').filter({hasText:'crewvela'}).hover();
+    await page.getByRole('button', { name: '项目操作 · crewvela', exact: true }).click();
     await page.getByTitle('在「crewvela」下新建会话').click();
     const dialog=page.getByRole('dialog',{name:'新建会话',exact:true});
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption(runtime);
@@ -96,5 +96,5 @@ try {
   }
   await page.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: direct Claude/project entry, 13 Agents, project/temp mapping, cancel/error/pending retention, no repeated folder picker, native creation routes, dark/light/narrow UI');
+  console.log('PASS: direct Claude/project entry, 14 independent runtimes, project/temp mapping, cancel/error/pending retention, no repeated folder picker, native creation routes, dark/light/narrow UI');
 } finally {await browser.close();}

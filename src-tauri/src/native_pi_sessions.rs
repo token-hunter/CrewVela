@@ -16,10 +16,6 @@ use crate::acp::terminate_acp_process;
 use crate::native_acp_sessions::{HarnessAttachment, HarnessChatMessage, HarnessSessionSnapshot};
 use crate::sessions::{is_standalone_pi_chat, SessionManager, SessionRecord, SessionStatus};
 
-#[cfg(test)]
-#[path = "native_pi_communication_acceptance_tests.rs"]
-mod communication_acceptance_tests;
-
 /// pi 原生聊天（pi --mode rpc stdio JSONL）的事件通道。
 const EVENT_NAME: &str = "pi-chat-update";
 
@@ -408,6 +404,10 @@ impl NativePiSessions {
         Ok(connection.is_some())
     }
 
+    pub(crate) fn history(&self, session_id: &str) -> Result<Vec<crate::transcript::TranscriptMessage>> {
+        Ok(crate::transcript::native_messages(self.locator(session_id)?.history))
+    }
+
     pub fn snapshot(&self, session_id: &str) -> Result<HarnessSessionSnapshot> {
         let live = self.live_session(session_id)?;
         let _publication = live.publication.lock().map_err(|_| anyhow!("Pi Chat 发布锁已损坏"))?;
@@ -478,7 +478,7 @@ impl NativePiSessions {
         live: &Arc<LiveSession>,
     ) -> Result<HarnessSessionSnapshot> {
         // pi_chat 原生聊天持独立启停开关；探测/升级仍复用 pi CLI。
-        crate::multi_agent::AgentRuntimeKind::PiChat.ensure_available()?;
+        crate::runtime::AgentRuntimeKind::PiChat.ensure_available()?;
         let locator = self.locator(&record.id)?;
         let cwd = canonical_directory(&record.cwd)?;
         if cwd != canonical_directory(&locator.cwd)? {
@@ -651,13 +651,13 @@ impl NativePiSessions {
                 command
             }
             _ => {
-                let path = crate::multi_agent::resolve_runtime_executable(
-                    crate::multi_agent::AgentRuntimeKind::Pi,
+                let path = crate::runtime::resolve_runtime_executable(
+                    crate::runtime::AgentRuntimeKind::Pi,
                 )
                 .ok_or_else(|| {
                     anyhow!("未找到本机 pi CLI。请先安装 @earendil-works/pi-coding-agent（npm i -g）并在运行时管理中启用 Pi")
                 })?;
-                let mut command = crate::multi_agent::command_for_path(&path);
+                let mut command = crate::runtime::command_for_path(&path);
                 crate::runtime_dependencies::with_managed_node(&mut command);
                 command
             }
@@ -1234,7 +1234,6 @@ impl NativePiSessions {
         Ok(())
     }
 
-    pub(crate) fn stop_for_handoff<R: tauri::Runtime>(&self, session_id: &str, sessions: &SessionManager, app: &AppHandle<R>) -> Result<SessionRecord> { self.stop_inner(session_id, sessions, app, true) }
     pub fn stop<R: tauri::Runtime>(&self, session_id: &str, sessions: &SessionManager, app: &AppHandle<R>) -> Result<SessionRecord> { self.stop_inner(session_id, sessions, app, false) }
     fn stop_inner<R: tauri::Runtime>(&self, session_id: &str, sessions: &SessionManager, app: &AppHandle<R>, _verified: bool) -> Result<SessionRecord> {
         self.stop_inner_with(session_id, sessions, app, crate::acp::terminate_acp_process_checked)
@@ -1333,7 +1332,7 @@ impl NativePiSessions {
                 attachments: attachments.to_vec(),
                 reasoning: String::new(),
                 stream_status: String::new(),
-                bot_metadata: None,
+
             });
             Ok(())
         })
@@ -1376,7 +1375,7 @@ impl NativePiSessions {
                     attachments: Vec::new(),
                     reasoning: reasoning.into(),
                     stream_status: String::new(),
-                    bot_metadata: None,
+
                 });
             }
             Ok(())
@@ -1500,11 +1499,6 @@ impl NativePiSessions {
         } else {
             0
         };
-        if let Some(store) = app.try_state::<crate::multi_agent::MultiAgentStore>() {
-            if let Err(error) = store.record_conversation_native_event(session_id, sequence, kind, &data) {
-                eprintln!("[crewvela] 公共会话 Pi 事件持久化失败：{error:#}");
-            }
-        }
         let _ = app.emit(
             EVENT_NAME,
             PiEvent {
@@ -1669,9 +1663,9 @@ fn read_image_attachment(path: &str) -> Result<Option<Value>> {
 }
 
 pub(crate) fn conversation_config_options(cwd: &str, model: Option<&str>, thinking: Option<&str>) -> Result<Vec<Value>> {
-    let kind = crate::multi_agent::AgentRuntimeKind::Pi;
-    let executable = crate::multi_agent::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)?;
-    let mut command = crate::multi_agent::command_for_path(&executable);
+    let kind = crate::runtime::AgentRuntimeKind::Pi;
+    let executable = crate::runtime::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)?;
+    let mut command = crate::runtime::command_for_path(&executable);
     command.current_dir(cwd).args(["--mode", "rpc", "--no-session", "--no-extensions", "--no-skills",
         "--no-mcp", "--no-context-files", "--no-prompt-templates"]);
     if let Some(model) = model { command.args(["--model", model]); }

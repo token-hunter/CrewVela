@@ -6,7 +6,6 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import { SquareIcon } from "@phosphor-icons/react/dist/csr/Square";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { CommunicationGuideButton } from "./CommunicationGuide";
 import type { WorkspaceTab } from "../workspaceTabs";
 import type { AppViewMenuProps } from "../appView";
 import { CollapsedAppTools } from "./AppToolsMenu";
@@ -163,7 +162,6 @@ export function WorkspaceTabs({
       >
         <SidebarSimpleIcon size={18} />
       </button>
-      <CommunicationGuideButton className="workspace-communication-button" />
       <div className="window-controls">
         <button
           type="button"

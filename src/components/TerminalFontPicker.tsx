@@ -130,7 +130,7 @@ export function TerminalFontPicker({ value, onChange, preview }: { value: string
             <span>{font.family}</span>{font.monospace && <em>{t("等宽")}</em>}
           </button>)}
           {error ? <p className="terminal-font-empty" role="status">{t("无法读取本机字体。")}
-            <button type="button" className="conversation-text-button" onClick={() => {
+            <button type="button" className="btn secondary" onClick={() => {
               search.current?.focus();
               setAttempt(value => value + 1);
             }}>{t("重试")}</button>

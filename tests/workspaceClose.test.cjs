@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const ts = require('typescript');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../src/App.tsx'), 'utf8');
 const closeSource = source.slice(source.indexOf('  const closeTab ='), source.indexOf('  const renameTab ='));
-function harness(invoke, sessionsReady = true, switchRecordsReady = true) {
+function harness(invoke, sessionsReady = true) {
   let workspace = { tabs: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], activeTabId: 'a', assignments: { one: 'a', two: 'a', three: 'b' } };
   let sessions = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }, { id: 'three', title: 'Three' }];
   let selection = 'one';
   const closingWorkspaceRef = { current: false }, workspaceRef = { current: workspace }, sessionsRef = { current: sessions };
   const nativeViewLocation = { current: { tabId: 'a', tabIds: ['a', 'b'] } };
   const selectedSessionByWorkspace = { current: { a: 'one', b: 'three' } };
-  const UI_PREVIEW = false, window = { confirm: () => true }, switchRecords = [];
+  const UI_PREVIEW = false, window = { confirm: () => true };
   const errors = [];
   const showError = message => errors.push(message);
   const useCallback = fn => fn;
@@ -21,8 +21,6 @@ function harness(invoke, sessionsReady = true, switchRecordsReady = true) {
   const setSessions = update => { sessions = update(sessions); sessionsRef.current = sessions; };
   const setWorkspace = update => { workspace = update(workspace); workspaceRef.current = workspace; };
   const setSelectedSessionId = id => { selection = id; };
-  const setMultiAgentWorkspaceProjectId = () => {};
-  const isNativeChatSession = () => false, isStructuredZCodeCli = () => false;
   const js = ts.transpile(closeSource + '\nreturn closeTab;', { target: ts.ScriptTarget.ES2022 });
   const close = eval('(function(){' + js + '})')();
   return { close, errors, state: () => ({ workspace, sessions, selection }), addSession: () => { setSessions(s => [...s, { id: 'new', title: 'New' }]); setWorkspace(w => ({ ...w, assignments: { ...w.assignments, new: 'a' } })); }, navigate: () => { nativeViewLocation.current.tabId = 'b'; setWorkspace(w => ({ ...w, activeTabId: 'b' })); selection = 'three'; } };
@@ -60,28 +58,16 @@ test('new session arriving during close keeps its workspace and navigation is no
   assert.match(h.errors[0], /新会话/);
 });
 
-test('stored workspace assignments are untouched until both initial snapshots succeed', () => {
-  const effect = source.slice(source.indexOf('  // 等待首次会话和接力快照'), source.indexOf('  const tabOf ='));
-  for (const readiness of [[false, false], [true, false], [false, true]]) {
-    const [sessionsReady, switchRecordsReady] = readiness;
-    const sessions = [], switchRecords = [];
-    let writes = 0;
-    const setWorkspace = () => { writes++; };
-    const useEffect = fn => fn();
-    eval(ts.transpile(effect, { target: ts.ScriptTarget.ES2022 }));
-    assert.equal(writes, 0, String(readiness));
-  }
-});
-
-
-test('closing a workspace before either initial snapshot is ready cannot clear persisted ownership', async () => {
-  for (const readiness of [[false, false], [false, true], [true, false]]) {
-    let calls = 0;
-    const h = harness(async () => { calls++; }, ...readiness);
-    const before = JSON.stringify(h.state());
-    await h.close({ id: 'a', title: 'A' });
-    assert.equal(JSON.stringify(h.state()), before);
-    assert.equal(calls, 0);
-    assert.match(h.errors[0], /正在加载/);
-  }
+test('initial session snapshot must succeed before persisted assignments or sessions can change', async () => {
+  const effect = source.slice(source.indexOf('  // 等待完整会话快照'), source.indexOf('  const tabOf ='));
+  assert.ok(effect.includes('useEffect'));
+  const sessionsReady = false, sessions = [];
+  const setWorkspace = () => { throw Error('workspace write before first snapshot'); };
+  const useEffect = fn => fn();
+  eval(ts.transpile(effect, { target: ts.ScriptTarget.ES2022 }));
+  const h = harness(async () => { throw Error('unexpected deletion'); }, false);
+  const before = JSON.stringify(h.state());
+  await h.close({ id: 'a', title: 'A' });
+  assert.equal(JSON.stringify(h.state()), before);
+  assert.match(h.errors[0], /正在加载/);
 });

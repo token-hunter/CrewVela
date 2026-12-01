@@ -15,7 +15,7 @@ const SYSTEM_PROMPT: &str = "你是会话标题生成器。用户消息是用户
 /// 失败时由调用方保留截断标题。
 pub fn summarize_title(provider: &ProviderConfig, key: &str, prompt: &str) -> Result<String> {
     let _runtime_lease =
-        crate::runtime_preferences::acquire(crate::multi_agent::AgentRuntimeKind::ClaudeCode)?;
+        crate::runtime_preferences::acquire(crate::runtime::AgentRuntimeKind::ClaudeCode)?;
     let env = build_env(provider, key);
     // user settings.json 的 env 优先级高于进程 env，必须走 --settings（同 PTY 启动逻辑）。
     let settings_json = serde_json::json!({ "env": env }).to_string();
@@ -70,39 +70,29 @@ pub fn summarize_title(provider: &ProviderConfig, key: &str, prompt: &str) -> Re
 pub fn summarize_runtime(kind: &str, prompt: &str, model: Option<&str>) -> Result<String> {
     if matches!(kind, "kimi_code" | "kimi_chat") { return summarize_kimi(prompt, model); }
     if matches!(kind, "codex" | "codex_chat") { return crate::codex_title_summary::summarize(prompt, model); }
-    use crate::multi_agent::AgentRuntimeKind;
+    use crate::runtime::AgentRuntimeKind;
     let runtime = match kind {
         "pi" | "pi_chat" => AgentRuntimeKind::Pi,
         "claude_code" | "claude_chat" => AgentRuntimeKind::ClaudeCode,
         _ => return Err(anyhow!("{kind} 尚无安全临时摘要接口")),
     };
-    let raw = answer_without_tools(runtime, SYSTEM_PROMPT, prompt)?;
+    let raw = answer_without_tools_with_options(runtime, SYSTEM_PROMPT, prompt, SUMMARY_TIMEOUT, "独立标题摘要", None)?;
     sanitize_title(&raw).context("独立标题摘要未返回有效标题")
 }
 
-pub(crate) fn answer_without_tools(runtime: crate::multi_agent::AgentRuntimeKind, instructions: &str, prompt: &str) -> Result<String> {
-    answer_without_tools_with_options(runtime, instructions, prompt, SUMMARY_TIMEOUT, "独立标题摘要", None)
-}
-
-pub(crate) fn review_with_claude(instructions: &str, prompt: &str, timeout: Duration) -> Result<String> {
-    answer_without_tools_with_options(
-        crate::multi_agent::AgentRuntimeKind::ClaudeCode, instructions, prompt, timeout, "Claude Code PR 审查", Some("0"),
-    )
-}
-
 fn answer_without_tools_with_options(
-    runtime: crate::multi_agent::AgentRuntimeKind,
+    runtime: crate::runtime::AgentRuntimeKind,
     instructions: &str,
     prompt: &str,
     timeout: Duration,
     operation: &str,
     claude_retries: Option<&str>,
 ) -> Result<String> {
-    use crate::multi_agent::AgentRuntimeKind;
+    use crate::runtime::AgentRuntimeKind;
     anyhow::ensure!(matches!(runtime, AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Pi), "此 Agent 暂无独立文本接口");
     let _lease = crate::runtime_preferences::acquire(runtime)?;
     let path = if runtime == AgentRuntimeKind::ClaudeCode { resolve_claude()? }
-        else { crate::multi_agent::resolve_runtime_executable(runtime).ok_or_else(|| anyhow!("摘要运行时未安装"))? };
+        else { crate::runtime::resolve_runtime_executable(runtime).ok_or_else(|| anyhow!("摘要运行时未安装"))? };
     let mut command = summary_command(&path, runtime)?;
     if runtime == AgentRuntimeKind::Pi {
         command.args(["--print", "--no-session", "--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--system-prompt", instructions, "--", prompt]);
@@ -122,7 +112,7 @@ fn answer_without_tools_with_options(
     result
 }
 
-pub(crate) fn summary_command(path: &std::path::Path, runtime: crate::multi_agent::AgentRuntimeKind) -> Result<Command> {
+pub(crate) fn summary_command(path: &std::path::Path, runtime: crate::runtime::AgentRuntimeKind) -> Result<Command> {
     if !cfg!(windows) || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")) {
         return Ok(Command::new(path));
     }
@@ -131,11 +121,11 @@ pub(crate) fn summary_command(path: &std::path::Path, runtime: crate::multi_agen
     let source = std::fs::read_to_string(path)?;
     let prefix = path.parent().context("运行时包装器缺少目录")?;
     let candidates: &[(&str, &str)] = match runtime {
-        crate::multi_agent::AgentRuntimeKind::Pi => &[
+        crate::runtime::AgentRuntimeKind::Pi => &[
             ("@earendil-works", "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
             ("@mariozechner", "node_modules/@mariozechner/pi-coding-agent/dist/cli.js"),
         ],
-        crate::multi_agent::AgentRuntimeKind::ClaudeCode => &[("@anthropic-ai", "node_modules/@anthropic-ai/claude-code/cli.js")],
+        crate::runtime::AgentRuntimeKind::ClaudeCode => &[("@anthropic-ai", "node_modules/@anthropic-ai/claude-code/cli.js")],
         _ => return Err(anyhow!("此运行时不支持安全的 Windows 包装器")),
     };
     let entry = candidates.iter().filter(|(package, _)| source.contains(package)).map(|(_, entry)| prefix.join(entry)).find(|entry| entry.is_file()).context("未找到运行时的 Node 入口，未通过 shell 传递用户内容")?;
@@ -152,7 +142,7 @@ fn summarize_kimi(prompt: &str, model: Option<&str>) -> Result<String> {
 
 /// Resolve npm Windows wrappers without handing user content to cmd.exe.
 pub(crate) fn claude_command(path: &std::path::Path) -> Result<Command> {
-    summary_command(path, crate::multi_agent::AgentRuntimeKind::ClaudeCode)
+    summary_command(path, crate::runtime::AgentRuntimeKind::ClaudeCode)
 }
 
 struct CapturedPipe {
@@ -420,7 +410,7 @@ mod tests {
             wrapper
         };
         let literal = "中文请求 & echo forbidden | more\n包含 \"引号\" 和 %变量%";
-        let output = summary_command(&wrapper, crate::multi_agent::AgentRuntimeKind::Pi).unwrap().args(["--system-prompt", SYSTEM_PROMPT, "--", literal]).output().unwrap();
+        let output = summary_command(&wrapper, crate::runtime::AgentRuntimeKind::Pi).unwrap().args(["--system-prompt", SYSTEM_PROMPT, "--", literal]).output().unwrap();
         assert!(output.status.success());
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(), serde_json::json!(["--system-prompt", SYSTEM_PROMPT, "--", literal]));
         std::fs::remove_dir_all(root).unwrap();

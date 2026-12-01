@@ -1,7 +1,7 @@
 import { useTranslation } from "../useInterfaceLanguage";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, X, ArrowsLeftRight } from "@phosphor-icons/react";
+import { Plus, X } from "@phosphor-icons/react";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
 import { sessionDisplayTitle } from "../sessionCapabilities";
 import type { NativeAgentKind } from "../nativeAgentSwitch";
@@ -27,10 +27,9 @@ interface Props {
   onCreate: (kind: NativeAgentKind) => void;
   onReorder: (source: string, target: string, after: boolean) => void;
   orderError?: string | null;
-  onHandoff?: () => void;
 }
 
-export function NativeChatTabs({ sessions, selectedId, creating, enabledAgents, canCreate, onSelect, onClose, onCreate, onHandoff, onReorder, orderError }: Props) {
+export function NativeChatTabs({ sessions, selectedId, creating, enabledAgents, canCreate, onSelect, onClose, onCreate, onReorder, orderError }: Props) {
   const t = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -60,7 +59,6 @@ export function NativeChatTabs({ sessions, selectedId, creating, enabledAgents, 
     setDrop(null);
     clearTabTooltip();
   };
-  const current = sessions.find(session => session.id === selectedId);
   useEffect(() => {
     if (!menuOpen) return;
     const dismiss = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) setMenuOpen(false); };
@@ -195,7 +193,6 @@ export function NativeChatTabs({ sessions, selectedId, creating, enabledAgents, 
         </button>)}
       </div>}
     </div>
-    {current && onHandoff && <button type="button" className="btn secondary native-chat-handoff" title={t("把当前工作交接给其它Agent")} aria-label={t("把当前工作交接给其它Agent")} disabled={creating} onClick={onHandoff}><ArrowsLeftRight size={17} aria-hidden="true" /></button>}
   </div>
     {orderError && <p className="native-chat-tab-order-error" role="alert">{orderError}</p>}
     {tabTooltip && createPortal(

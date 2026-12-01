@@ -53,7 +53,7 @@ interface SkillSetItem {
   taskId: string | null; agentId: string | null;
 }
 interface SkillSetRecord {
-  id: string; name: string; description: string; projectPath: string | null; agentRole: string | null;
+  id: string; name: string; description: string; projectPath: string | null;
   items: SkillSetItem[]; updatedAt: number;
 }
 interface Snapshot { assets: SkillAsset[]; deployments: Deployment[]; skillSets: SkillSetRecord[]; runtimes: RuntimeAdapter[]; }
@@ -101,7 +101,7 @@ const PREVIEW_SNAPSHOT: Snapshot = {
     { id: "d2", skillId: "frontend", runtime: "codex", scope: "global", projectPath: null, taskId: null, agentId: null, targetPath: "~/.codex/skills/frontend-design", mode: "junction", status: "synced", sourceHash: "63c81c4417f13d2c", targetHash: "63c81c4417f13d2c", lastError: null, updatedAt: 0 },
     { id: "d3", skillId: "review", runtime: "codex", scope: "global", projectPath: null, taskId: null, agentId: null, targetPath: "~/.codex/skills/code-review", mode: "copy", status: "runtime_newer", sourceHash: "1f9b782ec81e973a", targetHash: "changed", lastError: null, updatedAt: 0 },
   ],
-  skillSets: [{ id: "set1", name: "前端开发", description: "Claude + Codex 前端协作", projectPath: null, agentRole: null, items: [], updatedAt: 0 }],
+  skillSets: [{ id: "set1", name: "前端开发", description: "前端开发工具", projectPath: null, items: [], updatedAt: 0 }],
   runtimes: previewRuntimes.map(([runtime, label, projectRoot]) => ({
     runtime, label, projectRoot,
     globalRoot: runtime === "antigravity" ? "~/.gemini/antigravity-cli/skills" : `~/${projectRoot}`,
@@ -160,7 +160,6 @@ export function SkillCenterPanel({ projects }: Props) {
   const [gitSubpath, setGitSubpath] = useState("");
   const [gitRevision, setGitRevision] = useState("");
   const [setName, setSetName] = useState("");
-  const [setAgentRole, setSetAgentRole] = useState("");
   const [busy, setBusy] = useState(false);
   const operationInFlight = useRef(false);
   const loadSequence = useRef(0);
@@ -318,7 +317,7 @@ export function SkillCenterPanel({ projects }: Props) {
       const [skillId, runtime] = key.split("::");
       return { skillId, runtime, scope, projectPath: effectiveProject, taskId: scope === "task" ? taskId.trim() || null : null, agentId: scope === "task" ? agentId.trim() || null : null };
     });
-    await run(async () => { await invoke("skill_center_save_set", { input: { name: setName.trim(), items, projectPath: effectiveProject, agentRole: setAgentRole || null } }); setSetName(""); setShowSaveSet(false); }, "Skill 配置集已保存");
+    await run(async () => { await invoke("skill_center_save_set", { input: { name: setName.trim(), items, projectPath: effectiveProject } }); setSetName(""); setShowSaveSet(false); }, "Skill 配置集已保存");
   };
 
   const applySet = async (set: SkillSetRecord) => {
@@ -428,8 +427,8 @@ export function SkillCenterPanel({ projects }: Props) {
       )}
 
       {activeTab === "sets" && <div className="skill-sets-layout">
-        <section className="skill-set-compose"><h3>{t("保存当前选择为配置集")}</h3><p>{t("配置集是 Skill、Runtime 和作用域的可复用组合；多个配置集可以同时生效。")}</p><input value={setName} onChange={(event) => setSetName(event.target.value)} placeholder={t("例如：前端开发、代码审查")} /><select value={setAgentRole} onChange={(event) => setSetAgentRole(event.target.value)}><option value="">{t("不绑定 Agent 角色")}</option><option value="orchestrator">{t("协调者")}</option><option value="worker">{t("执行者")}</option><option value="reviewer">{t("审查者")}</option><option value="integrator">{t("集成者")}</option></select><button className="btn primary" onClick={() => void saveSet()} disabled={busy || !selectedKeys.length}><Plus />{t("保存配置集")}</button><small>{t("当前选择")} {selectedKeys.length} {t("个分发目标")}</small></section>
-        <div className="skill-set-list">{snapshot.skillSets.map((set) => <article key={set.id}><div><strong>{set.name}</strong><p>{set.description || t("{count} 个 Skill / Runtime 目标", { count: set.items.length })}{set.items.some((item) => item.runtime === "oh_my_pi") ? " · 包含 Oh My Pi（已移除）" : ""}</p></div><span>{set.agentRole ? t("角色：{role}", { role: set.agentRole }) : set.projectPath ? t("项目") : t("全局/混合")}</span><button className="btn" disabled={busy || set.items.some((item) => item.runtime === "oh_my_pi")} onClick={() => void applySet(set)}><DownloadSimple />{t("应用")}</button><button className="icon-btn danger" onClick={() => void run(async () => { await invoke("skill_center_delete_set", { id: set.id }); })}><Trash /></button></article>)}</div>
+        <section className="skill-set-compose"><h3>{t("保存当前选择为配置集")}</h3><p>{t("配置集是 Skill、Runtime 和作用域的可复用组合；多个配置集可以同时生效。")}</p><input value={setName} onChange={(event) => setSetName(event.target.value)} placeholder={t("例如：前端开发、代码审查")} /><button className="btn primary" onClick={() => void saveSet()} disabled={busy || !selectedKeys.length}><Plus />{t("保存配置集")}</button><small>{t("当前选择")} {selectedKeys.length} {t("个分发目标")}</small></section>
+        <div className="skill-set-list">{snapshot.skillSets.map((set) => <article key={set.id}><div><strong>{set.name}</strong><p>{set.description || t("{count} 个 Skill / Runtime 目标", { count: set.items.length })}{set.items.some((item) => item.runtime === "oh_my_pi") ? " · 包含 Oh My Pi（已移除）" : ""}</p></div><span>{set.projectPath ? t("项目") : t("全局/混合")}</span><button className="btn" disabled={busy || set.items.some((item) => item.runtime === "oh_my_pi")} onClick={() => void applySet(set)}><DownloadSimple />{t("应用")}</button><button className="icon-btn danger" onClick={() => void run(async () => { await invoke("skill_center_delete_set", { id: set.id }); })}><Trash /></button></article>)}</div>
       </div>}
 
       {activeTab === "preview" && <div className="skill-preview-layout">

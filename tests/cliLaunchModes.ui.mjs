@@ -200,7 +200,7 @@ try {
         await dialog.getByRole('button',{name:'取消',exact:true}).click();
         await dialog.waitFor({state:'detached'});
         assert.deepEqual(await chatActivity(),activity);
-        await page.locator('.session-project-head').filter({hasText:'Fixture project'}).hover();
+        await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).click();
         await page.getByTitle('在「Fixture project」下新建会话').click();
         await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption(kind);
         assert.equal(await dialog.getByRole('combobox',{name:'工作目录'}).inputValue(),'fixture-project');

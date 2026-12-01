@@ -29,7 +29,6 @@ interface Entry {
   blocked: string | null;
 }
 interface Overview { root: string; entries: Entry[] }
-type FilterKind = "all" | "session" | "collab";
 
 function normalizePath(value: string): string {
   return value.trim().replace(/[\\/]+$/, "");
@@ -57,7 +56,7 @@ function formatEntryMeta(entry: Entry, t: ReturnType<typeof useTranslation>): st
   const branchText = entry.branch ? (base ? `${entry.branch} ← ${base}` : entry.branch) : (base ? t("基准 {base}", { base }) : null);
   return [
     entry.project || "未分组",
-    entry.runtime ? RUNTIME_LABELS[entry.runtime] : "协作任务",
+    entry.runtime ? RUNTIME_LABELS[entry.runtime] : "工作树",
     entry.archived && "已归档",
     !entry.present && "已清理",
     branchText,
@@ -73,7 +72,7 @@ function greenhouseState(entry: Entry): {
     return { toneClass: "is-dormant", leafColor: "var(--text-dim)", label: "已清理休眠" };
   }
   if (entry.blocked || !entry.sessionId) {
-    return { toneClass: "is-protected", leafColor: "#6aa6f8", label: !entry.sessionId ? "协作保护" : "受保护" };
+    return { toneClass: "is-protected", leafColor: "#6aa6f8", label: "受保护" };
   }
   if (entry.archived) {
     return { toneClass: "is-autumn", leafColor: "var(--warn, #e5a94c)", label: "秋叶可修剪" };
@@ -94,7 +93,6 @@ export function WorktreeSettingsPanel({
   const [repository, setRepository] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [filter, setFilter] = useState<FilterKind>("all");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const sequence = useRef(0);
   const action = useRef(false);
@@ -162,13 +160,6 @@ export function WorktreeSettingsPanel({
   });
 
   const allEntries = overview?.entries ?? [];
-  const sessionCount = allEntries.filter((entry) => !!entry.sessionId).length;
-  const collabCount = allEntries.length - sessionCount;
-  const visibleEntries = allEntries.filter((entry) => {
-    if (filter === "session") return !!entry.sessionId;
-    if (filter === "collab") return !entry.sessionId;
-    return true;
-  });
   const selectedEntry = selected ? allEntries.find((entry) => entry.sessionId === selected) ?? null : null;
 
   return (
@@ -213,37 +204,6 @@ export function WorktreeSettingsPanel({
         <div className="worktree-section-heading">
           <div className="worktree-list-heading-left">
             <h3>{t("托管工作树")}</h3>
-            {allEntries.length > 0 && (
-              <div className="worktree-filter-tabs" role="tablist" aria-label={t("筛选托管工作树")}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === "all"}
-                  className={`worktree-filter-tab${filter === "all" ? " active" : ""}`}
-                  onClick={() => setFilter("all")}
-                >
-                  {t("全部")} {allEntries.length}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === "session"}
-                  className={`worktree-filter-tab${filter === "session" ? " active" : ""}`}
-                  onClick={() => setFilter("session")}
-                >
-                  {t("会话")} {sessionCount}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === "collab"}
-                  className={`worktree-filter-tab${filter === "collab" ? " active" : ""}`}
-                  onClick={() => setFilter("collab")}
-                >
-                  {t("协作任务")} {collabCount}
-                </button>
-              </div>
-            )}
           </div>
           <button type="button" className="btn secondary worktree-btn-quiet" disabled={busy} onClick={() => void reload()}>
             <ArrowsClockwiseIcon size={13} aria-hidden="true" />
@@ -255,13 +215,10 @@ export function WorktreeSettingsPanel({
         {overview && !allEntries.length && (
           <p className="worktree-empty">{t("暂无托管工作树。新建会话时可勾选「使用独立工作树」。")}</p>
         )}
-        {overview && allEntries.length > 0 && !visibleEntries.length && (
-          <p className="worktree-empty">{t("当前筛选下没有工作树。")}</p>
-        )}
 
-        {visibleEntries.length > 0 && viewStyle === "greenhouse" && (
+        {allEntries.length > 0 && viewStyle === "greenhouse" && (
           <div className="wt-greenhouse-grid" aria-label={t("工作树温室苗圃架")}>
-            {visibleEntries.map((entry) => {
+            {allEntries.map((entry) => {
               const entryKey = entry.sessionId || entry.path;
               const subdir = resolveSubdirectory(entry.path, entry.cwd);
               const isSelected = !!entry.sessionId && selected === entry.sessionId;
@@ -277,7 +234,7 @@ export function WorktreeSettingsPanel({
                   <div className="wt-pot-top">
                     <span className={`wt-pot-pill ${pot.toneClass}`}>{t(pot.label)}</span>
                     <span className="wt-pot-kind">
-                      {entry.project || t("未分组")} · {entry.runtime ? RUNTIME_LABELS[entry.runtime] : t("协作任务")}
+                      {entry.project || t("未分组")} · {entry.runtime ? RUNTIME_LABELS[entry.runtime] : t("工作树")}
                     </span>
                   </div>
 
@@ -373,9 +330,9 @@ export function WorktreeSettingsPanel({
           </div>
         )}
 
-        {visibleEntries.length > 0 && viewStyle !== "greenhouse" && (
+        {allEntries.length > 0 && viewStyle !== "greenhouse" && (
           <div className="worktree-entries">
-            {visibleEntries.map((entry) => {
+            {allEntries.map((entry) => {
               const entryKey = entry.sessionId || entry.path;
               const subdir = resolveSubdirectory(entry.path, entry.cwd);
               const isSelected = !!entry.sessionId && selected === entry.sessionId;

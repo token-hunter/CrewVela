@@ -1,5 +1,7 @@
 # Claude Code / Codex 会话通信修复
 
+> 历史版本文档。以下步骤适用于移除团队协作前的发布版。当前分支的操作请参阅[单会话工作台手册](user-guide.md)。
+
 ## 原因
 
 1. 项目品牌迁移后，本机共享通信 Skill 仍读取旧环境变量。新版进程已提供 `CREWVELA_CLI`、`CREWVELA_SESSION_ID`，但旧指南使 Claude 误判自己不是受管会话。

@@ -1,5 +1,7 @@
 # Runtime 会话通信
 
+> 历史版本文档。以下步骤适用于移除团队协作前的发布版。当前分支的操作请参阅[单会话工作台手册](user-guide.md)。
+
 项目协作的 Claude Code、Codex、Kimi Code、Pi、OpenCode 共用 `CREWVELA_CLI sessions` / `send --to <会话 ID> --body <内容>`。PTY 和项目 ACP 子进程均注入 `CREWVELA_CLI`、`CREWVELA_SESSION_ID`；每个子进程的身份独立。
 
 Codex 工具命令会独立构造环境，因此受管 Codex 启动时还通过 `shell_environment_policy.set` 显式传入这两个变量；ACP 使用 `CODEX_CONFIG` 传入相同配置，保留其他配置。旧的运行中进程需要在新构建中重新启动或恢复才能获得更新。用户设置的工具环境白名单仍适用，若显式配置了白名单，需要允许这两个变量。

@@ -7,8 +7,6 @@ export interface NativeAgentSwitchProps {
   switching?: boolean;
   enabledAgents?: Record<NativeAgentKind, boolean>;
   onSwitchAgent?: (kind: NativeAgentKind) => void;
-  onHandoffAgent?: () => void;
-  onSwitchCli?: () => void;
 }
 
 export const NATIVE_AGENT_CREATE_COMMANDS: Record<NativeAgentKind, string> = {
@@ -38,15 +36,13 @@ export async function createNativeAgentConversation(source: SessionRecord, kind:
   select(target);
 }
 
-/** 标签只保存逻辑位置；交接后的实际会话由当前投影解析。 */
-export function nativeChatTabSessions(sessions: SessionRecord[], slots: string[], slotOf: (id: string) => string): SessionRecord[] {
+export function nativeChatTabSessions(sessions: SessionRecord[], slots: string[]): SessionRecord[] {
   return slots.flatMap(slot => {
-    const session = sessions.find(item => slotOf(item.id) === slot);
+    const session = sessions.find(item => item.id === slot);
     return session ? [session] : [];
   });
 }
 
-/** 打开独立聊天，不收集交接资料，也不停止来源执行。 */
 export async function openNativeAgentConversation(sessions: SessionRecord[], source: SessionRecord, kind: NativeAgentKind,
   workspaceId: string, tabOf: (id: string) => string,
   create: NativeAgentCreate,
@@ -62,11 +58,10 @@ function normalizedCwd(path: string): string {
   return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//") ? normalized.toLowerCase() : normalized;
 }
 
-/** 普通导航辅助：只查找独立会话。执行接力必须使用 session_switch，不能用此函数替代交接。 */
 export function nativeAgentCounterpart(sessions: SessionRecord[], source: SessionRecord, kind: NativeAgentKind, workspaceId: string, tabOf: (id: string) => string): SessionRecord | undefined {
   return sessions.filter(item => item.id !== source.id && item.kind === "terminal"
     && item.agentRuntimeKind === kind && item.providerId === `local-runtime-${kind}`
-    && !item.multiAgentProjectId && !item.multiAgentAgentId && !item.archivedAt
+    && !item.archivedAt && !item.retiredAgentRuntime
     && tabOf(item.id) === workspaceId && normalizedCwd(item.cwd) === normalizedCwd(source.cwd))
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }

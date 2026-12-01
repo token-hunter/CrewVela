@@ -1,5 +1,5 @@
 // MCP 运行时基础：保留旧配置读取、内置服务注册、连通性探测和工具注入。
-// 通用管理界面已移除；浏览器与共享记忆由各自功能维护，用户 CLI 配置保持独立。
+// 本地浏览器维护其内置服务，用户 CLI 配置保持独立。
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -106,6 +106,22 @@ fn retired_owned_source(source: Option<&str>) -> bool {
  matches!(source, Some("builtin@computer-control" | "builtin@kimi-computer-use" | "builtin@open-computer-use"))
 }
 
+fn retired_session_server(server: &McpServerConfig) -> bool {
+    if matches!(server.source_plugin.as_deref(), Some("builtin@session-message" | "builtin@project-memory" | "builtin@ai-memory")) {
+        return true;
+    }
+    let executable = server.command.as_deref().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+    let entry = server.args.first().map(String::as_str);
+    if crate::brand::is_launcher_name(executable) && matches!(entry, Some("--session-message-mcp" | "--project-memory-mcp")) {
+        return true;
+    }
+    // Older registrations used the ai-memory binary or its default local endpoint.
+    server.name == "ai-memory" && (
+        matches!(executable.to_ascii_lowercase().as_str(), "ai-memory" | "ai-memory.exe")
+        || matches!(server.url.as_deref(), Some("http://127.0.0.1:49374/mcp" | "http://localhost:49374/mcp"))
+    )
+}
+
 pub(crate) fn load_at(path: &Path) -> Result<Vec<McpServerConfig>> {
     if !path.exists() {
         return Ok(Vec::new());
@@ -114,7 +130,7 @@ pub(crate) fn load_at(path: &Path) -> Result<Vec<McpServerConfig>> {
         .with_context(|| format!("读取 MCP 配置失败: {}", path.display()))?;
     let mut file: McpFile = serde_json::from_str(&raw).context("解析 mcp-servers.json 失败")?;
     // Also covers CLI hosts that read MCP before the desktop startup migration.
-    file.servers.retain(|server| !retired_owned_source(server.source_plugin.as_deref()));
+    file.servers.retain(|server| !retired_owned_source(server.source_plugin.as_deref()) && !retired_session_server(server));
     // Retire only CrewVela's former Edge channel. User-managed MCP arguments
     // and generic custom executable paths keep their original meaning.
     for server in file.servers.iter_mut().filter(|server|
@@ -248,15 +264,6 @@ fn name_value_array(map: &BTreeMap<String, String>) -> Value {
             .map(|(name, value)| json!({ "name": name, "value": value }))
             .collect(),
     )
-}
-
-/// 启用的 server（http + stdio）列表（多 Agent 的 ACP 执行路径追加用）。
-pub fn enabled_acp_servers() -> Result<Vec<Value>> {
-    Ok(load()?
-        .into_iter()
-        .filter(|server| server.enabled)
-        .filter_map(|server| acp_server_entry(&server))
-        .collect())
 }
 
 /// 原生聊天 ACP 会话（claude/codex/kimi/dsh chat）注入的 server：仅 stdio。
@@ -843,6 +850,31 @@ async fn probe_http(client: &reqwest::Client, url: &str, mut headers: reqwest::h
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obsolete_builtin_servers_are_never_injected_and_custom_servers_stay_available() {
+        let root = std::env::temp_dir().join(format!("crewvela-mcp-retired-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("mcp-servers.json");
+        let registrations = [
+            ("messaging", "C:\\Old\\CrewVela.exe", "--session-message-mcp", None),
+            ("project-memory", "/Applications/CrewVela", "--project-memory-mcp", None),
+            ("ai-memory", "ai-memory", "serve", Some("builtin@ai-memory")),
+            ("custom", "other-server", "--project-memory-mcp", None),
+        ];
+        let servers: Vec<_> = registrations.into_iter().map(|(name, command, argument, source)| {
+            let mut server = input(name, McpTransport::Stdio);
+            server.command = Some(command.into());
+            server.args = vec![argument.into()];
+            server.source_plugin = source.map(str::to_owned);
+            server
+        }).collect();
+        save_at(&path, &servers).unwrap();
+        let loaded = load_at(&path).unwrap();
+        assert_eq!(loaded.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["custom"]);
+        assert!(codex_cli_mcp_overrides_at(&path).iter().all(|s| s.starts_with("mcp_servers.\"custom\".")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn removing_management_preserves_registry_bytes_settings_and_injected_tools() {

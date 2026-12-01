@@ -1,5 +1,4 @@
 use anyhow::{anyhow, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -77,77 +76,6 @@ impl ManagedAcpKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ManagedAcpMode {
-    Inherit,
-    ReadOnly,
-    Default,
-    CodexWorkspace,
-    ClaudeAcceptEdits,
-    ClaudeAuto,
-    Auto,
-    FullAccess,
-    TeamFullAccess,
-    TeamSupervised,
-}
-
-impl ManagedAcpMode {
-    fn candidates(self) -> &'static [&'static str] {
-        match self {
-            Self::Inherit => &[],
-            Self::ReadOnly => &["read-only", "plan"],
-            Self::Default => &["agent", "default"],
-            // codex-acp calls its workspace-write/user-approval preset "read-only".
-            Self::CodexWorkspace => &["read-only"],
-            Self::ClaudeAcceptEdits => &["acceptEdits"],
-            Self::ClaudeAuto => &["auto", "default"],
-            Self::Auto => &[
-                "agent-full-access",
-                "bypassPermissions",
-                "acceptEdits",
-                "agent",
-            ],
-            Self::FullAccess => &["agent-full-access", "bypassPermissions"],
-            Self::TeamFullAccess | Self::TeamSupervised => &[],
-        }
-    }
-
-    fn collaboration_candidates(self, kind: ManagedAcpKind) -> &'static [&'static str] {
-        match (self, kind) {
-            (Self::TeamFullAccess, ManagedAcpKind::ClaudeCode) => &["bypassPermissions", "auto", "default"],
-            (Self::TeamFullAccess, ManagedAcpKind::Codex) => &["agent-full-access", "agent", "read-only"],
-            (Self::TeamFullAccess, ManagedAcpKind::Kimi) => &["yolo", "auto", "default"],
-            (Self::TeamFullAccess, ManagedAcpKind::Antigravity) => &["auto", "default"],
-            (Self::TeamSupervised, ManagedAcpKind::ClaudeCode | ManagedAcpKind::Kimi | ManagedAcpKind::Antigravity) => &["default"],
-            (Self::TeamSupervised, ManagedAcpKind::Codex) => &["read-only"],
-            (_, ManagedAcpKind::DeepSeekHarness) => match self {
-                Self::Inherit => &[],
-                Self::ReadOnly => &["read-only"],
-                Self::FullAccess | Self::TeamFullAccess => &["agent-full-access"],
-                _ => &["workspace-write"],
-            },
-            _ => self.candidates(),
-        }
-    }
-
-    fn is_team_permission(self) -> bool {
-        matches!(self, Self::TeamFullAccess | Self::TeamSupervised)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ManagedAcpOutcome {
-    Completed(ManagedAcpResult),
-    Unavailable(String),
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ManagedAcpResult {
-    pub text: String,
-    pub session_id: String,
-    pub agent_name: String,
-    pub agent_version: String,
-}
-
 /// A conversation uses only the host's authenticated research gateway. Native tools,
 /// user MCPs and executable configuration are not part of this permission ceiling.
 #[derive(Clone, Copy)]
@@ -206,7 +134,6 @@ pub(crate) fn context_model(options: &[Value]) -> Option<&str> {
 }
 
 const CODEX_GOAL_METHOD: &str = "_session/goal";
-const CODEX_STEER_ACTIVE_METHOD: &str = "_crewvela/steerActive";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -252,9 +179,6 @@ pub(crate) struct AcpConnection {
     agent_version: String,
     full_permissions: bool,
     auto_approve_permissions: bool,
-    single_use_permissions: bool,
-    read_only_crewvela_mcp_calls: HashSet<String>,
-    scoped_design_tool: Option<&'static str>,
     last_start_resumed: bool,
     commands: Vec<AcpCommand>,
     process_id: Arc<AtomicU32>,
@@ -263,10 +187,7 @@ pub(crate) struct AcpConnection {
     context_usage: Option<AcpContextUsage>,
     context_usage_reported: bool,
     goal_supported: bool,
-    steering_supported: bool,
-    steering_run: Option<String>,
     plugin_supported: bool,
-    team_skill_supported: bool,
     prompt_images_supported: bool,
     goal_reported: bool,
     goal: Option<CodexGoal>,
@@ -279,12 +200,7 @@ pub(crate) struct AcpConnection {
 }
 
 static QUARANTINED_ACP: std::sync::LazyLock<Mutex<Vec<AcpConnection>>> = std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
-static CONVERSATION_STEERING: std::sync::LazyLock<Mutex<HashMap<String, CodexGoalHandle>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) fn conversation_steering_handle(run_id: &str) -> Option<CodexGoalHandle> {
-    CONVERSATION_STEERING.lock().ok()?.get(run_id).cloned()
-}
 fn quarantine_acp_connection(connection: AcpConnection) {
     match QUARANTINED_ACP.lock() {
         Ok(mut owners) => owners.push(connection),
@@ -297,7 +213,6 @@ pub(crate) type ManagedPermissionHandler =
 
 impl Drop for AcpConnection {
     fn drop(&mut self) {
-        self.unregister_conversation_steering();
         if let Ok(mut replies) = self.goal_replies.lock() { replies.clear(); }
         if let Err(error) = self.stop_checked() {
             // Keep Atomic PID and the registered original identity on failure.
@@ -334,7 +249,7 @@ impl AcpConnection {
         strict_mode: bool,
         process_id: Arc<AtomicU32>,
     ) -> Result<Self> {
-        Self::spawn_for_with_cli_identity(
+        Self::spawn_adapter(
             adapter,
             cwd,
             resume_session_id,
@@ -343,7 +258,6 @@ impl AcpConnection {
             auto_approve_permissions,
             strict_mode,
             process_id,
-            None,
             None,
             None,
         )
@@ -359,7 +273,7 @@ impl AcpConnection {
         process_id: Arc<AtomicU32>,
         command_override: Option<Command>,
     ) -> Result<Self> {
-        let mut connection = Self::spawn_for_with_cli_identity(
+        let mut connection = Self::spawn_adapter(
             ManagedAcpKind::ClaudeCode,
             cwd,
             resume_session_id,
@@ -368,9 +282,8 @@ impl AcpConnection {
             false,
             false,
             process_id,
-            None,
             command_override,
-            Some(crate::multi_agent::AgentRuntimeKind::ClaudeChat),
+            Some(crate::runtime::AgentRuntimeKind::ClaudeChat),
         )?;
         connection.permission_handler = Some(permission_handler);
         Ok(connection)
@@ -390,7 +303,7 @@ impl AcpConnection {
             Some(command) => command,
             None => kimi_acp_command()?,
         };
-        let mut connection = Self::spawn_for_with_cli_identity(
+        let mut connection = Self::spawn_adapter(
             ManagedAcpKind::Kimi,
             cwd,
             resume_session_id,
@@ -399,9 +312,8 @@ impl AcpConnection {
             false,
             false,
             process_id,
-            None,
             Some(command),
-            Some(crate::multi_agent::AgentRuntimeKind::KimiChat),
+            Some(crate::runtime::AgentRuntimeKind::KimiChat),
         )?;
         connection.permission_handler = Some(permission_handler);
         Ok(connection)
@@ -421,15 +333,10 @@ impl AcpConnection {
             Some(command) => command,
             None => {
                 let command = adapter_command(ManagedAcpKind::Codex)?;
-                if let Err(error) = crate::ai_memory::ensure_codex_service() {
-                    // Shared memory is optional: report its failure without
-                    // preventing Codex itself from opening a chat.
-                    eprintln!("[crewvela] Codex Chat 共享记忆启动检查失败：{error:#}");
-                }
                 command
             }
         };
-        let mut connection = Self::spawn_for_with_cli_identity(
+        let mut connection = Self::spawn_adapter(
             ManagedAcpKind::Codex,
             cwd,
             resume_session_id,
@@ -438,9 +345,8 @@ impl AcpConnection {
             false,
             false,
             process_id,
-            None,
             Some(command),
-            Some(crate::multi_agent::AgentRuntimeKind::CodexChat),
+            Some(crate::runtime::AgentRuntimeKind::CodexChat),
         )?;
         connection.permission_handler = Some(permission_handler);
         Ok(connection)
@@ -460,7 +366,7 @@ impl AcpConnection {
             Some(command) => command,
             None => opencode_acp_command()?,
         };
-        let mut connection = Self::spawn_for_with_cli_identity(
+        let mut connection = Self::spawn_adapter(
             ManagedAcpKind::OpenCode,
             cwd,
             resume_session_id,
@@ -471,36 +377,10 @@ impl AcpConnection {
             false,
             false,
             process_id,
-            None,
             Some(command),
-            Some(crate::multi_agent::AgentRuntimeKind::OpenCodeChat),
+            Some(crate::runtime::AgentRuntimeKind::OpenCodeChat),
         )?;
         connection.permission_handler = Some(permission_handler);
-        Ok(connection)
-    }
-
-    pub(crate) fn spawn_native_antigravity_bot(
-        cwd: &str,
-        resume_session_id: Option<&str>,
-        permission_handler: ManagedPermissionHandler,
-        process_id: Arc<AtomicU32>,
-        command_override: Option<Command>,
-    ) -> Result<Self> {
-        let mut connection = Self::spawn_for_with_cli_identity(
-            ManagedAcpKind::Antigravity,
-            cwd,
-            resume_session_id,
-            Vec::new(),
-            &["default"],
-            false,
-            true,
-            process_id,
-            None,
-            command_override,
-            None,
-        )?;
-        connection.permission_handler = Some(permission_handler);
-        connection.single_use_permissions = true;
         Ok(connection)
     }
 
@@ -514,7 +394,7 @@ impl AcpConnection {
     ) -> Result<Self> {
         let mut command = match command_override { Some(command) => command, None => adapter_command(ManagedAcpKind::DeepSeekHarness)? };
         let native_control = crate::harness_control::HarnessControl::configure(&mut command)?;
-        let mut connection = Self::spawn_for_with_cli_identity(
+        let mut connection = Self::spawn_adapter(
             ManagedAcpKind::DeepSeekHarness,
             cwd,
             resume_session_id,
@@ -523,7 +403,6 @@ impl AcpConnection {
             false,
             true,
             process_id,
-            None,
             Some(command),
             None,
         )?;
@@ -532,7 +411,7 @@ impl AcpConnection {
         Ok(connection)
     }
 
-    pub(crate) fn spawn_for_with_cli_identity(
+    pub(crate) fn spawn_adapter(
         adapter: ManagedAcpKind,
         cwd: &str,
         resume_session_id: Option<&str>,
@@ -541,38 +420,14 @@ impl AcpConnection {
         auto_approve_permissions: bool,
         strict_mode: bool,
         process_id: Arc<AtomicU32>,
-        app_session_id: Option<&str>,
         command_override: Option<Command>,
-        lease_kind_override: Option<crate::multi_agent::AgentRuntimeKind>,
+        lease_kind_override: Option<crate::runtime::AgentRuntimeKind>,
     ) -> Result<Self> {
-        Self::spawn_for_with_cli_identity_policy(adapter, cwd, resume_session_id, mcp_servers,
-            mode_candidates, auto_approve_permissions, strict_mode, process_id, app_session_id,
-            command_override, lease_kind_override, None, false)
+        Self::spawn_with_options(adapter, cwd, resume_session_id, mcp_servers,
+            mode_candidates, auto_approve_permissions, strict_mode, process_id, command_override, lease_kind_override, None, false)
     }
 
-    pub(crate) fn spawn_isolated_managed(
-        adapter: ManagedAcpKind, cwd: &str, original: Option<&str>, servers: Vec<Value>, command: Command,
-        permitted_tools: Vec<String>,
-    ) -> Result<Self> {
-        let mut connection = Self::spawn_for_with_cli_identity_policy(adapter, cwd, original, servers, &[], false, false,
-            Arc::new(AtomicU32::new(0)), None, Some(command), None, None, true)?;
-        if adapter == ManagedAcpKind::Kimi && !permitted_tools.is_empty() {
-            // Kimi 2.6.3 identifies the requested tool with its registered native name
-            // in toolCall.title. Grant only this call; the MCP server checks the Run and path.
-            let session = connection.session_id.clone();
-            connection.single_use_permissions = true;
-            connection.permission_handler = Some(Box::new(move |request, stopped| {
-                let params = &request["params"];
-                Ok(!stopped.is_some_and(|flag| flag.load(Ordering::Acquire))
-                    && params["sessionId"] == session
-                    && params["toolCall"]["toolCallId"].as_str().is_some_and(|id| !id.is_empty())
-                    && permitted_tools.iter().any(|name| params["toolCall"]["title"] == *name))
-            }));
-        }
-        Ok(connection)
-    }
-
-    fn spawn_for_with_cli_identity_policy(
+    fn spawn_with_options(
         adapter: ManagedAcpKind,
         cwd: &str,
         resume_session_id: Option<&str>,
@@ -581,26 +436,25 @@ impl AcpConnection {
         auto_approve_permissions: bool,
         strict_mode: bool,
         process_id: Arc<AtomicU32>,
-        app_session_id: Option<&str>,
         command_override: Option<Command>,
-        lease_kind_override: Option<crate::multi_agent::AgentRuntimeKind>,
+        lease_kind_override: Option<crate::runtime::AgentRuntimeKind>,
         research: Option<ManagedResearchPolicy>,
         exact_resume: bool,
     ) -> Result<Self> {
         if research.is_some() && (adapter != ManagedAcpKind::ClaudeCode || resume_session_id.is_some()) {
-            return Err(anyhow!("此 Runtime 暂不能强制执行完整群聊工具白名单；受控研究需要独立的 Claude ACP 会话，不能降级为宽松权限"));
+            return Err(anyhow!("读取模型目录需要一个无工具的独立 Claude ACP 会话"));
         }
         // 默认租约跟随适配器对应的 PTY Runtime（辅助进程语义）；四个原生聊天
         // 持独立启停开关，由聊天包装显式传入 chat kind 覆盖。
         let kind = lease_kind_override.unwrap_or(match adapter {
-            ManagedAcpKind::ClaudeCode => crate::multi_agent::AgentRuntimeKind::ClaudeCode,
-            ManagedAcpKind::Codex => crate::multi_agent::AgentRuntimeKind::Codex,
+            ManagedAcpKind::ClaudeCode => crate::runtime::AgentRuntimeKind::ClaudeCode,
+            ManagedAcpKind::Codex => crate::runtime::AgentRuntimeKind::Codex,
             ManagedAcpKind::DeepSeekHarness => {
-                crate::multi_agent::AgentRuntimeKind::DeepSeekHarness
+                crate::runtime::AgentRuntimeKind::DeepSeekHarness
             }
-            ManagedAcpKind::Kimi => crate::multi_agent::AgentRuntimeKind::KimiCode,
-            ManagedAcpKind::OpenCode => crate::multi_agent::AgentRuntimeKind::OpenCode,
-            ManagedAcpKind::Antigravity => crate::multi_agent::AgentRuntimeKind::Antigravity,
+            ManagedAcpKind::Kimi => crate::runtime::AgentRuntimeKind::KimiCode,
+            ManagedAcpKind::OpenCode => crate::runtime::AgentRuntimeKind::OpenCode,
+            ManagedAcpKind::Antigravity => crate::runtime::AgentRuntimeKind::Antigravity,
         });
         let runtime_lease = crate::runtime_preferences::acquire(kind)?;
         // Harness traverses workspace parents through Node realpath.native, which
@@ -646,12 +500,7 @@ impl AcpConnection {
             };
             command.env("DSH_PERMISSION_MODE", mode);
         }
-        if let Some(app_session_id) = app_session_id.filter(|_| research.is_none()) {
-            configure_session_cli_identity(&mut command, app_session_id)?;
-            if adapter == ManagedAcpKind::Codex {
-                configure_codex_acp_cli_identity(&mut command, app_session_id)?;
-            }
-        }
+
         command
             .current_dir(work_dir)
             .stdin(Stdio::piped())
@@ -704,21 +553,15 @@ impl AcpConnection {
             agent_version: String::new(),
             full_permissions: false,
             auto_approve_permissions,
-            read_only_crewvela_mcp_calls: HashSet::new(),
-            scoped_design_tool: None,
             last_start_resumed: false,
             commands: Vec::new(),
             process_id,
             permission_handler: None,
-            single_use_permissions: false,
             config_options: Vec::new(),
             context_usage: None,
             context_usage_reported: false,
             goal_supported: false,
-            steering_supported: false,
-            steering_run: None,
             plugin_supported: false,
-            team_skill_supported: false,
             prompt_images_supported: false,
             goal_reported: false,
             goal: None,
@@ -765,11 +608,6 @@ impl AcpConnection {
         connection.plugin_supported = adapter == ManagedAcpKind::Codex
             && initialized.pointer("/_meta/crewvelaPlugins/version").and_then(Value::as_u64) == Some(1)
             && initialized.pointer("/_meta/crewvelaPlugins/nativeMentions").and_then(Value::as_bool) == Some(true);
-        connection.team_skill_supported = adapter != ManagedAcpKind::Codex
-            || initialized.pointer("/_meta/crewvelaSkills/nativeMentions").and_then(Value::as_bool) == Some(true);
-        connection.steering_supported = adapter == ManagedAcpKind::Codex
-            && initialized.pointer("/_meta/crewvelaSteering/version").and_then(Value::as_u64) == Some(1)
-            && initialized.pointer("/_meta/crewvelaSteering/activeTurnOnly").and_then(Value::as_bool) == Some(true);
         // 只有 http 条目（如 crewvela 控制面）需要能力协商；stdio 条目
         // （浏览器控制等本地 server）由 Agent 直接 spawn，不受 http 能力限制。
         let has_http_mcp_entries = mcp_servers
@@ -802,7 +640,7 @@ impl AcpConnection {
                 .to_string();
         }
         if research.is_some() && connection.agent_version != "0.63.0" {
-            return Err(anyhow!("Claude ACP {} 尚未验证群聊工具白名单契约（需要 0.63.0），拒绝扩大权限", connection.agent_version));
+            return Err(anyhow!("Claude ACP {} 尚未验证无工具模型目录接口（需要 0.63.0），拒绝扩大权限", connection.agent_version));
         }
 
         let can_load = initialized
@@ -836,7 +674,7 @@ impl AcpConnection {
             }
         } else if let Some(session_id) = resume_session_id.filter(|value| !value.trim().is_empty()) {
             if can_load {
-                let mut params = managed_session_params(adapter,cwd,&mcp_servers,research,mode_candidates.is_empty());
+                let mut params = catalog_session_params(cwd, &mcp_servers, research);
                 params["sessionId"] = json!(session_id);
                 match connection.request("session/load", params, START_TIMEOUT, None) {
                     Ok(mut session) => {
@@ -845,11 +683,11 @@ impl AcpConnection {
                         }
                         Some(session)
                     }
-                    Err(error) if exact_resume => return Err(error.context("无法恢复原托管会话")),
+                    Err(error) if exact_resume => return Err(error.context("无法恢复原会话")),
                     Err(_) => None,
                 }
             } else if exact_resume {
-                return Err(anyhow!("原生 ACP 未提供 session/load，无法恢复原托管会话"));
+                return Err(anyhow!("原生 ACP 未提供 session/load，无法恢复原会话"));
             } else { None }
         } else {
             None
@@ -859,7 +697,7 @@ impl AcpConnection {
             Some(session) => session,
             None => connection.request(
                 "session/new",
-                managed_session_params(adapter,cwd,&mcp_servers,research,mode_candidates.is_empty()),
+                catalog_session_params(cwd, &mcp_servers, research),
                 START_TIMEOUT,
                 None,
             )?,
@@ -1052,21 +890,6 @@ impl AcpConnection {
         CodexGoalHandle { stdin: Arc::clone(&self.stdin), session_id: self.session_id.clone(), replies: Arc::clone(&self.goal_replies) }
     }
 
-    pub(crate) fn register_conversation_steering(&mut self, run_id: String) {
-        if self.steering_supported {
-            if let Ok(mut live) = CONVERSATION_STEERING.lock() {
-                live.insert(run_id.clone(), self.codex_control_handle());
-                self.steering_run = Some(run_id);
-            }
-        }
-    }
-
-    fn unregister_conversation_steering(&mut self) {
-        if let Some(run_id) = self.steering_run.take() {
-            if let Ok(mut live) = CONVERSATION_STEERING.lock() { live.remove(&run_id); }
-        }
-    }
-
     pub(crate) fn commands(&self) -> &[AcpCommand] {
         &self.commands
     }
@@ -1153,7 +976,6 @@ impl AcpConnection {
     pub(crate) fn terminate(&self) {
         terminate_acp_process(&self.process_id);
     }
-
 
     pub(crate) fn has_exited(&mut self) -> Result<bool> {
         Ok(try_wait_child_preserving_identity(&mut self.child)?.is_some())
@@ -1308,28 +1130,12 @@ impl AcpConnection {
                     }
                 }
             }
-            let scoped_design = self.scoped_design_tool.is_some_and(|tool| {
-                enriched.pointer("/params/toolCall").is_some_and(|call| is_scoped_design_call(call, tool))
-            });
-            let allow = if scoped_design {
-                true
-            } else if let Some(handler) = self.permission_handler.as_mut() {
+            let allow = if let Some(handler) = self.permission_handler.as_mut() {
                 handler(&enriched, cancellation)?
             } else {
-                should_allow_permission(
-                    value,
-                    self.auto_approve_permissions,
-                    &self.read_only_crewvela_mcp_calls,
-                )
+                self.auto_approve_permissions
             };
-            // 权限请求一旦答复即消费对应的只读标记，避免残留 ID 命中后续无关请求
-            if let Some(tool_call_id) = value
-                .pointer("/params/toolCall/toolCallId")
-                .and_then(Value::as_str)
-            {
-                self.read_only_crewvela_mcp_calls.remove(tool_call_id);
-            }
-            let option = if allow && (scoped_design || self.adapter_kind == ManagedAcpKind::DeepSeekHarness || self.single_use_permissions) {
+            let option = if allow && self.adapter_kind == ManagedAcpKind::DeepSeekHarness {
                 value
                     .pointer("/params/options")
                     .and_then(Value::as_array)
@@ -1396,13 +1202,6 @@ impl AcpConnection {
                 }
             }
         }
-        if is_read_only_crewvela_mcp_call(update) {
-            if let Some(tool_call_id) = update.get("toolCallId").and_then(Value::as_str) {
-                self.read_only_crewvela_mcp_calls
-                    .insert(tool_call_id.to_string());
-            }
-        }
-        // 工具调用到达终态后释放只读标记，防止 ID 在连接生命周期内累积
         if update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
             && matches!(
                 update.get("status").and_then(Value::as_str),
@@ -1410,7 +1209,6 @@ impl AcpConnection {
             )
         {
             if let Some(tool_call_id) = update.get("toolCallId").and_then(Value::as_str) {
-                self.read_only_crewvela_mcp_calls.remove(tool_call_id);
                 self.tool_calls.remove(tool_call_id);
             }
         }
@@ -1723,43 +1521,6 @@ pub(crate) fn terminate_acp_process(process_id: &AtomicU32) {
     }
 }
 
-fn is_read_only_crewvela_mcp_call(update: &Value) -> bool {
-    const READ_ONLY_TOOLS: &[&str] = &[
-        "cc_task_read",
-        "cc_thread_read",
-        "cc_approval_read",
-        "cc_artifact_inspect",
-        "cc_knowledge_search",
-        "cc_memory_search",
-    ];
-    update.pointer("/rawInput/server").and_then(Value::as_str) == Some("crewvela")
-        && update
-            .pointer("/rawInput/tool")
-            .and_then(Value::as_str)
-            .is_some_and(|tool| READ_ONLY_TOOLS.contains(&tool))
-}
-
-fn is_scoped_design_call(call: &Value, tool: &str) -> bool {
-    match call.pointer("/rawInput/server").and_then(Value::as_str) {
-        Some(server) => server == "crewvela" && call.pointer("/rawInput/tool").and_then(Value::as_str) == Some(tool),
-        None => call.get("title").and_then(Value::as_str)
-            .or_else(|| call.pointer("/rawInput/name").and_then(Value::as_str))
-            .and_then(|name| name.strip_prefix("mcp__crewvela__")) == Some(tool),
-    }
-}
-
-fn should_allow_permission(
-    request: &Value,
-    auto_approve_permissions: bool,
-    read_only_crewvela_mcp_calls: &HashSet<String>,
-) -> bool {
-    auto_approve_permissions
-        || request
-            .pointer("/params/toolCall/toolCallId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| read_only_crewvela_mcp_calls.contains(id))
-}
-
 #[derive(Clone)]
 pub(crate) struct AcpCancelHandle {
     stdin: Arc<Mutex<ChildStdin>>,
@@ -1781,14 +1542,6 @@ impl CodexGoalHandle {
         let mut params = json!({ "sessionId": self.session_id, "action": action });
         if let Some(objective) = objective { params["objective"] = json!(objective); }
         self.submit_request(CODEX_GOAL_METHOD, params)
-    }
-
-    pub(crate) fn steer_active(&self, body: &str) -> Result<bool> {
-        let reply = self.submit_request(CODEX_STEER_ACTIVE_METHOD, json!({
-            "sessionId": self.session_id, "prompt": [{ "type": "text", "text": body }]
-        }))?;
-        let frame = reply.receiver.recv_timeout(Duration::from_secs(3)).context("Codex 引导回执超时")?;
-        frame.pointer("/result/injected").and_then(Value::as_bool).context("Codex 引导缺少明确回执")
     }
 
     fn submit_request(&self, method: &str, params: Value) -> Result<CodexGoalReply> {
@@ -1932,7 +1685,7 @@ impl AcpManager {
     }
 }
 
-fn research_session_params(cwd: &str, servers: &[Value], research: Option<ManagedResearchPolicy>) -> Value {
+fn catalog_session_params(cwd: &str, servers: &[Value], research: Option<ManagedResearchPolicy>) -> Value {
     let Some(policy) = research else { return json!({"cwd":cwd,"mcpServers":servers}); };
     json!({"cwd":cwd,"mcpServers":if policy.tools_enabled { servers.to_vec() } else { Vec::new() },
         "_meta":{"claudeCode":{"options":{
@@ -1941,16 +1694,6 @@ fn research_session_params(cwd: &str, servers: &[Value], research: Option<Manage
             "disallowedTools":["Bash","Edit","Write","NotebookEdit","Agent","Task","Skill","WebSearch","WebFetch","Read","Glob","Grep"],
             "extraArgs":{"disable-slash-commands":""}
         }}}})
-}
-
-fn managed_session_params(adapter: ManagedAcpKind,cwd:&str,servers:&[Value],research:Option<ManagedResearchPolicy>,native_group:bool)->Value {
-    let mut params=research_session_params(cwd,servers,research);
-    if adapter==ManagedAcpKind::ClaudeCode && native_group && research.is_none() {
-        // Native SDK session grants: preserve user/project/local ask+deny rules,
-        // account/model/settings and the full tool set. Never bypass permissions.
-        params["_meta"]=json!({"claudeCode":{"options":{"allowedTools":["WebSearch","WebFetch"]}}});
-    }
-    params
 }
 
 fn research_provider_env(settings: &Value) -> Result<HashMap<String, String>> {
@@ -1981,83 +1724,14 @@ mod conversation_policy_tests {
         let cwd = env!("CARGO_MANIFEST_DIR");
         let mut command = Command::new(which::which("node").unwrap());
         command.arg(Path::new(cwd).join("../tests/fixtures/native-harness-acp.mjs"))
-            .args(["--team-models", "--catalog-only", "--model-dependent-reasoning"]);
+            .args(["--provider-effort", "--catalog-only", "--model-dependent-reasoning"]);
         let catalog = catalog_from_adapter(ManagedAcpKind::DeepSeekHarness, cwd, command, Some("model-b")).unwrap();
         assert_eq!(catalog[0]["id"], "model");
         assert_eq!(catalog[0]["currentValue"], "model-b");
         assert_eq!(catalog[1]["category"], "thought_level");
         assert_eq!(catalog[1]["options"], json!([{"name":"高","value":"high"}]));
     }
-    #[test]
-    fn native_group_approval_selects_allow_once_and_never_persists_permissions() {
-        let root=std::env::temp_dir().join(format!("crewvela-once-{}",uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let script=root.join("adapter.cjs");
-        std::fs::write(&script,r#"
-const rl=require('node:readline').createInterface({input:process.stdin});let promptId;
-const send=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');
-rl.on('line',line=>{const f=JSON.parse(line);
- if(f.result&&f.id==='permission'){
-  process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(f.result.outcome)}}}})+'\n');send(promptId,{stopReason:'end_turn'});return;
- }
- if(f.method==='initialize')send(f.id,{protocolVersion:1,agentCapabilities:{}});
- else if(f.method==='session/new')send(f.id,{sessionId:'fixture'});
- else if(f.method==='session/prompt'){
-  promptId=f.id;
-  const text=f.params.prompt[0].text;
-  const options=[{optionId:'persistent',kind:'allow_always'},...(text==='once'||text.endsWith('-once')?[{optionId:'single',kind:'allow_once'}]:[])];
-  const design=text.startsWith('design-');
-  const toolCall={toolCallId:'tool-1',title:design?'mcp__crewvela__cc_design_submit':'Test command',kind:'execute'};
-  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:'permission',method:'session/request_permission',params:{sessionId:'fixture',toolCall,options}})+'\n');
- }else if(f.id!==undefined)send(f.id,{});
-});
-"#).unwrap();
-        let mut command=Command::new("node");command.arg(&script);
-        let mut connection=AcpConnection::spawn_for_with_cli_identity(ManagedAcpKind::ClaudeCode,root.to_str().unwrap(),None,vec![],&[],false,false,Arc::new(AtomicU32::new(0)),None,Some(command),None).unwrap();
-        connection.permission_handler=Some(Box::new(|_,_|Ok(true)));
-        connection.single_use_permissions=true;
-        let once=connection.prompt("once").unwrap();
-        let no_once=connection.prompt("persistent-only").unwrap();
-        connection.permission_handler=None;
-        connection.single_use_permissions=false;
-        let plain=connection.prompt("design-once").unwrap();
-        connection.scoped_design_tool=Some("cc_design_submit");
-        let design=connection.prompt("design-once").unwrap();
-        let design_persistent=connection.prompt("design-persistent").unwrap();
-        let unrelated=connection.prompt("once").unwrap();
-        connection.stop_checked().unwrap();drop(connection);std::fs::remove_dir_all(root).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&once.text).unwrap(),json!({"outcome":"selected","optionId":"single"}));
-        assert_eq!(serde_json::from_str::<Value>(&no_once.text).unwrap(),json!({"outcome":"cancelled"}));
-        assert_eq!(serde_json::from_str::<Value>(&plain.text).unwrap(),json!({"outcome":"cancelled"}));
-        assert_eq!(serde_json::from_str::<Value>(&design.text).unwrap(),json!({"outcome":"selected","optionId":"single"}));
-        assert_eq!(serde_json::from_str::<Value>(&design_persistent.text).unwrap(),json!({"outcome":"cancelled"}));
-        assert_eq!(serde_json::from_str::<Value>(&unrelated.text).unwrap(),json!({"outcome":"cancelled"}));
-    }
-    #[test]
-    fn native_group_web_grants_use_sdk_options_without_changing_user_policy() {
-        let params=managed_session_params(ManagedAcpKind::ClaudeCode,"cwd",&[],None,true);
-        let options=&params["_meta"]["claudeCode"]["options"];
-        assert_eq!(options["allowedTools"],json!(["WebSearch","WebFetch"]));
-        assert_eq!(options.as_object().unwrap().len(),1,"do not replace tools, settingsSources, model or permissionMode");
-        assert!(managed_session_params(ManagedAcpKind::ClaudeCode,"cwd",&[],None,false).get("_meta").is_none());
-        assert!(managed_session_params(ManagedAcpKind::Codex,"cwd",&[],None,true).get("_meta").is_none());
-    }
-    #[test]
-    fn conversation_research_has_no_native_tools_hooks_user_context_or_user_mcp() {
-        let gateway = json!({"name":"crewvela","type":"http","url":"http://127.0.0.1:1234/mcp","headers":[]});
-        let research = research_session_params("isolated", &[gateway.clone()], Some(ManagedResearchPolicy { tools_enabled:true }));
-        let options = &research["_meta"]["claudeCode"]["options"];
-        assert_eq!(options["tools"], json!([]));
-        assert_eq!(options["settingSources"], json!([]));
-        assert_eq!(options["strictMcpConfig"], true);
-        assert_eq!(options["settings"]["disableAllHooks"], true);
-        assert_eq!(research["mcpServers"], json!([gateway.clone()]));
-        let reply = research_session_params("isolated", &[gateway.clone()], Some(ManagedResearchPolicy { tools_enabled:false }));
-        assert_eq!(reply["mcpServers"], json!([]));
-        assert_eq!(reply["_meta"]["claudeCode"]["options"]["tools"], json!([]));
-        let native = research_session_params("original", &[gateway.clone()], None);
-        assert_eq!(native, json!({"cwd":"original","mcpServers":[gateway]}), "native chats and engineering keep their original configuration semantics");
-    }
+
     #[test]
     fn conversation_auth_import_preserves_provider_but_excludes_executable_configuration() {
         let env = research_provider_env(&json!({"env":{"ANTHROPIC_AUTH_TOKEN":"test-only-token", "ANTHROPIC_BASE_URL":"https://provider.example",
@@ -2068,42 +1742,6 @@ rl.on('line',line=>{const f=JSON.parse(line);
         assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "chosen-model");
         assert!(!env.contains_key("NODE_OPTIONS"));
     }
-}
-
-pub(crate) fn execute_managed_research_acp(
-    kind: ManagedAcpKind, app_session_id: &str, cwd: &str, prompt: &str,
-    mcp_url: &str, token: &str, tools_enabled: bool, cancelled: &AtomicBool,
-    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
-    images: &[(PathBuf, String)],
-    before_prompt: Option<Box<dyn FnOnce(&str) -> Result<()> + Send>>,
-) -> Result<ManagedAcpOutcome> {
-    let permissions: ManagedPermissionHandler = Box::new(move |request, _| {
-        let call = &request["params"]["toolCall"];
-        let named = call["title"].as_str().or_else(|| call["rawInput"]["name"].as_str()).unwrap_or("");
-        let name = if call["rawInput"]["server"].as_str() == Some("crewvela") { call["rawInput"]["tool"].as_str().unwrap_or("") }
-            else { named.strip_prefix("mcp__crewvela__").unwrap_or("") };
-        Ok(tools_enabled && matches!(name, "cc_research_read" | "cc_research_list" | "cc_research_search" | "cc_research_web_search" | "cc_research_web_fetch"))
-    });
-    execute_managed_acp_inner(kind, app_session_id, cwd, None, prompt, mcp_url, token,
-        ManagedAcpMode::ReadOnly, cancelled, None, Some(permissions), update_handler,
-        Some(ManagedResearchPolicy { tools_enabled }), None, images, before_prompt, None, None, false, false, None)
-}
-
-pub(crate) struct ManagedCodexThread {
-    pub storage: crate::codex_storage::CodexStorage,
-    pub opened: Box<dyn FnOnce(&str) -> Result<()> + Send>,
-    pub after_prompt: Option<Box<dyn FnMut(&AtomicBool) -> Result<Option<String>> + Send>>,
-}
-
-pub(crate) type ConversationConfigurator = Box<dyn FnOnce(&mut AcpConnection) -> Result<Option<String>> + Send>;
-pub(crate) type BeforeAcpPrompt = Box<dyn FnOnce(&str) -> Result<()> + Send>;
-
-#[derive(Default)]
-pub(crate) struct CollaborationAcpOptions {
-    pub before_prompt: Option<BeforeAcpPrompt>,
-    pub exact_resume: bool,
-    pub task_scoped_tools: bool,
-    pub skill: Option<String>,
 }
 
 /// Discover values with a fresh, message-free handshake. Never resume a
@@ -2123,14 +1761,14 @@ pub(crate) fn conversation_model_catalog(kind: ManagedAcpKind, cwd: &str, model:
 fn catalog_from_adapter(kind: ManagedAcpKind, cwd: &str, command: Command, model: Option<&str>) -> Result<Vec<Value>> {
     let claude = (kind == ManagedAcpKind::ClaudeCode).then_some(ManagedResearchPolicy { tools_enabled: false });
     let modes: &[&str] = if kind == ManagedAcpKind::DeepSeekHarness { &["read-only"] } else { &[] };
-    let mut connection = AcpConnection::spawn_for_with_cli_identity_policy(
+    let mut connection = AcpConnection::spawn_with_options(
         kind, cwd, None, Vec::new(), modes, false, false,
-        Arc::new(AtomicU32::new(0)), None, Some(command), None, claude, false,
+        Arc::new(AtomicU32::new(0)), Some(command), None, claude, false,
     )?;
     let catalog = (|| {
         if let Some(model) = model {
-            crate::multi_agent::conversation_models::apply_acp(&mut connection,
-                &crate::multi_agent::conversation_models::Selection { model: Some(model.into()), reasoning: None })?;
+            crate::runtime::models::apply_acp(&mut connection,
+                &crate::runtime::models::Selection { model: Some(model.into()), reasoning: None })?;
         }
         Ok(connection.config_options().to_vec())
     })();
@@ -2139,271 +1777,6 @@ fn catalog_from_adapter(kind: ManagedAcpKind, cwd: &str, command: Command, model
         return Err(error);
     }
     catalog
-}
-
-pub(crate) fn execute_managed_acp(
-    kind: ManagedAcpKind,
-    app_session_id: &str,
-    cwd: &str,
-    resume_session_id: Option<&str>,
-    prompt: &str,
-    mcp_url: &str,
-    token: &str,
-    mode: ManagedAcpMode,
-    cancelled: &AtomicBool,
-    model: Option<&str>,
-    permission_handler: Option<ManagedPermissionHandler>,
-    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
-    scoped_design_tool: Option<&'static str>,
-    images: &[(PathBuf, String)],
-    codex: Option<ManagedCodexThread>,
-    conversation_config: Option<ConversationConfigurator>,
-) -> Result<ManagedAcpOutcome> {
-    execute_collaboration_acp(kind, app_session_id, cwd, resume_session_id, prompt, mcp_url, token,
-        mode, cancelled, model, permission_handler, update_handler, scoped_design_tool, images,
-        codex, conversation_config, CollaborationAcpOptions::default())
-}
-
-pub(crate) fn execute_collaboration_acp(
-    kind: ManagedAcpKind,
-    app_session_id: &str,
-    cwd: &str,
-    resume_session_id: Option<&str>,
-    prompt: &str,
-    mcp_url: &str,
-    token: &str,
-    mode: ManagedAcpMode,
-    cancelled: &AtomicBool,
-    model: Option<&str>,
-    permission_handler: Option<ManagedPermissionHandler>,
-    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
-    scoped_design_tool: Option<&'static str>,
-    images: &[(PathBuf, String)],
-    codex: Option<ManagedCodexThread>,
-    conversation_config: Option<ConversationConfigurator>,
-    options: CollaborationAcpOptions,
-) -> Result<ManagedAcpOutcome> {
-    let before_prompt = options.before_prompt;
-    execute_managed_acp_inner(kind, app_session_id, cwd, resume_session_id, prompt, mcp_url, token,
-        mode, cancelled, model, permission_handler, update_handler, None, scoped_design_tool, images, before_prompt, codex, conversation_config, options.exact_resume, options.task_scoped_tools, options.skill)
-}
-
-fn execute_managed_acp_inner(
-    kind: ManagedAcpKind,
-    app_session_id: &str,
-    cwd: &str,
-    resume_session_id: Option<&str>,
-    prompt: &str,
-    mcp_url: &str,
-    token: &str,
-    mode: ManagedAcpMode,
-    cancelled: &AtomicBool,
-    model: Option<&str>,
-    permission_handler: Option<ManagedPermissionHandler>,
-    update_handler: Option<Box<dyn FnMut(&Value) + Send>>,
-    research: Option<ManagedResearchPolicy>,
-    scoped_design_tool: Option<&'static str>,
-    images: &[(PathBuf, String)],
-    before_prompt: Option<Box<dyn FnOnce(&str) -> Result<()> + Send>>,
-    codex: Option<ManagedCodexThread>,
-    conversation_config: Option<ConversationConfigurator>,
-    exact_resume: bool,
-    task_scoped_tools: bool,
-    skill: Option<String>,
-) -> Result<ManagedAcpOutcome> {
-    let process_id = Arc::new(AtomicU32::new(0));
-    // 保留配置中启用的 http 类型用户 server 一并交给 Agent；
-    // 读取失败不阻塞：协作桥本身仍然是必需的控制面。
-    let mut mcp_servers = if mcp_url.is_empty() { Vec::new() } else { vec![managed_mcp_server(mcp_url, token)] };
-    if !mcp_url.is_empty() && research.is_none() && !task_scoped_tools { match crate::mcp::enabled_acp_servers() {
-        Ok(user_servers) => mcp_servers.extend(user_servers.into_iter().filter(|server| {
-            scoped_design_tool.is_none() || server.get("name").and_then(Value::as_str) != Some("crewvela")
-        })),
-        Err(error) => eprintln!("[crewvela] 读取用户 MCP 配置失败：{error:#}"),
-    } }
-    let command = if let Some(owner) = &codex {
-        let mut command = adapter_command(kind)?;
-        owner.storage.configure(&mut command, true)?;
-        if task_scoped_tools {
-            command.env_remove("CODEX_WINDOWS_REGISTERED_CORE");
-            let overrides = command.get_envs().find(|(key, _)| *key == "CODEX_CONFIG")
-                .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
-                .or_else(|| std::env::var("CODEX_CONFIG").ok());
-            let mut config = overrides.map_or_else(|| Ok(json!({})), |value| serde_json::from_str::<Value>(&value))?;
-            let config = config.as_object_mut().context("Codex ACP 的 CODEX_CONFIG 必须是对象")?;
-            for tool in ["computer_use", "browser_use", "browser_use_external", "in_app_browser"] {
-                config.insert(format!("features.{tool}"), Value::Bool(false));
-            }
-            for plugin in ["computer-use@openai-bundled", "unified-computer-use@openai-bundled"] {
-                config.insert(format!("plugins.'{plugin}'.enabled"), Value::Bool(false));
-            }
-            command.env("CODEX_CONFIG", serde_json::to_string(&config)?);
-        }
-        Some(command)
-    } else { None };
-    let mut connection = match AcpConnection::spawn_for_with_cli_identity_policy(
-        kind,
-        cwd,
-        resume_session_id,
-        mcp_servers,
-        mode.collaboration_candidates(kind),
-        matches!(mode, ManagedAcpMode::Auto | ManagedAcpMode::FullAccess | ManagedAcpMode::ClaudeAcceptEdits)
-            || (mode == ManagedAcpMode::TeamFullAccess && kind == ManagedAcpKind::DeepSeekHarness) || task_scoped_tools,
-        true,
-        process_id,
-        Some(app_session_id),
-        command,
-        None,
-        research,
-        (codex.is_some() || exact_resume) && resume_session_id.is_some(),
-    ) {
-        Ok(connection) => connection,
-        Err(error) if error.downcast_ref::<UnverifiedStop>().is_some() => return Err(error),
-        Err(error) => return Ok(ManagedAcpOutcome::Unavailable(format!("{error:#}"))),
-    };
-    let outcome = (|| -> Result<ManagedAcpOutcome> {
-    let mut after_prompt = None;
-    if let Some(owner) = codex {
-        if resume_session_id.is_some_and(|expected| expected != connection.session_id) {
-            return Err(anyhow!("Codex 恢复返回了不同的原生会话 ID"));
-        }
-        (owner.opened)(&connection.session_id)?;
-        after_prompt = owner.after_prompt;
-    }
-    connection.permission_handler = permission_handler;
-    connection.scoped_design_tool = scoped_design_tool;
-    connection.single_use_permissions = kind == ManagedAcpKind::Antigravity || matches!(mode,ManagedAcpMode::Inherit) || mode.is_team_permission()
-        || after_prompt.is_some() || task_scoped_tools || exact_resume;
-    if let Some(handler) = update_handler { connection.set_update_handler(handler); }
-    if kind == ManagedAcpKind::DeepSeekHarness {
-        if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
-            let value = resolve_deepseek_model(&connection.config_options, model)?;
-            connection.request(
-                "session/set_config_option",
-                json!({"sessionId": connection.session_id, "configId": "model", "value": value}),
-                START_TIMEOUT,
-                None,
-            )?;
-        }
-    }
-    // spawn_for 阶段（下载适配器、initialize、session/new）不感知取消，这里补一次检查
-    if cancelled.load(Ordering::Acquire) {
-        return Err(anyhow!("ACP Agent 任务已取消"));
-    }
-    let continued_prompt = match conversation_config {
-        Some(configure) => configure(&mut connection)?,
-        None => None,
-    };
-    let prompt = continued_prompt.as_deref().unwrap_or(prompt);
-    if exact_resume && resume_session_id.is_some_and(|expected| expected != connection.session_id) {
-        return Err(anyhow!("ACP 恢复返回了不同的原生会话 ID"));
-    }
-    let images = if connection.prompt_images_supported { images } else { &[] };
-    let content = if skill.is_some() || !images.is_empty() {
-        let mut content = managed_image_prompt(prompt, images)?;
-        if let Some(name) = skill {
-            anyhow::ensure!(connection.team_skill_supported, "当前 Codex 适配器不支持原生技能引用");
-            apply_team_skill(kind, &name, &mut content)?;
-        }
-        Some(content)
-    } else { None };
-    let managed_checkpoint = before_prompt.is_some();
-    if let Some(checkpoint) = before_prompt {
-        if cancelled.load(Ordering::Acquire) { return Err(anyhow!("ACP Agent 任务已取消")); }
-        checkpoint(&connection.session_id)?;
-    }
-    let mut result = if let Some(content) = content {
-        connection.prompt_content_cancellable(content, Some(cancelled))?
-    } else {
-        connection.prompt_cancellable(prompt, Some(cancelled))?
-    };
-    if result.cancelled || cancelled.load(Ordering::Acquire) {
-        return Err(anyhow!("ACP Agent 任务已取消"));
-    }
-    if let Some(after_prompt) = after_prompt.as_mut() {
-        let mut continuations = 0;
-        while let Some(next) = after_prompt(cancelled)? {
-            anyhow::ensure!(continuations < 8, "正式分工已达到本次运行的审批续接上限");
-            result = connection.prompt_cancellable(&next, Some(cancelled))?;
-            anyhow::ensure!(!result.cancelled && !cancelled.load(Ordering::Acquire), "ACP Agent 任务已取消");
-            continuations += 1;
-        }
-    }
-    if managed_checkpoint && result.stop_reason.as_deref() != Some("end_turn") {
-        return Err(anyhow!("托管 ACP 轮次未确认正常结束（{}）", result.stop_reason.as_deref().unwrap_or("无结束回执")));
-    }
-    if result.text.trim().is_empty() {
-        return Err(anyhow!("{} ACP Agent 未返回可用结果", kind.label()));
-    }
-    if kind == ManagedAcpKind::DeepSeekHarness {
-        connection.request(
-            "session/close",
-            json!({"sessionId": connection.session_id}),
-            START_TIMEOUT,
-            None,
-        )?;
-    }
-    Ok(ManagedAcpOutcome::Completed(ManagedAcpResult {
-        text: result.text,
-        session_id: connection.session_id.clone(),
-        agent_name: connection.agent_name.clone(),
-        agent_version: connection.agent_version.clone(),
-    }))
-    })();
-    connection.unregister_conversation_steering();
-    finish_managed_connection(connection, outcome)
-}
-
-fn apply_team_skill(kind: ManagedAcpKind, name: &str, content: &mut Vec<Value>) -> Result<()> {
-    anyhow::ensure!(crate::skill_center::valid_conversation_skill_name(name), "无效的团队技能名称");
-    match kind {
-        ManagedAcpKind::ClaudeCode => {
-            let text = content[0]["text"].as_str().unwrap_or_default();
-            content[0]["text"] = json!(format!("/{name} {text}"));
-        }
-        ManagedAcpKind::Codex => content.push(json!({
-            "type": "resource_link", "name": name, "uri": format!("crewvela-skill://{name}")
-        })),
-        _ => return Err(anyhow!("{} 暂不支持调用团队技能", kind.label())),
-    }
-    Ok(())
-}
-
-#[test]
-fn team_skill_uses_each_providers_native_input() {
-    let name = "crewvela-team-skill-check";
-    let mut codex = managed_image_prompt("check", &[]).unwrap();
-    apply_team_skill(ManagedAcpKind::Codex, name, &mut codex).unwrap();
-    assert_eq!(codex[1]["uri"], "crewvela-skill://crewvela-team-skill-check");
-    let mut claude = managed_image_prompt("check", &[]).unwrap();
-    apply_team_skill(ManagedAcpKind::ClaudeCode, name, &mut claude).unwrap();
-    assert_eq!(claude[0]["text"], "/crewvela-team-skill-check check");
-    assert!(apply_team_skill(ManagedAcpKind::ClaudeCode, "permissions", &mut claude).is_err());
-}
-
-fn managed_image_prompt(prompt: &str, images: &[(PathBuf, String)]) -> Result<Vec<Value>> {
-    const MAX_INLINE_BYTES: u64 = 12 * 1024 * 1024;
-    let mut remaining = MAX_INLINE_BYTES;
-    let mut content = vec![json!({"type":"text","text":prompt})];
-    for (path, mime_type) in images {
-        use std::io::Read;
-        let file = std::fs::File::open(path).context("无法读取待投递的图片附件")?;
-        if file.metadata()?.len() > remaining { continue; }
-        let mut data = Vec::new();
-        file.take(remaining + 1).read_to_end(&mut data)?;
-        if data.len() as u64 > remaining { continue; }
-        remaining -= data.len() as u64;
-        content.push(json!({"type":"image","mimeType":mime_type,"data":STANDARD.encode(data)}));
-    }
-    Ok(content)
-}
-
-fn finish_managed_connection(mut connection: AcpConnection, outcome: Result<ManagedAcpOutcome>) -> Result<ManagedAcpOutcome> {
-    if let Err(error) = connection.stop_checked() {
-        quarantine_acp_connection(connection);
-        return Err(error);
-    }
-    outcome
 }
 
 fn resolve_deepseek_model(config_options: &[Value], model: &str) -> Result<String> {
@@ -2441,52 +1814,6 @@ fn resolve_deepseek_model(config_options: &[Value], model: &str) -> Result<Strin
         return Err(anyhow!("DeepSeek Harness 模型选择无效或有歧义：{model}；请使用已配置的 provider/model 或完整 ACP value"));
     }
     Ok(matches.into_iter().next().unwrap())
-}
-
-fn configure_session_cli_identity(command: &mut Command, app_session_id: &str) -> Result<()> {
-    // Per-child environment avoids leaking one Agent's sender identity into another run.
-    command.env("CREWVELA_SESSION_ID", app_session_id).env(
-        "CREWVELA_CLI",
-        std::env::current_exe().context("无法确定 CrewVela 可执行文件")?,
-    );
-    Ok(())
-}
-
-pub(crate) fn managed_mcp_server(url: &str, token: &str) -> Value {
-    json!({
-        "type": "http",
-        "name": "crewvela",
-        "url": url,
-        "headers": [{
-            "name": "Authorization",
-            "value": format!("Bearer {token}")
-        }]
-    })
-}
-fn configure_codex_acp_cli_identity(command: &mut Command, app_session_id: &str) -> Result<()> {
-    let existing = command
-        .get_envs()
-        .find(|(key, _)| *key == "CODEX_CONFIG")
-        .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
-        .or_else(|| std::env::var("CODEX_CONFIG").ok());
-    let mut config = match existing {
-        Some(value) => serde_json::from_str::<Value>(&value)
-            .context("Codex ACP 的 CODEX_CONFIG 不是有效 JSON")?,
-        None => serde_json::json!({}),
-    };
-    let object = config
-        .as_object_mut()
-        .context("Codex ACP 的 CODEX_CONFIG 必须是 JSON 对象")?;
-    object.insert(
-        "shell_environment_policy.set.CREWVELA_SESSION_ID".into(),
-        Value::String(app_session_id.into()),
-    );
-    object.insert(
-        "shell_environment_policy.set.CREWVELA_CLI".into(),
-        Value::String(std::env::current_exe()?.display().to_string()),
-    );
-    command.env("CODEX_CONFIG", serde_json::to_string(&config)?);
-    Ok(())
 }
 
 pub(crate) fn canonical_harness_directory(path: &str) -> Result<String> {
@@ -2559,9 +1886,9 @@ pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
         return opencode_acp_command();
     }
     if adapter == ManagedAcpKind::Antigravity {
-        let executable = crate::multi_agent::resolve_runtime_executable_checked(crate::multi_agent::AgentRuntimeKind::Antigravity)
+        let executable = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::Antigravity)
             .map_err(anyhow::Error::msg)?;
-        let mut command = crate::multi_agent::command_for_path(&executable);
+        let mut command = crate::runtime::command_for_path(&executable);
         crate::runtime_installation::configure_managed_antigravity(&mut command, &executable);
         command.arg("acp");
         return Ok(command);
@@ -2612,7 +1939,7 @@ pub(crate) fn claude_adapter_entry_command(node: &Path, entry: &Path) -> Command
     let mut command = Command::new(node);
     command.arg(entry);
     if let Some(executable) = std::env::var_os("CLAUDE_CODE_EXECUTABLE").or_else(|| {
-        crate::multi_agent::resolve_runtime_executable(crate::multi_agent::AgentRuntimeKind::ClaudeCode)
+        crate::runtime::resolve_runtime_executable(crate::runtime::AgentRuntimeKind::ClaudeCode)
             .filter(|path| !cfg!(windows) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
             .map(PathBuf::into_os_string)
     }) {
@@ -2646,8 +1973,8 @@ fn codex_adapter_command() -> Result<Command> {
     // codex-acp defaults to its bundled Codex when CODEX_PATH is absent.
     // All entry points (native chat, group chat and managed tasks/resume) must
     // use the same installed CLI without changing the user's model or provider.
-    pin_codex_executable(&mut command, crate::multi_agent::resolve_runtime_executable_checked(
-        crate::multi_agent::AgentRuntimeKind::Codex,
+    pin_codex_executable(&mut command, crate::runtime::resolve_runtime_executable_checked(
+        crate::runtime::AgentRuntimeKind::Codex,
     ))?;
     command.env("CREWVELA_CODEX_ACP_BRIDGE", "1");
     Ok(command)
@@ -2673,7 +2000,7 @@ pub(crate) fn chat_adapter_probe_command(adapter: ManagedAcpKind, node: &Path, e
     if adapter == ManagedAcpKind::ClaudeCode { return Ok(claude_adapter_entry_command(node, entry)); }
     let wrapper = materialize_codex_wrapper_at(&crate::brand::config_dir()?.join("adapters"))?;
     let mut command = codex_adapter_entry_command(node, &wrapper, entry);
-    pin_codex_executable(&mut command, crate::multi_agent::resolve_runtime_executable_checked(crate::multi_agent::AgentRuntimeKind::Codex))?;
+    pin_codex_executable(&mut command, crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::Codex))?;
     command.env("CREWVELA_CODEX_ACP_BRIDGE", "1");
     Ok(command)
 }
@@ -2748,7 +2075,7 @@ pub(crate) fn deepseek_executable() -> Result<PathBuf> {
 
 /// kimi CLI 原生 ACP server 启动命令：`kimi acp`（stdio JSON-RPC，无需适配器）。
 pub(crate) fn kimi_acp_command() -> Result<Command> {
-    let executable = crate::multi_agent::resolve_runtime_executable_checked(crate::multi_agent::AgentRuntimeKind::KimiCode)
+    let executable = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::KimiCode)
         .map_err(anyhow::Error::msg)?;
     let mut command = command_for_script(&executable);
     command.arg("acp");
@@ -2756,7 +2083,7 @@ pub(crate) fn kimi_acp_command() -> Result<Command> {
 }
 
 pub(crate) fn opencode_acp_command() -> Result<Command> {
-    let executable = crate::multi_agent::resolve_runtime_executable_checked(crate::multi_agent::AgentRuntimeKind::OpenCode)
+    let executable = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::OpenCode)
         .map_err(anyhow::Error::msg)?;
     let mut command = command_for_script(&executable);
     command.args(["acp", "--print-logs", "--log-level", "ERROR"]);
@@ -2938,9 +2265,9 @@ setInterval(()=>{},1000);
 "#).unwrap();
         let mut command = Command::new("node");
         command.arg(&script);
-        let mut connection = AcpConnection::spawn_for_with_cli_identity(
+        let mut connection = AcpConnection::spawn_adapter(
             ManagedAcpKind::Codex, root.to_str().unwrap(), None, Vec::new(), &["plan"],
-            false, false, Arc::new(AtomicU32::new(0)), None, Some(command), None,
+            false, false, Arc::new(AtomicU32::new(0)), Some(command), None,
         ).unwrap();
         let failure = connection.prompt("failure");
         // Always reap the owned process, even when checking the pre-fix behavior.
@@ -3016,31 +2343,6 @@ setInterval(()=>{},1000);
         }
     }
 
-
-    #[cfg(windows)]
-    #[test]
-    fn managed_protocol_error_with_rejected_cleanup_is_quarantined_and_typed() {
-        let root=std::env::temp_dir().join(format!("acp-owned-stop-{}",uuid::Uuid::new_v4()));std::fs::create_dir_all(&root).unwrap();
-        let script=root.join("reject-prompt.cjs");
-        std::fs::write(&script,r#"const rl=require('readline').createInterface({input:process.stdin});const send=(id,result)=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');rl.on('line',line=>{const f=JSON.parse(line);if(f.id===undefined)return;if(f.method==='initialize')send(f.id,{protocolVersion:1,agentCapabilities:{loadSession:true}});else if(f.method==='session/new')send(f.id,{sessionId:'stop-fixture',modes:{currentModeId:'plan',availableModes:[{id:'plan',name:'Plan'}]}});else if(f.method==='session/prompt')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:f.id,error:{code:-32001,message:'fixture prompt rejected'}})+'\n');else send(f.id,{})});setInterval(()=>{},1000)"#).unwrap();
-        let mut command=Command::new("node");command.arg(&script);
-        let process_id=Arc::new(AtomicU32::new(0));
-        let mut connection=AcpConnection::spawn_for_with_cli_identity(ManagedAcpKind::ClaudeCode,root.to_str().unwrap(),None,Vec::new(),&["plan"],false,false,Arc::clone(&process_id),None,Some(command),None).unwrap();
-        let pid=connection.child.id();
-        let protocol_error=connection.prompt("test cleanup").unwrap_err();
-        assert!(protocol_error.to_string().contains("fixture prompt rejected"));
-        let denied=TestStopFailureGuard::new(pid);
-        let error=finish_managed_connection(connection,Err(protocol_error)).err().expect("cleanup must fail");
-        assert!(error.downcast_ref::<UnverifiedStop>().is_some(),"{error:#}");
-        assert_eq!(process_id.load(Ordering::Acquire),pid);
-        assert!(QUARANTINED_ACP.lock().unwrap().iter().any(|owner|owner.child.id()==pid));
-        drop(denied);
-        let mut owner={let mut owners=QUARANTINED_ACP.lock().unwrap();let index=owners.iter().position(|owner|owner.child.id()==pid).unwrap();owners.remove(index)};
-        owner.stop_checked().unwrap();drop(owner);
-        assert_eq!(process_id.load(Ordering::Acquire),0);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[test]
     fn process_parent_validation_rejects_pid_reuse_and_accepts_same_lifetime_children() {
         assert!(validate_process_edge(10, 10, 100, Some(200), 150).is_ok());
@@ -3084,8 +2386,8 @@ setInterval(()=>{},1000);
     #[test]
     #[ignore = "requires installed Codex/Node; checks the production adapter command without a model request"]
     fn codex_managed_adapter_pins_the_same_installed_cli_as_native_chat() {
-        let expected = crate::multi_agent::resolve_runtime_executable(
-            crate::multi_agent::AgentRuntimeKind::Codex,
+        let expected = crate::runtime::resolve_runtime_executable(
+            crate::runtime::AgentRuntimeKind::Codex,
         ).expect("installed Codex fixture is required");
         let command = codex_adapter_command().unwrap();
         let actual = command.get_envs().find_map(|(key, value)| {
@@ -3162,7 +2464,7 @@ process.exit(result.status??1);
         command.current_dir(&root).env("CREWVELA_CODEX_ACP_BRIDGE", "1")
             .env("CODEX_HOME", root.join("codex"))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if let Some(codex) = crate::multi_agent::resolve_runtime_executable(crate::multi_agent::AgentRuntimeKind::Codex) {
+        if let Some(codex) = crate::runtime::resolve_runtime_executable(crate::runtime::AgentRuntimeKind::Codex) {
             command.env("CODEX_PATH", codex);
         }
         let (mut child, identity) = spawn_owned_command(&mut command).unwrap();
@@ -3218,25 +2520,6 @@ process.exit(result.status??1);
         let value = captured.lock().expect("Unicode truncation must not poison the capture lock");
         assert!(value.len() <= 12_000);
         assert!(value.contains("后续错误"));
-    }
-
-
-    #[test]
-    #[ignore = "requires installed Codex/adapter and configured local ai-memory; stop ai-memory before running"]
-    fn codex_chat_open_recovers_configured_stopped_ai_memory() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let before = runtime.block_on(crate::ai_memory::ai_memory_status()).unwrap();
-        assert!(before.installed, "install ai-memory explicitly before this check");
-        assert!(!before.server_running, "stop ai-memory before testing startup recovery");
-        let cwd = std::env::current_dir().unwrap();
-        let connection = AcpConnection::spawn_native_codex_chat(
-            cwd.to_str().unwrap(), None, Vec::new(), Box::new(|_, _| Ok(false)),
-            Arc::new(AtomicU32::new(0)), None,
-        ).expect("real Codex ACP session/new handshake must succeed without sending a prompt");
-        let after = runtime.block_on(crate::ai_memory::ai_memory_status()).unwrap();
-        connection.terminate();
-        assert!(after.server_running, "opening Codex must recover the configured local service");
-        assert!(after.managed_by_crewvela, "recovered service must retain explicit stop support");
     }
 
     #[test]
@@ -3351,16 +2634,15 @@ process.exit(result.status??1);
                     .join("tests/fixtures/deepseek-acp-agent.mjs"),
             )
             .arg(mode);
-        AcpConnection::spawn_for_with_cli_identity(
+        AcpConnection::spawn_adapter(
             ManagedAcpKind::DeepSeekHarness,
             env!("CARGO_MANIFEST_DIR"),
             resume,
-            vec![managed_mcp_server("http://127.0.0.1/mcp", "test")],
+            vec![json!({"type":"http","name":"fixture-tools","url":"http://127.0.0.1/mcp","headers":[]})],
             &[mode],
             approve,
             true,
             Arc::new(AtomicU32::new(0)),
-            None,
             Some(command),
             None,
         )
@@ -3501,67 +2783,6 @@ process.exit(result.status??1);
     }
 
     #[test]
-    fn acp_cli_sender_identity_is_inherited_without_cross_session_leaks() {
-        let parent_identity = std::env::var_os("CREWVELA_SESSION_ID");
-        let executable = std::env::current_exe().unwrap();
-        let mut children = Vec::new();
-        for sender in ["claude-acp-sender", "codex-acp-sender"] {
-            #[cfg(target_os = "windows")]
-            let mut command = {
-                use std::os::windows::process::CommandExt;
-                let mut command = Command::new("powershell.exe");
-                command.args(["-NoProfile", "-Command",
-                    "[Console]::WriteLine($env:CREWVELA_SESSION_ID); [Console]::WriteLine($env:CREWVELA_CLI)"]);
-                command.creation_flags(0x08000000);
-                command
-            };
-            #[cfg(not(target_os = "windows"))]
-            let mut command = {
-                let mut command = Command::new("sh");
-                command.args([
-                    "-c",
-                    "printf '%s\\n%s\\n' \"$CREWVELA_SESSION_ID\" \"$CREWVELA_CLI\"",
-                ]);
-                command
-            };
-            configure_session_cli_identity(&mut command, sender).unwrap();
-            children.push((
-                sender,
-                command
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap(),
-            ));
-        }
-        for (sender, child) in children {
-            let output = child.wait_with_output().unwrap();
-            assert!(output.status.success());
-            let text = String::from_utf8(output.stdout).unwrap();
-            let mut lines = text.lines();
-            assert_eq!(lines.next(), Some(sender));
-            assert_eq!(lines.next(), Some(executable.to_str().unwrap()));
-        }
-        assert_eq!(std::env::var_os("CREWVELA_SESSION_ID"), parent_identity);
-    }
-
-    #[test]
-    fn builds_scoped_http_mcp_server() {
-        assert_eq!(
-            managed_mcp_server("http://127.0.0.1:54318/mcp", "secret"),
-            json!({
-                "type": "http",
-                "name": "crewvela",
-                "url": "http://127.0.0.1:54318/mcp",
-                "headers": [{
-                    "name": "Authorization",
-                    "value": "Bearer secret"
-                }]
-            })
-        );
-    }
-
-    #[test]
     fn resumed_full_access_session_cannot_continue_after_failed_downgrade() {
         let directory = std::env::temp_dir().join(format!("acp-mode-downgrade-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -3578,72 +2799,14 @@ for await (const line of readline.createInterface({input:process.stdin})) {
 "#).unwrap();
         let mut command = Command::new(which::which("node").unwrap());
         command.arg(&script);
-        let result = AcpConnection::spawn_for_with_cli_identity(ManagedAcpKind::ClaudeCode,
+        let result = AcpConnection::spawn_adapter(ManagedAcpKind::ClaudeCode,
             directory.to_str().unwrap(), Some("fixture-mode"), Vec::new(), &["plan"], false, false,
-            Arc::new(AtomicU32::new(0)), None, Some(command), None);
+            Arc::new(AtomicU32::new(0)), Some(command), None);
         assert!(result.is_err(), "known unrestricted session must not masquerade as restricted");
         assert!(format!("{:#}", result.err().unwrap()).contains("无法确认已降权"));
         std::fs::remove_dir_all(directory).unwrap();
     }
 
-    #[test]
-    fn maps_managed_permissions_to_adapter_modes() {
-        assert_eq!(
-            ManagedAcpMode::ReadOnly.candidates(),
-            &["read-only", "plan"]
-        );
-        assert!(ManagedAcpMode::Auto
-            .candidates()
-            .contains(&"agent-full-access"));
-        assert_eq!(
-            ManagedAcpMode::FullAccess.candidates(),
-            &["agent-full-access", "bypassPermissions"]
-        );
-    }
-
-    #[test]
-    fn team_permissions_select_provider_modes_before_the_prompt() {
-        let directory = std::env::temp_dir().join(format!("acp-team-mode-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
-        let script = directory.join("team-mode.mjs");
-        std::fs::write(&script, r#"import readline from 'node:readline';
-const [initial, full, supervised] = process.argv.slice(2);
-let current = initial;
-const send = (id,result) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');
-for await (const line of readline.createInterface({input:process.stdin})) {
- const f = JSON.parse(line);
- if(f.method==='initialize') send(f.id,{protocolVersion:1,agentCapabilities:{loadSession:true}});
- else if(f.method==='session/load') send(f.id,{sessionId:'team-mode',modes:{currentModeId:current,availableModes:[full,supervised].map(id=>({id,name:id}))}});
- else if(f.method==='session/set_mode') {current=f.params.modeId;send(f.id,{});}
- else if(f.method==='session/prompt') {
-  process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'team-mode',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:current}}}})+'\n');
-  send(f.id,{stopReason:'end_turn'});
- }
-}
-"#).unwrap();
-        for (kind, full, supervised) in [
-            (ManagedAcpKind::ClaudeCode, "bypassPermissions", "default"),
-            (ManagedAcpKind::Codex, "agent-full-access", "read-only"),
-            (ManagedAcpKind::Kimi, "yolo", "default"),
-        ] {
-            for (requested, initial, expected) in [
-                (ManagedAcpMode::TeamFullAccess, supervised, full),
-                (ManagedAcpMode::TeamSupervised, full, supervised),
-            ] {
-                let mut command = Command::new(which::which("node").unwrap());
-                command.arg(&script).args([initial, full, supervised]);
-                let mut peer = AcpConnection::spawn_for_with_cli_identity(
-                    kind, directory.to_str().unwrap(), Some("team-mode"), Vec::new(),
-                    requested.collaboration_candidates(kind), false, true,
-                    Arc::new(AtomicU32::new(0)), None, Some(command), None,
-                ).unwrap();
-                assert_eq!(peer.prompt("check mode").unwrap().text, expected);
-                peer.stop_checked().unwrap();
-            }
-        }
-        std::fs::remove_file(script).unwrap();
-        std::fs::remove_dir(directory).unwrap();
-    }
     #[test]
     fn parses_available_commands() {
         let commands = parse_commands(&json!({
@@ -3702,36 +2865,6 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     }
 
     #[test]
-    fn codex_acp_tool_environment_preserves_config_and_isolates_senders() {
-        for identity in ["sender-a", "sender-b"] {
-            let mut command = Command::new("codex-acp");
-            command.env("CODEX_CONFIG", r#"{"model":"existing-model","shell_environment_policy.inherit":"core","shell_environment_policy.set.KEEP":"yes"}"#);
-            configure_codex_acp_cli_identity(&mut command, identity).unwrap();
-            let raw = command
-                .get_envs()
-                .find(|(key, _)| *key == "CODEX_CONFIG")
-                .unwrap()
-                .1
-                .unwrap();
-            let config: Value = serde_json::from_str(&raw.to_string_lossy()).unwrap();
-            assert_eq!(config["model"], "existing-model");
-            assert_eq!(config["shell_environment_policy.inherit"], "core");
-            assert_eq!(config["shell_environment_policy.set.KEEP"], "yes");
-            assert_eq!(
-                config["shell_environment_policy.set.CREWVELA_SESSION_ID"],
-                identity
-            );
-            assert_eq!(
-                config["shell_environment_policy.set.CREWVELA_CLI"],
-                std::env::current_exe().unwrap().display().to_string()
-            );
-        }
-        let mut invalid = Command::new("codex-acp");
-        invalid.env("CODEX_CONFIG", "[]");
-        assert!(configure_codex_acp_cli_identity(&mut invalid, "sender").is_err());
-    }
-
-    #[test]
     fn deny_never_falls_back_to_allow_options() {
         let request = json!({
             "params": {
@@ -3747,45 +2880,6 @@ for await (const line of readline.createInterface({input:process.stdin})) {
             choose_permission_option(&request, true).as_deref(),
             Some("always")
         );
-    }
-
-    #[test]
-    fn design_approval_requires_the_scoped_crewvela_tool() {
-        let tool = "cc_design_submit";
-        assert!(is_scoped_design_call(&json!({"rawInput":{"server":"crewvela","tool":tool}}), tool));
-        assert!(is_scoped_design_call(&json!({"title":"mcp__crewvela__cc_design_submit"}), tool));
-        assert!(!is_scoped_design_call(&json!({"title":"mcp__crewvela__cc_design_submit",
-            "rawInput":{"server":"another-server","tool":tool}}), tool));
-        assert!(!is_scoped_design_call(&json!({"rawInput":{"server":"crewvela","tool":"cc_memory_put"}}), tool));
-        assert!(!is_scoped_design_call(&json!({"title":"cc_design_submit"}), tool));
-    }
-
-    #[test]
-    fn read_only_crewvela_mcp_calls_can_be_approved_without_full_permissions() {
-        let update = json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "read-task",
-            "kind": "execute",
-            "rawInput": { "server": "crewvela", "tool": "cc_task_read", "arguments": {} }
-        });
-        let write_update = json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "write-memory",
-            "kind": "execute",
-            "rawInput": { "server": "crewvela", "tool": "cc_memory_put", "arguments": {} }
-        });
-        let request = json!({ "params": { "toolCall": { "toolCallId": "read-task" } } });
-        let write_request = json!({ "params": { "toolCall": { "toolCallId": "write-memory" } } });
-        let mut allowed = HashSet::new();
-        if is_read_only_crewvela_mcp_call(&update) {
-            allowed.insert("read-task".to_string());
-        }
-        if is_read_only_crewvela_mcp_call(&write_update) {
-            allowed.insert("write-memory".to_string());
-        }
-
-        assert!(should_allow_permission(&request, false, &allowed));
-        assert!(!should_allow_permission(&write_request, false, &allowed));
     }
 
     #[test]
@@ -3806,177 +2900,6 @@ for await (const line of readline.createInterface({input:process.stdin})) {
                 "params": { "sessionId": "session-42" }
             })
         );
-    }
-
-    #[test]
-    #[ignore = "requires CREWVELA_RUN_REAL_COLLABORATION=1, installed Codex/Claude adapters, login and network; at most three model prompts"]
-    fn real_models_exchange_scoped_mcp_messages_between_two_agents() {
-        use crate::multi_agent::{
-            AgentRole, AgentRuntimeKind, ClaimTaskInput, CollaborationBridge, CreateAgentInput,
-            CreateProjectInput, CreateTaskInput, MultiAgentStore, PermissionProfile, ProjectStatus, WorkspaceMode,
-        };
-        assert_eq!(
-            std::env::var("CREWVELA_RUN_REAL_COLLABORATION").as_deref(),
-            Ok("1"),
-            "explicitly opt into three real model prompts"
-        );
-        let root = std::env::temp_dir().join(format!("crewvela-real-team-{}", uuid::Uuid::new_v4()));
-        let alpha = root.join("alpha");
-        let beta = root.join("beta");
-        std::fs::create_dir_all(&alpha).unwrap();
-        std::fs::create_dir_all(&beta).unwrap();
-        let store = MultiAgentStore::open_at(root.join("control.db")).unwrap();
-        let project = store.create_project(CreateProjectInput {
-            name: "isolated MCP model acceptance".into(),
-            goal: "exchange two harmless random test messages".into(),
-            root_path: root.display().to_string(),
-            default_branch: "main".into(),
-        }).unwrap();
-        store.set_project_status(&project.id, ProjectStatus::Active).unwrap();
-        let bridge = CollaborationBridge::start(store.clone()).unwrap();
-        let participant = |name: &str, runtime_kind| {
-            let agent = store.create_agent(CreateAgentInput {
-                project_id: project.id.clone(), name: name.into(), runtime_kind,
-                role: AgentRole::Worker, description: "isolated acceptance".into(),
-                persona: Default::default(), persona_custom: String::new(), avatar_id: None,
-                model: None, permission_profile: PermissionProfile::Default, max_concurrency: 1,
-            }).unwrap();
-            let task = store.create_task(CreateTaskInput {
-                project_id: project.id.clone(), parent_id: None, stage: 0,
-                title: format!("{name} isolated mailbox"), description: String::new(),
-                acceptance_criteria: "one scoped message".into(), verification_command: None,
-                assignee_agent_id: Some(agent.id.clone()), reviewer_agent_id: None,
-                workspace_mode: WorkspaceMode::ReadOnly, priority: 0,
-                required_capabilities: Vec::new(), max_attempts: 1, retry_backoff_seconds: 0,
-            }).unwrap();
-            let run = store.claim_task(ClaimTaskInput {
-                task_id: task.id.clone(), agent_id: agent.id.clone(), lease_seconds: 300,
-            }).unwrap();
-            (agent, task, run)
-        };
-        let (a, task_a, run_a) = participant("alpha-codex", AgentRuntimeKind::Codex);
-        let (b, task_b, run_b) = participant("beta-claude", AgentRuntimeKind::ClaudeCode);
-        let lease_a = bridge.register_run(&project.id, &task_a.id, &run_a.id, &a.id, &alpha);
-        let lease_b = bridge.register_run(&project.id, &task_b.id, &run_b.id, &b.id, &beta);
-        let access_a = lease_a.access();
-        let access_b = lease_b.access();
-        assert_ne!(access_a.token, access_b.token);
-
-        fn message_permissions() -> ManagedPermissionHandler {
-            Box::new(|request, _| {
-                let tool = &request["params"]["toolCall"];
-                let raw = &tool["rawInput"];
-                let structured = raw["server"] == "crewvela"
-                    && matches!(raw["tool"].as_str(), Some("cc_message_send" | "cc_thread_read"));
-                let named = [tool["title"].as_str(), raw["name"].as_str()]
-                    .into_iter().flatten().any(|name| matches!(name,
-                        "mcp__crewvela__cc_message_send" | "mcp__crewvela__cc_thread_read"));
-                if !(structured || named) {
-                    eprintln!("Denied non-acceptance permission: kind={:?}, title={:?}",
-                        tool["kind"].as_str(), tool["title"].as_str());
-                }
-                Ok(structured || named)
-            })
-        }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let pid_a = Arc::new(AtomicU32::new(0));
-        let pid_b = Arc::new(AtomicU32::new(0));
-        struct Deadline(std::sync::mpsc::Sender<()>);
-        impl Drop for Deadline {
-            fn drop(&mut self) { let _ = self.0.send(()); }
-        }
-        let (done, finished) = std::sync::mpsc::channel();
-        let _deadline = Deadline(done);
-        let cancellation = cancelled.clone();
-        let processes = [pid_a.clone(), pid_b.clone()];
-        std::thread::spawn(move || {
-            if matches!(finished.recv_timeout(Duration::from_secs(240)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
-                cancellation.store(true, Ordering::Relaxed);
-                for process in processes {
-                    let _ = terminate_acp_process_checked(&process);
-                }
-            }
-        });
-        let mut sender = AcpConnection::spawn_native_codex_chat(
-            &alpha.display().to_string(), None,
-            vec![managed_mcp_server(&format!("{}/mcp", access_a.endpoint), &access_a.token)],
-            message_permissions(), pid_a, None,
-        ).expect("real Codex ACP startup failed");
-        let mut receiver = AcpConnection::spawn_native_claude_chat(
-            &beta.display().to_string(), None,
-            vec![managed_mcp_server(&format!("{}/mcp", access_b.endpoint), &access_b.token)],
-            message_permissions(), pid_b, None,
-        ).expect("real Claude ACP startup failed");
-        let sender_tools = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let observed_tools = sender_tools.clone();
-        sender.set_update_handler(Box::new(move |update| {
-            if matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
-                observed_tools.lock().unwrap().push(json!({
-                    "toolCallId": update["toolCallId"], "title": update["title"],
-                    "status": update["status"],
-                    "isThreadRead": update.to_string().contains("cc_thread_read"),
-                }));
-            }
-        }));
-        let marker = format!("CREWVELA_PROBE_{}", uuid::Uuid::new_v4().simple());
-        let first = sender.prompt_cancellable(&format!(
-            "This is an isolated communication acceptance test. Use only the crewvela MCP tool cc_message_send. \
-             Send exactly {marker} as body to targetAgentId {}. Do not use shell, files, memory or any other tools. \
-             After the tool succeeds reply SENT.", b.id
-        ), Some(&cancelled)).expect("real sender model call failed");
-        assert!(!first.cancelled);
-        let snapshot = store.snapshot(&project.id).unwrap();
-        let outbound = snapshot.messages.iter().find(|message| message.body == marker)
-            .expect("sender model did not persist its MCP message");
-        assert_eq!(outbound.sender_id.as_deref(), Some(a.id.as_str()));
-        assert_eq!(outbound.target_agent_id.as_deref(), Some(b.id.as_str()));
-        assert_eq!(outbound.task_id.as_deref(), Some(task_a.id.as_str()));
-        let second = receiver.prompt_cancellable(&format!(
-            "This is an isolated communication acceptance test. Use only crewvela MCP tools cc_thread_read and cc_message_send. \
-             Read your thread, find the newest received body starting CREWVELA_PROBE_, then send body ACK: followed by that exact \
-             received body to targetAgentId {}. Do not invent the received value. Do not use shell, files, memory or other tools. \
-             Reply with only the received body after sending.", a.id
-        ), Some(&cancelled)).expect("real receiving model call failed");
-        assert!(!second.cancelled);
-        assert!(second.text.contains(&marker), "receiver did not demonstrate reading its own thread");
-        let snapshot = store.snapshot(&project.id).unwrap();
-        let reply = snapshot.messages.iter().find(|message| {
-            message.body.strip_prefix("ACK:").map(str::trim) == Some(marker.as_str())
-        })
-            .expect("receiving model did not persist its MCP acknowledgement");
-        assert_eq!(reply.sender_id.as_deref(), Some(b.id.as_str()));
-        assert_eq!(reply.target_agent_id.as_deref(), Some(a.id.as_str()));
-        assert_eq!(reply.task_id.as_deref(), Some(task_b.id.as_str()));
-        let message_count_before_read = snapshot.messages.len();
-        let tools_before_read = sender_tools.lock().unwrap().len();
-        let third = sender.prompt_cancellable(
-            "Use only the crewvela MCP tool cc_thread_read. Read your thread, find the newest received body starting ACK:CREWVELA_PROBE_ (there may be a space after ACK:), and reply with that exact received body. Do not invent the body or send any new messages. Do not use shell, files, memory or other tools.",
-            Some(&cancelled),
-        ).expect("real sender could not read the reply");
-        assert!(!third.cancelled);
-        assert!(third.text.contains(&marker) && third.text.contains("ACK:"), "original sender did not read the acknowledgement from its own thread");
-        let tool_events = sender_tools.lock().unwrap();
-        let read_events = &tool_events[tools_before_read..];
-        assert!(read_events.iter().any(|call| call["isThreadRead"] == true && read_events.iter().any(|event|
-            event["toolCallId"] == call["toolCallId"] && event["status"] == "completed"
-        )), "original sender must complete a real cc_thread_read tool call: {read_events:?}");
-        let after_read = store.snapshot(&project.id).unwrap();
-        assert_eq!(after_read.messages.len(), message_count_before_read, "reading the acknowledgement must not create a reply loop");
-        assert_eq!(after_read.messages.iter().filter(|message| message.sender_type == "agent").count(), 2, "exactly one outbound message and one acknowledgement are allowed");
-        eprintln!("REAL_TEAM_MCP_EVIDENCE: marker={marker}, outbound={}, reply={}, codex={}, claude={}, store={}",
-            outbound.id, reply.id, a.id, b.id, root.join("control.db").display());
-        std::fs::write(root.join("acceptance.json"), serde_json::to_vec_pretty(&json!({
-            "passed": true, "marker": marker, "outboundId": outbound.id, "replyId": reply.id,
-            "codexAgentId": a.id, "claudeAgentId": b.id, "senderReadTools": read_events,
-            "prompts": 3, "agentMessages": 2,
-        })).unwrap()).unwrap();
-        drop(sender);
-        drop(receiver);
-        drop(lease_a);
-        drop(lease_b);
-        eprintln!("REAL_TEAM_MCP_OK: three model prompts, Codex send -> Claude read/reply -> Codex read, independent sessions and verified identities");
-        // The bridge listener owns its SQLite handle until process exit. Leave
-        // this uniquely named OS temp fixture for ordinary temp-directory cleanup.
     }
 
     #[test]
@@ -4018,7 +2941,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
             ManagedAcpKind::ClaudeCode,
             &cwd,
             None,
-            vec![managed_mcp_server("http://127.0.0.1:9/mcp", "test")],
+            Vec::new(),
             &["bypassPermissions"],
             true,
             true,
@@ -4066,7 +2989,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
             ManagedAcpKind::Codex,
             &cwd,
             None,
-            vec![managed_mcp_server("http://127.0.0.1:9/mcp", "test")],
+            Vec::new(),
             &["agent"],
             false,
             true,

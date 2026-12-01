@@ -13,9 +13,11 @@ import { NEW_SESSION_CHAT_ORDER_STORAGE_KEY, NEW_SESSION_TERMINAL_ORDER_STORAGE_
 import { RuntimeManagementDialog } from "./RuntimeManagementDialog";
 import type { RuntimeChatDependencies } from "../runtimeInstallation";
 import { Modal } from "./ui/Modal";
-import type { MemberModels } from "./ConversationMemberModels";
 import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/cli-launch.css";
+
+type ModelChoice = { value: string; label: string };
+interface SessionModelOptions { model: ModelChoice[]; reasoning: ModelChoice[] }
 
 const FOLLOW_AGENT = { model: null, reasoning: null };
 
@@ -71,7 +73,7 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
   const canChooseReasoning = kind === "claude_code" || kind === "codex" || kind === "pi" || kind === "antigravity";
   const canChooseModels = canChooseReasoning || kind === "kimi_code" || kind === "opencode";
   const [models, setModels] = useState<NonNullable<RuntimeLaunchSelection["models"]>>(FOLLOW_AGENT);
-  const [modelOptions, setModelOptions] = useState<MemberModels>();
+  const [modelOptions, setModelOptions] = useState<SessionModelOptions>();
   const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "error">("loading");
   const [modelAttempt, setModelAttempt] = useState(0);
   const runtimeEnabled = availability.ready && availability.isRuntimeEnabled(kind);
@@ -81,7 +83,7 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
   useEffect(() => {
     if (!canChooseModels || !runtimeEnabled) return;
     let current = true;
-    void invoke<MemberModels>("cli_session_model_options", { runtimeKind: kind, model: catalogModel }).then(result => {
+    void invoke<SessionModelOptions>("cli_session_model_options", { runtimeKind: kind, model: catalogModel }).then(result => {
       if (!current) return;
       setModelOptions(result);
       setModelStatus("ready");

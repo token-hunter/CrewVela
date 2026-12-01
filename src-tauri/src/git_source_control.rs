@@ -520,7 +520,7 @@ pub fn generate_commit_message(
     instruction: &str,
 ) -> Result<String> {
     let _runtime_lease =
-        crate::runtime_preferences::acquire(crate::multi_agent::AgentRuntimeKind::ClaudeCode)?;
+        crate::runtime_preferences::acquire(crate::runtime::AgentRuntimeKind::ClaudeCode)?;
     let root = validated_repo_root(cwd)?;
     let summary = git_text(&root, &["diff", "--cached", "--stat"])?;
     if summary.trim().is_empty() {

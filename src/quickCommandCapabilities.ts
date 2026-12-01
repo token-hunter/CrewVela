@@ -24,7 +24,7 @@ export function createQuickCapabilityCache(invoke: Invoke, now = Date.now) {
     const previous = values.get(key);
     if (previous) previous.checkedAt = -Infinity;
     const request = Promise.all([
-      invoke<RuntimeProbe[]>("ma_probe_runtimes"),
+      invoke<RuntimeProbe[]>("runtime_probe_all"),
       Promise.all((JSON.parse(key) as string[]).map(async id => [id, await invoke<boolean>("get_key_state", { id })] as const)),
     ]).then(([probes, states]) => {
       const data = { probes, keys: Object.fromEntries(states) };

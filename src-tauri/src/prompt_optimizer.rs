@@ -53,7 +53,7 @@ const SCHEMA: &str = r#"{
 
 fn run_optimizer_attempt(claude: &Path, user_prompt: String) -> Result<PromptOptimization> {
     let _runtime_lease =
-        crate::runtime_preferences::acquire(crate::multi_agent::AgentRuntimeKind::ClaudeCode)?;
+        crate::runtime_preferences::acquire(crate::runtime::AgentRuntimeKind::ClaudeCode)?;
     let mut command = crate::title_summary::claude_command(claude)?;
     let prompt = optimizer_prompt_transport(user_prompt);
     command
@@ -134,7 +134,7 @@ fn optimization_from_stream(raw: &str) -> Result<PromptOptimization> {
 /// 优化提示词草稿。draft 为空返回错误；context 是可选的目标会话上下文。
 pub fn optimize_prompt(draft: &str, context: Option<&str>) -> Result<PromptOptimization> {
     let _runtime_lease =
-        crate::runtime_preferences::acquire(crate::multi_agent::AgentRuntimeKind::ClaudeCode)?;
+        crate::runtime_preferences::acquire(crate::runtime::AgentRuntimeKind::ClaudeCode)?;
     let draft = draft.trim();
     if draft.is_empty() {
         return Err(anyhow!("草稿不能为空"));

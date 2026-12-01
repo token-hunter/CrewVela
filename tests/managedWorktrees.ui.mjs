@@ -40,7 +40,7 @@ try {
   });
 
   async function openLauncher(kind) {
-    await page.getByRole("button", { name: "新建会话", exact: true }).first().click();
+    await page.getByRole("button", { name: "新建", exact: true }).click();
     await page.getByRole("menu", { name: "新建 Runtime 会话" }).getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "新建会话", exact: true });
     await dialog.getByRole("combobox", { name: "启动 Agent" }).selectOption(kind);

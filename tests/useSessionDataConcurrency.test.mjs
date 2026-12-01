@@ -63,15 +63,13 @@ test("initial session readiness requires a successful snapshot and survives late
 
 test("an older poll snapshot cannot roll back a newer explicit session refresh", async () => {
   const h = harness();
-  const pollEffect = h.effects.find(effect => effect.toString().includes("pollControlWindow"));
+  const pollEffect = h.effects.find(effect => effect.toString().includes("pollSessions"));
   assert.ok(pollEffect);
   const dispose = pollEffect();
   const refresh = h.api.refreshSessions();
   h.pending.find(item => item.command === "list_sessions").resolve([{ id: "fresh" }]);
   h.pending.find(item => item.command === "list_archived_sessions").resolve([]);
   await refresh;
-  h.pending.find(item => item.command === "is_control_window_open").resolve(false);
-  h.pending.find(item => item.command === "take_control_dock_request").resolve(false);
   h.pending.find(item => item.command === "session_snapshot").resolve([{ id: "stale" }]);
   await tick(); dispose();
   assert.deepEqual(h.state.Sessions, [{ id: "fresh" }]);

@@ -12,11 +12,11 @@ const errors = [];
 const checks = [];
 page.on("pageerror", error => errors.push(error.message));
 const commandRows = () => page.locator(".quick-center-list-row > button:first-child").allTextContents();
-const probeCount = () => page.evaluate(() => window.__quickCalls.filter(c => c.method === "ma_probe_runtimes").length);
+const probeCount = () => page.evaluate(() => window.__quickCalls.filter(c => c.method === "runtime_probe_all").length);
 try {
   await page.goto(`${base}/tests/fixtures/quick-commands-ui.html?ui-preview=1&settings=1&open=0&holdProbe=1`);
   await page.getByRole("navigation", { name: "指令列表" }).waitFor();
-  await page.waitForFunction(() => window.__quickCalls.some(c => c.method === "ma_probe_runtimes"));
+  await page.waitForFunction(() => window.__quickCalls.some(c => c.method === "runtime_probe_all"));
   await page.screenshot({ path: `${out}/cold-loading.png` });
   const partial = await commandRows();
   writeFileSync(`${out}/cold-before.json`, JSON.stringify({ partial }, null, 2));
@@ -25,11 +25,11 @@ try {
   assert.match(partial.join("\n"), /批量停止会话/);
   assert.doesNotMatch(partial.join("\n"), /启动 Codex CLI/, "检测完成前不显示未经验证的运行环境");
   await page.getByRole("status", { name: "正在检测本机 Agent 与已配置服务", exact: true }).waitFor();
-  await page.getByRole("button", { name: "选择此范围全部", exact: true }).click();
+  await page.getByRole("radio").first().check();
   await page.getByRole("textbox", { name: "消息内容", exact: true }).fill("检测过程中继续编辑");
   await page.getByRole("button", { name: "确认发送", exact: true }).click();
-  await page.getByRole("region", { name: "执行结果" }).getByText("内容已写入", { exact: true }).first().waitFor();
-  assert.equal(await page.evaluate(() => window.__quickCalls.filter(c => c.method === "send_session_message").length), 2);
+  await page.getByRole("region", { name: "执行结果" }).getByText("已排队", { exact: true }).first().waitFor();
+  assert.equal(await page.evaluate(() => window.__quickCalls.filter(c => c.method === "submit_session_prompt").length), 1);
   checks.push("首次进入即可查看和使用内置指令，后台检测不阻塞编辑、目标选择和已有会话发送");
   await page.evaluate(() => window.__quickReleaseProbe());
   await page.getByRole("button", { name: "启动 Codex CLI 本地配置", exact: true }).waitFor();
@@ -52,7 +52,7 @@ try {
 
   await page.getByRole("textbox", { name: "消息内容", exact: true }).fill("重新检测不丢草稿");
   await page.getByRole("button", { name: "重新检测", exact: true }).click();
-  await page.waitForFunction(count => window.__quickCalls.filter(c => c.method === "ma_probe_runtimes").length > count, before);
+  await page.waitForFunction(count => window.__quickCalls.filter(c => c.method === "runtime_probe_all").length > count, before);
   assert.deepEqual(await commandRows(), full, "重新检测不能清空、重排已有列表");
   assert.equal(await page.getByRole("textbox", { name: "消息内容", exact: true }).inputValue(), "重新检测不丢草稿");
   await page.evaluate(() => { window.__quickFailProbe = true; window.__quickReleaseProbe(); });

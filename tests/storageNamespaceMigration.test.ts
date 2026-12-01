@@ -19,7 +19,7 @@ function fixture(entries: Record<string, string> = {}) {
   return { storage, values };
 }
 
-test("moves all known settings and dynamic project modes without rewriting identities or user text", async () => {
+test("moves all known settings and leaves retired project modes in place without rewriting identities or user text", async () => {
   const raw = JSON.stringify({ tabs: [{ id: "workspace-original", title: "Original text" }], assignments: { "session-original": "workspace-original" }, width: 0 });
   const entries = Object.fromEntries(SETTINGS_SUFFIXES.map((suffix) => [`previous-suite-${suffix}`, raw]));
   entries["previous-suite:codex-restart-required"] = "true";
@@ -27,12 +27,13 @@ test("moves all known settings and dynamic project modes without rewriting ident
   entries["unrelated-setting"] = "keep";
   const { storage, values } = fixture(entries);
   const result = await migrateStorageNamespace(storage, allowedNamespaces);
-  assert.equal(result.migrated, SETTINGS_SUFFIXES.length + 2);
+  assert.equal(result.migrated, SETTINGS_SUFFIXES.length + 1);
   assert.equal(result.retained, 0);
   assert.equal(result.failed, 0);
   for (const suffix of SETTINGS_SUFFIXES) assert.equal(values.get(`crewvela-${suffix}`), raw);
   assert.equal(values.get("crewvela:codex-restart-required"), "true");
-  assert.equal(values.get("crewvela-collaboration-auto:project-original"), "true");
+  assert.equal(values.has("crewvela-collaboration-auto:project-original"), false);
+  assert.equal(values.get("previous-suite-collaboration-auto:project-original"), "true");
   assert.equal(values.get("unrelated-setting"), "keep");
   assert.deepEqual(await migrateStorageNamespace(storage, allowedNamespaces), { migrated: 0, retained: 0, failed: 0 });
 });
@@ -40,12 +41,12 @@ test("moves all known settings and dynamic project modes without rewriting ident
 test("preserves current settings and ambiguous previous sources", async () => {
   const { storage, values } = fixture({
     "crewvela-workspace-tabs": "current", "previous-suite-workspace-tabs": "previous",
-    "first-suite-control-draft": "first", "second-suite-control-draft": "second",
+    "first-suite-left-sidebar-width": "first", "second-suite-left-sidebar-width": "second",
   });
   assert.deepEqual(await migrateStorageNamespace(storage, allowedNamespaces), { migrated: 0, retained: 3, failed: 0 });
   assert.equal(values.get("crewvela-workspace-tabs"), "current");
   assert.equal(values.get("previous-suite-workspace-tabs"), "previous");
-  assert.equal(values.has("crewvela-control-draft"), false);
+  assert.equal(values.has("crewvela-left-sidebar-width"), false);
 });
 
 test("merges notification IDs while preserving newer read state and retaining corrupt sources", async () => {
@@ -62,17 +63,17 @@ test("merges notification IDs while preserving newer read state and retaining co
 
 test("failed writes, removals and unavailable storage never delete the original data", async () => {
   for (const operation of ["setItem", "removeItem"] as const) {
-    const { storage, values } = fixture({ "previous-suite-control-draft": "unsaved user text" });
+    const { storage, values } = fixture({ "previous-suite-left-sidebar-width": "unsaved user text" });
     storage[operation] = () => { throw new Error("Storage unavailable"); };
     assert.deepEqual(await migrateStorageNamespace(storage, allowedNamespaces), { migrated: 0, retained: 1, failed: 1 });
-    assert.equal(values.get("previous-suite-control-draft"), "unsaved user text");
+    assert.equal(values.get("previous-suite-left-sidebar-width"), "unsaved user text");
   }
 });
 
 test("same-suffix settings in unrelated namespaces are never copied or removed", async () => {
   const entries = {
     "other-app-workspace-tabs": "private workspace",
-    "notes-control-draft": "private note",
+    "notes-left-sidebar-width": "private note",
     "other-app-collaboration-auto:project-original": "true",
     "other-app:codex-restart-required": "true",
     "previous-suite-extra-workspace-tabs": "not the released namespace",

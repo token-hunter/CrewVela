@@ -34,9 +34,6 @@ try {
 
   const expectedActions = [
     "置顶会话",
-    "将当前工作交接给其他 Agent",
-    "回看接力历史",
-    "接力详情与恢复原会话",
     "查看历史记录",
     "收藏",
     "重命名",
@@ -78,9 +75,6 @@ try {
     await page.waitForFunction(expected => document.querySelector("#action-log").textContent.trim().split(" | ").at(-1) === expected, expectedLog);
     assert.equal(await page.locator("#selection-status").innerText(), "selected:session-shell", `${label} must not select the row`);
   };
-  await runAction("将当前工作交接给其他 Agent", "handoff:session-main");
-  await runAction("回看接力历史", "transcript:session-main");
-  await runAction("接力详情与恢复原会话", "relay:session-main");
   await runAction("查看历史记录", "transcript:session-main");
   await runAction("重命名", "rename:session-main");
   await runAction("停止", "stop:session-main");
@@ -140,7 +134,7 @@ try {
   await shellMenu.click();
   await menu.waitFor({ state: "visible" });
   const shellLabels = await menuLabels();
-  assert.deepEqual(shellLabels, ["置顶会话", "收藏", "重命名", "停止", "归档会话", "从列表删除"], "optional handoff and transcript items must keep their existing visibility conditions");
+  assert.deepEqual(shellLabels, ["置顶会话", "收藏", "重命名", "停止", "归档会话", "从列表删除"], "the native transcript item is only available for Claude sessions");
   await page.keyboard.press("Escape");
 
   const sessionList = page.locator(".session-list");

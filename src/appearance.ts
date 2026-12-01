@@ -22,7 +22,6 @@ export const RIGHT_SIDEBAR_LAMP_STORAGE_KEY = "crewvela-right-sidebar-lamp-on";
 export const RIGHT_SIDEBAR_BREEZE_STORAGE_KEY = "crewvela-right-sidebar-breeze-on";
 export const PROJECT_GALLERY_DENSITY_STORAGE_KEY = "crewvela-project-gallery-density";
 export const PROJECT_PINBOARD_NEAT_STORAGE_KEY = "crewvela-project-pinboard-neat";
-export const MULTI_AGENT_RAIL_COLLAPSED_STORAGE_KEY = "crewvela-multi-agent-rail-collapsed";
 
 export const DEFAULT_RIGHT_SIDEBAR_START_STYLE: RightSidebarStartStyle = "minimal";
 
@@ -79,13 +78,12 @@ export const PRIVACY_SETTINGS_STYLES: PrivacySettingsStyle[] = ["classic", "vaul
 export type ProjectGalleryDensity = "large" | "medium" | "compact";
 
 export const DEFAULT_APPEARANCE: AppAppearance = {
-  theme: "dark",
+  theme: "aurora",
   background: "solid",
-  accent: "clay",
+  accent: "purple",
   followSystem: false,
   terminalTransparent: false,
   terminalOpacity: 0.65,
-  communicationMotion: false,
 };
 
 const APPEARANCE_THEMES: AppearanceTheme[] = [
@@ -136,7 +134,6 @@ export function loadAppearance(): AppAppearance {
           ? accent
           : DEFAULT_APPEARANCE.accent,
         followSystem: stored.followSystem === true,
-        ...(stored.communicationMotion === true ? { communicationMotion: true } : {}),
         terminalTransparent: stored.terminalTransparent === true,
         terminalOpacity:
           typeof stored.terminalOpacity === "number" &&
@@ -178,7 +175,7 @@ export function loadAppearance(): AppAppearance {
     const legacyTheme = window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
     return {
       ...DEFAULT_APPEARANCE,
-      theme: legacyTheme === "light" ? "light" : "dark",
+      theme: legacyTheme === "light" || legacyTheme === "dark" ? legacyTheme : DEFAULT_APPEARANCE.theme,
     };
   } catch {
     return DEFAULT_APPEARANCE;
@@ -375,22 +372,6 @@ export function loadRightSidebarBreezeOn(): boolean {
 export function saveRightSidebarBreezeOn(on: boolean): void {
   try {
     window.localStorage.setItem(RIGHT_SIDEBAR_BREEZE_STORAGE_KEY, on ? "1" : "0");
-  } catch {
-    // 持久化不可用时保留当前会话内状态。
-  }
-}
-
-export function loadMultiAgentRailCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(MULTI_AGENT_RAIL_COLLAPSED_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function saveMultiAgentRailCollapsed(collapsed: boolean): void {
-  try {
-    window.localStorage.setItem(MULTI_AGENT_RAIL_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
   } catch {
     // 持久化不可用时保留当前会话内状态。
   }

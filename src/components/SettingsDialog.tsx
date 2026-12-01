@@ -11,10 +11,6 @@ import { HeartIcon } from "@phosphor-icons/react/dist/csr/Heart";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
-import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
-import { BotsSettings } from "./BotsSettings";
-import type { BotsWorkspaceController } from "../useBotsWorkspace";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
@@ -29,8 +25,6 @@ import type {
 } from "../types";
 import type { PetSettings } from "../petSettings";
 import type { NotificationSettings } from "../notificationSettings";
-import { CollaborationSettingsPanel } from "./CollaborationSettingsPanel";
-import { SharedMemorySettingsPanel } from "./SharedMemorySettingsPanel";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import {
   resolveArchivedSessionsSettingsStyle,
@@ -53,7 +47,6 @@ import { PetSettingsPanel } from "./PetSettingsPanel";
 import { NotificationSettingsPanel } from "./NotificationSettingsPanel";
 import { AutomationIcon } from "./AutomationIcon";
 import { ProjectManagementIcon } from "./ProjectManagementIcon";
-import { SharedMemoryIcon } from "./SharedMemoryIcon";
 import { ArchivedSessionsPanel } from "./ArchivedSessionsPanel";
 import { GitSettingsPanel } from "./GitSettingsPanel";
 import { WorktreeSettingsPanel } from "./WorktreeSettingsPanel";
@@ -61,9 +54,9 @@ import { ProjectManagementPanel } from "./ProjectManagementPanel";
 import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
+import { RuntimeSettingsSection } from "./RuntimeManagementDialog";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { PrivacySettingsPanel } from "./PrivacySettingsPanel";
-import type { CollaborationSettingsRequest } from "../collaborationTasks";
 import {
   loadSidebarShortcuts,
   saveSidebarShortcuts,
@@ -71,7 +64,6 @@ import {
 } from "../sidebarShortcuts";
 
 interface Props {
-  botsController?: BotsWorkspaceController;
   quickContext?: QuickContext;
   onSessionsChange?: (sessions: SessionRecord[]) => void;
   sessions: SessionRecord[];
@@ -93,18 +85,12 @@ interface Props {
   onViewArchivedTranscript: (session: SessionRecord) => void;
   onClose: () => void;
   initialSection?: SettingsSection;
-  initialCollaborationTab?: "overview" | "diagnostics";
-  initialCollaborationDiagnosticGlobal?: boolean;
-  initialCollaborationProjectId?: string;
-  initialCollaborationSettingsRequest?: CollaborationSettingsRequest;
 }
 
 export type SettingsSection =
+  | "runtimes"
   | "generalSettings"
-  | "collaboration"
-  | "bots"
   | "projectManagement"
-  | "sharedMemory"
   | "automation"
   | "quickCommands"
   | "git"
@@ -118,7 +104,6 @@ export type SettingsSection =
   | "privacy";
 
 export function SettingsDialog({
-  botsController,
   quickContext,
   onSessionsChange,
   sessions,
@@ -137,10 +122,6 @@ export function SettingsDialog({
   onViewArchivedTranscript,
   onClose,
   initialSection = "generalSettings",
-  initialCollaborationTab = "overview",
-  initialCollaborationDiagnosticGlobal = false,
-  initialCollaborationProjectId,
-  initialCollaborationSettingsRequest,
 }: Props) {
   const t = useTranslation();
   const interfaceLanguage = useInterfaceLanguage();
@@ -160,12 +141,7 @@ export function SettingsDialog({
   );
   const [automationEditing, setAutomationEditing] = useState<"create" | "edit" | null>(null);
   const [navQuery, setNavQuery] = useState("");
-  const [privacyCollaborationRequested, setPrivacyCollaborationRequested] = useState(false);
-  const [projectRequest, setProjectRequest] = useState(initialCollaborationSettingsRequest);
-  useEffect(() => {
-    setProjectRequest(initialCollaborationSettingsRequest);
-    if (initialCollaborationSettingsRequest) { setActiveSection("collaboration"); setNavQuery(""); setPrivacyCollaborationRequested(false); }
-  }, [initialCollaborationSettingsRequest]);
+  const [focusFont, setFocusFont] = useState(false);
   const settingsNav = useRef<HTMLElement>(null);
   const privacyNavigationTarget = useRef<SettingsSection | null>(null);
   useEffect(() => {
@@ -182,6 +158,12 @@ export function SettingsDialog({
           label: "常规",
           keywords: "通用 常规 general 语言 language 代理 proxy 网络 network 托盘 tray 休眠 keep awake 终端 字体 font 硬件加速 gpu 证书",
           icon: <GearSixIcon size={16} weight="regular" />,
+        },
+        {
+          id: "runtimes" as const,
+          label: "运行环境",
+          keywords: "运行环境 管理 Runtime CLI Chat 安装 升级 runtime install update",
+          icon: <TerminalIcon size={16} />,
         },
         {
           id: "git" as const,
@@ -211,7 +193,7 @@ export function SettingsDialog({
         {
           id: "appearance" as const,
           label: "外观",
-          keywords: "外观 主题 背景 强调色 透明度 会话通信动效 连线",
+          keywords: "外观 主题 背景 强调色 透明度",
           icon: <PaletteIcon size={16} weight="regular" />,
         },
         {
@@ -226,24 +208,10 @@ export function SettingsDialog({
       label: "智能体",
       items: [
         {
-          id: "collaboration" as const,
-          label: "协作中心",
-          keywords: "项目 agent 多智能体 协作",
-          icon: <UsersIcon size={16} weight="regular" />,
-        },
-        ...(botsController ? [{ id: "bots" as const, label: "Bots", keywords: "Bot 通知 默认 CLI",
-          icon: <ChatCircleDotsIcon size={16} /> }] : []),
-        {
           id: "projectManagement" as const,
           label: "项目管理",
-          keywords: "本地项目 工作目录 启动配置 归档 协作",
+          keywords: "本地项目 工作目录 启动配置 归档",
           icon: <ProjectManagementIcon size={16} />,
-        },
-        {
-          id: "sharedMemory" as const,
-          label: "共享记忆",
-          keywords: "共享 记忆 ai-memory handoff 交接 跨智能体",
-          icon: <SharedMemoryIcon size={16} />,
         },
         {
           id: "automation" as const,
@@ -288,6 +256,7 @@ export function SettingsDialog({
   const selectableProviders: ProviderConfig[] = [];
 
   const sectionCopy = {
+    runtimes: { eyebrow: "", title: "运行环境", description: "选择可用于新会话的 CLI 和聊天运行环境。", note: "" },
     generalSettings: {
       eyebrow: "GENERAL",
       title: "常规",
@@ -295,20 +264,7 @@ export function SettingsDialog({
         "配置网络代理、窗口与电源、终端字体和渲染选项。",
       note: "",
     },
-    collaboration: {
-      eyebrow: "COLLABORATION",
-      title: "协作中心",
-      description: "管理协作项目、Agent 团队和任务执行状态。",
-      note: "",
-    },
-    bots: { eyebrow: "", title: "Bots 设置", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
-    sharedMemory: {
-      eyebrow: "设置 / 智能体",
-      title: "共享记忆",
-      description: "",
-      note: "",
-    },
     quickCommands: { eyebrow: "设置 / 智能体", title: "快捷指令", description: "常用操作，选定目标后执行。", note: "" },
     automation: {
       eyebrow: "AUTOMATION",
@@ -340,7 +296,7 @@ export function SettingsDialog({
       description: "配置分支、比较基准、提交信息和安全同步策略。",
       note: "",
     },
-    worktrees: { eyebrow: "WORKTREES", title: "Worktrees", description: "管理独立会话和协作任务使用的 Git 工作树。", note: "" },
+    worktrees: { eyebrow: "WORKTREES", title: "Worktrees", description: "管理独立会话使用的 Git 工作树。", note: "" },
     browserControl: {
       eyebrow: "BROWSER CONTROL",
       title: "浏览器控制",
@@ -419,7 +375,7 @@ export function SettingsDialog({
                           aria-current={
                             activeSection === item.id ? "page" : undefined
                           }
-                          onClick={() => { privacyNavigationTarget.current = null; setPrivacyCollaborationRequested(false); setProjectRequest(undefined); setActiveSection(item.id); }}
+                          onClick={() => { privacyNavigationTarget.current = null; setFocusFont(false); setActiveSection(item.id); }}
                         >
                           <span className="settings-nav-icon" aria-hidden="true">
                             {item.icon}
@@ -459,7 +415,7 @@ export function SettingsDialog({
             className="settings-content-inner"
             data-settings-section={activeSection}
           >
-            {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "sharedMemory" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
+            {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
                 <div>
                   <h2 id="settings-title">{t(activeSection === "automation" && automationEditing ? automationEditing === "edit" ? "编辑定时任务" : "创建自动化" : sectionCopy.title)}</h2>
                   {!(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
@@ -608,12 +564,8 @@ export function SettingsDialog({
             {activeSection === "privacy" ? (
               <PrivacySettingsPanel
                 viewStyle={resolvePrivacySettingsStyle(appearance)}
-                onNavigate={destination => { privacyNavigationTarget.current = destination; setNavQuery(""); setProjectRequest(undefined); setPrivacyCollaborationRequested(destination === "collaboration"); setActiveSection(destination); }}
+                onNavigate={destination => { privacyNavigationTarget.current = destination; setNavQuery(""); setActiveSection(destination); }}
               />
-            ) : activeSection === "collaboration" ? (
-              <CollaborationSettingsPanel onClose={onClose} initialTab={privacyCollaborationRequested ? "records" : initialCollaborationTab} initialDiagnosticGlobal={initialCollaborationDiagnosticGlobal} initialProjectId={initialCollaborationProjectId} projectRequest={projectRequest} />
-            ) : activeSection === "bots" && botsController ? (
-              <BotsSettings controller={botsController} />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}
@@ -627,12 +579,11 @@ export function SettingsDialog({
                 }
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
-            ) : activeSection === "sharedMemory" ? (
-              <SharedMemorySettingsPanel />
             ) : activeSection === "quickCommands" ? (
               <QuickCommandCenter manage sessions={sessions} providers={selectableProviders} context={quickContext} onSessionsChange={onSessionsChange} />
             ) : activeSection === "automation" ? (
               <AutomationPanel
+                projects={projects}
                 onFormOpenChange={setAutomationEditing}
                 sessions={sessions}
                 providers={selectableProviders}
@@ -643,8 +594,11 @@ export function SettingsDialog({
                 }
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
-            ) : activeSection === "generalSettings" ? (
+              ) : activeSection === "runtimes" ? (
+                <RuntimeSettingsSection />
+              ) : activeSection === "generalSettings" ? (
               <GeneralSettingsPanel
+                focusFont={focusFont}
                 theme={resolveBaseTheme(resolvedAppearanceTheme)}
                 viewStyle={resolveGeneralSettingsStyle(appearance)}
               />
@@ -683,7 +637,8 @@ export function SettingsDialog({
               <PetSettingsPanel settings={petSettings} onChange={onPetSettingsChange} />
             ) : (
               <div className="settings-tabbed-workspace">
-                <AppearanceSettingsPanel appearance={appearance} onChange={onAppearanceChange} />
+                <AppearanceSettingsPanel appearance={appearance} onChange={onAppearanceChange}
+                  onOpenTerminalFont={() => { setFocusFont(true); setActiveSection("generalSettings"); }} />
               </div>
             )}
           </div>

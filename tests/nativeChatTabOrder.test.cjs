@@ -15,7 +15,7 @@ test('move before and after in both directions without altering input', async ()
   assert.deepEqual(move(tabs, tabs, 'foreign', 'a', true), tabs);
   assert.deepEqual(tabs, ['a', 'b', 'c']);
 });
-test('persist workspace isolation and restore stable slots after handoff and reopen', async () => {
+test('persist workspace isolation and restore independent session positions after reopening', async () => {
   const { loadNativeChatTabOrders: load, saveNativeChatTabOrders: save, orderedNativeChatSlots: order, reorderNativeChatSlots: move } = await modulePromise;
   let raw = null;
   const storage = { getItem: () => raw, setItem: (_, value) => { raw = value; } };

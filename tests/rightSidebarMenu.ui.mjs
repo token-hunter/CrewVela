@@ -8,12 +8,12 @@ appUrl.searchParams.set("ui-preview", "1");
 appUrl.searchParams.set("sessions", "empty");
 
 const expectedMenuItems = [
+  "工作区改动",
   "工作区文件",
   "新建 PowerShell 终端",
   "新建 CMD 终端",
   "浏览器",
   "源代码控制",
-  "多智能体",
 ];
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -29,11 +29,11 @@ try {
 
   await page.getByRole("button", { name: "切换右侧栏" }).click();
   await page.locator(".right-sidebar-start-tools > button")
-    .filter({ hasText: "多智能体" })
+    .filter({ hasText: "Git" })
     .click();
   await page.waitForFunction(() =>
     document.querySelector(".right-sidebar-resource-tab.selected [role=tab]")
-      ?.textContent?.trim() === "多智能体",
+      ?.textContent?.trim() === "Git",
   );
 
   const openMenu = async () => {
@@ -68,7 +68,7 @@ try {
     assert.deepEqual(
       menuRows.map((row) => row.label),
       expectedMenuItems,
-      `${surface}: the new-tab menu must show all six tools`,
+      `${surface}: the new-tab menu must show all current tools`,
     );
     for (const row of menuRows) {
       assert.ok(
@@ -98,9 +98,9 @@ try {
   };
 
   await openMenu();
-  await assertMenuHitTargets("multi-agent page");
+  await assertMenuHitTargets("Git page");
   await clickMenuItem("工作区文件", "文件");
-  console.log("PASS: all six menu items receive pointer hits over multi-agent content");
+  console.log("PASS: all work-panel menu items receive pointer hits over Git content");
 
   await openMenu();
   await assertMenuHitTargets("files page");

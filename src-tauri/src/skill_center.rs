@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::multi_agent::{resolve_runtime_executable, AgentRuntimeKind};
+use crate::runtime::{resolve_runtime_executable, AgentRuntimeKind};
 
 mod updates;
 pub use updates::{SkillUpdateCheck, SkillVersionInfo};
@@ -119,57 +119,6 @@ pub struct DiscoveredSkill {
     pub description: String,
     pub content_hash: String,
     pub already_managed: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConversationSkillOption {
-    pub runtime: String,
-    pub name: String,
-    pub description: String,
-}
-
-pub(crate) fn valid_conversation_skill_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        && !matches!(name.to_ascii_lowercase().as_str(),
-            "help" | "clear" | "compact" | "resume" | "reset" | "exit" | "model" | "settings"
-            | "config" | "permissions" | "login" | "logout" | "skills" | "init" | "agents"
-            | "status" | "review" | "diff" | "plan" | "fork" | "new" | "quit" | "export"
-            | "doctor" | "mcp" | "hooks" | "memory" | "reload-plugins" | "plugin" | "context"
-            | "cost" | "usage" | "rewind" | "sandbox" | "rename" | "statusline"
-            | "theme" | "terminal-setup" | "tasks" | "debug" | "fast" | "effort" | "feedback")
-}
-
-pub(crate) fn conversation_skill_options(project: &Path, runtime: &str, codex: crate::codex_storage::CodexStorage) -> Result<Vec<ConversationSkillOption>> {
-    let home = dirs::home_dir().context("无法确定用户主目录")?;
-    let roots = match runtime {
-        "codex" => vec![codex.home()?.join("skills"), home.join(".agents/skills"),
-            project.join(".codex/skills"), project.join(".agents/skills")],
-        "claude_code" => vec![
-            std::env::var_os("CLAUDE_CONFIG_DIR").filter(|p| !p.is_empty()).map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".claude")).join("skills"),
-            project.join(".claude/skills"),
-        ],
-        _ => return Ok(Vec::new()),
-    };
-    let mut candidates = std::collections::BTreeMap::new();
-    for root in roots {
-        if !root.is_dir() { continue; }
-        for entry in scan_skill_root(&root, false)? {
-            // Claude registers the directory basename as the slash command.
-            let Some(folder) = entry.file_name().and_then(|part| part.to_str()) else { continue; };
-            let Ok((name, description, user_invocable)) = read_skill_metadata_internal(&entry) else { continue; };
-            if runtime == "claude_code" && !user_invocable { continue; }
-            let name = if runtime == "claude_code" { folder.to_owned() } else { name };
-            if !valid_conversation_skill_name(&name) { continue; }
-            candidates.insert(name.clone(), ConversationSkillOption {
-                runtime: runtime.into(), name, description,
-            });
-        }
-    }
-    Ok(candidates.into_values().collect())
 }
 
 #[derive(Debug, Clone, Serialize)]

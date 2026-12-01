@@ -1,12 +1,8 @@
-![CrewVela multi-agent collaboration banner](docs/media/crewvela-collaboration-banner.en.png)
-
 <div align="center">
 
 # CrewVela
 
-### Multiple agents. One workspace.
-
-Let Claude Code implement, Codex review, and another agent pick up the next step.
+### A desktop workspace for local coding sessions
 
 [![Version 0.1.3 Beta](https://img.shields.io/badge/version-0.1.3--beta-8B6CEF?style=flat-square)](CHANGELOG.md)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,61 +11,13 @@ Let Claude Code implement, Codex review, and another agent pick up the next step
 
 [![Download Windows Beta](https://img.shields.io/badge/download-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.en.md)
 
-[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](docs/workflows.md) · [User guide](docs/user-guide.md) · [简体中文](README.md)
+[Get started](#get-started) · [User guide](docs/user-guide.md) · [中文](README.md)
 
 </div>
 
-CrewVela is a desktop workspace built with **Tauri 2, React, and Rust**. It brings separate agent sessions, messaging, project collaboration, and work handoffs into one window, while retaining each agent's local installation, accounts, and permission mechanisms.
+CrewVela is a desktop workspace for local CLI and native chat sessions, built with Tauri 2, React and Rust. Open a project directory, choose an installed runtime and resume a session alongside its files, terminal and Git changes. Each session uses its runtime’s own account and permissions.
 
-> **The latest Windows x64 build is v0.1.3 Beta.** v0.1.0 Beta is available for macOS Apple Silicon. See [Download and install](docs/downloads.en.md) for links, checksums, and setup.
->
-> **Windows x64 supports one-click in-app updates.** If you're using an older build, run the latest installer once to upgrade. For future releases, click **Update** in the bottom-right notice.
-
-## See CrewVela in one minute
-
-Play the film below to see multiple coding agents working in one workspace.
-
-https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
-
-Duration: 1 minute.
-
-## Give your agents a shared workspace
-
-You may already use different agents for different jobs: building a feature, finding edge cases, or exploring another approach. CrewVela provides a place to organize those roles, pass messages, and hand work over.
-
-| Your workflow | How to organize it |
-| --- | --- |
-| Implement and review with different agents | Open their sessions side by side and exchange changes and findings |
-| Try another approach when an agent gets stuck | Preview a handoff, switch agents, and retain the source session's visible history |
-| Move several tasks forward | Use a split workspace and optional Git worktrees for separate working directories |
-| Organize a project by role | Track members, tasks, dependencies, collaboration messages, and diagnostics |
-| Deliver against acceptance criteria | Use automated project delivery to assign implementation, review, and integration, then run the configured checks and open a demo when available |
-| Continue in a later session | Use session recovery and optional local shared-memory integration |
-
-## How multiple agents work together
-
-One possible division of work; you choose the roles:
-
-![From one request to a collaboration](docs/media/collaboration-workflow.en.svg)
-
-**Implement → review → send findings back → hand off.** Keep work in each agent's own session, use explicit recipients, and preview the handoff material before switching.
-
-This diagram illustrates a workflow, not an execution record. Messaging requires supported sessions with the communication tools loaded. **Queued does not mean delivered, read, or answered.** See the [workflow guide](docs/workflows.md) for examples.
-
-For message flow and agent integration details, see the [technical architecture (Chinese)](docs/architecture.md).
-
-## What is in the workspace
-
-| Capability | Purpose |
-| --- | --- |
-| **CLI and native chat** | Use different session types in one desktop workspace |
-| **Session messaging** | Select recipients and use session discovery, message origins, and reply instructions |
-| **Project collaboration and delivery** | Open the project chat in Bot Mode. Run automated delivery with one agent or assign implementation, review, and integration across a team |
-| **Bots workspace** | Create Bots from built-in templates using your existing Agent CLI. Use direct chats, `@` handoffs in group chats, and PR checks. Scheduled results return to the original conversation |
-| **Work handoffs** | Prepare and preview context; stop the source session while retaining visible history |
-| **Session and workspace management** | Split views, workspace search, session filters, and Git worktree management |
-| **Optional shared memory** | Set up built-in local memory or use the legacy integrations to retrieve project context in later sessions |
-| **Work tools** | Access files, terminals, the browser, source control, and multi-agent collaboration from the work panel |
+This development branch contains the single-session refactor. Published installers correspond to their tagged source.
 
 ## Bring the agents you already use
 
@@ -95,7 +43,6 @@ CrewVela uses your existing agent accounts, subscriptions, and model settings. T
 | Goal | Start here |
 | --- | --- |
 | Download the desktop app | [Download and install](docs/downloads.en.md) |
-| Connect two agents | [Workflow guide (Chinese)](docs/workflows.md) |
 | Configure sessions, models, and tools | [User guide (Chinese)](docs/user-guide.md) |
 | Build and validate on Mac | [Mac handoff guide](MACOS-CODEX-HANDOFF.md) |
 | Contribute | [Contributing guide](CONTRIBUTING.md) |
@@ -134,17 +81,9 @@ Output directories:
 - `.app`: `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/`
 - `.dmg`: `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/`
 
-This uses an ad-hoc test signature, without Developer ID signing or notarization. See the [Mac guide](MACOS-CODEX-HANDOFF.md) for Intel commands and native acceptance. The [isolated first-run mode](docs/macos-isolated-test.md) disables real agents, accounts, and shared-memory operations.
+This uses an ad-hoc test signature, without Developer ID signing or notarization. See the [Mac guide](MACOS-CODEX-HANDOFF.md) for Intel commands and native acceptance. The [isolated first-run mode](docs/macos-isolated-test.md) disables real agents and accounts.
 
 </details>
-
-### Connect two sessions in three steps
-
-1. Open two supported agent sessions with working directories and distinct names.
-2. Open **会话通信** (session communication), choose sender and recipient, and copy the generated instruction.
-3. Paste it into the sender and check the recipient for the message and reply. Open communication diagnostics if needed.
-
-Project members use the same entry point. Copying an example only writes to the clipboard. Fully quit the old instance before upgrading so two main processes do not share a data directory.
 
 ## Platform and release status
 
@@ -160,18 +99,16 @@ Source commits and SHA-256 files for each installer are listed on the [download 
 
 **How do CLI and native chat differ?** Terminal entries preserve the CLI interaction. Native chat presents supported protocol sessions in a shared chat UI. Capabilities vary by agent and adapter.
 
-**Does a handoff keep the original history?** The current flow stops the source session and retains its visible history while the receiving agent continues with the handoff material.
 
 **Where do model requests run?** They go to the model service configured for that agent. A local desktop workspace does not imply offline inference.
 
-**Where are keys and memory stored?** CrewVela-managed provider keys use the system credential store. External agents manage their own login state; shared memory is local by default. Third-party tools have their own configured data access. Keep credentials and private information out of public issues, screenshots, and logs.
+**Where are credentials stored?** External CLIs manage their own login state. Keep credentials and private information out of public issues, screenshots and logs.
 
 ## Help shape the workflow
 
 | Your contribution | How it helps |
 | --- | --- |
 | **Star the project** | Bookmark it for future updates and help other developers discover it |
-| **Describe a collaboration scenario** | Show which agents you want to work together and how |
 | **Report a reproducible issue** | Identify a concrete CLI, platform, or model compatibility problem |
 | **Contribute code or docs** | Improve integrations, guides, accessibility, and platform experience |
 

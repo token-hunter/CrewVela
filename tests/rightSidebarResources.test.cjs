@@ -14,7 +14,7 @@ function platformModule(platform = 'Win32') {
   return module.exports;
 }
 
-for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页提供改动入口，Bots 紧跟多智能体`, () => {
+for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页的工作区工具顺序、图标和平台终端一致`, () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/components/RightSidebarActivityBar.tsx'), 'utf8');
   const componentAst = ts.createSourceFile('sidebar.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const start = componentAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'RightSidebarStart');
@@ -36,17 +36,17 @@ for (const platform of ['Win32', 'MacIntel']) test(`${platform} 开始页提供�
   const render = root => scope.RightSidebarStart({ root, onOpenTool: tool => opened.push(tool) });
   const cards = tree => tree.children.find(child => child?.props.className === 'right-sidebar-start-tools').children;
   const entries = cards(render('C:/example/crewvela'));
-  assert.equal(entries.length, 7);
+  assert.equal(entries.length, 5);
   assert.deepEqual(entries.map(entry => entry.children[1].children[0]),
-    ['改动', '文件', '终端', '浏览器', 'Git', '多智能体', 'Bots']);
+    ['改动', '文件', '终端', '浏览器', 'Git']);
   const icons = entries.map(entry => entry.children[0].children[0].type);
-  assert.deepEqual(icons, ['git-diff', 'folder', 'terminal', 'globe', 'git-branch', 'robot', 'chat-dots']);
-  for (const [index, id] of ['changes', 'files:one', 'terminal:one', 'browser:one', 'git:one', 'multi_agent:one', 'bots'].entries()) {
+  assert.deepEqual(icons, ['git-diff', 'folder', 'terminal', 'globe', 'git-branch']);
+  for (const [index, id] of ['changes', 'files:one', 'terminal:one', 'browser:one', 'git:one'].entries()) {
     assert.equal(scope.ResourceIcon({ id }).type, icons[index], `${id}: tab and menu icon must match start entry`);
   }
   entries.forEach(entry => entry.props.onClick());
-  assert.deepEqual(opened, ['changes', 'files', platform === 'MacIntel' ? 'zsh' : 'powershell', 'browser', 'git', 'multi_agent', 'bots']);
-  assert.deepEqual(cards(render(null)).map(entry => entry.props.disabled === true), [true, true, true, false, false, false, false]);
+  assert.deepEqual(opened, ['changes', 'files', platform === 'MacIntel' ? 'zsh' : 'powershell', 'browser', 'git']);
+  assert.deepEqual(cards(render(null)).map(entry => entry.props.disabled === true), [true, true, true, false, false]);
 });
 const ast = ts.createSourceFile('App.tsx', app, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function callback(name, context) {
@@ -72,7 +72,7 @@ function selectionHarness(status) {
     setSessions: fn => { state.sessions = fn(state.sessions); },
     setOpenRightSidebarTabs: fn => { state.tabs = fn(state.tabs); },
     setMountedRightSidebarTabs: fn => { state.mounted = fn(state.mounted); },
-    setControlOpen: value => { state.control = value; }, setGitOpen: value => { state.git = value; },
+    setGitOpen: value => { state.git = value; },
     setFilesOpen: value => { state.files = value; }, setBrowserOpen: value => { state.browser = value; },
     setExtraRightSidebarTab: value => { state.active = value; }, setSidebarMenuOpen: value => { state.menu = value; },
     setLastRightSidebarTab: value => { state.last = value; }, showError: error => { throw new Error(error); },
@@ -93,10 +93,10 @@ test('关闭后从主会话列表恢复侧栏终端，同时恢复 TerminalPane 
 });
 test('主 CLI 网格在原生聊天期间保活，避免侧栏轮询消费未挂载终端的输出', () => {
   assert.match(app, /\{anyLivePtySessions && \(\s*<div className="main-terminal-host" hidden=/);
-  assert.match(app, /sessions=\{displaySessions\.filter\(item => !sidebarTerminalIds\.includes\(item\.id\)\)\}/);
+  assert.match(app, /sessions=\{sessions\.filter\(item => !sidebarTerminalIds\.includes\(item\.id\)\)\}/);
 });
 test('新建菜单挂起原生浏览器，文件和浏览器资源保留挂载', () => {
-  assert.match(app, /WorkspaceToolPanel tool="browser"[^>]*browserId=\{tab === "browser" \? undefined : tab\.slice\(8\)\}\s*active=\{!guideRequest && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen\}/);
+  assert.match(app, /WorkspaceToolPanel tool="browser"[^>]*browserId=\{tab === "browser" \? undefined : tab\.slice\(8\)\}\s*active=\{activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen\}/);
   assert.match(app, /\[\.\.\.mountedRightSidebarTabs\]\.filter\(tab => sidebarTabKind\(tab\) === "browser"\)\.map/);
   assert.match(app, /\[\.\.\.mountedRightSidebarTabs\]\.filter\(tab => sidebarTabKind\(tab\) === "files"\)\.map/);
 });
@@ -157,9 +157,9 @@ for (const platform of ['Win32', 'MacIntel']) test(`${platform} 新建菜单自�
     walk(node.props?.children);
   }
   walk(root);
-  assert.equal(items.length, 7);
+  assert.equal(items.length, 6);
   assert.deepEqual(items.slice(2, 4).map(item => item.props.children[1]), platform === 'MacIntel' ? ['新建 zsh 终端', '新建 bash 终端'] : ['新建 PowerShell 终端', '新建 CMD 终端']);
-  assert.deepEqual(items.map(item => item.props.disabled), [true, true, true, true, false, false, false]);
+  assert.deepEqual(items.map(item => item.props.disabled), [true, true, true, true, false, false]);
 });
 test('无持久化状态首次打开开始页，既有有效标签保持恢复', () => {
   let loader;
@@ -169,9 +169,9 @@ test('无持久化状态首次打开开始页，既有有效标签保持恢复',
   }
   walk(ast); assert.ok(loader);
   const js = ts.transpileModule(`${loader}\nresult = loadRightSidebarTab;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  for (const [stored, expected] of [[null, 'start'], ['changes', 'changes'], ['files', 'files'], ['browser', 'browser'], ['git', 'git'], ['multi_agent', 'multi_agent'], ['bots', 'bots'], ['start', 'start']]) {
+  for (const [stored, expected] of [[null, 'start'], ['changes', 'changes'], ['files', 'files'], ['browser', 'browser'], ['git', 'git'], ['multi_agent', 'start'], ['bots', 'start'], ['group_chat', 'start'], ['start', 'start']]) {
     const context = { RIGHT_SIDEBAR_TAB_STORAGE_KEY: 'test-sidebar', window: { localStorage: { getItem: () => stored, setItem() {} } },
-      normalizeRightSidebarTab: value => ['changes', 'files', 'browser', 'git'].includes(value) ? value : 'multi_agent' };
+      sidebarTabKind: value => value.split(':')[0] };
     vm.runInNewContext(js, context); assert.equal(context.result(), expected);
   }
 });

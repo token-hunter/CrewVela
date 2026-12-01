@@ -10,6 +10,3 @@
 .zcode-quote-cards > div { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; max-width: 300px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); }
 .zcode-quote-cards span { white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: 12px; }
 .zcode-quote-cards button { border: 0; background: transparent; color: inherit; cursor: pointer; }
-.zcode-side-composer .zcode-quote-cards { grid-column: 1 / -1; flex-basis: 100%; }
-
-.zcode-side-composer { flex-wrap: wrap; }

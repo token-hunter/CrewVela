@@ -15,7 +15,8 @@ try {
     await page.goto(base + fixture + `&theme=${theme}`);
     await page.getByRole("button", { name: "启动 Pi 本地配置", exact: true }).waitFor();
     await page.getByLabel("范围", { exact: true }).selectOption("project");
-    for (const i of [0,2,4]) await page.locator(".quick-center-targets input").nth(i).check();
+    for (const i of [0, 2, 4]) await page.getByRole("radio").nth(i).check();
+    assert.equal(await page.locator(".quick-center-targets input:checked").count(), 1);
     const editor = page.getByRole("textbox", { name: "消息内容", exact: true });
     await editor.focus();
     const m = await page.evaluate(() => {
@@ -35,9 +36,9 @@ try {
     }
     await page.screenshot({ path: `${out}/settings-${theme}-${width}.png` });
     await page.getByRole("button", { name: "确认发送", exact: true }).click();
-    await page.getByRole("region", { name: "执行结果" }).getByText("内容已写入", { exact:true }).first().waitFor();
-    assert.deepEqual(await page.evaluate(() => window.__quickCalls.filter(c=>c.method==="send_session_message").map(c=>c.args.sessionId)), ["design-0", "design-2", "design-4"]);
-    checks.push(`${theme} ${width}x${height}: 结构、控件可达与精确三目标发送`);
+    await page.getByRole("region", { name: "执行结果" }).getByText("已提交", { exact:true }).first().waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__quickCalls.filter(c=>c.method.startsWith("send_") && c.method.endsWith("_message")).map(c=>c.args.sessionId)), ["design-4"]);
+    checks.push(`${theme} ${width}x${height}: 结构、控件可达与只向最后选中的会话发送`);
 
     // Embedded destructive confirmation remains readable and scrollable even when short.
     await page.getByRole("button", { name: "批量停止会话 停止会话", exact:true }).click();

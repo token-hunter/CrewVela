@@ -10,7 +10,7 @@ export function sameSessionSnapshot(
       (session, index) =>
         session.id === next[index]?.id &&
         session.updatedAt === next[index]?.updatedAt &&
-        session.backgroundChatHost === next[index]?.backgroundChatHost,
+        session.nativeZcodeCli === next[index]?.nativeZcodeCli,
     )
   );
 }

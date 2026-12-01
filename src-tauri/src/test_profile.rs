@@ -206,14 +206,10 @@ pub(crate) fn allowed_command(command: &str) -> bool {
         "test_profile_info" | "get_runtime_preferences" | "set_runtime_enabled" |
         "list_providers" | "get_provider" | "get_key_state" | "set_key" | "delete_key" |
         "save_provider" | "delete_provider" | "set_provider_hidden" | "restore_builtin_provider" | "reorder_providers" |
-        "list_sessions" | "list_archived_sessions" | "session_snapshot" | "session_switch_list" |
-        "session_usages" | "session_telemetry" | "list_agent_activity" | "list_approval_cards" |
+        "list_sessions" | "list_archived_sessions" | "session_snapshot" | "session_usages" | "session_telemetry" | "list_approval_cards" |
         "list_projects" | "create_project" | "update_project" | "delete_project" | "list_launch_presets" |
-        "ma_list_projects" | "ma_list_project_activity" | "ma_snapshot" | "ma_conversation_snapshot" | "ma_list_interventions" | "ma_activity_events" | "ma_runtime_events" |
         "general_settings_get" | "general_settings_save" | "list_automations" |
-        "ai_memory_embedded_status" | "ai_memory_embedded_set_enabled" |
-        "notification_history_list" | "notification_history_append" | "notification_history_mark_all_read" | "notification_history_clear" |
-        "is_control_window_open" | "take_control_dock_request"
+        "notification_history_list" | "notification_history_append" | "notification_history_mark_all_read" | "notification_history_clear"
     )
 }
 
@@ -355,7 +351,7 @@ mod tests {
         for command in ["cid_list_accounts","cid_init_accounts","launch_multi","launch_terminal","launch_runtime_session","resume_session","ai_memory_status","ai_memory_quick_start","ai_memory_recover_update","skill_center_snapshot","plugin_market_snapshot","automation_tick","run_automation_now","stop_automation_run","acknowledge_automation_run","check_codex_quota_updates","send_session_message","ma_conversation_send","ma_conversation_interrupt","ma_conversation_control","ma_conversation_execute_plan","unknown_command"] {
             assert!(!allowed_command(command),"{command}");
         }
-        for command in ["test_profile_info","list_sessions","list_projects","list_providers","get_key_state","general_settings_get","session_snapshot","ma_conversation_snapshot"] { assert!(allowed_command(command)); }
+        for command in ["test_profile_info","list_sessions","list_projects","list_providers","get_key_state","general_settings_get","session_snapshot"] { assert!(allowed_command(command)); }
     }
     #[test]
     fn isolated_backend_initializes_real_empty_stores_without_real_credentials() {
@@ -371,7 +367,6 @@ mod tests {
             crate::secrets::delete("isolated").unwrap();
             assert!(crate::sessions::SessionManager::new().unwrap().list().is_empty());
             assert!(crate::projects::list().unwrap().is_empty());
-            assert!(crate::multi_agent::MultiAgentStore::new().unwrap().list_projects().unwrap().is_empty());
             assert!(!crate::providers::load().unwrap().providers.is_empty());
             return;
         }

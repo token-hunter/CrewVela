@@ -4,7 +4,6 @@ import test from "node:test";
 
 const panel = readFileSync(new URL("../src/components/SkillCenterPanel.tsx", import.meta.url), "utf8");
 const settings = readFileSync(new URL("../src/components/SettingsDialog.tsx", import.meta.url), "utf8");
-const collaboration = readFileSync(new URL("../src/components/CollaborationSettingsPanel.tsx", import.meta.url), "utf8");
 const backend = readFileSync(new URL("../src-tauri/src/skill_center.rs", import.meta.url), "utf8");
 const market = readFileSync(new URL("../src/components/SkillMarketPanel.tsx", import.meta.url), "utf8");
 const lib = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
@@ -39,8 +38,6 @@ test("P0 支持全局、项目、任务作用域和多个配置集", () => {
   assert.match(panel, /option value="task">\{t\("任务 \/ Agent"\)\}/);
   assert.match(panel, /skill_center_save_set/);
   assert.match(panel, /skill_center_apply_set/);
-  assert.match(collaboration, /Skill 配置建议/);
-  assert.match(collaboration, /skill_center_apply_set/);
   assert.doesNotMatch(backend, /active_skill_set|唯一活动/);
 });
 

@@ -43,7 +43,6 @@ pub struct ApprovalCard {
     pub provider_name: String,
     pub cwd: String,
     pub project_id: Option<String>,
-    pub multi_agent_project_id: Option<String>,
     pub waiting_since: u64,
     pub waiting_reason: Option<String>,
     pub approval_policy: ApprovalPolicy,
@@ -65,7 +64,6 @@ pub fn collect_approval_cards(sessions: &SessionManager) -> Vec<ApprovalCard> {
             provider_name: session.provider_name,
             cwd: session.cwd,
             project_id: session.project_id,
-            multi_agent_project_id: session.multi_agent_project_id,
             waiting_since: session.waiting_since.unwrap_or(session.updated_at),
             waiting_reason: session.waiting_reason.or(session.last_error),
             approval_policy: session.approval_policy,
@@ -81,7 +79,7 @@ pub struct ApprovalAutoResponder {
 
 impl ApprovalAutoResponder {
     /// pty_poll_all 每轮调用：对策略非 Ask 且本轮等待尚未处理过的会话写键。
-    pub fn flush(&self, pty: &PtyManager, sessions: &SessionManager, queue: &crate::control::SessionActionQueue) {
+    pub fn flush(&self, pty: &PtyManager, sessions: &SessionManager, queue: &crate::session_input::SessionActionQueue) {
         let snapshot = sessions.list();
         for session in snapshot.iter().filter(|session| session.status == SessionStatus::Waiting) {
             queue.hold_pending_submit_for_blocker(&session.id);

@@ -61,7 +61,7 @@ function NativeChatTabsFixture() {
   const toggleLongTitle = (checked: boolean) => {
     setLongTitle(checked);
     setSessions(current => current.map(session => session.id === "agent-zcode"
-      ? { ...session, title: checked ? "ZCode Desktop · 正在整理跨 Agent 协作记录与会话路由" : "ZCode" }
+      ? { ...session, title: checked ? "ZCode Desktop · 正在整理代码运行记录与会话历史" : "ZCode" }
       : session));
   };
   const closeSession = (id: string) => {
@@ -113,7 +113,6 @@ function NativeChatTabsFixture() {
         onClose={closeSession}
         onCreate={kind => setSessions(current => [...current, mockSession("new-" + Date.now(), kind, RUNTIME_LABELS[kind] + " · 新会话")])}
         onReorder={reorderSession}
-        onHandoff={() => setNotice("交接按钮已触发；fixture 不启动真实 Agent。")}
       />
       <div className="fixture-context"><p>{notice}</p><p className="fixture-note">悬停标签或用键盘聚焦可查看完整名称；方向键、Home、End、关闭和拖动均沿用生产组件。</p></div>
     </section>

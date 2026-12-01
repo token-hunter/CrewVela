@@ -42,9 +42,11 @@ type CoffeeSampleKey = "terminal" | keyof typeof COFFEE_SAMPLES;
 
 export function GeneralSettingsPanel({
   theme = "dark",
+  focusFont = false,
   viewStyle = "classic",
 }: {
   theme?: AppTheme;
+  focusFont?: boolean;
   viewStyle?: GeneralSettingsStyle;
 }) {
   const t = useTranslation();
@@ -58,6 +60,9 @@ export function GeneralSettingsPanel({
   const [notice, setNotice] = useState<{ text: string; reason?: string } | null>(null);
   const [loading, setLoading] = useState(!UI_PREVIEW);
   const [reload, setReload] = useState(0);
+  useEffect(() => {
+    if (focusFont && !loading) document.getElementById("general-terminal-font")?.focus();
+  }, [focusFont, loading]);
   const [sampleTab, setSampleTab] = useState<CoffeeSampleKey>("terminal");
   const saveInFlight = useRef(false);
 

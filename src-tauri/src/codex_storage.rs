@@ -19,66 +19,9 @@ pub enum CodexStorage {
     CrewVela,
 }
 
-pub(crate) const LOGIN_REQUIRED: &str = "CrewVela 的 Codex 专用目录尚未登录";
-
-fn account_command() -> Result<Command> {
-    let storage = CodexStorage::CrewVela;
-    let home = storage.home()?;
-    let personal = CodexStorage::Personal.home()?;
-    ensure!(personal != home && !matches!((personal.canonicalize(), home.canonicalize()), (Ok(a),Ok(b)) if a == b),
-        "个人 Codex 与 CrewVela 专用目录指向同一位置，无法独立登录");
-    storage.prepare()?;
-    let executable = crate::multi_agent::resolve_runtime_executable_checked(crate::multi_agent::AgentRuntimeKind::Codex)
-        .map_err(anyhow::Error::msg)?;
-    let mut command = crate::multi_agent::command_for_path(&executable);
-    storage.configure(&mut command, false)?;
-    command.arg("app-server");
-    Ok(command)
-}
-
-pub(crate) fn collaboration_ready(cwd: &Path, acp: bool) -> Result<bool> {
-    let ready = crate::codex_title_summary::collaboration_account(account_command()?, cwd, None)?;
-    if ready || !acp { return Ok(ready); }
-    // The ACP adapter may authenticate its explicitly configured API key or
-    // gateway itself. A bare OPENAI_API_KEY is not an ACP authentication request.
-    let request = std::env::var("DEFAULT_AUTH_REQUEST").ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
-    match request.as_ref().and_then(|request| request["methodId"].as_str()) {
-        Some("api-key") => {
-            ensure!(request.as_ref().and_then(|r| r.pointer("/_meta/api-key/apiKey")).and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty()) || ["CODEX_API_KEY", "OPENAI_API_KEY"].iter()
-                .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty())),
-                "Codex ACP 已选择 API Key 登录，请配置该方式需要的密钥");
-            Ok(true)
-        }
-        Some("gateway") => {
-            ensure!(request.as_ref().and_then(|r| r.pointer("/_meta/gateway/baseUrl")).and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty()), "Codex ACP 的自定义供应商缺少网关地址");
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
-pub(crate) fn login_collaboration(cwd: &Path) -> Result<()> {
-    static LOGIN: Mutex<()> = Mutex::new(());
-    let _guard = LOGIN.try_lock().map_err(|_| anyhow!("已有 CrewVela Codex 登录正在进行"))?;
-    crate::codex_title_summary::collaboration_account(account_command()?, cwd, Some(&|url| {
-        tauri_plugin_opener::open_url(url, None::<&str>).context("无法打开 Codex 登录网页")
-    }))?;
-    Ok(())
-}
-
 impl CodexStorage {
     pub(crate) fn is_personal(&self) -> bool {
         *self == Self::Personal
-    }
-    pub(crate) fn from_locator(locator: &Value) -> Result<Self> {
-        match locator.get("codexStorage") {
-            None => Ok(Self::Personal),
-            Some(value) => {
-                serde_json::from_value(value.clone()).context("无法识别 Codex 会话存储归属")
-            }
-        }
     }
 
     pub(crate) fn mark(self, locator: &mut Value) {
@@ -103,7 +46,7 @@ impl CodexStorage {
                 let root = crate::providers::config_dir()?;
                 let home = root.join("codex-home");
                 check_local_entry(&home)?;
-                Ok(crate::multi_agent::external_command_path(&home))
+                Ok(crate::runtime::external_command_path(&home))
             }
         }
     }
@@ -119,16 +62,6 @@ impl CodexStorage {
         let home = self.home()?;
         let source = Self::Personal.home()?;
         prepare_at(&home, &source)
-    }
-
-    pub(crate) fn verify_device_policy(self, executable: &Path, cwd: &Path) -> Result<()> {
-        if self.is_personal() {
-            return Ok(());
-        }
-        let mut command = crate::multi_agent::command_for_path(executable);
-        self.configure(&mut command, false)?;
-        command.arg("app-server");
-        crate::codex_title_summary::verify_sqlite_requirement(command, cwd, &self.home()?)
     }
 
     pub(crate) fn configure(self, command: &mut Command, acp: bool) -> Result<()> {
@@ -174,38 +107,6 @@ impl CodexStorage {
         Ok(())
     }
 
-    pub(crate) fn login_help(self) -> Result<String> {
-        let path = self.home()?;
-        #[cfg(windows)]
-        let command = format!(
-            "$env:CODEX_HOME='{}'; codex login",
-            path.display().to_string().replace('\'', "''")
-        );
-        #[cfg(not(windows))]
-        let command = format!(
-            "CODEX_HOME='{}' codex login",
-            path.display().to_string().replace('\'', "'\\''")
-        );
-        Ok(format!(
-            "如需 ChatGPT 登录，请在新终端执行 {command}，完成后重试"
-        ))
-    }
-
-    pub(crate) fn needs_login(message: &str) -> bool {
-        let message = message.to_ascii_lowercase();
-        [
-            "sign in with chatgpt",
-            "sign in to continue",
-            "not logged in",
-            "login required",
-            "authentication required",
-            "not authenticated",
-            "unauthorized",
-            "401 unauthorized",
-        ]
-        .iter()
-        .any(|needle| message.contains(needle))
-    }
 }
 
 fn check_local_entry(path: &Path) -> Result<()> {
@@ -565,19 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_owner_does_not_trust_a_locator_supplied_directory() -> Result<()> {
-        let old = serde_json::json!({"threadId":"previous","codexHome":"/unrelated"});
-        assert_eq!(CodexStorage::from_locator(&old)?, CodexStorage::Personal);
-        assert!(
-            CodexStorage::from_locator(&serde_json::json!({"codexStorage":"/unrelated"})).is_err()
-        );
-        let mut value = old;
-        CodexStorage::CrewVela.mark(&mut value);
-        assert_eq!(CodexStorage::from_locator(&value)?, CodexStorage::CrewVela);
-        Ok(())
-    }
-
-    #[test]
     fn login_created_config_inherits_missing_settings_once_and_keeps_inline_credentials_private(
     ) -> Result<()> {
         let root = std::env::temp_dir().join(format!("cv-config-{}", uuid::Uuid::new_v4()));
@@ -613,113 +501,6 @@ mod tests {
         prepare_at(&home, &source)?;
         assert_eq!(fs::read_to_string(home.join("config.toml"))?, local);
         fs::remove_dir_all(root)?;
-        Ok(())
-    }
-
-    #[test]
-    fn new_and_legacy_codex_members_reopen_only_their_bound_home_and_native_id() -> Result<()> {
-        const CASE: &str = "CREWVELA_CODEX_STORAGE_CASE";
-        let Some(root) = std::env::var_os(CASE).map(PathBuf::from) else {
-            // The subprocess owns its entire environment. Never change CODEX_HOME
-            // in the shared test runner, even temporarily.
-            let root = std::env::temp_dir().join(format!("cv-history-{}", uuid::Uuid::new_v4()));
-            fs::create_dir_all(&root)?;
-            fs::write(root.join("test-owner"), "codex storage fixture")?;
-            let result = Command::new(std::env::current_exe()?)
-                .args(["--exact","codex_storage::tests::new_and_legacy_codex_members_reopen_only_their_bound_home_and_native_id","--nocapture"])
-                .env(CASE,&root).env("CODEX_HOME",root.join("personal"))
-                .env("CODEX_SQLITE_HOME",root.join("personal-db")).output()?;
-            assert!(
-                result.status.success()
-                    && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
-                "{} {}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-            fs::remove_dir_all(root)?;
-            return Ok(());
-        };
-        ensure!(
-            root.starts_with(std::env::temp_dir())
-                && fs::read(root.join("test-owner"))? == b"codex storage fixture"
-        );
-        crate::test_profile::initialize(&root.join("app"))?;
-        let cwd = root.join("project");
-        fs::create_dir_all(&cwd)?;
-        let manager = crate::sessions::SessionManager::open_at(
-            root.join("sessions.json"),
-            root.join("events"),
-        )?;
-        let member = manager.create_agent(crate::sessions::NewAgentSession {
-            agent_id: "member".into(),
-            project_id: "project".into(),
-            runtime_kind: "codex".into(),
-            agent_name: "Codex".into(),
-            avatar_id: None,
-            cwd: cwd.display().to_string(),
-        })?;
-        let native = uuid::Uuid::new_v4().to_string();
-        let personal_only = uuid::Uuid::new_v4().to_string();
-        assert_eq!(member.codex_storage, CodexStorage::CrewVela);
-        manager.bind_codex_thread(&member.id, CodexStorage::CrewVela, Some(&native), &cwd)?;
-        drop(manager);
-        let manager = crate::sessions::SessionManager::open_at(
-            root.join("sessions.json"),
-            root.join("events"),
-        )?;
-        let member = manager.get(&member.id).unwrap();
-        let mut old = serde_json::to_value(&member)?;
-        old.as_object_mut().unwrap().remove("codexStorage");
-        let legacy: crate::sessions::SessionRecord = serde_json::from_value(old)?;
-        for (storage, id, reply) in [
-            (CodexStorage::Personal, &native, "old"),
-            (CodexStorage::CrewVela, &native, "new"),
-            (CodexStorage::Personal, &personal_only, "outside"),
-        ] {
-            let directory = storage.home()?.join("sessions");
-            fs::create_dir_all(&directory)?;
-            let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"source":"cli","cwd":cwd}});
-            let message = serde_json::json!({"type":"response_item","payload":{"role":"assistant","content":[{"type":"output_text","text":reply}]}});
-            fs::write(
-                directory.join(format!("rollout-{id}.jsonl")),
-                format!("{meta}\n{message}\n"),
-            )?;
-        }
-        for (record, expected) in [(&member, "new"), (&legacy, "old")] {
-            let history = crate::session_switch_history::read(record, &manager)?;
-            assert_eq!(history[0].text, expected);
-            let mut command = Command::new("codex");
-            record.codex_storage.configure(&mut command, false)?;
-            manager.configure_runtime_resume(&mut command, record)?;
-            let args = command
-                .get_args()
-                .map(|v| v.to_string_lossy().into_owned())
-                .collect::<Vec<_>>();
-            assert!(args.ends_with(&["resume".into(), native.clone()]));
-            assert_eq!(
-                command
-                    .get_envs()
-                    .find(|(key, _)| *key == "CODEX_HOME")
-                    .and_then(|(_, v)| v),
-                Some(record.codex_storage.home()?.as_os_str())
-            );
-            assert_eq!(
-                crate::session_switch_history::codex_interactive_identity(
-                    record,
-                    &personal_only,
-                    None,
-                    None
-                )?,
-                record.codex_storage.is_personal()
-            );
-        }
-        let standalone = manager.create_runtime(crate::sessions::NewRuntimeSession {
-            runtime_kind: "codex".into(),
-            cwd: cwd.display().to_string(),
-            project_id: None,
-        })?;
-        assert!(standalone.codex_storage.is_personal());
-        assert!(!root.join("personal-db").exists());
         Ok(())
     }
 

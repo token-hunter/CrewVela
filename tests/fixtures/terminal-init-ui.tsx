@@ -9,7 +9,6 @@ import { DEFAULT_PET_SETTINGS } from "../../src/petSettings";
 import { DEFAULT_NOTIFICATION_SETTINGS } from "../../src/notificationSettings";
 import { DEFAULT_GENERAL_SETTINGS, type GeneralSettings } from "../../src/generalSettings";
 import type { SessionRecord } from "../../src/types";
-import type { SessionSwitchRecord } from "../../src/sessionSwitch";
 import "../../src/styles.css";
 
 const callbacks = new Map<number, (event: any) => void>();
@@ -54,12 +53,11 @@ Object.assign(window, { terminalMock: fixture, __TAURI_INTERNALS__: {
     return Promise.resolve(null);
   },
 }, __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} } });
-const sessions = ["relayed", "ordinary"].map((id, index) => ({ id, title: id, kind: "terminal", shell: "powershell", providerName: "PowerShell", cwd: "/fixture", status: "running", ptyId: index + 1 })) as SessionRecord[];
-const records = [{ source: { ...sessions[0], id: "original" }, targetId: "relayed", logicalId: "original", state: "queued" }] as SessionSwitchRecord[];
+const sessions = ["first", "ordinary"].map((id, index) => ({ id, title: id, kind: "terminal", shell: "powershell", providerName: "PowerShell", cwd: "/fixture", status: "running", ptyId: index + 1 })) as SessionRecord[];
 function Fixture() {
   const [visible, setVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(fontSettings);
-  if (location.search.includes("drag")) return <MultiTerminal sessions={sessions} switchRecords={records} selectedSessionId={null} theme="dark" preview onClose={() => {}} onToggleMaximize={() => {}} onSessionsChange={() => {}} />;
+  if (location.search.includes("drag")) return <MultiTerminal sessions={sessions} selectedSessionId={null} theme="dark" preview onClose={() => {}} onToggleMaximize={() => {}} onSessionsChange={() => {}} />;
   const pane = visible && <TerminalPane sessionId={1} title="初始化测试" providerName="fixture" kind="terminal" shell="powershell" cwd="/fixture" status="running" theme="dark" hidden={false} onClose={() => setVisible(false)} />;
   if (fontSettings) return <>{pane}{settingsOpen && <SettingsDialog initialSection="generalSettings" sessions={[]} archivedSessions={[]} projects={[]}
     appearance={DEFAULT_APPEARANCE} resolvedAppearanceTheme="dark" petSettings={DEFAULT_PET_SETTINGS} notificationSettings={DEFAULT_NOTIFICATION_SETTINGS}

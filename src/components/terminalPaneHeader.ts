@@ -5,9 +5,6 @@ interface TerminalPaneHeaderInput {
   providerName: string;
   kind: SessionKind;
   agentRuntimeKind?: AgentRuntimeKind | null;
-  multiAgentProjectId?: string | null;
-  multiAgentAgentId?: string | null;
-  relaySession?: boolean;
   cwd: string;
 }
 
@@ -16,7 +13,6 @@ export interface TerminalPaneHeaderPresentation {
   runtimeKind: AgentRuntimeKind | null;
   showShellIcon: boolean;
   subtitle: string | null;
-  agentBadge: "relay" | "collaboration" | null;
 }
 
 const normalizedLabel = (value: string) => value.trim().toLocaleLowerCase();
@@ -26,9 +22,6 @@ export function terminalPaneHeaderPresentation({
   providerName,
   kind,
   agentRuntimeKind,
-  multiAgentProjectId,
-  multiAgentAgentId,
-  relaySession = false,
   cwd,
 }: TerminalPaneHeaderInput): TerminalPaneHeaderPresentation {
   const runtimeKind = agentRuntimeKind ?? (kind === "claude" ? "claude_code" : null);
@@ -40,11 +33,5 @@ export function terminalPaneHeaderPresentation({
   const subtitle = normalizedLabel(candidateSubtitle) === normalizedLabel(displayTitle)
     ? null
     : candidateSubtitle;
-  const agentBadge = relaySession
-    ? "relay"
-    : multiAgentProjectId && multiAgentAgentId
-      ? "collaboration"
-      : null;
-
-  return { title: displayTitle, runtimeKind, showShellIcon, subtitle, agentBadge };
+  return { title: displayTitle, runtimeKind, showShellIcon, subtitle };
 }

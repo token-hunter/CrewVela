@@ -22,7 +22,8 @@ test("Git 工作台位于主界面右侧，设置页只保留 Git 配置", () =>
   assert.match(panel, /export function GitSettingsPanel/);
   assert.match(panel, /kind:\s*"project"/);
   assert.match(panel, /kind:\s*"session"/);
-  assert.match(panel, /kind:\s*"agent"/);
+  assert.doesNotMatch(panel, /"ma_list_projects"|"ma_snapshot"/);
+  assert.match(panel, /cwd: session.worktree.path/);
 });
 
 test("Git P0 暴露完整日常闭环且危险操作需要确认", () => {

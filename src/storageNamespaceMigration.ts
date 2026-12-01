@@ -8,9 +8,8 @@ export const SETTINGS_SUFFIXES = [
   "notification-settings-v1", "notification-history-v1", "pet-settings-v1",
   "runtime-preferences", "runtime-preferences.v1",
   "new-session-terminal-order.v1", "new-session-chat-order.v1", "sidebar-shortcuts",
-  "multi-agent-project", "control-messages", "control-draft", "file-tree-width",
-  "multi-agent-draft-v1", "multi-agent-auto-report-v1", "favorite-sessions", "collapsed-projects",
-  "control-surface",
+  "file-tree-width",
+  "favorite-sessions", "collapsed-projects",
 ] as const;
 
 export interface StorageMigrationResult {
@@ -37,11 +36,6 @@ function targetKey(key: string): { namespace: string; target: string } | null {
   if (key.endsWith(restartSuffix)) return {
     namespace: key.slice(0, -restartSuffix.length), target: `crewvela${restartSuffix}`,
   };
-  const dynamic = "-collaboration-auto:";
-  const dynamicIndex = key.indexOf(dynamic);
-  if (dynamicIndex > 0 && key.length > dynamicIndex + dynamic.length) {
-    return { namespace: key.slice(0, dynamicIndex), target: `crewvela${key.slice(dynamicIndex)}` };
-  }
   const suffix = SETTINGS_SUFFIXES.find((value) => key.endsWith(`-${value}`));
   return suffix && key.length > suffix.length + 1 ? {
     namespace: key.slice(0, -(suffix.length + 1)), target: `crewvela-${suffix}`,

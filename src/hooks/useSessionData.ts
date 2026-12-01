@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { sameSessionSnapshot } from "../sessionSnapshot";
-import { loadControlSurface, type ControlSurface } from "../controlSurface";
-import type { RightSidebarTab } from "../components/RightSidebarActivityBar";
 import type {
   LaunchPreset,
   Project,
@@ -18,11 +16,6 @@ export interface UseSessionDataOptions {
   setArchivedSessions: Dispatch<SetStateAction<SessionRecord[]>>;
   setProjects: Dispatch<SetStateAction<Project[]>>;
   setPresets: Dispatch<SetStateAction<LaunchPreset[]>>;
-  setControlDetached: Dispatch<SetStateAction<boolean>>;
-  setControlSurface: Dispatch<SetStateAction<ControlSurface>>;
-  setLastRightSidebarTab: Dispatch<SetStateAction<RightSidebarTab>>;
-  setFilesOpen: Dispatch<SetStateAction<boolean>>;
-  setControlOpen: Dispatch<SetStateAction<boolean>>;
 }
 
 export interface UseSessionDataResult {
@@ -42,11 +35,6 @@ export function useSessionData({
   setArchivedSessions,
   setProjects,
   setPresets,
-  setControlDetached,
-  setControlSurface,
-  setLastRightSidebarTab,
-  setFilesOpen,
-  setControlOpen,
 }: UseSessionDataOptions): UseSessionDataResult {
   const [sessionsReady, setSessionsReady] = useState(uiPreview);
   const requests = useRef({ providers: 0, sessions: 0, archivedSessions: 0, projects: 0, presets: 0 });
@@ -110,50 +98,32 @@ export function useSessionData({
     let disposed = false;
     let timer: number | undefined;
 
-    const pollControlWindow = async () => {
+    const pollSessions = async () => {
       const request = ++requests.current.sessions;
       try {
-        const [detached, dockRequested, snapshot] = await Promise.all([
-          invoke<boolean>("is_control_window_open"),
-          invoke<boolean>("take_control_dock_request"),
-          invoke<SessionRecord[]>("session_snapshot"),
-        ]);
+        const snapshot = await invoke<SessionRecord[]>("session_snapshot");
         if (disposed) return;
 
         if (request === requests.current.sessions) {
           setSessions((current) => sameSessionSnapshot(current, snapshot) ? current : snapshot);
           setSessionsReady(true);
         }
-        setControlDetached(detached);
-        if (dockRequested) {
-          const surface = loadControlSurface();
-          setControlSurface(surface);
-          setLastRightSidebarTab("multi_agent");
-          setControlDetached(false);
-          setFilesOpen(false);
-          setControlOpen(true);
-        }
       } catch {
         // 应用关闭或窗口重载时终止本轮轮询。
       } finally {
         if (!disposed) {
-          timer = window.setTimeout(pollControlWindow, 400);
+          timer = window.setTimeout(pollSessions, 400);
         }
       }
     };
 
-    void pollControlWindow();
+    void pollSessions();
 
     return () => {
       disposed = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [
-    setControlDetached,
-    setControlOpen,
-    setControlSurface,
-    setFilesOpen,
-    setLastRightSidebarTab,
     setSessions,
     uiPreview,
   ]);

@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
 
 const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1420";
-const output = ".scratch/plugin-market-size";
+const output = ".scratch/settings-navigation-layout";
 mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const failures = [];
@@ -31,8 +31,7 @@ async function geometry(page) {
       frame: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       navHeight: nav.getBoundingClientRect().height,
       navScrollHeight: nav.scrollHeight,
-      // The MCP help note legitimately reduces the flex list's available height.
-      // Compare the entries' intrinsic span rather than that available height.
+      railRight: document.querySelector(".sidebar.unified-sidebar").getBoundingClientRect().right,
       navEntriesHeight: buttons.at(-1).getBoundingClientRect().bottom - buttons[0].getBoundingClientRect().top,
       navTop: nav.getBoundingClientRect().top,
       buttonHeights: buttons.map(el => el.getBoundingClientRect().height),
@@ -47,13 +46,11 @@ async function geometry(page) {
 }
 
 function compare(actual, baseline, label, size) {
-  const margin = size.width <= 720 ? 8 : size.width <= 1000 ? 16 : 32;
-  const width = Math.min(1280, size.width - margin * 2);
-  const height = Math.min(900, size.height - margin * 2);
-  near(actual.frame.x, (size.width - width) / 2, `${label}: frame x`);
-  near(actual.frame.y, (size.height - height) / 2, `${label}: frame y`);
-  near(actual.frame.width, width, `${label}: frame width`);
-  near(actual.frame.height, height, `${label}: frame height`);
+  const left = size.width <= 1000 ? 0 : actual.railRight;
+  near(actual.frame.x, left, label + ": settings begin beside the visible project rail");
+  near(actual.frame.y, 44, label + ": window title bar remains accessible");
+  near(actual.frame.width, size.width - left, label + ": workspace width");
+  near(actual.frame.height, size.height - 44, label + ": workspace height");
   assert.ok(actual.documentOverflow <= 1, `${label}: document horizontal overflow`);
   assert.ok(actual.contentOverflow <= 1, `${label}: content horizontal overflow`);
   for (const key of ["navHeight", "navScrollHeight", "navEntriesHeight", "navTop", "firstButtonTop", "titleFontSize", "titleTop", "bodyPaddingTop"]) {
@@ -76,44 +73,33 @@ try {
       await page.goto(`${base}/?ui-preview=1`);
       await page.getByRole("button", { name: "设置", exact: true }).click();
       const nav = page.locator(".settings-nav");
-      await nav.getByRole("button", { name: exact: true }).click();
-      await page.getByRole("heading", { name: exact: true }).waitFor();
+      await nav.getByRole("button", { name: "浏览器控制", exact: true }).click();
+      await page.getByRole("heading", { name: "浏览器控制", exact: true }).waitFor();
       const baseline = await geometry(page);
       console.log(`BASELINE ${label} ${JSON.stringify(baseline)}`);
-      compare(baseline, baseline, `${label}/电脑控制`, size);
+      compare(baseline, baseline, `${label}/浏览器控制`, size);
 
-      for (const section of ["Skills", "常规", "MCP", "插件市场"]) {
+      for (const section of ["Skills", "常规", "通知", "归档会话"]) {
         await nav.getByRole("button", { name: section, exact: true }).click();
         await page.locator("#settings-title").filter({ hasText: section }).waitFor();
         compare(await geometry(page), baseline, `${label}/${section}`, size);
       }
 
-      await page.locator(".pm-directory-row").first().waitFor();
-      assert.equal(await page.locator(".pm-directory-row").count(), 16, `${label}: preview catalog loaded`);
-      await page.getByRole("combobox", { name: "插件分类", exact: true }).selectOption("设计与创作");
-      assert.equal(await page.locator(".pm-directory-row").count(), 6, `${label}: category filters catalog`);
-      compare(await geometry(page), baseline, `${label}/分类`, size);
-      await page.getByRole("combobox", { name: "插件分类", exact: true }).selectOption("全部");
-      await page.getByRole("textbox", { name: "搜索插件或使用场景" }).fill("PDF 处理");
-      assert.equal(await page.locator(".pm-directory-row").count(), 1, `${label}: search filters catalog`);
-      assert.match(await page.locator(".pm-directory-row").innerText(), /PDF/);
-      compare(await geometry(page), baseline, `${label}/搜索`, size);
-      await page.getByRole("textbox", { name: "搜索插件或使用场景" }).fill("");
-      await page.locator(".pm-directory-row").first().click();
-      const detail = page.getByRole("region", { name: "插件详情与安装" });
-      await detail.waitFor();
-      compare(await geometry(page), baseline, `${label}/详情打开`, size);
-      await page.locator(".pm-directory-row").nth(1).click();
-      await detail.getByRole("heading", { name: "MCP 开发", exact: true }).waitFor();
-      compare(await geometry(page), baseline, `${label}/详情切换`, size);
-      await page.screenshot({ path: `${output}/${label}-market.png`, animations: "disabled" });
+      const search = nav.getByRole("searchbox", { name: "搜索设置" });
+      await search.fill("worktree");
+      const worktrees = nav.getByRole("button", { name: "Worktrees", exact: true });
+      await worktrees.click();
+      await page.getByRole("heading", { name: "Worktrees", exact: true }).waitFor();
+      await search.fill("");
+      compare(await geometry(page), baseline, label + "/筛选后导航", size);
+      await page.screenshot({ path: output + "/" + label + "-navigation.png", animations: "disabled" });
       assert.deepEqual(errors, [], `${label}: no page errors`);
-      console.log(`CHECKED ${label}: navigation, category, search, detail selection`);
+      console.log(`CHECKED ${label}: settings navigation, category search and focus`);
       await context.close();
     }
   }
   assert.deepEqual(failures, [], "Settings shell geometry must remain stable across sections and interactions");
-  console.log("PASS: 6 viewport/theme combinations, stable settings shell and working plugin catalog interactions");
+  console.log("PASS: 6 viewport/theme combinations, stable settings shell and working settings search and navigation");
 } finally {
   await browser.close();
 }

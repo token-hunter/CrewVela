@@ -87,7 +87,7 @@ test('actual adapter sendPrompt sends the typed mention in runTurn input', async
   assert.deepEqual(wire.input, [{ type: 'mention', name: 'Figma', path: 'plugin://figma@market' }]);
   assert.equal(wire.approvalPolicy, 'on-request');
 });
-test('team skill uses only an enabled skill reported for the active project', async () => {
+test('skill uses only an enabled skill reported for the active project', async () => {
   const start = patched.indexOf('async sendPrompt(request, agentMode, modelId');
   const method = patched.slice(start, patched.indexOf('  async runAgentFileChangeReport(', start));
   const send = Function('buildPromptItems', 'addAdditionalDirectoriesToSandboxPolicy',
@@ -109,7 +109,7 @@ test('team skill uses only an enabled skill reported for the active project', as
   await invoke(name, '/unrelated/SKILL.md');
   assert.deepEqual(wires[0].input, [{ type: 'skill', name, path: '/cwd/SKILL.md' }]);
   await assert.rejects(invoke('disabled'), /unavailable or disabled/);
-  await assert.rejects(invoke('../other'), /Invalid team skill reference/);
+  await assert.rejects(invoke('../other'), /Invalid skill reference/);
   assert.equal(wires.length, 1);
 });
 test('catalog uses the live connection and plugin validation rejects disabled/missing references', async () => {

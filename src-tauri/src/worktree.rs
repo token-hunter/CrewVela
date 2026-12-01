@@ -99,7 +99,7 @@ fn roots() -> Result<RootSettings> {
 }
 
 fn physical(path: &Path) -> Result<PathBuf> {
-    Ok(crate::multi_agent::external_command_path(
+    Ok(crate::runtime::external_command_path(
         &fs::canonicalize(path)
             .with_context(|| format!("目录或文件不可访问：{}", path.display()))?,
     ))

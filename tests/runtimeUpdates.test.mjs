@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const backend = readFileSync(new URL("../src-tauri/src/multi_agent/runtime.rs", import.meta.url), "utf8");
+const backend = readFileSync(new URL("../src-tauri/src/runtime/detection.rs", import.meta.url), "utf8");
 const commands = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
-const panel = readFileSync(new URL("../src/components/CollaborationSettingsPanel.tsx", import.meta.url), "utf8");
+const panel = readFileSync(new URL("../src/components/RuntimeManagementDialog.tsx", import.meta.url), "utf8");
 
 test("Runtime 更新覆盖检查、单项升级、批量升级和运行中确认", () => {
-  for (const name of ["ma_check_runtime_updates", "ma_upgrade_runtime"]) {
+  for (const name of ["runtime_check_updates", "runtime_upgrade"]) {
     assert.match(commands, new RegExp(`async fn ${name}`));
     assert.match(commands, new RegExp(`\\s${name},`));
     assert.match(panel, new RegExp(`"${name}"`));

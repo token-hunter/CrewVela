@@ -1,7 +1,5 @@
 /* ---- CrewVela Unified Workspace ---- */
-.app,
-.app.control-docked,
-.app.sidebar-collapsed.control-docked {
+.app {
   position: relative;
   grid-template-columns: 292px minmax(0, 1fr);
   background: var(--bg);
@@ -792,12 +790,6 @@
   color: var(--text-dim);
 }
 
-.session-action-symbol--handoff::before {
-  content: "↔";
-  font-size: 15px;
-  line-height: 1;
-}
-
 .session-action-menu-item:hover,
 .session-action-menu-item:focus-visible {
   outline: none;
@@ -1048,12 +1040,6 @@
   height: auto;
 }
 
-.terminal-wrap > .multi-agent-workspace {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-
 .pane {
   min-width: 160px;
   min-height: 96px;
@@ -1125,9 +1111,6 @@
 }
 
 /* 空间不足时先缩短副标题（Provider/目录），再缩短会话标题。 */
-.pane-id span:not(.agent-runtime-badge) {
-  flex-shrink: 100;
-}
 
 .pane-status {
   display: inline-flex;
@@ -1245,72 +1228,12 @@
   }
 }
 
-.main-workspace > .control-overlay.control-docked {
-  position: relative;
-  z-index: var(--z-float-raised);
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  background: transparent;
-}
-
-.main-workspace > .control-overlay.control-docked .control-sidebar {
-  height: 100%;
-  border-top: 0;
-  border-left: 1px solid var(--border-strong);
-  background: var(--bg-elev);
-  box-shadow: -16px 0 32px rgba(0, 0, 0, 0.2);
-  animation: control-drawer-enter 180ms ease-out;
-}
-
-.main-workspace > .control-overlay.control-docked .control-header {
-  min-height: 62px;
-  padding: 12px 12px 10px 16px;
-  align-items: center;
-}
-
-.main-workspace > .control-overlay.control-docked .control-header h2 {
-  margin-top: var(--space-4);
-  font-size: 16px;
-}
-
-.main-workspace > .control-overlay.control-docked .control-runtime {
-  min-height: 32px;
-}
-
-.main-workspace > .control-overlay.control-docked .control-mode-bar {
-  min-height: 40px;
-}
-
-.main-workspace > .control-overlay.control-docked .control-messages {
-  padding: 12px 16px;
-}
-
-.main-workspace > .control-overlay.control-docked .control-suggestions {
-  padding: 0 12px 10px;
-  display: flex;
-}
-
-.main-workspace > .control-overlay.control-docked .control-composer {
-  margin: 0 var(--space-12) var(--space-12);
-}
-
-.control-sidebar {
-  box-shadow: none;
-}
-
-.control-window-root .control-sidebar {
-  border-left: 0;
-}
-
 .empty-state {
   background: var(--terminal-shell);
 }
 
 @media (max-width: 900px) {
-  .app,
-  .app.control-docked,
-  .app.sidebar-collapsed.control-docked {
+  .app {
     grid-template-columns: 68px minmax(0, 1fr);
   }
 
@@ -1320,10 +1243,6 @@
 
   .sidebar {
     grid-template-columns: 68px;
-  }
-
-  .control-mode-target {
-    display: none;
   }
 }
 

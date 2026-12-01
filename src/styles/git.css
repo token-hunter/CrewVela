@@ -250,38 +250,6 @@
   .git-detail-pane { grid-column: 1 / -1; border-top: 1px solid var(--border); }
 }
 
-.multi-agent-control .multi-agent-trust-notice {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-10);
-  min-height: 34px;
-  margin: 0 0 var(--space-8);
-  padding: 7px 10px;
-  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
-  background: color-mix(in srgb, var(--warn) 7%, var(--bg));
-  color: var(--text-dim);
-  text-align: left;
-}
-
-.multi-agent-trust-notice span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.multi-agent-trust-notice kbd {
-  flex: 0 0 auto;
-  padding: 2px 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  color: var(--text-dim);
-  font: 8px/1.2 var(--mono-font);
-}
-
 .unified-sidebar-header-actions .sidebar-claude-shortcut img {
   width: 18px;
   height: 18px;
@@ -330,14 +298,11 @@
 }
 
 /* ---- Single-column application sidebar ---- */
-.app,
-.app.control-docked,
-.app.sidebar-collapsed.control-docked {
+.app {
   grid-template-columns: 292px minmax(0, 1fr);
 }
 
-.app.sidebar-collapsed,
-.app.sidebar-collapsed.control-docked {
+.app.sidebar-collapsed {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -784,14 +749,11 @@
 }
 
 @media (max-width: 860px) {
-  .app,
-  .app.control-docked,
-  .app.sidebar-collapsed.control-docked {
+  .app {
     grid-template-columns: 260px minmax(0, 1fr);
   }
 
-  .app.sidebar-collapsed,
-  .app.sidebar-collapsed.control-docked {
+  .app.sidebar-collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
 }

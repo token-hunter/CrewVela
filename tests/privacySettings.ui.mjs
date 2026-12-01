@@ -9,8 +9,8 @@ try{
   const page=await browser.newPage({viewport:size});page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(10000);
   await page.goto(`${base}/tests/fixtures/crewvela-settings-frame-ui.html?mock=privacy&ui-preview=1&section=privacy&open=1&theme=${theme}`);
   const settings=page.locator('.settings-dialog'),privacy=page.getByRole('region',{name:'隐私设置',exact:true});await privacy.waitFor();
-  assert.deepEqual(await settings.locator('.settings-nav-group').last().getByRole('button').allTextContents(),['归档会话','隐私']);
-  assert.equal(await settings.getByRole('heading',{name:'隐私',exact:true}).count(),1);assert.equal(await privacy.locator('.privacy-data-row').count(),5);assert.equal(await privacy.getByRole('switch').count(),0);
+  assert.deepEqual(await settings.locator('.settings-nav-group').last().locator('.settings-nav-item').allTextContents(),['归档会话','隐私']);
+  assert.equal(await settings.getByRole('heading',{name:'隐私',exact:true}).count(),1);assert.equal(await privacy.locator('.privacy-data-row').count(),3);assert.equal(await privacy.getByRole('switch').count(),0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'No root horizontal overflow');
   await page.evaluate(()=>document.activeElement?.blur());await page.screenshot({path:`${out}/${theme}-${size.width}.png`});if(size.width===1515)await settings.screenshot({path:`${out}/${theme}-dialog.png`});
   await privacy.getByRole('button',{name:'数据保存在哪里',exact:true}).click();const storage=page.getByRole('dialog',{name:'数据保存在哪里',exact:true});await storage.waitFor();assert.match(await storage.innerText(),/本机应用记录/);assert.match(await storage.innerText(),/不同记录与服务的删除范围不同/);await page.keyboard.press('Escape');assert.equal(await settings.isVisible(),true);
@@ -30,10 +30,7 @@ try{
   // Existing compact navigation intentionally hides search at <=720px; exercise it where available.
   assert.equal(await search.isVisible(),size.width>720);if(size.width>720)await search.fill('隐私');
   await privacy.getByRole('button',{name:'会话与归档：管理',exact:true}).click();await settings.getByRole('heading',{name:'归档会话',exact:true}).waitFor();assert.equal(await search.inputValue(),'','Navigation shows the selected destination');assert.equal(await settings.getByRole('button',{name:'归档会话',exact:true}).evaluate(e=>e===document.activeElement),true,'Keyboard focus follows the selected destination');
-  await settings.getByRole('button',{name:'隐私',exact:true}).click();await privacy.getByRole('button',{name:'协作记录与诊断：查看',exact:true}).click();await settings.getByRole('tab',{name:'协作记录',exact:true}).waitFor();assert.equal(await settings.getByRole('tab',{name:'协作记录',exact:true}).getAttribute('aria-selected'),'true');
-  await settings.getByRole('button',{name:'隐私',exact:true}).click();await privacy.getByRole('button',{name:'共享记忆：管理',exact:true}).click();await settings.getByRole('heading',{name:'共享记忆',exact:true}).waitFor();
   await settings.getByRole('button',{name:'隐私',exact:true}).click();await privacy.getByRole('button',{name:'浏览器访问：设置',exact:true}).click();await settings.getByRole('heading',{name:'浏览器控制',exact:true}).waitFor();
-  await settings.getByRole('button',{name:'隐私',exact:true}).click();await settings.getByRole('button',{name:'协作中心',exact:true}).click();assert.equal(await settings.getByRole('tab',{name:'概览',exact:true}).getAttribute('aria-selected'),'true','Direct collaboration entry keeps original default');
   assert.equal(await page.evaluate(()=>window.__privacyFixture.calls.some(c=>/delete|deploy|install|serve|stop|save/.test(c.command))),false,'Privacy does not mutate data or launch services');await page.close();
  }
  const late=await browser.newPage();await late.goto(`${base}/tests/fixtures/crewvela-settings-frame-ui.html?mock=privacy&ui-preview=1&section=privacy&open=1`);await late.locator('.privacy-settings').waitFor();await late.evaluate(()=>window.__privacyFixture.deferRead=true);

@@ -6,9 +6,9 @@ import openCodeAgentLogo from "./assets/agent-opencode.png";
 import piAgentLogo from "./assets/agent-pi.png";
 
 const kimiCodeAgentLogo = new URL("./assets/agent-kimi-code.svg", import.meta.url).href;
-const retiredRuntimeLogo = new URL("./assets/agent-avatars/compass.svg", import.meta.url).href;
+const retiredRuntimeLogo = new URL("./assets/neutral-agents/idle.svg", import.meta.url).href;
 
-/** Agent 运行时的彩色 logo（协作目标菜单 / 协作工作台 / 终端格标题共用，保证视觉统一）。 */
+/** Agent 运行时的彩色 logo。 */
 export const RUNTIME_LOGOS: Record<AgentRuntimeKind, string> = {
   claude_code: claudeCodeAgentLogo,
   codex: codexAgentLogo,

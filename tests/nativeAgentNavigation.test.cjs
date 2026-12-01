@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { isRetiredRuntime } = require('../src/runtimeTaxonomy.ts');
-const { retainedSwitchSource } = require('../src/sessionSwitch.ts');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
@@ -22,14 +21,13 @@ function selectionHarness(target, resume, visited = []) {
   const state = { selected: 'pi', loading: null, commands: [], errors: [] };
   const bindings = {
     isRetiredRuntime,
-    retainedSwitchSource,
-    sessions: [target], sidebarTerminalIds: [], UI_PREVIEW: false, switchRecords: [], visitedNativeSessions: visited,
+    setDeferredNativeId: () => {},
+    sessions: [target], sidebarTerminalIds: [], UI_PREVIEW: false, visitedNativeSessions: visited,
     pendingSessionResumes: { current: new Set() },
     isNativeChatSession: item => item.providerId === `local-runtime-${item.agentRuntimeKind}`,
     isStructuredZCodeCli: () => false, isSessionActive: item => item.status === 'running',
     isRuntimeEnabled: () => true,
     setSelectedSessionId: id => { state.selected = id; },
-    setMultiAgentWorkspaceProjectId: () => {},
     setLoadingSessionId: value => { state.loading = typeof value === 'function' ? value(state.loading) : value; },
     setSessions: () => {}, showError: error => state.errors.push(error), refreshSessions: async () => {},
     invoke: (command, args) => { state.commands.push([command, args]); return resume(); },

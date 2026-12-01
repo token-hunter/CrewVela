@@ -10,7 +10,6 @@ import {
   FolderSimple,
   GridFour,
   Lightbulb,
-  LinkSimple,
   Moon,
   Palette,
   PencilSimple,
@@ -29,14 +28,13 @@ import {
 import { projectServiceActive, type LocalProjectServices } from "../hooks/useLocalProjectServices";
 import type {
   LocalProjectServiceStatus,
-  MultiAgentProject,
   Project,
   ProjectManagementStyle,
 } from "../types";
 import { Modal } from "./ui/Modal";
 import "../styles/project-management-creative.css";
 
-export type ProjectEditKind = "rename" | "directory" | "archive" | "collaboration";
+export type ProjectEditKind = "rename" | "directory" | "archive";
 
 export const PROJECT_STYLE_MENU: ReadonlyArray<{ id: ProjectManagementStyle; label: string }> = [
   { id: "classic", label: "经典列表" },
@@ -212,14 +210,12 @@ export interface CreativeViewProps {
   search: string;
   activeProjectId?: string;
   services?: LocalProjectServices;
-  collaboration: MultiAgentProject[];
   opening: string | null;
   onOpenProject: (project: Project) => void;
   onChangeService: (id: string, action: "start" | "stop" | "recheck") => void;
   onBrowse?: (url: string) => void;
   onOpenLogs: (project: Project) => void;
   onOpenDialog: (project: Project, kind: ProjectEditKind) => void;
-  onOpenCollaboration?: (id: string) => void;
 }
 
 function ProjectActionMenu({
@@ -246,7 +242,6 @@ function ProjectActionMenu({
         {([
           ["rename", PencilSimple, t("改名")],
           ["directory", FolderSimple, t("修改目录")],
-          ["collaboration", LinkSimple, t("关联协作")],
           ["archive", Archive, archived ? t("恢复项目") : t("归档")],
         ] as const).map(([kind, Icon, label]) => (
           <button
@@ -319,14 +314,12 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
     search,
     activeProjectId,
     services,
-    collaboration,
     opening,
     onOpenProject,
     onChangeService,
     onBrowse,
     onOpenLogs,
     onOpenDialog,
-    onOpenCollaboration,
   } = props;
 
   const [density, setDensity] = useState<ProjectGalleryDensity>(loadProjectGalleryDensity);
@@ -352,8 +345,7 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
     const running = projectServiceActive(status);
     const working = services?.pending.has(project.id) ?? false;
     const serviceError = services?.startErrors[project.id] || status?.error;
-    const linked = collaboration.filter((item) => project.collaborationProjectIds?.includes(item.id));
-    return { status, running, working, serviceError, linked };
+    return { status, running, working, serviceError };
   };
 
   /* ---------------- 1. 精选画廊 (gallery) ---------------- */
@@ -388,7 +380,7 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
 
         <div className={`pm-gallery-grid density-${density}`}>
           {active.map((project, index) => {
-            const { status, running, working, serviceError, linked } = getServiceInfo(project);
+            const { status, running, working, serviceError } = getServiceInfo(project);
             const isHero = index === 0 && !search && density !== "compact" && active.length > 1;
             return (
               <article
@@ -444,12 +436,6 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
                       {shortPath(project.path)} · {formatRecency(project)}
                     </small>
                   </div>
-                  {linked.length > 0 && isHero && (
-                    <span className="pm-glass-pill">
-                      <LinkSimple size={12} aria-hidden="true" />
-                      <span>{linked.length} {t("项协作")}</span>
-                    </span>
-                  )}
                 </div>
               </article>
             );
@@ -459,7 +445,7 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
         <ArchivedStrip archived={archived} search={search} onOpenDialog={onOpenDialog} />
 
         {sheetProject && (() => {
-          const { status, running, working, serviceError, linked } = getServiceInfo(sheetProject);
+          const { status, running, working, serviceError } = getServiceInfo(sheetProject);
           return (
             <Modal
               className="pm-gallery-sheet"
@@ -537,35 +523,6 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
                   </div>
                 )}
 
-                <div className="pm-sheet-section">
-                  <div className="pm-sheet-collab">
-                    <button
-                      type="button"
-                      className="pm-link-btn"
-                      onClick={() => {
-                        setSheetId(null);
-                        onOpenDialog(sheetProject, "collaboration");
-                      }}
-                    >
-                      <LinkSimple size={15} />
-                      <span>{t("关联协作")}</span>
-                    </button>
-                    {linked.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="pm-link-chip"
-                        onClick={() => {
-                          setSheetId(null);
-                          onOpenCollaboration?.(item.id);
-                        }}
-                      >
-                        <span>{item.name}</span>
-                        <ArrowSquareOut size={13} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
                 <footer className="pm-sheet-footer">
                   <div className="pm-sheet-footer-left">
@@ -689,27 +646,6 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
                   </span>
                 </div>
                 <small title={selected.path}>{selected.path}</small>
-                <div className="pm-turntable-links">
-                  <button
-                    type="button"
-                    className="pm-link-btn"
-                    onClick={() => onOpenDialog(selected, "collaboration")}
-                  >
-                    <LinkSimple size={14} />
-                    <span>{t("关联协作")}</span>
-                  </button>
-                  {selectedInfo.linked.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="pm-link-chip"
-                      onClick={() => onOpenCollaboration?.(item.id)}
-                    >
-                      <span>{item.name}</span>
-                      <ArrowSquareOut size={12} />
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div className="pm-turntable-actions">
@@ -805,7 +741,7 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
 
         <div className="pm-corkboard">
           {active.map((project, index) => {
-            const { status, running, working, serviceError, linked } = getServiceInfo(project);
+            const { status, running, working, serviceError } = getServiceInfo(project);
             const [c1] = resolveProjectColors(project);
             const tilt = pinboardNeat ? 0 : tilts[index % tilts.length];
             return (
@@ -871,21 +807,6 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
                     </div>
                   )}
 
-                  {linked.length > 0 && (
-                    <div className="pm-photo-links">
-                      {linked.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="pm-link-chip"
-                          onClick={() => onOpenCollaboration?.(item.id)}
-                        >
-                          <span>{item.name}</span>
-                          <ArrowSquareOut size={11} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
 
                   <div className="pm-photo-actions">
                     {services && (
@@ -957,7 +878,7 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
 
       <div className="pm-studio-grid">
         {active.map((project, index) => {
-          const { status, running, working, serviceError, linked } = getServiceInfo(project);
+          const { status, running, working, serviceError } = getServiceInfo(project);
           const [c1] = resolveProjectColors(project);
 
           return (
@@ -1008,22 +929,6 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
                 </div>
               )}
 
-              {linked.length > 0 && (
-                <div className="pm-studio-links">
-                  {linked.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="pm-link-chip"
-                      onClick={() => onOpenCollaboration?.(item.id)}
-                    >
-                      <LinkSimple size={12} />
-                      <span>{item.name}</span>
-                      <ArrowSquareOut size={12} />
-                    </button>
-                  ))}
-                </div>
-              )}
 
               <footer className="pm-studio-footer">
                 <div className="pm-studio-footer-left">

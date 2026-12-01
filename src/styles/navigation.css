@@ -1,0 +1,98 @@
+.unified-sidebar-nav > button.active::before {
+  background: var(--text-dim);
+}
+
+.session-type-filters button.active {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.settings-dialog .brand-mark,
+.settings-dialog .settings-nav-icon,
+.settings-dialog .eyebrow,
+.settings-dialog .settings-provider-edit {
+  color: var(--text-dim);
+}
+
+.settings-dialog .settings-nav-item.active {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.settings-dialog :is(button, [role="button"], input, select, textarea, a, [tabindex]):focus-visible {
+  outline-color: var(--text-dim);
+}
+
+.settings-dialog .settings-provider-row:hover,
+.settings-dialog .settings-provider-row.drop-target {
+  border-color: var(--text-dim);
+}
+
+.unified-sidebar-view-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.unified-sidebar-view-switch > button {
+  width: 28px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.unified-sidebar-view-switch > button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.unified-sidebar-view-switch > button.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover));
+  color: var(--accent-strong);
+}
+
+.unified-sidebar-view-switch > button:disabled {
+  cursor: not-allowed;
+  opacity: .42;
+}
+
+.settings-dialog .settings-provider-row.drop-target {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-dim) 18%, transparent);
+}
+
+.settings-dialog .settings-provider-drag-handle:hover,
+.settings-dialog .settings-provider-drag-handle:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.settings-dialog .provider-choice-icon {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.settings-dialog .badge.ok,
+.settings-dialog .badge.builtin,
+.settings-dialog .status-chip.ok {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.settings-dialog .btn.primary {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
+
+.settings-dialog .btn.primary:hover:not(:disabled) {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #1e1e1e;
+  filter: none;
+}

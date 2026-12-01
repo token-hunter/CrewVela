@@ -2,7 +2,7 @@
 
 在“管理 Agent”的 CLI 列表内设置各 Agent 的默认启动模式。新建 CLI 会话时可以临时覆盖；只有勾选“设为默认”才会保存该选择。所有新用户默认使用“CLI 默认”，沿用原生配置。
 
-模式目录共用 `src/runtimeLaunchModes.json`，实际参数在 `src-tauri/src/runtime_launch.rs` 中接通；目录中的每个选项均经过后端映射测试。仅影响六类独立 CLI，不代替原生 Chat 和项目协作权限配置。
+模式目录共用 `src/runtimeLaunchModes.json`，实际参数在 `src-tauri/src/runtime_launch.rs` 中接通；目录中的每个选项均经过后端映射测试。仅影响六类独立 CLI，原生 Chat 的权限由对应运行时管理。
 
 | CLI | 提供的选择 |
 | --- | --- |

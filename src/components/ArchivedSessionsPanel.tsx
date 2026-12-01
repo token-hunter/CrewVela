@@ -1,6 +1,6 @@
 import { getInterfaceLanguage } from "../interfaceLanguage";
 import { useTranslation } from "../useInterfaceLanguage";
-import { sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
+import { canReadSessionTranscript, sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
 import { useMemo, useState } from "react";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
@@ -198,7 +198,7 @@ export function ArchivedSessionsPanel({
                   {selectedSession.cwd}
                 </small>
                 <div className="archived-settings-actions archived-tea-actions">
-                  {selectedSession.kind === "claude" && (
+                  {canReadSessionTranscript(selectedSession) && (
                     <button
                       type="button"
                       className="archived-action-view"
@@ -370,7 +370,7 @@ export function ArchivedSessionsPanel({
                         <small title={session.cwd}>{session.cwd}</small>
                       </div>
                       <div className="archived-settings-actions">
-                        {session.kind === "claude" && (
+                        {canReadSessionTranscript(session) && (
                           <button type="button" className="archived-action-view" onClick={() => onViewTranscript(session)}>
                             <FileTextIcon size={14} aria-hidden="true" />
                             {t("查看记录")}

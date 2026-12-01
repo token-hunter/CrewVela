@@ -41,7 +41,7 @@ export const GENERAL_PROXY_RESTART_HINT =
   "新启动的会话立即继承；已运行会话与常驻监控重启应用后完全生效。";
 
 export const GENERAL_KEEP_AWAKE_DESCRIPTION =
-  "有 Agent 会话运行、多智能体控制面存活或存在已启用的自动化任务时，阻止系统空闲休眠（不影响手动睡眠/合盖）。";
+  "有 Agent 会话运行或存在已启用的自动化任务时，阻止系统空闲休眠（不影响手动睡眠/合盖）。";
 
 export const GENERAL_TRAY_DESCRIPTION =
   "点击关闭按钮时隐藏窗口到系统托盘，Agent 会话继续运行；左键托盘图标唤回，右键菜单可真正退出。";

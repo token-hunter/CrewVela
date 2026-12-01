@@ -1,0 +1,198 @@
+.session-placeholder h2 {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.empty-state {
+  position: absolute;
+  inset: 9px;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(var(--accent-rgb), 0.08), transparent 24%),
+    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+:root[data-theme="light"] .empty-state {
+  background: var(--bg);
+}
+
+.eyebrow {
+  color: var(--accent);
+  font: 700 10px/1 var(--mono-font);
+  letter-spacing: 0.18em;
+}
+
+.session-error {
+  max-width: 640px;
+  padding: 10px 12px;
+  border: 1px solid rgba(248, 81, 73, 0.35);
+  border-radius: var(--radius);
+  background: rgba(248, 81, 73, 0.08);
+  color: var(--danger);
+  font: 11px/1.5 "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+}
+.editor-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-popover);
+}
+.editor {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  width: 560px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 24px;
+}
+.editor h2 {
+  font-size: 18px;
+  margin-bottom: 16px;
+}
+.field {
+  margin-bottom: 14px;
+}
+.field label {
+  display: block;
+  font-size: var(--text-lg);
+  color: var(--text-dim);
+  margin-bottom: var(--space-4);
+}
+.field input,
+.field textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: var(--text-xl);
+  font-family: inherit;
+}
+.field textarea {
+  font-family: "Cascadia Code", Consolas, monospace;
+  min-height: 90px;
+  resize: vertical;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-12);
+}
+.field label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--text-xl);
+}
+.field label.checkbox input {
+  width: auto;
+  flex: 0 0 auto;
+}
+.actions {
+  display: flex;
+  gap: var(--space-10);
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+.btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  font-size: var(--text-xl);
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--bg-hover);
+}
+.btn.primary {
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
+  border-color: var(--accent-fill);
+  font-weight: 600;
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+}
+.btn.primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.btn.danger {
+  color: var(--danger);
+}
+.btn.danger-solid {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+  font-weight: 600;
+}
+.btn.danger-solid:hover {
+  filter: brightness(1.1);
+}
+.confirm-dialog {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  width: 360px;
+  padding: 28px 28px 22px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
+  text-align: center;
+}
+.confirm-dialog-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: rgba(var(--danger-rgb), 0.14);
+  color: var(--danger);
+}
+.confirm-dialog h2 {
+  font-size: 17px;
+  margin-bottom: var(--space-6);
+}
+.confirm-dialog p {
+  font-size: var(--text-xl);
+  color: var(--text-dim);
+  line-height: 1.5;
+  margin-bottom: var(--space-4);
+}
+.confirm-dialog .actions {
+  justify-content: center;
+  margin-top: 22px;
+}
+.hint {
+  font-size: var(--text-md);
+  color: var(--text-dim);
+  margin-top: var(--space-4);
+}
+.env-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.env-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: var(--space-6);
+}

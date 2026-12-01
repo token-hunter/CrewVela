@@ -10,7 +10,6 @@ import { CornersInIcon } from "@phosphor-icons/react/dist/csr/CornersIn";
 import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
 import { SessionPet } from "./SessionPet";
 import { CliSessionPet, isCliPetRuntimeKind } from "./CliSessionPet";
 import {
@@ -41,16 +40,12 @@ import { useCliPtyWorking } from "../ptyPolling";
 
 interface Props {
   sessionId: number;
-  communicationSessionId?: string;
   title: string;
   providerName: string;
   kind: SessionKind;
   shell: TerminalShell | null;
   agentRuntimeKind?: AgentRuntimeKind | null;
-  agentAvatarId?: string | null;
   cliLaunchMode?: string | null;
-  multiAgentProjectId?: string | null;
-  multiAgentAgentId?: string | null;
   cwd: string;
   status: SessionStatus;
   theme: AppTheme;
@@ -61,10 +56,6 @@ interface Props {
   onClose: () => void;
   onOpenFile?: (cwd: string, path: string) => void;
   onToggleMaximize?: () => void;
-  onSwitchAgent?: () => void;
-  onViewSourceHistory?: () => void;
-  onRelayDetails?: () => void;
-  relaySession?: boolean;
   dragged?: boolean;
   dropTarget?: boolean;
   onPaneDragStart?: () => void;
@@ -173,16 +164,12 @@ function safeFit(fit: FitAddon | null) {
 
 export function TerminalPane({
   sessionId,
-  communicationSessionId,
   title,
   providerName,
   kind,
   shell,
   agentRuntimeKind = null,
-  agentAvatarId,
   cliLaunchMode,
-  multiAgentProjectId,
-  multiAgentAgentId,
   cwd,
   status,
   theme,
@@ -193,10 +180,6 @@ export function TerminalPane({
   onClose,
   onOpenFile,
   onToggleMaximize,
-  onSwitchAgent,
-  onViewSourceHistory,
-  onRelayDetails,
-  relaySession = false,
   dragged = false,
   dropTarget = false,
   onPaneDragStart,
@@ -210,9 +193,6 @@ export function TerminalPane({
     providerName,
     kind,
     agentRuntimeKind,
-    multiAgentProjectId,
-    multiAgentAgentId,
-    relaySession,
     cwd,
   });
   const cliPetKind = kind === "terminal" && header.runtimeKind && isCliPetRuntimeKind(header.runtimeKind) ? header.runtimeKind : null;
@@ -347,7 +327,6 @@ export function TerminalPane({
 
   return (
     <div
-      data-communication-session={communicationSessionId}
       className={
         "pane" +
         (kind === "terminal" && header.runtimeKind && isCliPetRuntimeKind(header.runtimeKind) ? " pane-has-cli-pet" : "") +
@@ -439,13 +418,12 @@ export function TerminalPane({
           </span>
         )}
         {header.runtimeKind && (
-          <AgentAvatar className="pane-runtime-logo" avatarId={agentAvatarId} runtimeKind={header.runtimeKind} />
+          <AgentAvatar className="pane-runtime-logo" runtimeKind={header.runtimeKind} />
         )}
         <span className="pane-id">
           <strong>{header.title}</strong>
           {header.subtitle && <span>· {header.subtitle}</span>}
           {cliLaunchMode && <span className="pane-launch-mode" title="创建此会话时选择的启动模式；运行中切换以 CLI 自身显示为准">· 启动：{launchModeLabel(agentRuntimeKind, cliLaunchMode)}</span>}
-          {header.agentBadge && <span className="agent-runtime-badge">{header.agentBadge === "relay" ? "接力 Agent" : "协作 Agent"}</span>}
         </span>
         <span className={`pane-status ${status}`} title={STATUS_LABELS[status]}>
           <span className={`status-dot ${status}`} />
@@ -456,9 +434,6 @@ export function TerminalPane({
           {cliPetKind && (
             <CliSessionPet runtimeKind={cliPetKind} working={preview ? status === "running" : cliWorking} hidden={hidden} />
           )}
-          {onViewSourceHistory && <button type="button" className="pane-switch-agent" title="回看接力历史" onClick={onViewSourceHistory}>原历史</button>}
-          {onRelayDetails && <button type="button" className="pane-switch-agent" title="接力详情与恢复原会话" onClick={onRelayDetails}>接力详情</button>}
-          {onSwitchAgent && <button type="button" className="pane-switch-agent pane-handoff-icon" title="把当前工作交接给其它Agent" aria-label="把当前工作交接给其它Agent" onClick={onSwitchAgent}><ArrowsLeftRightIcon size={16} aria-hidden="true" /></button>}
           {onToggleMaximize && (
             <button
               className="pane-maximize"
@@ -484,7 +459,7 @@ export function TerminalPane({
       <div className="pane-term" onClick={() => termRef.current?.focus()}>
         {preview ? (
           <div className="terminal-preview" aria-label={`${title} 终端预览`}>
-            {relaySession ? <><p>{providerName} · 接力会话（界面演示）</p><p>原工作目录：{cwd}</p><p className="terminal-success">继续指令已排队，等待接手回复。</p><p className="terminal-muted">未启动真实 Agent，未读取真实历史。</p></> : kind === "terminal" ? (
+            {kind === "terminal" ? (
               shell === "powershell" ? (
                 <>
                   <p>PS D:\projects\crewvela&gt; <span className="terminal-highlight">npm run build</span></p>

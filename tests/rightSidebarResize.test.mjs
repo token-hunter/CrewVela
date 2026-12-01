@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-const masterControlCss = readFileSync(new URL("../src/styles/master-control.css", import.meta.url), "utf8");
+const workspaceShellCss = readFileSync(new URL("../src/styles/workspace-shell.css", import.meta.url), "utf8");
 const gitWorkbenchCss = readFileSync(new URL("../src/styles/git-workbench.css", import.meta.url), "utf8");
 
 function sourceFunction(name) {
@@ -214,6 +214,6 @@ test("拖拽、键盘和双击复位都更新同一份宽度 state", () => {
 });
 
 test("遗留的 control-expanded/git-expanded 固定宽度死 CSS 已移除", () => {
-  assert.doesNotMatch(masterControlCss, /control-expanded/);
+  assert.doesNotMatch(workspaceShellCss, /control-expanded/);
   assert.doesNotMatch(gitWorkbenchCss, /git-expanded/);
 });

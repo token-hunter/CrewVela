@@ -514,8 +514,7 @@ body {
 }
 
 .pane-maximize,
-.pane-close,
-.pane-handoff-icon {
+.pane-close {
   border-radius: 7px;
 }
 
@@ -775,14 +774,12 @@ body {
   outline-color: var(--accent);
 }
 
-.native-chat-create > button.btn,
-.native-chat-handoff {
+.native-chat-create > button.btn {
   border-radius: 10px;
   background: transparent;
 }
 
-.native-chat-create > button.btn:hover,
-.native-chat-handoff:hover {
+.native-chat-create > button.btn:hover {
   background: var(--bg-hover);
 }
 
@@ -1058,34 +1055,6 @@ body {
 .file-tree-row:has(svg:nth-child(2)) > svg:nth-child(2),
 .file-explorer-header > div:first-child svg {
   color: var(--text-dim);
-}
-
-/* ---------- 多智能体总控：按钮回归中性次级样式 ---------- */
-.multi-agent-control button {
-  border-color: var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  color: var(--text);
-  font-weight: 500;
-}
-
-.multi-agent-control button:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.team-message-tabs {
-  border-bottom-color: transparent;
-}
-
-.multi-agent-control .team-message-tabs button {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-dim);
-}
-
-.multi-agent-control .team-message-tabs button[aria-pressed="true"] {
-  background: var(--bg-active);
-  color: var(--text);
 }
 
 .ews-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

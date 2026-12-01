@@ -158,8 +158,7 @@
   flex: none;
 }
 
-.settings-dialog .automation-dialog.embedded,
-.settings-dialog .knowledge-dialog.embedded {
+.settings-dialog .automation-dialog.embedded {
   width: 100%;
   height: auto;
   min-height: 0;
@@ -194,33 +193,6 @@
 .settings-dialog .automation-dialog.embedded .automation-form-actions {
   padding: 16px 0 0;
   background: transparent;
-}
-
-.settings-dialog .knowledge-dialog.embedded {
-  grid-template-rows: auto auto minmax(0, 1fr);
-}
-
-.settings-dialog .knowledge-dialog.embedded .knowledge-dialog-heading {
-  display: none;
-}
-
-.settings-dialog .knowledge-dialog.embedded .knowledge-dialog-toolbar {
-  padding: 0 0 14px;
-}
-
-.settings-dialog .knowledge-dialog.embedded .knowledge-dialog-meta {
-  padding: 0 12px;
-}
-
-.settings-dialog .knowledge-dialog.embedded .knowledge-dialog-results {
-  padding: 0;
-}
-
-.settings-dialog .knowledge-dialog.embedded .knowledge-dialog-content {
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--settings-panel);
 }
 
 /* 外观主题：保留同一组语义令牌，主题只负责重新映射表面与文本。 */
@@ -413,12 +385,7 @@
 }
 
 /* 可点击元素过渡基线：消灭瞬时切换；各自 hover 只改颜色，过渡在这里统一 */
-:is(.btn, .btn-icon, .dialog-close, .settings-nav-item, .settings-provider-main,
-    .settings-provider-delete, .settings-provider-drag-handle, .session-filter-trigger,
-    .session-filter-option, .ma-pane-icon, .pane-close, .ma-control-button,
-    .ma-workspace-header > button, .ma-takeover-panel button, .ma-agent-strip button,
-    .provider-choice, .workspace-tab, .workspace-tab-close, .workspace-tab-add,
-    .sidebar-new-session) {
+:is(.btn, .btn-icon, .dialog-close, .settings-nav-item, .settings-provider-main, .settings-provider-delete, .settings-provider-drag-handle, .session-filter-trigger, .session-filter-option, .pane-close, .provider-choice, .workspace-tab, .workspace-tab-close, .workspace-tab-add, .sidebar-new-session) {
   transition:
     background-color 160ms ease,
     border-color 160ms ease,
@@ -429,9 +396,7 @@
 
 /* 按压反馈：模拟物理点击 */
 .btn:active:not(:disabled),
-.btn-icon:active:not(:disabled),
-.ma-control-button:active:not(:disabled),
-.ma-workspace-header > button:active:not(:disabled) {
+.btn-icon:active:not(:disabled) {
   transform: scale(0.98);
 }
 

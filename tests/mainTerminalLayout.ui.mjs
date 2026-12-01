@@ -46,7 +46,7 @@ try {
   await host.evaluate(element => {
     window.layoutPaneTemplate = element.querySelector(".pane").cloneNode(true);
     const banner = document.createElement("div");
-    banner.textContent = "接力待处理：布局回归提示条";
+    banner.textContent = "会话等待输入";
     banner.style.cssText = "flex:0 0 40px";
     element.before(banner);
     window.layoutBanner = banner;

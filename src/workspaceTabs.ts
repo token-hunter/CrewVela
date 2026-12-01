@@ -2,6 +2,7 @@ export interface WorkspaceTab {
   id: string;
   title: string;
   projectId?: string;
+  lastSessionId?: string;
 }
 
 export interface WorkspaceTabState {
@@ -11,15 +12,20 @@ export interface WorkspaceTabState {
   assignments: Record<string, string>;
 }
 
-export function findWorkspaceSessionBySlot<T extends { id: string }>(
-  sessions: readonly T[],
-  tabId: string,
-  slotId: string | null | undefined,
-  sessionTab: (sessionId: string) => string,
-  sessionSlot: (sessionId: string) => string,
-): T | null {
-  if (slotId === null || slotId === undefined) return null;
-  return sessions.find((session) => sessionTab(session.id) === tabId && sessionSlot(session.id) === slotId) ?? null;
+/** Restore the last viewed conversation; older workspaces fall back to recent activity. */
+export function recentDeskSession<T extends {
+  id: string;
+  updatedAt: number;
+  archivedAt?: number | null;
+  retiredAgentRuntime?: boolean;
+}>(sessions: readonly T[], remembered: string | undefined, belongs: (session: T) => boolean): T | undefined {
+  let latest: T | undefined;
+  for (const session of sessions) {
+    if (session.archivedAt != null || session.retiredAgentRuntime || !belongs(session)) continue;
+    if (session.id === remembered) return session;
+    if (!latest || session.updatedAt > latest.updatedAt) latest = session;
+  }
+  return latest;
 }
 
 export const WORKSPACE_TABS_STORAGE_KEY = "crewvela-workspace-tabs";

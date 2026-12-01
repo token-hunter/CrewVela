@@ -1,9 +1,8 @@
 import { useTranslation } from "../useInterfaceLanguage";
-import { sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
+import { canReadSessionTranscript, sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { sessionSwitchReason } from "../sessionSwitch";
 import { createPortal } from "react-dom";
-import { isForegroundSessionActive, isSessionActive } from "../sessionCapabilities";
+import { isSessionActive } from "../sessionCapabilities";
 import { CaretDoubleLeftIcon } from "@phosphor-icons/react/dist/csr/CaretDoubleLeft";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
@@ -72,10 +71,6 @@ interface Props {
   onDelete: (session: SessionRecord) => void;
   onArchive: (session: SessionRecord) => void;
   onViewTranscript?: (session: SessionRecord) => void;
-  onSwitchAgent?: (session: SessionRecord) => void;
-  sourceHistory?: (session: SessionRecord) => SessionRecord | null;
-  onRelayDetails?: (session: SessionRecord) => void;
-  logicalSessionId?: (id: string) => string;
   onNewSessionInProject?: (project: Project) => void;
   onOpenProject?: (project: Project) => void;
   onManageProjects?: () => void;
@@ -138,10 +133,6 @@ export function SessionList({
   onDelete,
   onArchive,
   onViewTranscript,
-  onSwitchAgent,
-  sourceHistory,
-  onRelayDetails,
-  logicalSessionId = (id) => id,
   onNewSessionInProject,
   onOpenProject,
   projectResumeIds,
@@ -156,6 +147,7 @@ export function SessionList({
   const t = useTranslation();
   const [filter, setFilter] = useState<SessionFilter>("running");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [projectActionsId, setProjectActionsId] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
   const [pinnedSessions, setPinnedSessions] = useState(() => loadPins(PINNED_SESSIONS_STORAGE_KEY));
   const [pinnedProjects, setPinnedProjects] = useState(() => loadPins(PINNED_PROJECTS_STORAGE_KEY));
@@ -173,9 +165,9 @@ export function SessionList({
   const actionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const actionMenuRef = useRef<HTMLDivElement | null>(null);
   const actionMenuItemsRef = useRef<HTMLButtonElement[]>([]);
-  const liveCount = sessions.filter(isForegroundSessionActive).length;
+  const liveCount = sessions.filter(isSessionActive).length;
   const stoppedCount = sessions.filter(session => !isSessionActive(session)).length;
-  const favoriteCount = sessions.filter((session) => favorites.has(logicalSessionId(session.id))).length;
+  const favoriteCount = sessions.filter((session) => favorites.has(session.id)).length;
   const claudeCount = sessions.filter((session) => sessionType(session) === "claude").length;
   const terminalCount = sessions.filter((session) => sessionType(session) === "terminal").length;
 
@@ -392,15 +384,15 @@ export function SessionList({
       (session) => typeFilter === "all" || sessionType(session) === typeFilter,
     );
     let filtered: SessionRecord[];
-    if (filter === "running") filtered = typeSessions.filter(isForegroundSessionActive);
+    if (filter === "running") filtered = typeSessions.filter(isSessionActive);
     else if (filter === "stopped") filtered = typeSessions.filter((session) => !isSessionActive(session));
     else if (filter === "favorites") {
-      filtered = typeSessions.filter((session) => favorites.has(logicalSessionId(session.id)));
+      filtered = typeSessions.filter((session) => favorites.has(session.id));
     } else {
       filtered = typeSessions;
     }
-    return pinnedFirst(filtered, pinnedSessions, (session) => logicalSessionId(session.id));
-  }, [favorites, filter, sessions, typeFilter, logicalSessionId, pinnedSessions]);
+    return pinnedFirst(filtered, pinnedSessions, (session) => session.id);
+  }, [favorites, filter, sessions, typeFilter, pinnedSessions]);
 
   const orderedProjects = useMemo(() => pinnedFirst(projects, pinnedProjects, (project) => project.id), [projects, pinnedProjects]);
 
@@ -496,8 +488,8 @@ export function SessionList({
   };
 
   const renderSessionItem = (session: SessionRecord) => {
-    const isFavorite = favorites.has(logicalSessionId(session.id));
-    const isPinned = pinnedSessions.has(logicalSessionId(session.id));
+    const isFavorite = favorites.has(session.id);
+    const isPinned = pinnedSessions.has(session.id);
     const usage = usages[session.id];
     const usageTotal = usage
       ? usage.inputTokens + usage.outputTokens + usage.cacheCreationTokens + usage.cacheReadTokens
@@ -515,7 +507,7 @@ export function SessionList({
               aria-label={RUNTIME_LABELS[session.agentRuntimeKind] ?? RUNTIME_LABELS.unsupported}
               title={RUNTIME_LABELS[session.agentRuntimeKind] ?? RUNTIME_LABELS.unsupported}
             >
-              <AgentAvatar avatarId={session.agentAvatarId} runtimeKind={session.agentRuntimeKind} decorative />
+              <AgentAvatar runtimeKind={session.agentRuntimeKind} decorative />
             </span>
           ) : session.kind === "terminal" && (
             <span className="session-kind-icon terminal" aria-hidden="true">
@@ -614,7 +606,22 @@ export function SessionList({
             <span className="session-project-name" title={project.path}>{project.name}</span>}
           {pinnedProjects.has(project.id) && <PushPinIcon className="session-pin-mark" size={12} weight="fill" aria-label={t("已置顶项目")} />}
           <span className="section-count">{groupSessions.length}</span>
-          <div className="session-project-actions">
+          <button type="button" className="desk-project-tools"
+            aria-label={`${t("项目操作")} · ${project.name}`} aria-expanded={projectActionsId === project.id}
+            onClick={() => setProjectActionsId(current => current === project.id ? null : project.id)}>
+            <DotsThreeIcon size={17} weight="bold" aria-hidden="true" />
+          </button>
+        </div>
+        {projectActionsId === project.id && (
+          <div className="session-project-actions desk-project-actions" role="group" aria-label={t("项目操作")}
+            onClick={event => { if ((event.target as Element).closest("button")) setProjectActionsId(null); }}
+            onKeyDown={event => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".desk-project-tools")?.focus();
+              setProjectActionsId(null);
+            }}>
             {onContinueProject && projectResumeIds?.has(project.id) && <button type="button" title={`继续「${project.name}」的会话`}
               aria-label={`继续「${project.name}」的会话`} onClick={() => onContinueProject(project)}><CaretRightIcon size={14} /></button>}
             {service && <button type="button" title={service.label} aria-label={service.label} onClick={service.run}>
@@ -666,7 +673,7 @@ export function SessionList({
               </button>
             )}
           </div>
-        </div>
+        )}
         {!collapsed && groupSessions.map(renderSessionItem)}
         {!collapsed && groupSessions.length === 0 && (
           <div className="session-project-empty">{t("暂无会话，点 + 在项目下新建")}</div>
@@ -686,46 +693,24 @@ export function SessionList({
     dividerBefore?: boolean;
   }> = [];
   if (actionMenuSession) {
-    const menuSessionIsPinned = pinnedSessions.has(logicalSessionId(actionMenuSession.id));
+    const menuSessionIsPinned = pinnedSessions.has(actionMenuSession.id);
     actionMenuItems.push({
       label: menuSessionIsPinned ? "取消置顶会话" : "置顶会话",
       icon: <PushPinIcon size={15} weight={menuSessionIsPinned ? "fill" : "regular"} aria-hidden="true" />,
-      action: () => togglePin(logicalSessionId(actionMenuSession.id), "session"),
+      action: () => togglePin(actionMenuSession.id, "session"),
     });
-    const history = sourceHistory?.(actionMenuSession);
-    if (onSwitchAgent && sessionSwitchReason(actionMenuSession) === null) {
-      actionMenuItems.push({
-        label: "将当前工作交接给其他 Agent",
-        icon: <span className="session-action-symbol session-action-symbol--handoff" aria-hidden="true" />,
-        action: () => onSwitchAgent(actionMenuSession),
-      });
-    }
-    if (history && onViewTranscript) {
-      actionMenuItems.push({
-        label: "回看接力历史",
-        icon: <FileTextIcon size={15} aria-hidden="true" />,
-        action: () => onViewTranscript(history),
-      });
-    }
-    if (history && onRelayDetails) {
-      actionMenuItems.push({
-        label: "接力详情与恢复原会话",
-        icon: <span className="session-action-symbol session-action-symbol--handoff" aria-hidden="true" />,
-        action: () => onRelayDetails(actionMenuSession),
-      });
-    }
-    if (onViewTranscript && actionMenuSession.kind === "claude") {
+    if (onViewTranscript && canReadSessionTranscript(actionMenuSession)) {
       actionMenuItems.push({
         label: "查看历史记录",
         icon: <FileTextIcon size={15} aria-hidden="true" />,
         action: () => onViewTranscript(actionMenuSession),
       });
     }
-    const menuSessionIsFavorite = favorites.has(logicalSessionId(actionMenuSession.id));
+    const menuSessionIsFavorite = favorites.has(actionMenuSession.id);
     actionMenuItems.push({
       label: menuSessionIsFavorite ? "取消收藏" : "收藏",
       icon: <StarIcon size={15} weight={menuSessionIsFavorite ? "fill" : "regular"} aria-hidden="true" />,
-      action: () => toggleFavorite(logicalSessionId(actionMenuSession.id)),
+      action: () => toggleFavorite(actionMenuSession.id),
     });
     actionMenuItems.push({
       label: "重命名",

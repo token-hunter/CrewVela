@@ -12,8 +12,7 @@ test('switch reuses newest independent native conversation only in the same work
   const original = record('source', { agentRuntimeKind: 'deepseek_harness', providerId: 'local-runtime-deepseek_harness' });
   const matches = [record('old'), record('new', { cwd: 'f:/PROJECT/one/', updatedAt: 2 })];
   const excluded = [record('other-tab', { updatedAt: 999 }), record('other-dir', { cwd: 'F:/project/two', updatedAt: 999 }),
-    record('archived', { archivedAt: 123, updatedAt: 999 }), record('team', { multiAgentProjectId: 'p', updatedAt: 999 }),
-    record('agent', { multiAgentAgentId: 'a', updatedAt: 999 }), record('pty', { providerId: 'external', updatedAt: 999 }),
+    record('archived', { archivedAt: 123, updatedAt: 999 }), record('retired', { retiredAgentRuntime: true, updatedAt: 999 }), record('pty', { providerId: 'external', updatedAt: 999 }),
     record('shell', { kind: 'claude', updatedAt: 999 })];
   const all = [original, ...matches, ...excluded];
   const before = all.slice();
@@ -64,7 +63,7 @@ test('current agent is a no-op and creation failures propagate without selecting
     async () => { throw new Error('runtime unavailable'); }, unexpected), /runtime unavailable/);
 });
 
-test('selector icons navigate while only the separate handoff button starts a handoff', () => {
+test('selector opens independent chats and exposes no handoff action', () => {
   const componentSource = fs.readFileSync(require('node:path').join(__dirname, '../src/components/NativeAgentWelcome.tsx'), 'utf8');
   const js = ts.transpileModule(componentSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const componentModule = { exports: {} };
@@ -76,22 +75,20 @@ test('selector icons navigate while only the separate handoff button starts a ha
     : name.startsWith('./Native') ? {} : require(name);
   new Function('require', 'module', 'exports', js)(load, componentModule, componentModule.exports);
   const calls = [];
-  const render = patch => componentModule.exports.NativeAgentSelector({ kind: 'zcode', onSwitchAgent: kind => calls.push(kind), onHandoffAgent: () => calls.push('handoff'), ...patch });
+  const render = patch => componentModule.exports.NativeAgentSelector({ kind: 'zcode', onSwitchAgent: kind => calls.push(kind), ...patch });
   const tree = render({});
   assert.equal(render({ managedToolbar: true }), null, 'App owns the actual session tabs and hides the legacy icon row');
-  const [nav, handoff] = tree.props.children;
+  const nav = tree.props.children;
+  assert.equal(nav.type, "nav");
   const icons = nav.props.children;
   icons.find(button => button.props['aria-pressed']).props.onClick();
   assert.deepEqual(calls, [], 'current chat stays selected');
   icons.find(button => button.props['aria-label'] === '打开 codex_chat 聊天').props.onClick();
   assert.deepEqual(calls, ['codex_chat']);
-  handoff.props.onClick();
-  assert.deepEqual(calls, ['codex_chat', 'handoff']);
   const busyTree = render({ switching: true });
-  assert.ok(busyTree.props.children[0].props.children.every(button => button.props.disabled));
-  assert.equal(busyTree.props.children[1].props.disabled, true);
+  assert.ok(busyTree.props.children.props.children.every(button => button.props.disabled));
   const disabledTree = render({ enabledAgents: { codex_chat: false } });
-  assert.equal(disabledTree.props.children[0].props.children.find(button => button.props['aria-label'] === '打开 codex_chat 聊天').props.disabled, true);
+  assert.equal(disabledTree.props.children.props.children.find(button => button.props['aria-label'] === '打开 codex_chat 聊天').props.disabled, true);
 });
 
 test('new chat always creates a distinct session, including the same Agent, with source directory and project', async () => {
@@ -142,19 +139,19 @@ test('new and switched Chats request the same worktree by the immediate source s
   ]);
 });
 
-test('opened tabs preserve opening order and distinct same-Agent sessions; handoff replaces its logical slot', async () => {
+test('opened tabs preserve opening order and distinct same-Agent sessions by real session ID', async () => {
   const { nativeChatTabSessions: tabs } = await modulePromise;
   const first = record('first');
   const second = record('second');
   const unseen = record('unseen');
   const sessions = [unseen, second, first];
-  assert.deepEqual(tabs(sessions, ['first', 'second'], id => id), [first, second]);
-  const handedOff = record('target', { agentRuntimeKind: 'kimi_chat' });
-  assert.deepEqual(tabs([second, handedOff, unseen], ['first', 'second'], id => id === 'target' ? 'first' : id), [handedOff, second]);
-  assert.deepEqual(tabs([second, handedOff, unseen], ['second'], id => id === 'target' ? 'first' : id), [second], 'closed slot stays closed during background updates');
+  assert.deepEqual(tabs(sessions, ['first', 'second']), [first, second]);
+  const third = record('third', { agentRuntimeKind: 'kimi_chat' });
+  assert.deepEqual(tabs([second, third, unseen], ['first', 'second']), [second]);
+  assert.deepEqual(tabs([second, third, unseen], ['second']), [second], 'closed slot stays closed during background updates');
   assert.equal(sessions.length, 3, 'tab presentation never deletes session records');
-  assert.deepEqual(tabs([second, handedOff, unseen], ['second', 'first'], id => id === 'target' ? 'first' : id), [second, handedOff], 'sidebar reopening returns the current handoff target');
-  assert.deepEqual(tabs([second], ['first', 'second'], id => id), [second], 'workspace-filtered sessions exclude other workspace tabs');
+  assert.deepEqual(tabs([second, third, unseen], ['second', 'third']), [second, third], 'sidebar reopening includes that specific session');
+  assert.deepEqual(tabs([second], ['first', 'second']), [second], 'workspace-filtered sessions exclude other workspace tabs');
 });
 
 test('new chat menu Escape consumes the global shortcut and restores focus; trigger ArrowUp chooses the last enabled Agent', () => {
@@ -305,7 +302,7 @@ test('App capture-phase Escape lets the expanded new-chat menu handle dismissal 
     closest(selector) { return selector === this.selector ? {} : super.closest(selector); }
   }
   const openMenus = new Set();
-  new Function('exports', 'Element', 'HTMLInputElement', 'document', 'hasOpenModal', 'controlOpen', 'selectedSessionId', 'setSelectedSessionId', js)(exports, Target, InputTarget, { querySelector: selector => openMenus.has(selector) ? {} : null }, () => false, false, selection, value => { selection = value; });
+  new Function('exports', 'Element', 'HTMLInputElement', 'document', 'hasOpenModal', 'selectedSessionId', 'setSelectedSessionId', js)(exports, Target, InputTarget, { querySelector: selector => openMenus.has(selector) ? {} : null }, () => false, selection, value => { selection = value; });
   let stopped = false;
   const event = { key: 'Escape', defaultPrevented: false, target: new Target(true), preventDefault: () => {}, stopPropagation: () => { stopped = true; } };
   exports.handle(event);
@@ -320,7 +317,7 @@ test('App capture-phase Escape lets the expanded new-chat menu handle dismissal 
     assert.equal(selection, 'current-chat', `${selector} must handle Escape before the global session shortcut`);
     openMenus.delete(selector);
   }
-  for (const target of [new InputTarget('.session-search', 'query'), new InputTarget('workspace-tab-input'), new InputTarget('.browser-address'), new InputTarget('.multi-agent-composer-editor [role="combobox"][aria-expanded="true"]')]) {
+  for (const target of [new InputTarget('.session-search', 'query'), new InputTarget('workspace-tab-input'), new InputTarget('.browser-address'), new InputTarget('.harness-chat-composer, .harness-goal-dialog')]) {
     selection = 'current-chat';
     exports.handle({ ...event, target });
     assert.equal(selection, 'current-chat', `${target.selector} receives its local Escape first`);

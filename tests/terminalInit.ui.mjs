@@ -26,12 +26,12 @@ try {
   await panes.nth(1).waitFor();
   const data = await page.evaluateHandle(() => new DataTransfer());
   await panes.first().locator(".pane-head").dispatchEvent("dragstart", { dataTransfer: data });
-  assert.equal(await page.locator(".pane-dragging").count(), 1, "relayed physical session must use its logical drag slot");
+  assert.equal(await page.locator(".pane-dragging").count(), 1, "the source pane must be marked as dragging");
   await panes.nth(1).dispatchEvent("dragover", { dataTransfer: data });
   assert.equal(await page.locator(".pane-drop-target").count(), 1);
   await panes.nth(1).dispatchEvent("drop", { dataTransfer: data });
   assert.match(await panes.first().innerText(), /ordinary/);
   assert.equal(await page.locator(".pane-dragging").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Terminal UI: early output, newer font settings, input errors, cleanup and relayed pane drag passed");
+  console.log("Terminal UI: early output, newer font settings, input errors, cleanup and session pane drag passed");
 } finally { await browser.close(); }

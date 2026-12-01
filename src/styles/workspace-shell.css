@@ -1,0 +1,90 @@
+.main-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0;
+  transition: grid-template-columns 160ms ease-out;
+}
+
+.main-workspace > .terminal-wrap {
+  position: relative;
+  inset: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.app-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--left-sidebar-width, 292px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100vh;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.app-shell.sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace-shell {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.workspace-shell > .app,
+.workspace-shell > .app.sidebar-collapsed {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sidebar.unified-sidebar {
+  min-width: 0;
+  min-height: 0;
+  height: 100vh;
+  grid-row: 1;
+  overflow: hidden;
+}
+
+.unified-sidebar-header {
+  position: relative;
+  z-index: var(--z-float-raised);
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 5px 9px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.unified-sidebar-header-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.unified-sidebar-header-actions > button,
+.workspace-sidebar-expand {
+  width: 28px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.unified-sidebar-header-actions > button:hover,
+.unified-sidebar-header-actions > button[aria-expanded="true"],
+.workspace-sidebar-expand:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}

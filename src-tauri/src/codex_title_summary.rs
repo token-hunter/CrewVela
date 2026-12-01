@@ -126,77 +126,6 @@ impl Peer {
     }
 }
 
-/// The same account predicate as the pinned Codex ACP adapter. Never expose
-/// account details, login URLs or tokens to the application UI.
-pub(crate) fn collaboration_account(
-    command: std::process::Command, cwd: &std::path::Path,
-    open_login: Option<&dyn Fn(&str) -> Result<()>>,
-) -> Result<bool> {
-    let mut peer = Peer::spawn(command, cwd, Duration::from_secs(10))?;
-    peer.request(1, "initialize", json!({"clientInfo":{"name":"crewvela-account","version":"1"},"capabilities":{}}))?;
-    peer.send(json!({"method":"initialized"}))?;
-    fn ready(account: &Value) -> Result<bool> {
-        let required = account["requiresOpenaiAuth"].as_bool().context("Codex 未返回供应商认证要求")?;
-        let identity = account.get("account").context("Codex 未返回账号状态")?;
-        anyhow::ensure!(identity.is_null() || identity.is_object(), "无法识别 Codex 账号状态");
-        Ok(!required || identity.is_object())
-    }
-    if ready(&peer.request(2, "account/read", json!({"refreshToken":false}))?)? { return Ok(true); }
-    let Some(open) = open_login else { return Ok(false); };
-    let login = peer.request(3, "account/login/start", json!({"type":"chatgpt"}))
-        .context("Codex 无法启动浏览器登录，请检查专用配置的登录方式")?;
-    anyhow::ensure!(login["type"] == "chatgpt", "Codex 返回了不同的登录方式");
-    let id = login["loginId"].as_str().context("Codex 登录请求缺少标识")?;
-    let url = reqwest::Url::parse(login["authUrl"].as_str().context("Codex 未返回登录地址")?)?;
-    anyhow::ensure!(url.scheme() == "https" && url.host_str() == Some("auth.openai.com") && url.port().is_none()
-        && url.username().is_empty() && url.password().is_none(), "Codex 未返回受信任的 ChatGPT 官方登录地址");
-    open(url.as_str())?;
-    peer.deadline = Instant::now() + Duration::from_secs(5 * 60);
-    loop {
-        let event = peer.next().context("Codex 登录超时或已关闭，请重新登录")?;
-        if event["method"] != "account/login/completed" || event["params"]["loginId"] != id { continue; }
-        anyhow::ensure!(event["params"]["success"] == true, "Codex 登录未完成");
-        anyhow::ensure!(ready(&peer.request(4, "account/read", json!({"refreshToken":false}))?)?, "Codex 专用目录仍未登录");
-        return Ok(true);
-    }
-}
-
-/// Read merged configuration only: never opens a thread, reads an account, or starts a model turn.
-pub(crate) fn read_effective_config(
-    command: std::process::Command,
-    directory: &std::path::Path,
-) -> Result<Value> {
-    let mut peer = Peer::spawn(command, directory, Duration::from_secs(10))?;
-    peer.request(1, "initialize", json!({"clientInfo":{"name":"crewvela-permissions","version":"1"},"capabilities":{}}))?;
-    peer.send(json!({"method":"initialized"}))?;
-    peer.request(2, "config/read", json!({"includeLayers":false,"cwd":directory}))?
-        .get("config").filter(|value| value.is_object()).cloned()
-        .context("Codex 有效权限配置缺失；未变更原权限")
-}
-
-/// A managed device can override even Codex's CLI sqlite_home. Check the
-/// service's enforced policy before launching a thread in a collaboration profile.
-pub(crate) fn verify_sqlite_requirement(
-    command: std::process::Command, cwd: &std::path::Path, expected: &std::path::Path,
-) -> Result<()> {
-    let mut peer = Peer::spawn(command, cwd, Duration::from_secs(10))?;
-    peer.request(1, "initialize", json!({"clientInfo":{"name":"crewvela-storage","version":"1"},"capabilities":{}}))?;
-    peer.send(json!({"method":"initialized"}))?;
-    let policy = peer.request(2, "configRequirements/read", json!({}))?;
-    let requirements = policy.get("requirements").context("Codex 未返回托管配置要求")?;
-    if requirements.is_null() { return Ok(()); }
-    let requirements = requirements.as_object().context("无法核实 Codex 托管配置要求")?;
-    if let Some(path) = requirements.get("sqliteHome").filter(|value| !value.is_null()) {
-        let path = path.as_str().context("无法核实策略指定的 Codex SQLite 目录")?;
-        let directory = if path.starts_with("file:") {
-            reqwest::Url::parse(path)?.to_file_path().map_err(|_| anyhow!("Codex SQLite 策略目录格式无效"))?
-        } else { std::path::PathBuf::from(path) };
-        anyhow::ensure!(directory.is_absolute() && directory.canonicalize().ok().as_deref() == Some(&expected.canonicalize()?),
-            "管理员策略指定的 Codex SQLite 目录与 CrewVela 专用目录不符，未启动会话");
-    }
-    Ok(())
-}
-
 pub(crate) fn no_tools_config(effective: &Value) -> Value {
     let mut config = serde_json::Map::new();
     for name in [
@@ -247,30 +176,13 @@ pub(crate) fn no_tools_config(effective: &Value) -> Value {
 }
 
 pub(crate) fn summarize(prompt: &str, model: Option<&str>) -> Result<String> {
-    use crate::multi_agent::AgentRuntimeKind;
+    use crate::runtime::AgentRuntimeKind;
     let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;
-    let path = crate::multi_agent::resolve_runtime_executable(AgentRuntimeKind::Codex)
+    let path = crate::runtime::resolve_runtime_executable(AgentRuntimeKind::Codex)
         .context("Codex 未安装")?;
-    let mut command = crate::multi_agent::command_for_path(&path);
+    let mut command = crate::runtime::command_for_path(&path);
     command.arg("app-server");
     summarize_command(command, prompt, model, true)
-}
-
-pub(crate) fn answer_without_tools(instructions: &str, prompt: &str) -> Result<String> {
-    use crate::multi_agent::AgentRuntimeKind;
-    let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;
-    let path = crate::multi_agent::resolve_runtime_executable(AgentRuntimeKind::Codex)
-        .context("Codex 未安装")?;
-    let mut command = crate::multi_agent::command_for_path(&path);
-    command.arg("app-server");
-    let raw = structured_command(command, prompt, None, instructions, Some(json!({
-        "type":"object", "properties":{"review":{"type":"string"}},
-        "required":["review"], "additionalProperties":false
-    })))?;
-    serde_json::from_str::<Value>(&raw)?["review"].as_str()
-        .filter(|review| !review.trim().is_empty())
-        .map(str::to_owned)
-        .context("Codex 未返回审查结论")
 }
 
 fn summarize_command(
@@ -285,20 +197,6 @@ fn summarize_command(
     if !generate { return Ok(text); }
     serde_json::from_str::<Value>(&text)?["title"].as_str()
         .and_then(crate::title_summary::sanitize_title).context("Codex 标题结构无效")
-}
-
-pub(crate) fn project_launch_choice(prompt: &str, model: Option<&str>, instructions: &str) -> Result<String> {
-    use crate::multi_agent::AgentRuntimeKind;
-    let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;
-    let path = crate::multi_agent::resolve_runtime_executable(AgentRuntimeKind::Codex).context("Codex 未安装")?;
-    let mut command = crate::multi_agent::command_for_path(&path);
-    let storage = crate::codex_storage::CodexStorage::CrewVela;
-    storage.prepare()?;
-    storage.configure(&mut command, false)?;
-    command.arg("app-server");
-    structured_command(command, prompt, model, instructions, Some(json!({
-        "type":"object", "properties":{"candidate":{"type":"integer"}}, "required":["candidate"], "additionalProperties":false
-    })))
 }
 
 fn structured_command(
@@ -430,33 +328,13 @@ mod tests {
     }
 
     #[test]
-    fn codex_login_keeps_provider_and_api_key_accounts_and_requires_a_confirmed_login() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for (scenario, login, expected) in [("empty", false, Some(false)), ("gateway", true, Some(true)),
-            ("key", true, Some(true)), ("login", true, Some(true)), ("cancelled", true, None),
-            ("not-persisted", true, None), ("foreign-url", true, None), ("unknown", false, None)] {
-            let opened = std::cell::Cell::new(false);
-            let open = |url: &str| -> Result<()> {
-                assert_eq!(url, "https://auth.openai.com/oauth/authorize");
-                assert!(!opened.replace(true));
-                Ok(())
-            };
-            let mut command = std::process::Command::new("node");
-            command.arg(path.join("../tests/fixtures/codex-account-agent.mjs")).arg(scenario);
-            assert_eq!(collaboration_account(command, path, login.then_some(&open as &dyn Fn(&str) -> Result<()>)).ok(),
-                expected, "{scenario}");
-            assert_eq!(opened.get(), matches!(scenario, "login" | "cancelled" | "not-persisted"));
-        }
-    }
-
-    #[test]
     #[ignore = "requires installed Codex; starts an ephemeral thread without any model call"]
     fn codex_title_installed_ephemeral_no_tools_handshake_without_model() {
-        let path = crate::multi_agent::resolve_runtime_executable(
-            crate::multi_agent::AgentRuntimeKind::Codex,
+        let path = crate::runtime::resolve_runtime_executable(
+            crate::runtime::AgentRuntimeKind::Codex,
         )
         .unwrap();
-        let mut command = crate::multi_agent::command_for_path(&path);
+        let mut command = crate::runtime::command_for_path(&path);
         command.arg("app-server");
         assert!(!summarize_command(command, "", None, false)
             .unwrap()

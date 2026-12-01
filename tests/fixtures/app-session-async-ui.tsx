@@ -2,7 +2,6 @@ import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import App from "../../src/App";
 import type { SessionRecord } from "../../src/types";
-import { navigationProjects, navigationSnapshot, navigationConversation } from "./collaboration-task-navigation-data";
 import { GENERAL_SETTINGS_PREVIEW } from "../../src/generalSettings";
 import { NATIVE_AGENT_CREATE_COMMANDS, type NativeAgentKind } from "../../src/nativeAgentSwitch";
 import "../../src/styles.css";
@@ -15,9 +14,6 @@ let sessions: SessionRecord[] = ["one", "two"].map((id, i) => ({
   titleLocked: true, exitCode: 0, lastError: null, createdAt: i, updatedAt: i,
 }));
 const bulkFixture = new URLSearchParams(location.search).get("bulk-actions");
-const originalRunFixture = new URLSearchParams(location.search).has("original-run");
-const originalPiChatHost = new URLSearchParams(location.search).has("pi-chat-host");
-const originalWaitingHost = new URLSearchParams(location.search).has("waiting-host");
 const appUpdateFixture = new URLSearchParams(location.search).has("app-update-notice");
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
 const terminalFilesFixture = new URLSearchParams(location.search).has("terminal-files");
@@ -43,12 +39,6 @@ if (appUpdateFixture) {
   document.documentElement.dataset.view = "main";
   Object.assign(window, { isTauri: true });
 }
-if (originalRunFixture) {
-  sessions[0] = { ...sessions[0], title: originalPiChatHost ? "Pi 审查" : "Claude 原终端", agentRuntimeKind: originalPiChatHost ? "pi" : "claude_code",
-    multiAgentProjectId: "A", multiAgentAgentId: "agent-A", status: originalWaitingHost ? "waiting" : "running", ptyId: 1,
-    runtimeCommandHost: originalPiChatHost || new URLSearchParams(location.search).has("command-host"),
-    backgroundChatHost: originalPiChatHost || originalWaitingHost };
-}
 if (bulkFixture) {
   sessions = [
     { ...sessions[0], status: "running", ptyId: 1 }, sessions[1],
@@ -58,6 +48,17 @@ if (bulkFixture) {
   ];
   if (bulkFixture === "empty") sessions = sessions.filter(session => session.id === "other");
   if (bulkFixture === "stopped") sessions = sessions.map(session => session.id === "other" ? session : { ...session, status: "stopped", ptyId: null });
+}
+if (new URLSearchParams(location.search).has("pi-terminal")) {
+  sessions = sessions.slice(0, 2).map((session, index) => ({
+    ...session, agentRuntimeKind: "pi", providerId: "local-runtime-pi", providerName: "Pi",
+    shell: null, title: index === 0 ? "Pi 审查" : "Pi 联调", status: "running", ptyId: index + 1,
+  }));
+}
+const coldRestore = new URLSearchParams(location.search).get("cold-restore");
+if (coldRestore === "chat") {
+  sessions[0] = { ...sessions[0], shell: null, providerName: "Codex Chat",
+    providerId: "local-runtime-codex_chat", agentRuntimeKind: "codex_chat" };
 }
 if (new URLSearchParams(location.search).has("retired-runtime")) {
   sessions[0] = { ...sessions[0], agentRuntimeKind: "removed_runtime" as SessionRecord["agentRuntimeKind"] };
@@ -115,11 +116,9 @@ const api = {
     fail(message:string) { const entry=api.help.pending.shift(); if(!entry)throw Error("No pending app update check"); entry.reject(new Error(message)); },
   },
   calls, pending, rejectProviderDelete: true,
+  runtimeStarts: [] as Array<{ command: string; sessionId: string }>,
   nativeLanguageUpdates: [] as unknown[],
-  originalRunReads: [] as unknown[],
-  rejectSwitchDismiss: false, switchCommands: [] as string[],
   usages: {} as Record<string, unknown>,
-  switchRecords: [] as unknown[],
   registerCallback(fn: (event: unknown) => void) { const id = ++nextCallbackId; callbacks.set(id, fn); return id; },
   unregisterCallback(id: number) { callbacks.delete(id); },
   emit(event: string, payload: unknown) { callbacks.get(listeners.get(event)!)?.({ event, payload }); },
@@ -135,6 +134,16 @@ const api = {
     }
   },
   async invoke(command: string, args?: Record<string, unknown>) {
+    if (coldRestore) {
+      if (command === "resume_session" || command === "start_codex_chat_session") {
+        api.runtimeStarts.push({ command, sessionId: String(args?.sessionId) });
+      }
+      if (coldRestore === "chat" && (command === "codex_chat_snapshot" || command === "start_codex_chat_session")) {
+        return { sessionId: args?.sessionId, connected: command === "start_codex_chat_session",
+          busy: false, pendingPermission: null, toolCalls: [], sequence: 0,
+          controlState: {}, commands: [], configOptions: [], history: [] };
+      }
+    }
     if (terminalFilesFixture && command.startsWith("workspace_")) {
       terminalFiles.calls.push({ command, args });
       const file = { name: "中文 文件.ts", relativePath: "src/中文 文件.ts", directory: false, size: 25, modifiedAt: 0, extension: "ts" };
@@ -163,51 +172,11 @@ const api = {
       if (new URLSearchParams(location.search).has("tray-language-failure")) throw new Error("无法写入偏好文件");
       return null;
     }
-    if (originalRunFixture) {
-      if (command === "ma_snapshot") {
-        const snapshot = navigationSnapshot(String(args?.projectId));
-        return {
-          ...snapshot,
-          agents: snapshot.agents.map(agent => ({ ...agent, runtimeKind: originalPiChatHost ? "pi" : "claude_code" })),
-          runs: ["old", "unavailable", "live"].map(id => ({ id, projectId: "A", taskId: "task-A", agentId: "agent-A",
-            status: id === "live" ? "running" : "succeeded", startedAt: Date.now() - 7000,
-            finishedAt: id === "live" ? null : Date.now() - 4000, sessionLocator: id === "live" ? { ptyId: 1 } : null })),
-          agentSessions: [{ projectId: "A", agentId: "agent-A", appSessionId: "one", currentRunId: "live" }],
-        };
-      }
-      if (command === "ma_conversation_snapshot") {
-        const { conversation } = navigationConversation(String(args?.projectId));
-        const entry = { projectId: conversation.projectId, conversationId: conversation.id,
-          phase: "chat", status: "completed", createdAt: Date.now() - 8000, updatedAt: Date.now() - 4000 };
-        return {
-          conversation, rounds: [], executionPlans: [], supportedDiscussionRuntimes: [originalPiChatHost ? "pi" : "claude_code"],
-          messages: [
-            { ...entry, id: "prompt", senderType: "user", kind: "message", body: "原始用户消息" },
-            ...["old", "unavailable", "live"].map((id, index) => ({ ...entry, id, runId: id,
-              senderType: "agent", kind: "reply", taskId: "task-A", agentId: "agent-A", replyToMessageId: "prompt",
-              body: id === "live" ? "" : `保存的群聊回复 ${id}`, status: id === "live" ? "running" : "completed",
-              createdAt: entry.createdAt + 1 + index })),
-          ],
-        };
-      }
-      if (command === "ma_conversation_run_transcript") {
-        api.originalRunReads.push(args);
-        if (args?.runId !== "old") throw Error("原生会话记录不存在");
-        return [{ role: "assistant", text: "从 Claude 原会话读取的历史正文", at: null }];
-      }
-      if (command === "ma_list_projects") return structuredClone(navigationProjects);
-      if (command === "ma_conversation_history") return [];
-      if (command === "ma_list_interventions") return [];
-      if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
-    }
     if (location.search.includes('cli-launch')) {
-      if (command === 'bots_workspace') return { revision: 0, bots: [], groups: [], preferences: { runtime: 'codex_chat', directory: 'project', waiting: true, failed: true, completed: false } };
-      if (command === 'bots_plans' || command === 'bots_chat_snapshots') return [];
       if (command === 'runtime_chat_dependencies' && location.search.includes('chat-setup')) {
         return { claude_chat: { label: '缺少兼容的 Node.js', needsSetup: true } };
       }
-      if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0,
-        ...(location.search.includes('bots-design') ? { collaborationProjectIds: ['collaboration-fixture'] } : {})}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
+      if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
       if (command === 'plugin:dialog|open') {
         api.cliLaunch.pickerCalls.push(args);
         if (api.cliLaunch.pickerFails) throw Error('fixture 目录选择失败');
@@ -281,22 +250,8 @@ const api = {
       api.automationAccentCalls.push({command,args});
       if(command==="list_automations")return structuredClone((window as any).__automationSeed ?? []);
       if(command==="general_settings_get")return GENERAL_SETTINGS_PREVIEW;
-      if(command==="ma_list_projects")return [];
-      if(command==="ma_probe_runtimes")return [{kind:"codex",installed:true,executable:"fixture",version:"fixture",capabilities:[],error:null}];
+      if(command==="runtime_probe_all")return [{kind:"codex",installed:true,executable:"fixture",version:"fixture",capabilities:[],error:null}];
       if(["create_automation","run_automation_now","set_automation_enabled","stop_automation_run","delete_automation"].includes(command))throw Error("Appearance fixture must not mutate automations");
-    }
-    if (new URLSearchParams(location.search).has("tasks-nav")) {
-      if(command==="ma_list_projects")return structuredClone(navigationProjects);
-      if (command === "ma_list_project_activity") return structuredClone(navigationProjects.map(project => ({
-        project, activity: project.id === "A" ? "pending_approval" : "running",
-      })));
-      if(command==="ma_snapshot")return navigationSnapshot(String(args?.projectId));
-      if(command==="ma_conversation_snapshot")return navigationConversation(String(args?.projectId));
-      if(["ma_probe_runtimes","ma_check_runtime_updates"].includes(command))return [{kind:"codex",installed:true,executable:"fixture",version:"fixture",protocol:"local",capabilities:[],error:null}];
-      if(command==="skill_center_snapshot")return {skillSets:[]};
-      if(command==="collaboration_health")return {scopeLabel:"当前项目",sessions:[],runtimes:[],messages:[],handoffs:[],cliPath:"fixture",cliPathExists:true,replyEvidence:"fixture"};
-      if(command==="general_settings_get")return GENERAL_SETTINGS_PREVIEW;
-      if(command==="ma_list_interventions")return [];
     }
     if (bulkFixture && ["stop_session", "delete_session"].includes(command)) {
       const sessionId = String(args?.sessionId); api.bulkCalls.push({ command, sessionId });
@@ -369,40 +324,27 @@ const api = {
     if (command === "pty_poll_all") return { sessions, chunks: [] };
     if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
     if (command === "session_usages") return shuffledKeys(structuredClone(api.usages));
-    if (command === "session_switch_list") return structuredClone(api.switchRecords);
-    if (command === "list_archived_sessions" && location.search.includes("handoff-recovery")) return [(api.switchRecords[0] as any).source];
-    if (command === "session_switch_dismiss_recovery") {
-      api.switchCommands.push(command);
-      if (api.rejectSwitchDismiss) throw Error("fixture dismiss failed");
-      const index = api.switchRecords.findIndex(item => (item as any).id === args?.id);
-      if (index < 0) throw Error("missing fixture handoff");
-      const updated = { ...(api.switchRecords[index] as any), recoveryDismissed: true };
-      api.switchRecords[index] = updated;
-      localStorage.setItem("fixture-handoff-record", JSON.stringify(updated));
-      return structuredClone(updated);
-    }
     if (command === "plugin:event|listen") {
-      if (new URLSearchParams(location.search).has("event-error") && ["multi-agent-workspace-open", "browser-control-panel-needed"].includes(String(args?.event))) {
+      if (new URLSearchParams(location.search).has("event-error") && args?.event === "browser-control-panel-needed") {
         throw Error(`fixture listener rejected: ${args?.event}`);
       }
       listeners.set(String(args?.event), Number(args?.handler)); return 1;
     }
-    if (command.startsWith("list_") || command === "session_switch_list") return [];
+    if (command.startsWith("list_")) return [];
     return null;
   },
 };
-if (location.search.includes("handoff-recovery")) {
-  const saved = localStorage.getItem("fixture-handoff-record");
-  api.switchRecords = [saved ? JSON.parse(saved) : {
-    id: "stale-handoff", source: { ...sessions[0], kind: "claude", shell: null, agentRuntimeKind: "claude_code", archivedAt: 123, title: "已归档的接力来源" },
-    sourcePosition: 0, sourcePty: null, targetId: "deleted-target", threadId: null,
-    targetRuntime: "codex", state: "queued", historyMode: "handoff", context: "fixture history retained", error: null,
-  }];
-  sessions = sessions.filter(item => item.id !== "one");
-}
 Object.assign(window, { appSessionMock: api });
 if(new URLSearchParams(location.search).has("app-help"))localStorage.setItem("crewvela-appearance",JSON.stringify({theme:new URLSearchParams(location.search).get("theme")==="light"?"light":"dark",accent:new URLSearchParams(location.search).get("accent")??"clay",followSystem:false}));
 localStorage.setItem("crewvela-notification-settings-v1", JSON.stringify({ enabled: false }));
-if (originalRunFixture) localStorage.setItem("crewvela-multi-agent-project", "A");
-localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({ tabs: [{ id: "a", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A" }, { id: "b", title: "工作区 B" }], activeTabId: "a", assignments: { one: originalRunFixture ? "b" : "a", two: "a", ...(bulkFixture ? { three: "a", four: "a", other: "b" } : {}) } }));
+if (!coldRestore || !localStorage.getItem("crewvela-workspace-tabs")) {
+  localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
+    tabs: [
+      { id: "a", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}) },
+      { id: "b", title: "工作区 B" },
+    ],
+    activeTabId: "a",
+    assignments: { one: "a", two: "a", ...(bulkFixture ? { three: "a", four: "a", other: "b" } : {}) },
+  }));
+}
 createRoot(document.getElementById("root")!).render(<App />);

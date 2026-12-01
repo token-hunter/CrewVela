@@ -37,7 +37,7 @@ export function patchAdapter(source, originalUrl) {
   replaceOnce('function startCodexConnection(codexPath, env) {', `${crewvelaStartIsolatedAppServer.toString()}
 function startCodexConnection(codexPath, env) {`);
   replaceOnce('return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };',
-    'if (block.uri?.startsWith("crewvela-skill://")) { if (!nativeSkill || block.uri !== "crewvela-skill://" + nativeSkill.name) throw new Error("Unresolved team skill"); return nativeSkill; } if (block.uri?.startsWith("plugin://")) { if (!/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(block.uri)) throw new Error("Invalid plugin reference"); return { type: "mention", name: block.name, path: block.uri }; } return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };');
+    'if (block.uri?.startsWith("crewvela-skill://")) { if (!nativeSkill || block.uri !== "crewvela-skill://" + nativeSkill.name) throw new Error("Unresolved skill"); return nativeSkill; } if (block.uri?.startsWith("plugin://")) { if (!/^plugin:\\/\\/[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(block.uri)) throw new Error("Invalid plugin reference"); return { type: "mention", name: block.name, path: block.uri }; } return { type: "text", text: formatUriAsLink(block.name, block.uri), text_elements: [] };');
   replaceOnce('function buildPromptItems(prompt) {', 'function buildPromptItems(prompt, nativeSkill) {');
   replaceOnce('    await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],', '    return await this.codexClient.listSkills({\n      cwds: [cwd, ...additionalRoots],');
   replaceOnce('    const input = buildPromptItems(request.prompt);\n    const effort = modelId.effort;\n    await this.refreshSkills(cwd, additionalDirectories);',
@@ -48,7 +48,7 @@ function startCodexConnection(codexPath, env) {`);
     if (skillRefs.length) {
       const name = skillRefs[0].uri.slice("crewvela-skill://".length);
       if (skillRefs.length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
-        throw new Error("Invalid team skill reference");
+        throw new Error("Invalid skill reference");
       }
       const options = (skillCatalog?.data ?? []).flatMap(entry => entry.cwd === cwd ? entry.skills : [])
         .filter(skill => skill.enabled === true && skill.name === name && typeof skill.path === "string" && skill.path.length > 0);

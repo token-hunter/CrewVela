@@ -19,12 +19,12 @@ test('removed Hermes integration has no production code, launch options, bridge 
 });
 
 test('unknown historical runtime stays readable but cannot be enabled or offered', async () => {
-  const { isRetiredRuntime, TERMINAL_RUNTIMES, CHAT_RUNTIMES, COLLABORATION_RUNTIMES } = await load('src/runtimeTaxonomy.ts');
+  const { isRetiredRuntime, TERMINAL_RUNTIMES, CHAT_RUNTIMES } = await load('src/runtimeTaxonomy.ts');
   assert.equal(isRetiredRuntime('unsupported'), true);
   assert.equal(isRetiredRuntime('removed_runtime'), true);
   assert.equal(isRetiredRuntime('codex'), false);
   assert.equal(isRetiredRuntime(null), false);
-  for (const choices of [TERMINAL_RUNTIMES, CHAT_RUNTIMES, COLLABORATION_RUNTIMES]) assert.equal(choices.includes('unsupported'), false);
+  for (const choices of [TERMINAL_RUNTIMES, CHAT_RUNTIMES]) assert.equal(choices.includes('unsupported'), false);
 });
 
 test('retired features have no routes, native modules, startup hooks, packaged resources or dependencies', () => {

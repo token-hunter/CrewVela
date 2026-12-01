@@ -11,14 +11,12 @@ const view =
   (window.location.hash === "#notification" ? "notification" : null);
 document.documentElement.dataset.view = view ?? "main";
 void initializeStorage().then(async () => {
-  const [{ default: App }, { ControlWindow }, { NotificationOverlay }] = await Promise.all([
-    import("./App"), import("./components/ControlWindow"), import("./components/NotificationOverlay"),
+  const [{ default: App }, { NotificationOverlay }] = await Promise.all([
+    import("./App"), import("./components/NotificationOverlay"),
   ]);
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     view === "notification" || view === "notification-preview" ? (
       <NotificationOverlay />
-    ) : view === "control" ? (
-      <ControlWindow />
     ) : (
       <App />
     ),

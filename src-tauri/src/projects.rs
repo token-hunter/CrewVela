@@ -28,9 +28,7 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_opened_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) launch: Option<crate::multi_agent::project_preview::PreviewConfig>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub collaboration_project_ids: Vec<String>,
+    pub(crate) launch: Option<crate::project_preview::PreviewConfig>,
 }
 
 #[derive(Deserialize)]
@@ -38,8 +36,7 @@ pub struct Project {
 pub(crate) enum ProjectEdit {
     Directory { path: String },
     Archive { archived: bool },
-    Launch { config: Option<crate::multi_agent::project_preview::PreviewConfig> },
-    Collaboration { ids: Vec<String> },
+    Launch { config: Option<crate::project_preview::PreviewConfig> },
     Opened,
 }
 
@@ -145,7 +142,6 @@ fn create_at(path: &std::path::Path, name: Option<&str>, dir: &str) -> Result<Pr
         archived_at: None,
         last_opened_at: None,
         launch: None,
-        collaboration_project_ids: Vec::new(),
     };
     file.projects.push(project.clone());
     save_to(path, &file)?;
@@ -200,11 +196,6 @@ pub(crate) fn edit_at(file_path: &Path, id: &str, edit: ProjectEdit) -> Result<P
         ProjectEdit::Launch { config } => {
             if let Some(config) = &config { config.validate(Path::new(&project.path))?; }
             project.launch = config;
-        }
-        ProjectEdit::Collaboration { mut ids } => {
-            ids.sort();
-            ids.dedup();
-            project.collaboration_project_ids = ids;
         }
         ProjectEdit::Opened => {
             ensure!(project.archived_at.is_none(), "请先恢复已归档的项目");
@@ -368,7 +359,6 @@ mod tests {
             "program": "npm", "args": ["run", "dev"], "workingDirectory": "apps/web", "url": "http://127.0.0.1:5173/"
         })).unwrap();
         edit_at(&store, id, ProjectEdit::Launch { config: Some(config) }).unwrap();
-        edit_at(&store, id, ProjectEdit::Collaboration { ids: vec!["one".into(), "two".into(), "one".into()] }).unwrap();
         edit_at(&store, id, ProjectEdit::Archive { archived: true }).unwrap();
         assert!(edit_at(&store, id, ProjectEdit::Opened).is_err());
         edit_at(&store, id, ProjectEdit::Archive { archived: false }).unwrap();
@@ -376,7 +366,6 @@ mod tests {
         let saved = load_from(&store).unwrap().projects.pop().unwrap();
         assert_eq!(saved.id, *id);
         assert_eq!(Path::new(&saved.path), moved);
-        assert_eq!(saved.collaboration_project_ids, ["one", "two"]);
         assert!(saved.archived_at.is_none() && saved.last_opened_at.is_some() && saved.launch.is_some());
         assert!(original.is_dir() && moved.is_dir());
         fs::remove_dir_all(&root).unwrap();

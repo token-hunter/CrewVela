@@ -41,7 +41,7 @@ export const BUILTIN_PETS: readonly PetDefinition[] = [
   { id: "orange-astro", name: "星航橙", description: "探索新项目的小宇航员", src: orangeAstro, actionAtlas: orangeAstroActions },
   { id: "banana", name: "香蕉仔", description: "轻快活泼的工作搭子", src: banana, actionAtlas: bananaActions },
   { id: "apple", name: "苹果派", description: "稳定完成每一次交付", src: apple, actionAtlas: appleActions },
-  { id: "grapes", name: "葡萄团", description: "最懂多 Agent 协作", src: grapes, actionAtlas: grapesActions },
+  { id: "grapes", name: "葡萄团", description: "喜欢结伴工作的葡萄团", src: grapes, actionAtlas: grapesActions },
   { id: "strawberry", name: "草莓莓", description: "热情回应每一个新任务", src: strawberry, actionAtlas: strawberryActions },
 ] as const;
 

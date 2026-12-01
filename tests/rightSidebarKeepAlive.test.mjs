@@ -7,7 +7,6 @@ const sessionData = readFileSync(
   new URL("../src/hooks/useSessionData.ts", import.meta.url),
   "utf8",
 );
-const control = readFileSync(new URL("../src/components/ControlSidebar.tsx", import.meta.url), "utf8");
 
 test("访问过的右侧面板保持挂载，关闭只隐藏外壳", () => {
   assert.match(app, /mountedRightSidebarTabs/);
@@ -24,8 +23,8 @@ test("访问过的右侧面板保持挂载，关闭只隐藏外壳", () => {
   assert.doesNotMatch(app, /\{activeRightSidebarTab === "files" && \(\s*<div\s*className="right-sidebar-resizer"/);
 });
 
-test("隐藏的多智能体面板停止交互但保留连接和组件状态", () => {
-  assert.match(control, /active\?: boolean/);
-  assert.match(control, /const isActive = active \?\? open/);
-  assert.doesNotMatch(app, /NativeClaudeSidebar/);
+test("侧栏只请求独立会话快照，不再轮询分离总控窗口", () => {
+  assert.match(sessionData, /invoke<SessionRecord\[\]>\("session_snapshot"\)/);
+  assert.doesNotMatch(sessionData, /is_control_window_open|take_control_dock_request/);
+  assert.doesNotMatch(app, /ControlSidebar|MultiAgentWorkspace/);
 });

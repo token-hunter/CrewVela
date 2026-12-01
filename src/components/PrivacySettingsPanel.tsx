@@ -40,7 +40,7 @@ function PrivacyDirectoryDialog({onClose}:{onClose:()=>void}) {
     <header><h2 id="privacy-location-title">{t("应用数据目录")}</h2><button className="btn-icon" aria-label={t("关闭数据目录")} onClick={onClose}><X size={19}/></button></header>
     <div className="privacy-dialog-content"><p>{t("这是当前 CrewVela 实际使用的应用数据目录。")}</p>
       {loading&&<p role="status">{t("正在读取目录…")}</p>}{directory&&<code className="privacy-directory-path">{directory}</code>}
-      <p className="privacy-note">{t("CLI 原生历史与共享记忆服务数据可能位于其他位置，需要分别管理。")}</p>
+      <p className="privacy-note">{t("CLI 原生历史保存在对应工具的数据目录中。")}</p>
       {error&&<p className="privacy-error" role="alert"><LocalizedErrorText source={error} /></p>}{notice&&<p role="status">{t(notice)}</p>}
       {!loading&&!directory&&<button className="btn" onClick={()=>setRevision(value=>value+1)}>{t("重新读取目录")}</button>}
     </div>
@@ -53,7 +53,7 @@ const VAULT_LOCKS = [
     id: "local",
     angle: 0,
     title: "本机优先存储",
-    description: "会话记录、协作快照、快捷指令与通知历史均持久化保存在本机磁盘，不上传中转云端。",
+    description: "会话记录、快捷指令与通知历史均持久化保存在本机磁盘，不上传中转云端。",
   },
   {
     id: "cli",
@@ -65,7 +65,7 @@ const VAULT_LOCKS = [
     id: "boundary",
     angle: 240,
     title: "透明数据边界",
-    description: "应用层数据、CLI 原生历史与共享记忆彼此隔离，可按模块随时独立审阅与清理。",
+    description: "应用数据和 CLI 原生历史保存在各自的数据目录，可单独查看和清理。",
   },
 ] as const;
 
@@ -166,7 +166,7 @@ export function PrivacySettingsPanel({
     <div className="privacy-shield-pillars" aria-hidden="true">
       <div className="privacy-pillar-card">
         <strong>{t("本机优先存储")}</strong>
-        <p>{t("会话记录、协作快照与通知历史均持久化保存在本机磁盘。")}</p>
+        <p>{t("会话记录与通知历史均持久化保存在本机磁盘。")}</p>
       </div>
       <div className="privacy-pillar-card">
         <strong>{t("CLI 独立鉴权")}</strong>
@@ -174,7 +174,7 @@ export function PrivacySettingsPanel({
       </div>
       <div className="privacy-pillar-card">
         <strong>{t("透明数据边界")}</strong>
-        <p>{t("应用层数据、CLI 原生历史与共享记忆可按模块独立审阅和清理。")}</p>
+        <p>{t("应用数据和 CLI 原生历史可单独查看和清理。")}</p>
       </div>
     </div>
     <SettingsSection className="privacy-group" title={t("数据说明")}>

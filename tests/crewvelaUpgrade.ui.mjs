@@ -25,10 +25,10 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).waitFor({ state: "visible" });
   assert.match(await page.title(), /CrewVela/);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.locator(".settings-nav").getByRole("button", { name: "共享记忆", exact: true }).click();
-  await page.getByRole("button", { name: "停止服务", exact: true }).waitFor({ state: "visible" });
+  await page.locator(".settings-nav").getByRole("button", { name: "运行环境", exact: true }).click();
+  await page.getByRole("heading", { name: "运行环境", exact: true }).first().waitFor({ state: "visible" });
   assert.deepEqual(pageErrors, []);
-  console.log("PASS: unavailable storage blocks App initialization, retry starts the main view, and the renamed managed-service contract renders correctly");
+  console.log("PASS: unavailable storage blocks App initialization, retry starts the main view, and the runtime settings render correctly");
   await context.close();
 } finally {
   await browser.close();

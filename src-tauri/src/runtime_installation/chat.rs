@@ -69,9 +69,9 @@ fn adapter_kind(kind: AgentRuntimeKind) -> Option<ManagedAcpKind> {
 fn cli_path(kind: AgentRuntimeKind) -> Result<PathBuf> {
     match kind {
         DeepSeekHarness => acp::deepseek_entry(),
-        ZCode => crate::multi_agent::zcode::executable(),
+        ZCode => crate::runtime::zcode::executable(),
         _ => {
-            crate::multi_agent::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)
+            crate::runtime::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)
         }
     }
 }
@@ -232,7 +232,7 @@ pub(super) fn environment(kind: AgentRuntimeKind) -> Result<Environment> {
             .as_deref()
             .filter(|_| cli_kind(kind).is_some())
             .and_then(|path| {
-                let mut command = crate::multi_agent::command_for_path(path);
+                let mut command = crate::runtime::command_for_path(path);
                 deps::with_managed_node(&mut command);
                 hidden(&mut command).arg("--version");
                 let output = crate::title_summary::run_cli_with_timeout(
@@ -246,7 +246,7 @@ pub(super) fn environment(kind: AgentRuntimeKind) -> Result<Environment> {
                 output
                     .status
                     .success()
-                    .then(|| crate::multi_agent::version_number(&cli_text(&output)))
+                    .then(|| crate::runtime::version_number(&cli_text(&output)))
                     .flatten()
             })
     } else {
@@ -562,11 +562,11 @@ fn verify_chat(kind: AgentRuntimeKind, cancel: Option<&AtomicBool>) -> Result<()
             Protocol::Acp,
         ),
         ZCode => (
-            crate::multi_agent::zcode::launch(&cli_path(kind)?)?,
+            crate::runtime::zcode::launch(&cli_path(kind)?)?,
             Protocol::ZCode,
         ),
         PiChat => {
-            let mut command = crate::multi_agent::command_for_path(&cli_path(kind)?);
+            let mut command = crate::runtime::command_for_path(&cli_path(kind)?);
             deps::with_managed_node(&mut command);
             command.args(["--mode", "rpc", "--no-session", "--no-extensions"]);
             (command, Protocol::Pi)
