@@ -6521,9 +6521,9 @@ pub fn run() {
     if !test_profile::active() { launcher::initialize_platform_path(); }
     let storage_migration = brand::prepare_app_storage_aliases();
     let mut context=tauri::generate_context!();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let updater_key = app_updater::embedded_key();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Some(pubkey) = updater_key {
         app_updater::configure_context(&mut context, pubkey);
     }
@@ -6548,7 +6548,7 @@ pub fn run() {
                     return Ok(());
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if updater_key.is_some() {
                 if let Err(error) = app_updater::register(app.handle()) {
                     eprintln!("[crewvela] 无法初始化应用内更新，将使用官方发布页：{error}");

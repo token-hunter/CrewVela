@@ -2,6 +2,11 @@ name: Desktop core compatibility
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_updater_public_key:
+        description: 'Tauri updater public key for an Apple Silicon DMG and unsigned update archive'
+        required: false
+        type: string
   pull_request:
     paths:
       - 'src/**'
@@ -17,6 +22,7 @@ permissions:
 
 jobs:
   core:
+    if: github.event_name != 'workflow_dispatch' || inputs.macos_updater_public_key == ''
     strategy:
       fail-fast: false
       matrix:
@@ -63,3 +69,43 @@ jobs:
           name: crewvela-macos-arm64-test
           path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+  macos-update-package:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos_updater_public_key != ''
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify Apple Silicon runner
+        run: |
+          test "$(uname -m)" = arm64
+          rustup target add aarch64-apple-darwin
+      - run: npm ci
+      - name: Build DMG and prepare update archive
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+          CREWVELA_UPDATER_PUBLIC_KEY: ${{ inputs.macos_updater_public_key }}
+        run: |
+          npm run build:macos
+          npm run package:macos-update
+      - name: Verify Apple Silicon bundle and DMG
+        run: |
+          root=src-tauri/target/aarch64-apple-darwin/release/bundle
+          codesign --verify --deep --strict "$root/macos/CrewVela.app"
+          test "$(lipo -archs "$root/macos/CrewVela.app/Contents/MacOS/CrewVela")" = arm64
+          set -- "$root"/dmg/*.dmg
+          test "$#" -eq 1 && test -f "$1"
+          hdiutil verify "$1"
+      - name: Upload DMG and update archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: crewvela-macos-arm64-updater
+          path: |
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+          if-no-files-found: error
+          compression-level: 0

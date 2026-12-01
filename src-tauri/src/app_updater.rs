@@ -11,10 +11,45 @@ pub(crate) fn embedded_key() -> Option<&'static str> {
                 .filter(|key| !key.is_empty());
         }
     }
+    #[cfg(target_os = "macos")]
+    if macos_application_is_writable() {
+        return option_env!("CREWVELA_UPDATER_PUBLIC_KEY")
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
+    }
     None
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+fn macos_application_is_writable() -> bool {
+    use std::{ffi::CString, os::unix::{ffi::OsStrExt, fs::MetadataExt}, path::Path};
+
+    fn writable_bundle(executable: &Path) -> Option<()> {
+        let macos = executable.parent()?;
+        let contents = macos.parent()?;
+        let bundle = contents.parent()?;
+        if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" || bundle.extension()? != "app"
+            || !contents.join("Info.plist").is_file() {
+            return None;
+        }
+        let parent = bundle.parent()?;
+        // Tauri's macOS installer renames the bundle through the system
+        // temporary directory. Mounted DMGs and other volumes need manual installation.
+        if std::fs::metadata(parent).ok()?.dev() != std::fs::metadata(std::env::temp_dir()).ok()?.dev() {
+            return None;
+        }
+        // The updater's privileged fallback interpolates the original path into
+        // AppleScript. Only use it with a writable destination and literal-safe paths.
+        if bundle.as_os_str().as_bytes().iter().any(|&byte| matches!(byte, b'\'' | b'"' | b'\\' | b'\r' | b'\n')) {
+            return None;
+        }
+        let access_path = CString::new(parent.as_os_str().as_bytes()).ok()?;
+        (unsafe { libc::access(access_path.as_ptr(), libc::W_OK | libc::X_OK) } == 0).then_some(())
+    }
+    tauri::utils::platform::current_exe().ok().and_then(|path| writable_bundle(&path)).is_some()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn configure_context<R: tauri::Runtime>(
     context: &mut tauri::Context<R>,
     pubkey: &str,
@@ -26,7 +61,7 @@ pub(crate) fn configure_context<R: tauri::Runtime>(
     );
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn register<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     app.plugin(tauri_plugin_updater::Builder::new().build())?;
     app.manage(PendingUpdate::default());
@@ -34,9 +69,11 @@ pub(crate) fn register<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::R
 }
 
 pub(crate) fn is_ready<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    #[cfg(target_os = "macos")]
+    return !crate::test_profile::active() && app.try_state::<PendingUpdate>().is_some() && macos_application_is_writable();
     #[cfg(windows)]
     return !crate::test_profile::active() && app.try_state::<PendingUpdate>().is_some();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = app;
         false
@@ -67,9 +104,9 @@ mod tests {
 #[derive(Clone, Serialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub(crate) enum DownloadProgress {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Downloading { received: u64, total: u64 },
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Verifying,
 }
 
@@ -90,9 +127,9 @@ pub(crate) async fn app_download_update(window: WebviewWindow, version: String, 
     if window.label() != "main" || !is_ready(window.app_handle()) {
         return Err("当前应用请通过官方发布页更新。".into());
     }
-    #[cfg(windows)]
-    return windows::download(window, version, progress).await;
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "macos"))]
+    return desktop::download(window, version, progress).await;
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (version, progress);
         Err("当前应用请通过官方发布页更新。".into())
@@ -104,20 +141,20 @@ pub(crate) async fn app_install_update(window: WebviewWindow, version: String) -
     if window.label() != "main" || !is_ready(window.app_handle()) {
         return Err("当前应用请通过官方发布页更新。".into());
     }
-    #[cfg(windows)]
-    return crate::blocking_command(move || windows::install(window, &version)).await;
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "macos"))]
+    return crate::blocking_command(move || desktop::install(window, &version)).await;
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = version;
         Err("当前应用请通过官方发布页更新。".into())
     }
 }
 
-#[cfg(windows)]
-pub(crate) use windows::PendingUpdate;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use desktop::PendingUpdate;
 
-#[cfg(windows)]
-mod windows {
+#[cfg(any(windows, target_os = "macos"))]
+mod desktop {
     use super::*;
     use crate::{app_help, sessions::SessionStatus};
     use sha2::{Digest, Sha256};
@@ -152,14 +189,18 @@ mod windows {
             .map_err(|_| "更新清单地址无效。")?;
         let installer = Url::parse(&format!("{root}/{}", release.asset_name))
             .map_err(|_| "安装包地址无效。")?;
-        let cleanup = app.clone();
-        let mut builder = app.updater_builder()
+        let builder = app.updater_builder()
             .endpoints(vec![manifest]).map_err(|_| "更新清单地址无效。")?
-            .timeout(Duration::from_secs(300))
-            .on_before_exit(move || {
+            .timeout(Duration::from_secs(300));
+        #[cfg(windows)]
+        let builder = {
+            let cleanup = app.clone();
+            builder.on_before_exit(move || {
                 crate::ai_memory::embedded::stop_at_exit();
                 cleanup.cleanup_before_exit();
-            });
+            })
+        };
+        let mut builder = builder;
         let settings = crate::general_settings::load_cached();
         if !settings.http_proxy.trim().is_empty() {
             let proxy = Url::parse(settings.http_proxy.trim()).map_err(|_| "更新代理地址无效。")?;
@@ -202,7 +243,7 @@ mod windows {
         // Refuse restarts during activity and hold both admission guards until the
         // installer starts. A failed launch drops them so that work can continue.
         let admission = app.state::<crate::runtime_admission::RuntimeAdmission>();
-        let Ok(_admission) = admission.begin_shutdown(Duration::ZERO) else {
+        let Ok(runtime_shutdown) = admission.begin_shutdown(Duration::ZERO) else {
             return Ok(Some(RestartBlocker::RuntimeTransition));
         };
         let supervisor = app.state::<crate::MultiAgentSupervisor>();
@@ -231,7 +272,24 @@ mod windows {
         if app.state::<crate::automation::AutomationManager>().has_live_execution() {
             return Ok(Some(RestartBlocker::Automation));
         }
+        #[cfg(target_os = "macos")]
+        if !macos_application_is_writable() {
+            return Err("当前应用目录不可写，请从发布页下载安装包。".into());
+        }
         verified.update.install(&verified.bytes).map_err(|_| "无法启动安装程序，请重试。")?;
+        #[cfg(target_os = "macos")]
+        {
+            supervisor.commit();
+            runtime_shutdown.commit();
+            crate::ai_memory::embedded::stop_at_exit();
+            app.cleanup_before_exit();
+            if let Some(instance) = app.try_state::<crate::app_instance::AppInstanceGuard>() {
+                instance.release_for_restart();
+            }
+            app.request_restart();
+        }
+        #[cfg(windows)]
+        drop(runtime_shutdown);
         Ok(None)
     }
 }

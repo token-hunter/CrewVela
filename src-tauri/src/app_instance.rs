@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use std::{fs::{File, OpenOptions}, path::Path};
 
-pub(crate) struct AppInstanceGuard { _file: File }
+pub(crate) struct AppInstanceGuard { _file: std::sync::Mutex<Option<File>> }
 
 impl AppInstanceGuard {
     pub(crate) fn acquire(directory: &Path) -> Result<Option<Self>> {
@@ -29,7 +29,13 @@ impl AppInstanceGuard {
             }
         }
         // Keep the lock file: unlinking it could let another process lock a new inode.
-        Ok(Some(Self { _file: file }))
+        Ok(Some(Self { _file: std::sync::Mutex::new(Some(file)) }))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_for_restart(&self) {
+        // Tauri starts the new process before the old one exits.
+        drop(self._file.lock().unwrap().take());
     }
 }
 

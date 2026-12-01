@@ -63,9 +63,16 @@ struct ReleaseAsset {
 }
 
 fn find_signed_update(release: &Release, os: &str, arch: &str) -> Option<SignedUpdate> {
-    if (os, arch) != ("windows", "x86_64") {
-        return None;
-    }
+    let matches_package = |asset: &ReleaseAsset| match (os, arch) {
+        ("windows", "x86_64") => asset.name.ends_with("-setup.exe") && is_compatible_installer(asset, os, arch),
+        ("macos", "aarch64" | "x86_64") => {
+            let name = asset.name.to_ascii_lowercase();
+            let architectures: &[&str] = if arch == "aarch64" { &["arm64", "aarch64", "universal"] } else { &["x64", "x86_64", "universal"] };
+            (name.starts_with("crewvela-") || name.starts_with("crewvela_"))
+                && name.strip_suffix(".app.tar.gz").is_some_and(|stem| matches_architecture(stem, architectures))
+        }
+        _ => false,
+    };
     let uploaded = |name: &str| {
         release.assets.iter().any(|asset| asset.name == name && asset.state == "uploaded" && asset.size > 0)
     };
@@ -75,10 +82,11 @@ fn find_signed_update(release: &Release, os: &str, arch: &str) -> Option<SignedU
     release.assets.iter().find_map(|asset| {
         let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
         (sha256.len() == 64 && sha256.bytes().all(|c| c.is_ascii_hexdigit())
-            && asset.name.ends_with("-setup.exe")
             && asset.name.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))
+            && asset.state == "uploaded"
+            && asset.size > 0
             && asset.size <= 512 * 1024 * 1024
-            && is_compatible_installer(asset, os, arch)
+            && matches_package(asset)
             && uploaded(&format!("{}.sig", asset.name)))
             .then(|| SignedUpdate {
                 release_tag: release.tag_name.clone(), asset_name: asset.name.clone(),
@@ -116,11 +124,13 @@ fn is_compatible_installer(asset: &ReleaseAsset, os: &str, arch: &str) -> bool {
         _ => return false,
     };
     let stem = extensions.iter().find_map(|ext| name.strip_suffix(*ext));
-    stem.is_some_and(|stem| {
-        architectures.iter().any(|arch| {
-            stem.strip_suffix(arch)
-                .is_some_and(|prefix| prefix.ends_with(['-', '_', '.']))
-        })
+    stem.is_some_and(|stem| matches_architecture(stem, architectures))
+}
+
+fn matches_architecture(stem: &str, architectures: &[&str]) -> bool {
+    architectures.iter().any(|arch| {
+        stem.strip_suffix(arch)
+            .is_some_and(|prefix| prefix.ends_with(['-', '_', '.']))
     })
 }
 
@@ -264,6 +274,37 @@ mod tests {
         value["assets"][2]["name"] = "AnotherVersion.exe.sig".into();
         let wrong_signature: Release = serde_json::from_value(value).unwrap();
         assert!(find_signed_update(&wrong_signature, "windows", "x86_64").is_none());
+    }
+
+    #[tokio::test]
+    async fn macos_uses_a_signed_architecture_matched_app_archive_alongside_the_dmg() {
+        const ARCHIVE: &str = "CrewVela-0.1.11-beta.20261201-macos-aarch64.app.tar.gz";
+        let mut value = release("v0.1.11-beta.20261201", true, MAC_INSTALLER);
+        let assets = value["assets"].as_array_mut().unwrap();
+        for name in [WINDOWS_INSTALLER, MAC_INSTALLER, ARCHIVE, UPDATE_MANIFEST] {
+            if name != ARCHIVE {
+                assets.push(serde_json::json!({"name": name, "state": "uploaded", "size": 128, "digest": format!("sha256:{}", "a".repeat(64))}));
+            }
+            if name != UPDATE_MANIFEST {
+                assets.push(serde_json::json!({"name": format!("{name}.sig"), "state": "uploaded", "size": 128}));
+            }
+        }
+        let manual = check_releases(&[value.clone()], "0.1.10-beta.20261201", "macos", "aarch64").await;
+        assert_eq!(manual.status, "available");
+        assert!(manual.signed_update.is_none(), "a signed DMG is still manual");
+        value["assets"].as_array_mut().unwrap().push(serde_json::json!({
+            "name": ARCHIVE, "state": "uploaded", "size": 456, "digest": format!("sha256:{}", "b".repeat(64)),
+        }));
+        let release: Release = serde_json::from_value(value.clone()).unwrap();
+        let mac = find_signed_update(&release, "macos", "aarch64").unwrap();
+        assert_eq!(mac.asset_name, ARCHIVE);
+        assert_eq!(mac.size, 456);
+        assert_eq!(find_signed_update(&release, "windows", "x86_64").unwrap().asset_name, WINDOWS_INSTALLER);
+        assert!(find_signed_update(&release, "macos", "x86_64").is_none());
+        let archive = value["assets"].as_array_mut().unwrap().last_mut().unwrap();
+        archive["state"] = "new".into();
+        let incomplete: Release = serde_json::from_value(value).unwrap();
+        assert!(find_signed_update(&incomplete, "macos", "aarch64").is_none());
     }
 
     fn release(tag: &str, prerelease: bool, asset: &str) -> serde_json::Value {

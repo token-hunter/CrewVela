@@ -40,6 +40,27 @@ node scripts/make-windows-update-manifest.mjs $tag $installer
 
 正式版和 Beta 使用同一套公钥，检查时继续按客户端通道与架构筛选。旧版用户手动安装一次带公钥的版本即可接收后续应用内更新。便携 EXE 和缺少签名附件的发行版在提示中提供官方发布页入口。
 
+## macOS Apple Silicon 应用内更新
+
+首个支持应用内更新的版本通过 DMG 安装。将 CrewVela 拖入同一磁盘上的可写应用目录后再启动。直接在 DMG 内运行或安装目录不可写时，可继续通过发布页升级。
+
+在 Apple Silicon Mac 上构建时，设置与 Windows 发行版相同的 `CREWVELA_UPDATER_PUBLIC_KEY`，执行：
+
+```sh
+npm run build:macos
+npm run package:macos-update
+```
+
+GitHub Actions 的 Desktop core compatibility 工作流也可通过 `macos_updater_public_key` 输入构建 DMG 和更新归档。工作流只需要公钥。把产物下载到受保护的发布环境，在最终命名后用 `npm run tauri -- signer sign <archive>` 签署 `.app.tar.gz`。DMG 用于手动安装，归档及其 `.sig` 用于应用内更新。Tauri 更新签名与 Apple Developer ID 签名及公证独立。
+
+同一个版本同时发布 Windows 和 macOS 时，把各平台的已签名产物一并传给清单生成器，保留两个平台的更新入口：
+
+```sh
+node scripts/make-update-manifest.mjs "$tag" "$windows_installer" "$macos_archive"
+```
+
+只发布 macOS 时仅传入归档。公开 Release 前上传相应平台的安装包、更新归档和签名，以及同一标签的 `crewvela-update.json`。已有支持更新的版本会校验签名和 GitHub 附件的 SHA-256，确认没有运行中的工作后重启。
+
 ## 实际验证
 
 - Node 全量：425 通过、1 项既有跳过，0 失败。
