@@ -1,8 +1,12 @@
 .conversation-round-metrics {
   --crm-cool: #60a5fa;
+  --crm-cool-rgb: 96, 165, 250;
+  --crm-ok-rgb: 95, 191, 119;
   --crm-glass-pill: color-mix(in srgb, var(--bg-elev) 78%, transparent);
   --crm-glass-panel: color-mix(in srgb, var(--bg-elev) 88%, var(--bg));
   --crm-tile-bg: color-mix(in srgb, var(--text) 4.8%, transparent);
+  --crm-dot-off: #484744;
+  --crm-stripe: rgba(255, 255, 255, 0.14);
   --crm-specular: rgba(255, 255, 255, 0.14);
   --crm-sheen: rgba(255, 255, 255, 0.07);
   --crm-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.13);
@@ -22,9 +26,13 @@
 :root[data-appearance-theme="sand"] .conversation-round-metrics,
 :root[data-appearance-theme="aurora"] .conversation-round-metrics {
   --crm-cool: #2563eb;
+  --crm-cool-rgb: 37, 99, 235;
+  --crm-ok-rgb: 31, 138, 66;
   --crm-glass-pill: color-mix(in srgb, var(--bg-elev) 88%, transparent);
   --crm-glass-panel: color-mix(in srgb, var(--bg-elev) 92%, transparent);
   --crm-tile-bg: color-mix(in srgb, var(--text) 4.2%, transparent);
+  --crm-dot-off: #c9c8c3;
+  --crm-stripe: rgba(20, 20, 19, 0.12);
   --crm-specular: rgba(255, 255, 255, 0.92);
   --crm-sheen: rgba(20, 20, 19, 0.04);
   --crm-shadow-pill: 0 2px 8px rgba(20, 20, 19, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.95);
@@ -45,12 +53,13 @@
   min-height: 26px;
 }
 
+/* ── Collapsed Traffic-Light Glass Pill ── */
 .conversation-round-metrics-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   height: 26px;
-  padding: 0 10px 0 4px;
+  padding: 0 10px 0 9px;
   border: 1px solid color-mix(in srgb, var(--border-strong) 55%, var(--border));
   border-radius: 999px;
   background: var(--crm-glass-pill);
@@ -85,20 +94,107 @@
   transform: scale(0.975);
 }
 
-.crm-ring-canvas {
-  display: block;
+/* ── macOS Optical Traffic-Light LEDs ── */
+.crm-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
 }
 
-/* ── macOS Frosted Glass Dial Panel ── */
+.crm-light {
+  position: relative;
+  display: inline-block;
+  width: 7.5px;
+  height: 7.5px;
+  border-radius: 50%;
+  flex: none;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms ease,
+    background 260ms ease,
+    opacity 200ms ease;
+}
+
+.crm-light.is-sm {
+  width: 6px;
+  height: 6px;
+}
+
+.crm-light::after {
+  content: "";
+  position: absolute;
+  top: 1.3px;
+  left: 1.7px;
+  width: 2.8px;
+  height: 1.8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.78);
+  filter: blur(0.25px);
+}
+
+.crm-light.is-sm::after {
+  top: 1px;
+  left: 1.3px;
+  width: 2.2px;
+  height: 1.4px;
+}
+
+.crm-lights.is-interactive .crm-light {
+  cursor: pointer;
+}
+
+.crm-lights.is-interactive .crm-light:hover {
+  transform: scale(1.28);
+}
+
+.conversation-round-metrics-toggle:hover .crm-light.is-off {
+  opacity: 0.85;
+}
+
+.crm-light.is-off {
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--crm-dot-off) 76%, #ffffff 24%), var(--crm-dot-off));
+  box-shadow: inset 0 1px 1.4px rgba(0, 0, 0, 0.3);
+  opacity: 0.66;
+}
+
+.crm-light.is-off::after {
+  opacity: 0.22;
+}
+
+.crm-light.is-green {
+  background: radial-gradient(circle at 35% 30%, #b5f8c7, #34c759 60%, #1c8538);
+  box-shadow: 0 0 8px rgba(52, 199, 89, 0.68), inset 0 -1px 1.4px rgba(0, 0, 0, 0.25);
+}
+
+.crm-light.is-amber {
+  background: radial-gradient(circle at 35% 30%, #ffeaab, #febc2e 60%, #b37406);
+  box-shadow: 0 0 8px rgba(254, 188, 46, 0.68), inset 0 -1px 1.4px rgba(0, 0, 0, 0.25);
+}
+
+.crm-light.is-red {
+  background: radial-gradient(circle at 35% 30%, #ffb9b4, #ff5f57 60%, #b42821);
+  box-shadow: 0 0 9px rgba(255, 95, 87, 0.74), inset 0 -1px 1.4px rgba(0, 0, 0, 0.25);
+}
+
+.crm-light.is-pulse {
+  animation: crm-dot-pulse 1.45s ease-in-out infinite;
+}
+
+@keyframes crm-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.2); opacity: 1; }
+}
+
+/* ── Expanded macOS Frosted Micro-Card ── */
 .crm-panel {
   position: relative;
-  width: min(352px, 100%);
+  width: min(344px, 100%);
   max-width: 100%;
   margin-top: 8px;
   padding: 11px 12px 12px;
   border: 1px solid color-mix(in srgb, var(--border-strong) 72%, var(--border));
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--crm-glass-panel);
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
@@ -144,22 +240,39 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 7px;
-  margin-bottom: 9px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.crm-panel-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .crm-panel-title {
   color: var(--text);
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 160ms ease;
+}
+
+.crm-panel-title.is-caption {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .crm-panel-tools {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  flex: none;
 }
 
 .crm-icon-btn {
@@ -232,156 +345,234 @@
   transform: translateY(0) scale(1);
 }
 
-/* ── Dial + Readout Matrix ── */
-.crm-dial-row {
+.crm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* ── Optical Token Spectrum Bar ── */
+.crm-spectrum-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.crm-spectrum-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.crm-spectrum-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.crm-spectrum-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.crm-spectrum-legend i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.crm-spectrum-legend i.is-ok { background: var(--success); }
+.crm-spectrum-legend i.is-accent { background: var(--accent); }
+.crm-spectrum-legend i.is-cool { background: var(--crm-cool); }
+.crm-spectrum-legend i.is-unknown {
+  width: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background-image: repeating-linear-gradient(-55deg, var(--crm-stripe) 0 2px, transparent 2px 5px);
+}
+
+.crm-spectrum-stat {
+  flex: none;
+  color: var(--text-faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-spectrum-track {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  padding: 0.5px;
+  border-radius: 999px;
+  background: var(--crm-tile-bg);
+  overflow: hidden;
+}
+
+.crm-seg {
+  display: block;
+  height: 100%;
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crm-seg:first-child {
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+}
+
+.crm-seg:last-child {
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+}
+
+.crm-seg.is-ok {
+  background: linear-gradient(90deg, var(--success), color-mix(in srgb, var(--success) 72%, #b5f8c7));
+  box-shadow: 0 0 8px rgba(var(--crm-ok-rgb), 0.45);
+}
+
+.crm-seg.is-accent {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 75%, #ffbe9f));
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.36);
+}
+
+.crm-seg.is-cool {
+  background: linear-gradient(90deg, var(--crm-cool), color-mix(in srgb, var(--crm-cool) 75%, #bae6fd));
+  box-shadow: 0 0 8px rgba(var(--crm-cool-rgb), 0.42);
+}
+
+.crm-seg.is-unknown {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    var(--crm-stripe) 0px,
+    var(--crm-stripe) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+  background-size: 20px 20px;
+  animation: crm-stripe-flow 1.5s linear infinite;
+}
+
+@keyframes crm-stripe-flow {
+  from { background-position: 0 0; }
+  to { background-position: 20px 0; }
+}
+
+/* ── Compact 2 + 3 Telemetry Grid (Single Semantic <dl>) ── */
+.conversation-round-metric-values {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.crm-metric-pill {
+  grid-column: span 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 999px;
+  background: var(--crm-tile-bg);
   min-width: 0;
 }
 
-.crm-dial-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
+.crm-metric-pill.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 46%, var(--border));
+  background: color-mix(in srgb, var(--warn) 13%, transparent);
 }
 
-.crm-dial-center {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  pointer-events: none;
+.crm-metric-pill dt {
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-.crm-dial-center strong {
+.crm-metric-pill dd {
+  margin: 0;
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 1.05;
 }
 
-.crm-dial-center strong.is-warn {
+.crm-metric-pill.is-warn dt,
+.crm-metric-pill.is-warn dd {
   color: var(--warn);
 }
 
-.crm-dial-center strong.is-danger {
-  color: var(--danger);
-}
-
-.crm-dial-center span {
-  margin-top: 2px;
-  color: var(--text-faint);
-  font-size: 9.5px;
-  line-height: 1.1;
-}
-
-.crm-metrics-col {
-  flex: 1;
+.crm-metric-tile {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 10px;
+  background: var(--crm-tile-bg);
   min-width: 0;
 }
 
-.crm-scope-caption {
-  padding-bottom: 5px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  color: var(--text-faint);
-  font-size: 10.5px;
-  font-weight: 500;
+.crm-metric-tile dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.crm-scope-caption.is-task {
-  color: var(--accent);
+.crm-bar-dot {
+  width: 3px;
+  height: 9px;
+  border-radius: 999px;
+  flex: none;
 }
 
-.conversation-round-metric-values {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-}
+.crm-bar-dot.is-accent { background: var(--accent); }
+.crm-bar-dot.is-ok { background: var(--success); }
+.crm-bar-dot.is-cool { background: var(--crm-cool); }
+.crm-bar-dot.is-dim { opacity: 0.35; }
 
-.conversation-round-metric-values > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.conversation-round-metric-values dt {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.conversation-round-metric-values dd {
+.crm-metric-tile dd {
   margin: 0;
   color: var(--text);
   font-family: var(--mono-font);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1.25;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.conversation-round-metric-values dd.is-unknown {
+.crm-metric-tile dd.is-unknown {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 0 5px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 5px;
   color: var(--text-faint);
   font-family: inherit;
+  font-size: 10.5px;
   font-weight: 400;
+  line-height: 1.45;
 }
 
-.conversation-round-metric-values > div.is-warn dt,
-.conversation-round-metric-values > div.is-warn dd {
-  color: var(--warn);
-}
-
-.crm-legend-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-  background: color-mix(in srgb, var(--text-dim) 42%, transparent);
-}
-
-.crm-legend-dot.is-accent {
-  background: var(--accent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent);
-}
-
-.crm-legend-dot.is-ok {
-  background: var(--success);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 70%, transparent);
-}
-
-.crm-legend-dot.is-cool {
-  background: var(--crm-cool);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--crm-cool) 70%, transparent);
-}
-
-.crm-legend-dot.is-warn {
-  background: var(--warn);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 70%, transparent);
-}
-
-/* ── Linked Per-Task Disclosure ── */
+/* ── Per-Task Compact Accordion ── */
 .conversation-round-metric-tasks {
-  margin-top: 9px;
   padding-top: 8px;
   border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
 }
@@ -435,7 +626,7 @@
 .conversation-round-metric-tasks ul {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   margin: 7px 0 0;
   padding: 0;
   list-style: none;
@@ -443,22 +634,25 @@
 
 .conversation-round-metric-tasks li {
   display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 10px;
+  background: var(--crm-tile-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.conversation-round-metric-tasks li:hover {
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--border));
+}
+
+.crm-task-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  cursor: default;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.conversation-round-metric-tasks li:hover,
-.conversation-round-metric-tasks li:focus-visible,
-.conversation-round-metric-tasks li.is-active {
-  border-color: color-mix(in srgb, var(--border-strong) 70%, transparent);
-  background: var(--crm-tile-bg);
+  min-width: 0;
 }
 
 .crm-task-main {
@@ -469,57 +663,65 @@
   flex: 1;
 }
 
-.crm-task-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-  border: 1.5px solid var(--text-faint);
-  background: transparent;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.crm-task-dot.is-ok {
-  border-color: var(--success);
-}
-
-.crm-task-dot.is-warn {
-  border-color: var(--warn);
-}
-
-.conversation-round-metric-tasks li.is-active .crm-task-dot {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
 .crm-task-title {
   display: block;
   min-width: 0;
   color: var(--text);
   font-size: 11px;
-  font-weight: 450;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.crm-task-summary {
+.crm-task-runs {
   flex: none;
+  color: var(--text-faint);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-task-runs.is-warn {
+  color: var(--warn);
+}
+
+.crm-task-tokens {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-left: 12px;
   color: var(--text-dim);
   font-family: var(--mono-font);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.crm-task-summary.is-unknown {
+.crm-task-tokens b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.crm-task-tokens b.is-ok {
+  color: var(--success);
+}
+
+.crm-task-tokens b.is-cool {
+  color: var(--crm-cool);
+}
+
+.crm-task-tokens.is-unknown {
   color: var(--text-faint);
   font-family: inherit;
 }
 
 /* ── Unstarted Members, Loading & Error ── */
 .crm-unstarted {
-  margin: 8px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
   padding: 5px 8px;
   border-radius: 8px;
   background: var(--crm-tile-bg);
@@ -528,28 +730,39 @@
   line-height: 1.45;
 }
 
-.crm-error-body {
-  flex: 1;
-  min-width: 0;
+.crm-unstarted-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-faint);
 }
 
 .crm-error-body p {
-  margin: 0;
+  margin: 2px 0;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger);
   font-size: 11.5px;
   line-height: 1.5;
 }
 
-.crm-loading-col {
+.crm-loading {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  flex: 1;
-  min-width: 0;
+  gap: 8px;
 }
 
-.crm-loading-col p {
-  margin: 2px 0 0;
+.crm-loading-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.crm-loading p {
+  margin: 0;
   color: var(--text-faint);
   font-size: 11px;
 }
@@ -557,15 +770,19 @@
 .crm-shimmer {
   position: relative;
   display: block;
-  height: 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--crm-tile-bg);
   overflow: hidden;
 }
 
-.crm-shimmer.w-70 { width: 68%; }
-.crm-shimmer.w-85 { width: 84%; }
-.crm-shimmer.w-100 { width: 100%; }
+.crm-shimmer.is-bar {
+  height: 7px;
+  border-radius: 999px;
+}
+
+.crm-shimmer.is-tile {
+  height: 34px;
+}
 
 .crm-shimmer::after {
   content: "";
@@ -585,13 +802,15 @@
   .crm-panel {
     padding: 10px;
   }
-  .crm-dial-row {
-    gap: 10px;
+  .crm-metric-tile {
+    padding: 5px 6px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .crm-panel,
+  .crm-light.is-pulse,
+  .crm-seg.is-unknown,
   .crm-icon-btn.is-spinning svg,
   .crm-shimmer::after {
     animation: none;

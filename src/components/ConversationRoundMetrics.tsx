@@ -23,45 +23,25 @@ interface Report {
   unstartedMembers: string[];
 }
 
-interface OrbitalState {
-  target: [number, number, number];
-  dashed: [boolean, boolean, boolean];
-  idle: boolean;
-  loading: boolean;
-  error: boolean;
-}
-
-interface CanvasPalette {
-  accent: string;
-  ok: string;
-  cool: string;
-  danger: string;
-  track: string;
-  idleRing: string;
-  dim: string;
-}
-
-function readCanvasPalette(el: HTMLElement | null): CanvasPalette {
-  const root = document.documentElement;
-  const style = getComputedStyle(el ?? root);
-  const rootStyle = getComputedStyle(root);
-  const pick = (name: string, fallback: string) =>
-    style.getPropertyValue(name).trim() || rootStyle.getPropertyValue(name).trim() || fallback;
-  const isLight = root.getAttribute("data-theme") === "light" || rootStyle.colorScheme === "light";
-  return {
-    accent: pick("--accent", isLight ? "#ad5231" : "#d97757"),
-    ok: pick("--success", isLight ? "#1f8a42" : "#5fbf77"),
-    cool: pick("--crm-cool", isLight ? "#2563eb" : "#60a5fa"),
-    danger: pick("--danger", isLight ? "#c83a3a" : "#e66767"),
-    track: isLight ? "rgba(20, 20, 19, 0.095)" : "rgba(255, 255, 255, 0.095)",
-    idleRing: isLight ? "rgba(20, 20, 19, 0.28)" : "rgba(255, 255, 255, 0.28)",
-    dim: pick("--text-dim", isLight ? "#5e5d59" : "#a3a19a"),
-  };
+type LightTone = "off" | "green" | "amber" | "red";
+interface LightSpec {
+  tone: LightTone;
+  pulse?: boolean;
+  hint: string;
 }
 
 function summarizeReport(report: Report | undefined) {
   if (!report) {
-    return { knownTasks: 0, totalTasks: 0, hasUnknown: false, repeats: 0, cacheRate: null as number | null, knownIn: 0, knownCache: 0, knownOut: 0 };
+    return {
+      knownTasks: 0,
+      totalTasks: 0,
+      hasUnknown: false,
+      repeats: 0,
+      cacheRate: null as number | null,
+      knownIn: 0,
+      knownCache: 0,
+      knownOut: 0,
+    };
   }
   const repeats = report.totals.repeatDispatches ?? 0;
   let knownTasks = 0;
@@ -82,50 +62,15 @@ function summarizeReport(report: Report | undefined) {
   const baseIn = t.inputTotal ?? knownIn;
   const baseCache = t.cacheRead ?? knownCache;
   const cacheRate = baseIn > 0 ? Math.round((baseCache / baseIn) * 100) : null;
-  return { knownTasks, totalTasks: report.tasks.length, hasUnknown, repeats, cacheRate, knownIn, knownCache, knownOut };
-}
-
-function computeOrbitalState(
-  report: Report | undefined,
-  focusTask: TaskMetrics | null,
-  summary: ReturnType<typeof summarizeReport>,
-  idle: boolean,
-  loading: boolean,
-  error: boolean,
-): OrbitalState {
-  if (idle || !report) {
-    return { target: [0.24, 0.24, 0.24], dashed: [true, true, true], idle, loading, error };
-  }
-  const metrics = focusTask ? focusTask.metrics : report.totals;
-  const tk = metrics.tokens;
-  const inputMissing = tk.inputTotal == null;
-
-  if (inputMissing && !focusTask) {
-    const knownRatio = summary.totalTasks > 0 ? summary.knownTasks / summary.totalTasks : 0.3;
-    const cacheRatio = summary.knownIn > 0 ? summary.knownCache / summary.knownIn : 0.24;
-    const outRatio = summary.knownIn > 0 ? Math.min(0.86, (summary.knownOut / summary.knownIn) * 5.5) : 0.18;
-    return {
-      target: [Math.max(0.32, knownRatio), Math.max(0.22, cacheRatio), Math.max(0.16, outRatio)],
-      dashed: [true, true, true],
-      idle: false,
-      loading: false,
-      error: false,
-    };
-  }
-  if (inputMissing && focusTask) {
-    return { target: [0.36, 0.36, 0.36], dashed: [true, true, true], idle: false, loading: false, error: false };
-  }
-
-  const inputTotal = tk.inputTotal ?? 0;
-  const inNorm = Math.min(0.94, Math.max(0.22, Math.log10(Math.max(100, inputTotal)) / 5.9));
-  const cacheNorm = inputTotal > 0 ? Math.min(0.94, Math.max(0.08, (tk.cacheRead ?? 0) / inputTotal)) : 0.08;
-  const outNorm = inputTotal > 0 ? Math.min(0.92, Math.max(0.12, ((tk.output ?? 0) / inputTotal) * 5.8)) : 0.12;
   return {
-    target: [inNorm, cacheNorm, outNorm],
-    dashed: [false, tk.cacheRead == null, tk.output == null],
-    idle: false,
-    loading: false,
-    error: false,
+    knownTasks,
+    totalTasks: report.tasks.length,
+    hasUnknown,
+    repeats,
+    cacheRate,
+    knownIn,
+    knownCache,
+    knownOut,
   };
 }
 
@@ -136,184 +81,52 @@ function formatCompact(value: Count, unknownText: string): string {
   return String(value);
 }
 
-function OrbitalRingCanvas({
-  size,
-  strokeWidth,
-  gap,
-  orbital,
-  animate,
-}: {
-  size: number;
-  strokeWidth: number;
-  gap: number;
-  orbital: OrbitalState;
-  animate: boolean;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const currRef = useRef<[number, number, number]>([0.08, 0.08, 0.08]);
-  const orbitalRef = useRef(orbital);
-  orbitalRef.current = orbital;
+function computeSpectrum(report: Report, summary: ReturnType<typeof summarizeReport>) {
+  const totals = report.totals.tokens;
+  const knownIn = totals.inputTotal ?? summary.knownIn;
+  const knownCache = totals.cacheRead ?? summary.knownCache;
+  const knownOut = totals.output ?? summary.knownOut;
+  const freshIn = Math.max(0, knownIn - knownCache);
+  const totalKnown = freshIn + knownCache + knownOut;
 
-  const [themeVersion, setThemeVersion] = useState(0);
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => setThemeVersion(v => v + 1));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme", "data-appearance-theme", "data-appearance-accent"],
-    });
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const palette = readCanvasPalette(canvas);
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pw = Math.round(size * dpr);
-    const ph = Math.round(size * dpr);
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw;
-      canvas.height = ph;
-    }
-
-    let rafId = 0;
-    let disposed = false;
-
-    const draw = (nowMs: number) => {
-      if (disposed) return;
-      const t = nowMs * 0.001;
-      const st = orbitalRef.current;
-      const curr = currRef.current;
-
-      let moving = false;
-      for (let i = 0; i < 3; i++) {
-        if (reducedMotion || !animate) {
-          curr[i] = st.target[i];
-        } else {
-          const delta = st.target[i] - curr[i];
-          curr[i] += delta * 0.16;
-          if (Math.abs(delta) > 0.002) moving = true;
-          else curr[i] = st.target[i];
-        }
-      }
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, size, size);
-
-      const cx = size / 2;
-      const cy = size / 2;
-      const baseR = size / 2 - strokeWidth * 1.1;
-
-      if (st.idle) {
-        const breath = animate && !reducedMotion ? 0.56 + 0.24 * Math.sin(t * 2.2) : 0.72;
-        const spin = animate && !reducedMotion ? t * 0.85 : 0;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(2, baseR - 0.8), 0, Math.PI * 2);
-        ctx.strokeStyle = palette.idleRing;
-        ctx.lineWidth = strokeWidth;
-        ctx.globalAlpha = breath;
-        ctx.stroke();
-
-        const innerR = baseR - 0.8 - strokeWidth - gap;
-        if (innerR > 1.5) {
-          ctx.beginPath();
-          ctx.arc(cx, cy, innerR, -Math.PI / 2 + spin, Math.PI * 0.5 + spin);
-          ctx.strokeStyle = palette.dim;
-          ctx.lineWidth = strokeWidth * 0.85;
-          ctx.lineCap = "round";
-          ctx.globalAlpha = 0.62;
-          ctx.stroke();
-        }
-        ctx.restore();
-      } else {
-        const colors = st.error ? [palette.danger, palette.danger, palette.danger] : [palette.accent, palette.ok, palette.cool];
-        for (let i = 0; i < 3; i++) {
-          const r = baseR - i * (strokeWidth + gap);
-          if (r < 2) continue;
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.strokeStyle = palette.track;
-          ctx.lineWidth = strokeWidth;
-          ctx.stroke();
-          ctx.restore();
-
-          ctx.save();
-          const continuousSpin = animate && !reducedMotion;
-          const startAngle = -Math.PI / 2 + (
-            st.loading && continuousSpin ? t * (1.85 + i * 0.45)
-              : st.dashed[i] && continuousSpin ? t * (0.28 + i * 0.08)
-                : 0
-          );
-          const sweep = st.loading
-            ? Math.PI * (0.58 + (continuousSpin ? 0.24 * Math.sin(t * 2.5 + i) : 0))
-            : Math.max(0.08, curr[i]) * Math.PI * 1.92;
-
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, startAngle, startAngle + sweep);
-          ctx.strokeStyle = colors[i];
-          ctx.lineWidth = strokeWidth;
-          ctx.lineCap = "round";
-          if (st.dashed[i] && !st.loading) {
-            ctx.setLineDash([Math.max(2.4, strokeWidth * 1.05), Math.max(2.8, strokeWidth * 1.3)]);
-          }
-          ctx.shadowColor = colors[i];
-          ctx.shadowBlur = size > 40 ? 8 : 3.5;
-          ctx.stroke();
-
-          if (size > 40 && !st.dashed[i] && !st.loading) {
-            const endAngle = startAngle + sweep;
-            ctx.beginPath();
-            ctx.arc(cx + Math.cos(endAngle) * r, cy + Math.sin(endAngle) * r, strokeWidth * 0.4, 0, Math.PI * 2);
-            ctx.fillStyle = "#ffffff";
-            ctx.globalAlpha = 0.88;
-            ctx.fill();
-          }
-          ctx.restore();
-        }
-      }
-
-      const needsContinuous = animate && !reducedMotion && (
-        moving || st.loading || st.idle || st.dashed.some(Boolean)
-      );
-      if (needsContinuous) {
-        rafId = requestAnimationFrame(draw);
-      }
-    };
-
-    rafId = requestAnimationFrame(draw);
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-    };
-  }, [animate, gap, orbital, size, strokeWidth, themeVersion]);
-
-  return <canvas ref={canvasRef} width={size} height={size} style={{ width: size, height: size }} className="crm-ring-canvas" aria-hidden="true" />;
+  const missingTasks = Math.max(0, summary.totalTasks - summary.knownTasks);
+  const unknownShare = summary.hasUnknown
+    ? (totalKnown === 0 ? 100 : Math.max(20, Math.min(72, Math.round((missingTasks / Math.max(1, summary.totalTasks)) * 100))))
+    : 0;
+  const available = 100 - unknownShare;
+  if (totalKnown <= 0) {
+    return { cache: 0, fresh: 0, output: 0, unknown: unknownShare };
+  }
+  const scale = available / totalKnown;
+  const cache = knownCache > 0 ? Math.max(4, Math.round(knownCache * scale)) : 0;
+  const fresh = freshIn > 0 ? Math.max(4, Math.round(freshIn * scale)) : 0;
+  const output = knownOut > 0 ? Math.max(3, available - cache - fresh) : 0;
+  return { cache, fresh, output, unknown: unknownShare };
 }
 
 function MetricValues({ metrics }: { metrics: Metrics }) {
   const t = useTranslation();
   const repeats = metrics.repeatDispatches ?? 0;
-  const fields: { label: string; value: Count; tone?: "accent" | "ok" | "cool" | "warn" }[] = [
-    { label: "实际启动", value: metrics.starts },
-    { label: "重复派发", value: metrics.repeatDispatches, tone: repeats > 0 ? "warn" : undefined },
-    { label: "输入 token", value: metrics.tokens.inputTotal, tone: "accent" },
-    { label: "缓存读取 token", value: metrics.tokens.cacheRead, tone: "ok" },
-    { label: "输出 token", value: metrics.tokens.output, tone: "cool" },
+  const fields: {
+    label: string;
+    value: Count;
+    kind: "pill" | "tile";
+    tone?: "accent" | "ok" | "cool" | "warn";
+  }[] = [
+    { label: "实际启动", value: metrics.starts, kind: "pill" },
+    { label: "重复派发", value: metrics.repeatDispatches, kind: "pill", tone: repeats > 0 ? "warn" : undefined },
+    { label: "输入 token", value: metrics.tokens.inputTotal, kind: "tile", tone: "accent" },
+    { label: "缓存读取 token", value: metrics.tokens.cacheRead, kind: "tile", tone: "ok" },
+    { label: "输出 token", value: metrics.tokens.output, kind: "tile", tone: "cool" },
   ];
   return (
     <dl className="conversation-round-metric-values">
-      {fields.map(({ label, value, tone }) => (
-        <div key={label} className={tone === "warn" ? "is-warn" : undefined}>
+      {fields.map(({ label, value, kind, tone }) => (
+        <div key={label} className={`crm-metric-${kind}${tone ? ` is-${tone}` : ""}`}>
           <dt>
-            <span className={`crm-legend-dot${tone ? ` is-${tone}` : ""}`} aria-hidden="true" />
+            {kind === "tile" && (
+              <span className={`crm-bar-dot${tone ? ` is-${tone}` : ""}${value == null ? " is-dim" : ""}`} aria-hidden="true" />
+            )}
             <span>{t(label)}</span>
           </dt>
           <dd className={value == null ? "is-unknown" : undefined}>
@@ -339,10 +152,9 @@ export function ConversationRoundMetrics({
   const t = useTranslation();
   const region = useId();
   const [expanded, setExpanded] = useState(false);
-  const [triggerHovered, setTriggerHovered] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  const [hoverTaskKey, setHoverTaskKey] = useState<string | null>(null);
+  const [lightCaption, setLightCaption] = useState<string | null>(null);
   const [result, setResult] = useState<{ key: string; report?: Report; error?: string } | null>(null);
   const spinTimer = useRef<ReturnType<typeof setTimeout>>();
 
@@ -356,7 +168,7 @@ export function ConversationRoundMetrics({
 
   useEffect(() => {
     if (!expanded) {
-      setHoverTaskKey(null);
+      setLightCaption(null);
       return;
     }
     let current = true;
@@ -375,15 +187,46 @@ export function ConversationRoundMetrics({
   const idle = !expanded && !report && !hasError;
 
   const summary = useMemo(() => summarizeReport(report), [report]);
-  const focusTask = useMemo(
-    () => (report && hoverTaskKey ? report.tasks.find(task => JSON.stringify([task.taskId, task.memberId]) === hoverTaskKey) ?? null : null),
-    [hoverTaskKey, report],
-  );
 
-  const orbital = useMemo(
-    () => computeOrbitalState(report, focusTask, summary, idle, loading, hasError),
-    [focusTask, hasError, idle, loading, report, summary],
-  );
+  const lights = useMemo<[LightSpec, LightSpec, LightSpec]>(() => {
+    if (idle) {
+      return [
+        { tone: "off", hint: t("红灯灭 · 无错误告警") },
+        { tone: "off", hint: t("黄灯灭 · 统计完整无重试") },
+        { tone: "off", hint: t("本轮用量") },
+      ];
+    }
+    if (loading) {
+      return [
+        { tone: "off", hint: t("红灯灭 · 无错误告警") },
+        { tone: "amber", pulse: true, hint: t("正在读取用量…") },
+        { tone: "green", pulse: true, hint: t("正在读取用量…") },
+      ];
+    }
+    if (hasError) {
+      return [
+        { tone: "red", pulse: true, hint: t("红灯 · 读取失败") },
+        { tone: "off", hint: t("黄灯灭 · 统计完整无重试") },
+        { tone: "off", hint: t("未获取到用量") },
+      ];
+    }
+    const missingCount = Math.max(0, summary.totalTasks - summary.knownTasks);
+    const red: LightSpec = summary.repeats >= 2
+      ? { tone: "red", hint: t("红灯 · 重复派发 {count} 次", { count: summary.repeats }) }
+      : { tone: "off", hint: t("红灯灭 · 无错误告警") };
+    const amber: LightSpec = summary.repeats > 0
+      ? { tone: "amber", pulse: true, hint: t("黄灯 · 含 {count} 次重试派发", { count: summary.repeats }) }
+      : summary.hasUnknown
+        ? { tone: "amber", hint: t("黄灯 · {count} 项任务未上报", { count: missingCount || 1 }) }
+        : { tone: "off", hint: t("黄灯灭 · 统计完整无重试") };
+    const green: LightSpec = {
+      tone: "green",
+      hint: t("绿灯 · 实际启动 {count} 次", { count: report?.totals.starts ?? 0 }),
+    };
+    return [red, amber, green];
+  }, [hasError, idle, loading, report?.totals.starts, summary.hasUnknown, summary.knownTasks, summary.repeats, summary.totalTasks, t]);
+
+  const spectrum = useMemo(() => (report ? computeSpectrum(report, summary) : null), [report, summary]);
 
   const handleRefresh = useCallback(() => {
     setSpinning(true);
@@ -398,24 +241,6 @@ export function ConversationRoundMetrics({
     event.currentTarget.style.setProperty("--crm-my", `${event.clientY - rect.top}px`);
   }, []);
 
-  const activeMetrics = focusTask ? focusTask.metrics : report?.totals;
-  const centerDisplay = useMemo(() => {
-    if (loading) return { top: "…", sub: t("读取"), warn: false };
-    if (hasError) return { top: "!", sub: t("异常"), warn: true };
-    if (focusTask) {
-      const m = focusTask.metrics;
-      if ((m.repeatDispatches ?? 0) > 0) return { top: `${m.repeatDispatches}×`, sub: t("重复派发"), warn: true };
-      if (m.tokens.inputTotal == null) return { top: t("未知"), sub: t("未上报"), warn: false };
-      const pct = m.tokens.inputTotal > 0 ? Math.round(((m.tokens.cacheRead ?? 0) / m.tokens.inputTotal) * 100) : 0;
-      return { top: `${pct}%`, sub: t("缓存命中"), warn: false };
-    }
-    if (!report) return { top: "—", sub: "", warn: false };
-    if (summary.repeats > 0) return { top: `${summary.repeats}×`, sub: t("重复派发"), warn: true };
-    if (summary.hasUnknown) return { top: `${summary.knownTasks}/${summary.totalTasks}`, sub: t("已上报"), warn: false };
-    if (summary.cacheRate != null) return { top: `${summary.cacheRate}%`, sub: t("缓存命中"), warn: false };
-    return { top: `${report.totals.starts ?? 0}×`, sub: t("实际启动"), warn: false };
-  }, [focusTask, hasError, loading, report, summary, t]);
-
   return (
     <div className="conversation-round-metrics">
       <div className="crm-action-bar">
@@ -425,16 +250,15 @@ export function ConversationRoundMetrics({
           aria-expanded={expanded}
           aria-controls={region}
           onClick={() => setExpanded(value => !value)}
-          onMouseEnter={() => setTriggerHovered(true)}
-          onMouseLeave={() => setTriggerHovered(false)}
         >
-          <OrbitalRingCanvas
-            size={18}
-            strokeWidth={1.9}
-            gap={1.0}
-            orbital={orbital}
-            animate={triggerHovered || expanded}
-          />
+          <span className="crm-lights" aria-hidden="true">
+            {lights.map((light, idx) => (
+              <span
+                key={idx}
+                className={`crm-light is-${light.tone}${light.pulse ? " is-pulse" : ""}`}
+              />
+            ))}
+          </span>
           <span>{t("本轮用量")}</span>
         </button>
         {trailingActions}
@@ -448,7 +272,21 @@ export function ConversationRoundMetrics({
           onPointerMove={handlePanelPointerMove}
         >
           <header className="crm-panel-header">
-            <span className="crm-panel-title">{t("本轮用量")}</span>
+            <div className="crm-panel-heading">
+              <span className="crm-lights is-interactive" onMouseLeave={() => setLightCaption(null)}>
+                {lights.map((light, idx) => (
+                  <span
+                    key={idx}
+                    className={`crm-light is-${light.tone}${light.pulse ? " is-pulse" : ""}`}
+                    title={light.hint}
+                    onMouseEnter={() => setLightCaption(light.hint)}
+                  />
+                ))}
+              </span>
+              <span className={`crm-panel-title${lightCaption ? " is-caption" : ""}`}>
+                {lightCaption ?? t("本轮用量")}
+              </span>
+            </div>
             <div className="crm-panel-tools">
               <span className="crm-info-wrap">
                 <button
@@ -487,35 +325,40 @@ export function ConversationRoundMetrics({
           </header>
 
           {shown?.error ? (
-            <div className="crm-dial-row is-error">
-              <div className="crm-dial-wrap">
-                <OrbitalRingCanvas size={88} strokeWidth={4.0} gap={2.4} orbital={orbital} animate />
-                <div className="crm-dial-center">
-                  <strong className="is-danger">{centerDisplay.top}</strong>
-                  <span>{centerDisplay.sub}</span>
-                </div>
-              </div>
-              <div className="crm-error-body">
-                <p role="alert">{t("无法读取本轮用量")} · {shown.error}</p>
-              </div>
+            <div className="crm-error-body">
+              <p role="alert">{t("无法读取本轮用量")} · {shown.error}</p>
             </div>
-          ) : report && activeMetrics ? (
-            <>
-              <div className="crm-dial-row">
-                <div className="crm-dial-wrap">
-                  <OrbitalRingCanvas size={94} strokeWidth={4.2} gap={2.4} orbital={orbital} animate />
-                  <div className="crm-dial-center">
-                    <strong className={centerDisplay.warn ? "is-warn" : undefined}>{centerDisplay.top}</strong>
-                    <span>{centerDisplay.sub}</span>
+          ) : report ? (
+            <div className="crm-body">
+              {spectrum && (
+                <div className="crm-spectrum-wrap">
+                  <div className="crm-spectrum-meta">
+                    <span className="crm-spectrum-legend">
+                      <span><i className="is-ok" aria-hidden="true" />{t("缓存读")}</span>
+                      <span><i className="is-accent" aria-hidden="true" />{t("新输入")}</span>
+                      <span><i className="is-cool" aria-hidden="true" />{t("输出")}</span>
+                      {summary.hasUnknown && (
+                        <span><i className="is-unknown" aria-hidden="true" />{t("未上报")}</span>
+                      )}
+                    </span>
+                    <span className="crm-spectrum-stat">
+                      {summary.hasUnknown
+                        ? `${summary.knownTasks}/${summary.totalTasks} ${t("已上报")}`
+                        : summary.cacheRate != null
+                          ? `${t("缓存命中")} ${summary.cacheRate}%`
+                          : ""}
+                    </span>
+                  </div>
+                  <div className="crm-spectrum-track" aria-hidden="true">
+                    {spectrum.cache > 0 && <span className="crm-seg is-ok" style={{ width: `${spectrum.cache}%` }} />}
+                    {spectrum.fresh > 0 && <span className="crm-seg is-accent" style={{ width: `${spectrum.fresh}%` }} />}
+                    {spectrum.output > 0 && <span className="crm-seg is-cool" style={{ width: `${spectrum.output}%` }} />}
+                    {spectrum.unknown > 0 && <span className="crm-seg is-unknown" style={{ width: `${spectrum.unknown}%` }} />}
                   </div>
                 </div>
-                <div className="crm-metrics-col">
-                  <div className={`crm-scope-caption${focusTask ? " is-task" : ""}`}>
-                    {focusTask ? `${focusTask.member} · ${t(focusTask.title)}` : t("全轮总览 · 悬停任务联动")}
-                  </div>
-                  <MetricValues metrics={activeMetrics} />
-                </div>
-              </div>
+              )}
+
+              <MetricValues metrics={report.totals} />
 
               {report.tasks.length > 0 && (
                 <details className="conversation-round-metric-tasks">
@@ -526,39 +369,36 @@ export function ConversationRoundMetrics({
                     </span>
                     <span className="crm-tasks-count">{report.tasks.length}</span>
                   </summary>
-                  <ul onMouseLeave={() => setHoverTaskKey(null)}>
+                  <ul>
                     {report.tasks.map(task => {
                       const taskKey = JSON.stringify([task.taskId, task.memberId]);
                       const tk = task.metrics.tokens;
                       const missing = tk.inputTotal == null;
                       const repeats = task.metrics.repeatDispatches ?? 0;
-                      const pct = !missing && (tk.inputTotal ?? 0) > 0
-                        ? Math.round(((tk.cacheRead ?? 0) / (tk.inputTotal ?? 1)) * 100)
-                        : null;
-                      const active = hoverTaskKey === taskKey;
+                      const tone: LightTone = repeats > 0 ? "amber" : missing ? "off" : "green";
                       const detailTitle = `${t("输入 token")} ${tk.inputTotal == null ? t("未知") : tk.inputTotal.toLocaleString()} · ${t("缓存读取 token")} ${tk.cacheRead == null ? t("未知") : tk.cacheRead.toLocaleString()} · ${t("输出 token")} ${tk.output == null ? t("未知") : tk.output.toLocaleString()}`;
                       return (
-                        <li
-                          key={taskKey}
-                          className={active ? "is-active" : undefined}
-                          title={detailTitle}
-                          tabIndex={0}
-                          onMouseEnter={() => setHoverTaskKey(taskKey)}
-                          onFocus={() => setHoverTaskKey(taskKey)}
-                          onBlur={() => setHoverTaskKey(current => (current === taskKey ? null : current))}
-                        >
-                          <span className="crm-task-main">
-                            <span
-                              className={`crm-task-dot${repeats > 0 ? " is-warn" : missing ? " is-missing" : " is-ok"}`}
-                              aria-hidden="true"
-                            />
-                            <strong className="crm-task-title">{task.member} · {t(task.title)}</strong>
-                          </span>
-                          <span className={`crm-task-summary${missing ? " is-unknown" : ""}`}>
-                            {missing
-                              ? t("未知")
-                              : `${formatCompact(tk.inputTotal, t("未知"))}${pct != null ? ` · ${pct}%` : ""}`}
-                          </span>
+                        <li key={taskKey} title={detailTitle}>
+                          <div className="crm-task-top">
+                            <span className="crm-task-main">
+                              <span className={`crm-light is-sm is-${tone}`} aria-hidden="true" />
+                              <strong className="crm-task-title">{task.member} · {t(task.title)}</strong>
+                            </span>
+                            <span className={`crm-task-runs${repeats > 0 ? " is-warn" : ""}`}>
+                              {task.metrics.starts ?? 0}×{repeats > 0 ? ` / ${repeats}↻` : ""}
+                            </span>
+                          </div>
+                          <div className={`crm-task-tokens${missing ? " is-unknown" : ""}`}>
+                            {missing ? (
+                              <span>{t("未上报")} · {t("未知")}</span>
+                            ) : (
+                              <>
+                                <span>{t("新输入") === "Fresh" ? "In" : "入"} <b>{formatCompact(tk.inputTotal, t("未知"))}</b></span>
+                                <span>{t("缓存读") === "Cache" ? "Cache" : "缓"} <b className="is-ok">{formatCompact(tk.cacheRead, t("未知"))}</b></span>
+                                <span>{t("输出") === "Output" ? "Out" : "出"} <b className="is-cool">{formatCompact(tk.output, t("未知"))}</b></span>
+                              </>
+                            )}
+                          </div>
                         </li>
                       );
                     })}
@@ -567,24 +407,21 @@ export function ConversationRoundMetrics({
               )}
 
               {report.unstartedMembers.length > 0 && (
-                <p className="crm-unstarted">{t("本轮未启动的成员")} · {report.unstartedMembers.join("、")}</p>
+                <p className="crm-unstarted">
+                  <span className="crm-unstarted-dot" aria-hidden="true" />
+                  <span>{t("本轮未启动的成员")} · {report.unstartedMembers.join("、")}</span>
+                </p>
               )}
-            </>
+            </div>
           ) : (
-            <div className="crm-dial-row is-loading">
-              <div className="crm-dial-wrap">
-                <OrbitalRingCanvas size={88} strokeWidth={4.0} gap={2.4} orbital={orbital} animate />
-                <div className="crm-dial-center">
-                  <strong>{centerDisplay.top}</strong>
-                  <span>{centerDisplay.sub}</span>
-                </div>
+            <div className="crm-loading">
+              <span className="crm-shimmer is-bar" aria-hidden="true" />
+              <div className="crm-loading-grid" aria-hidden="true">
+                <span className="crm-shimmer is-tile" />
+                <span className="crm-shimmer is-tile" />
+                <span className="crm-shimmer is-tile" />
               </div>
-              <div className="crm-loading-col">
-                <span className="crm-shimmer w-70" aria-hidden="true" />
-                <span className="crm-shimmer w-100" aria-hidden="true" />
-                <span className="crm-shimmer w-85" aria-hidden="true" />
-                <p role="status">{t("正在读取用量…")}</p>
-              </div>
+              <p role="status">{t("正在读取用量…")}</p>
             </div>
           )}
         </section>
