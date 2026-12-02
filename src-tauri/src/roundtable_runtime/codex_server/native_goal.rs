@@ -38,10 +38,12 @@ pub(super) fn run(
         cancelled,
     )?;
     client.notify("initialized", json!({}))?;
+    let (policy, sandbox, _, reviewer) = codex_policy(live, false);
     let mut config = json!({
         "cwd": runtime::external_command_path(cwd),
-        "approvalPolicy":"on-request", "sandbox":"workspace-write",
+        "approvalPolicy":policy, "sandbox":sandbox,
     });
+    if let Some(reviewer) = reviewer { config["approvalsReviewer"] = json!(reviewer); }
     if let Some(model) = &selection.model {
         config["model"] = json!(model);
     }
@@ -92,6 +94,7 @@ pub(super) fn run(
         );
     }
 
+    let expected = config.clone();
     let thread = client.request(
         if prior.is_some() {
             "thread/resume"
@@ -101,6 +104,7 @@ pub(super) fn run(
         config,
         cancelled,
     )?;
+    confirm_codex_policy(&expected, &thread)?;
     let id = session_id(&thread["thread"]["id"]).context("Codex 未返回目标会话 ID")?;
     ensure!(
         prior.as_ref().is_none_or(|prior| *prior == id),

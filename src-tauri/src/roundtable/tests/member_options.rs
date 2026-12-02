@@ -339,6 +339,7 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             model: Some("gpt-5".into()),
             reasoning: Some("high".into()),
             skills: Vec::new(),
+            permission: None,
         },
     );
     next.per_agent.insert(
@@ -347,6 +348,7 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             model: Some("sonnet".into()),
             reasoning: Some("medium".into()),
             skills: Vec::new(),
+            permission: None,
         },
     );
     next.per_agent.insert(

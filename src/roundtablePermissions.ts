@@ -1,0 +1,45 @@
+import { useSyncExternalStore } from "react";
+import type { RoundtableAgent } from "./roundtableModel";
+
+export const permissionChoices = {
+  codex: ["codex_ask", "codex_auto_review", "codex_full"],
+  antigravity: ["antigravity_review", "antigravity_default", "antigravity_auto", "antigravity_turbo"],
+  deepseek_harness: ["deepseek_read_only", "deepseek_workspace", "deepseek_full", "deepseek_auto_review"],
+  claude_code: ["claude_manual", "claude_accept_edits", "claude_plan", "claude_auto", "claude_yolo"],
+} as const;
+export type ChatPermission = typeof permissionChoices[RoundtableAgent][number];
+export type ChatPermissions = Partial<Record<RoundtableAgent, ChatPermission>>;
+
+const values = new Map<string, ChatPermissions>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+const storageKey = (key: string) => "crewvela-chat-permissions:v1:" + key;
+
+function getPermissions(key: string): ChatPermissions {
+  const existing = values.get(key);
+  if (existing) return existing;
+  const choices: ChatPermissions = {};
+  try {
+    const stored: ChatPermissions = JSON.parse(localStorage.getItem(storageKey(key)) ?? "{}");
+    for (const agent of Object.keys(permissionChoices) as RoundtableAgent[]) {
+      const choice = stored[agent];
+      if (choice && (permissionChoices[agent] as readonly ChatPermission[]).includes(choice)) choices[agent] = choice;
+    }
+  } catch { /* Use the default when preferences are unavailable. */ }
+  values.set(key, choices);
+  return choices;
+}
+
+export function updateChatPermissions(key: string, choices: ChatPermissions) {
+  values.set(key, choices);
+  try { localStorage.setItem(storageKey(key), JSON.stringify(choices)); }
+  catch { /* The choice still takes effect in this window. */ }
+  for (const listener of listeners) listener();
+}
+
+export function useChatPermissions(key: string) {
+  return useSyncExternalStore(subscribe, () => getPermissions(key));
+}

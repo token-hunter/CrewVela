@@ -1,4 +1,5 @@
 import type { ChatTurnChanges } from "./types";
+import type { ChatPermission } from "./roundtablePermissions";
 import type { ProjectMemoryRecall, ProjectMemoryReference, ProjectMemorySelection, ProjectMemorySnapshot } from "./projectMemory";
 
 export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness"] as const;
@@ -61,7 +62,7 @@ interface AgentModelSelection {
 }
 
 type RoundtableAgentDraft = AgentModelSelection & { skills?: Pick<RoundtableSkill, "id" | "name">[] };
-type RoundtableAgentOptions = Partial<Record<RoundtableAgent, AgentModelSelection & { skills?: string[] }>>;
+type RoundtableAgentOptions = Partial<Record<RoundtableAgent, AgentModelSelection & { skills?: string[]; permission?: ChatPermission }>>;
 
 export interface RoundtableSummary {
   id: string;

@@ -198,6 +198,12 @@ impl Rpc {
         }
     }
 
+    pub(super) fn finish_explicit<T>(self, result: Result<T>) -> Result<Option<T>> {
+        let dispatched = self.dispatched;
+        self.reap()?;
+        if dispatched { result.map(Some) } else { before_native_turn(result).map(Some) }
+    }
+
     pub(super) fn reap(self) -> Result<()> {
         let Self {
             mut child,

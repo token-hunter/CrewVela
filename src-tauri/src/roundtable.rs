@@ -338,6 +338,16 @@ pub(crate) struct RoundtableTelemetry {
 struct NativeSession {
     id: String,
     last_step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    permission: Option<roundtable_runtime::permission::ChatPermission>,
+}
+
+fn same_deepseek_permission(
+    left: Option<roundtable_runtime::permission::ChatPermission>,
+    right: Option<roundtable_runtime::permission::ChatPermission>,
+) -> bool {
+    use roundtable_runtime::permission::ChatPermission::DeepseekWorkspace;
+    left.unwrap_or(DeepseekWorkspace) == right.unwrap_or(DeepseekWorkspace)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -495,11 +505,13 @@ struct AgentOptions {
     reasoning: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    permission: Option<roundtable_runtime::permission::ChatPermission>,
 }
 
 impl AgentOptions {
     fn is_empty(&self) -> bool {
-        self.model.is_none() && self.reasoning.is_none() && self.skills.is_empty()
+        self.model.is_none() && self.reasoning.is_none() && self.skills.is_empty() && self.permission.is_none()
     }
 
     fn model_selection(&self) -> Selection {
@@ -534,6 +546,10 @@ impl SendRequest {
             !options.is_empty() && steps.iter().any(|(member, _)| member == agent)
         });
         for (&agent, options) in &self.per_agent {
+            if let Some(permission) = options.permission {
+                ensure!(self.mode == Mode::Reply, "历史分工轮次沿用原有权限");
+                permission.validate(agent.kind())?;
+            }
             if agent == Agent::DeepSeekHarness {
                 ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供圆桌技能选择");
                 roundtable_runtime::deepseek_acp::validate_selection(&options.model_selection())?;
@@ -1776,6 +1792,7 @@ impl RoundtableManager {
                 return Ok(());
             };
             let live = Arc::new(LiveTurn {
+                permission: options.permission,
                 goal: execution.goal.clone().map(|initial| {
                     let manager = self.clone();
                     let thread_id = execution.thread_id.clone();
@@ -1947,13 +1964,17 @@ impl RoundtableManager {
                 Err(anyhow!("{}", roundtable_runtime::deepseek_acp::SubmissionUncertain)));
         }
         step.recalled_memory = memory::unseen_memories(&stored, &execution.round_id, &step, recalled);
-        let previous = if execution.goal.is_none() { stored.native.get(&step.agent) } else { None };
         let options = stored
             .round(&execution.round_id)?
             .per_agent
             .get(&step.agent)
             .cloned()
             .unwrap_or_default();
+        let previous = if execution.goal.is_none() {
+            stored.native.get(&step.agent).filter(|native| {
+                step.agent != Agent::DeepSeekHarness || same_deepseek_permission(native.permission, options.permission)
+            })
+        } else { None };
         let (prompt, context) = build_prompt(
             &inner.connection,
             &stored,
@@ -2004,6 +2025,7 @@ impl RoundtableManager {
             }
         }
         let mut native = None;
+        let permission = round.per_agent.get(&step.agent).and_then(|options| options.permission);
         match result {
             Ok(output) => {
                 step.status = Status::Completed;
@@ -2018,6 +2040,7 @@ impl RoundtableManager {
                         NativeSession {
                             id,
                             last_step: step.id.clone(),
+                            permission,
                         },
                     )
                 });

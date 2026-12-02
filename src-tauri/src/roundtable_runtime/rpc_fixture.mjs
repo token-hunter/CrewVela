@@ -4,6 +4,12 @@ import { createInterface } from "node:readline";
 const [scenario, protocol] = process.argv.slice(2);
 const deepseek = protocol === "deepseek";
 const acp = protocol === "acp" || deepseek;
+const explicitCodex = scenario === "codex-explicit-permission";
+const explicitAgy = scenario === "antigravity-explicit-permission";
+const agyModes = [
+  { id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "auto", name: "Auto" },
+];
+const agyConfig = value => [{ id: "mode", category: "mode", type: "select", currentValue: value, options: [] }];
 const model = '["deepseek-official","deepseek-v4-flash"]';
 const configOptions = [
   { id: "model", type: "select", currentValue: model },
@@ -54,12 +60,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(p.threadId, id);
       assert.equal(p.excludeTurns, true);
       assert.equal(p.sandbox, "workspace-write");
-      reply(m.id, { thread: { id }, model: "test-model" });
+      if (explicitCodex) assert.equal(p.approvalsReviewer, "auto_review");
+      reply(m.id, { thread: { id }, model: "test-model",
+        ...(explicitCodex && { approvalsReviewer: "auto_review", approvalPolicy: "on-request", sandbox: { type: "workspaceWrite" } }) });
       break;
     case "session/load":
       assert.equal(p.sessionId, id);
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "旧消息不能重复" } });
-      reply(m.id, { sessionId: id });
+      reply(m.id, { sessionId: id, ...(explicitAgy && {
+        modes: { currentModeId: "default", availableModes: agyModes }, configOptions: agyConfig("default"),
+      }) });
       break;
     case "session/new":
       assert.equal(deepseek, true);
@@ -76,6 +86,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply(m.id, {});
       break;
     case "session/set_config_option": {
+      if (explicitAgy) {
+        assert.equal(p.configId, "mode");
+        assert.equal(p.value, "auto");
+        reply(m.id, { configOptions: agyConfig("auto") });
+        break;
+      }
       assert.equal(deepseek, true);
       const setting = configOptions.find(item => item.id === p.configId);
       assert.ok(setting);
@@ -110,6 +126,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         break;
       }
       if (acp) {
+        if (explicitAgy) {
+          done();
+          break;
+        }
         update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "流式正文。" } });
         const tool = { toolCallId: "call-1", title: "查看命令", rawInput: { CommandLine: "echo fixture" } };
         if (deepseek) {
@@ -124,6 +144,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       } else {
         assert.equal(p.approvalPolicy, "on-request");
         reply(m.id, { turn: { id: "turn-1", status: "inProgress" } });
+        if (explicitCodex) {
+          assert.equal(p.approvalsReviewer, "auto_review");
+          assert.equal(p.sandboxPolicy.type, "workspaceWrite");
+          send({ id: 72, method: "item/permissions/requestApproval", params: {
+            ...scoped, permissions: { network: { enabled: true } }, reason: "fixture",
+          } });
+          break;
+        }
         if (scenario === "subagents") {
           notify("item/completed", { item: { type: "subAgentActivity", kind: "started", agentThreadId: "child-test", agentPath: "/root/reader" } });
           notify("item/agentMessage/delta", { threadId: "child-test", turnId: "child-turn", delta: "子智能体正在核对。" });
@@ -155,6 +183,19 @@ for await (const line of createInterface({ input: process.stdin })) {
       done(true);
       break;
     case undefined:
+      if (explicitCodex && m.id === 72) {
+        assert.deepEqual(m.result, { scope: "turn", permissions: { network: { enabled: true } } });
+        send({ id: 73, method: "item/commandExecution/requestApproval", params: {
+          ...scoped, networkApprovalContext: { host: "fixture.example", protocol: "https" },
+          availableDecisions: ["accept", "decline"],
+        } });
+        break;
+      }
+      if (explicitCodex && m.id === 73) {
+        assert.deepEqual(m.result, { decision: "decline" });
+        done();
+        break;
+      }
       if (scenario === "cancel") break;
       if (m.id === 71) {
         assert.deepEqual(m.result, { answers: { style: { answers: ["甲"] } } });

@@ -7,6 +7,7 @@ import {
   type ProjectMemorySource, type ProjectMemorySourceRef, type ProjectMemoryStatus,
 } from "../projectMemory";
 import { nativeRoundtableClient } from "../roundtableClient";
+import { updateChatPermissions, useChatPermissions, type ChatPermission } from "../roundtablePermissions";
 import {
   PROJECT_MEMORY_LIMIT, ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
   roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTitle,
@@ -270,15 +271,26 @@ function RoundtableWorkspace({
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const responders = roundtableResponders(draft, primary);
+  const permissionKey = selected ? `thread:${selected}` : `draft:${scope}`;
+  const permissions = useChatPermissions(permissionKey);
+  const message = roundtableMessage(draft, responders);
+  const permissionSnapshot = ROUNDTABLE_AGENTS.flatMap(agent => {
+    const choice = permissions[agent];
+    return choice && responders.includes(agent) ? [[agent, choice] as const] : [];
+  });
+  const perAgent = { ...message.perAgent };
+  for (const [agent, permission] of permissionSnapshot) perAgent[agent] = { ...perAgent[agent], permission };
   const hasDeepSeek = responders.includes("deepseek_harness");
   const deepSeekBlocked = hasDeepSeek && !!current?.rounds.some(round => round.steps.some(step => step.submissionUncertain));
   const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
-    ...(current ? { threadId: current.id } : { directory }), ...roundtableMessage(draft, responders), primary, recipients: responders, mode: "reply",
+    ...(current ? { threadId: current.id } : { directory }), ...message, primary, recipients: responders, mode: "reply",
+    ...(permissionSnapshot.length ? { perAgent } : {}),
     ...(baseRef && { worktree: { baseRef } }),
     ...(draft.projectMemory?.length ? { projectMemory: draft.projectMemory.map(({ id, revision }) => ({ id, revision })) } : {}),
   };
   const signature = JSON.stringify(requestWithoutId);
-  const draftSignature = editableDraftSignature(draft);
+  const draftSignature = permissionSnapshot.length
+    ? JSON.stringify([editableDraftSignature(draft), permissionSnapshot]) : editableDraftSignature(draft);
   const submittedMode = submittedDraftMode(draft, draftSignature, requestWithoutId);
   const attempt = submittedMode ? draft.attempt : undefined;
   const queued = working || pendingMessages.length > 0;
@@ -504,6 +516,10 @@ function RoundtableWorkspace({
   }
   function acceptResponse(result: RoundtableThread, original: string | null | undefined) {
     if (fixedThreadId) return;
+    if (original == null && Object.keys(permissions).length) {
+      updateChatPermissions(`thread:${result.id}`, permissions);
+      updateChatPermissions(permissionKey, {});
+    }
     setSavedView(value => value.selected === original ? { ...value, selected: result.id } : value);
   }
   async function pickDirectory() {
@@ -607,10 +623,11 @@ function RoundtableWorkspace({
     const run = client.startGoal;
     if (!run || goalUnavailable || workspaceStore.snapshot().busy) return;
     const settings = draft.perAgent?.codex;
+    const permission = permissions.codex;
     const { perAgent: _, ...base } = requestWithoutId;
     const request: Omit<RoundtableRequest, "requestId"> = {
       ...base, primary: "codex", recipients: ["codex"], text: goal.objective,
-      ...(settings && { perAgent: { codex: { model: settings.model, reasoning: settings.reasoning } } }),
+      ...((settings || permission) && { perAgent: { codex: { model: settings?.model, reasoning: settings?.reasoning, permission } } }),
     };
     const key = JSON.stringify(["goal-start", request, goal]);
     const requestId = workspaceStore.snapshot().view.retryRequests?.[key] ?? crypto.randomUUID();
@@ -900,6 +917,12 @@ function RoundtableWorkspace({
           {goalRound?.goal && <RoundtableGoalStatusBar t={t} goal={goalRound.goal}
             working={isRoundActive(goalRound.status)} busy={busy || (working && !isRoundActive(goalRound.status))} onControl={controlGoal} />}
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
+            permissions={permissions} onPermissionChange={(agent: RoundtableAgent, permission?: ChatPermission) => {
+              const next = { ...permissions };
+              if (permission) next[agent] = permission;
+              else delete next[agent];
+              updateChatPermissions(permissionKey, next);
+            }}
             sidePanel={!!fixedThreadId}
             onCreateRelated={current && onOpenRelated && client.createRelated ? (kind, main) => void createRelated(kind, main) : undefined}
             relatedBusy={relatedBusy}

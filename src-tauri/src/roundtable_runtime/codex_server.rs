@@ -3,6 +3,30 @@ use super::*;
 use progress::ToolStatus;
 mod native_goal;
 
+fn codex_policy(live: &LiveTurn, read_only: bool) -> (&'static str, &'static str, &'static str, Option<&'static str>) {
+    use permission::ChatPermission::*;
+    if read_only {
+        return ("never", "read-only", "readOnly", None);
+    }
+    match live.permission {
+        Some(CodexFull) => ("never", "danger-full-access", "dangerFullAccess", Some("user")),
+        Some(CodexAutoReview) => ("on-request", "workspace-write", "workspaceWrite", Some("auto_review")),
+        Some(CodexAsk) => ("on-request", "workspace-write", "workspaceWrite", Some("user")),
+        _ => ("on-request", "workspace-write", "workspaceWrite", None),
+    }
+}
+
+fn confirm_codex_policy(config: &Value, result: &Value) -> Result<()> {
+    if let Some(reviewer) = config["approvalsReviewer"].as_str() {
+        ensure!(
+            result["approvalPolicy"] == config["approvalPolicy"] && result["approvalsReviewer"] == reviewer
+                && result["sandbox"]["type"] == if config["sandbox"] == "danger-full-access" { "dangerFullAccess" } else { "workspaceWrite" },
+            "Codex 未确认选定的沙盒和审批策略，请核对当前版本和管理策略"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn run(
     mut command: Command,
     cwd: &Path,
@@ -34,7 +58,7 @@ pub(super) fn run(
         selection,
         live,
     );
-    client.finish(result)
+    if live.permission.is_some() { client.finish_explicit(result) } else { client.finish(result) }
 }
 
 fn turn(
@@ -56,11 +80,12 @@ fn turn(
     )?;
     client.notify("initialized", json!({}))?;
     let read_only = matches!(mode, TurnMode::Review | TurnMode::Test(Some(_)));
-    let policy = if read_only { "never" } else { "on-request" };
+    let (policy, sandbox, sandbox_type, reviewer) = codex_policy(live, read_only);
     let mut config = json!({
         "cwd": runtime::external_command_path(cwd), "approvalPolicy": policy,
-        "sandbox": if read_only { "read-only" } else { "workspace-write" }
+        "sandbox": sandbox
     });
+    if let Some(reviewer) = reviewer { config["approvalsReviewer"] = json!(reviewer); }
     if let Some(model) = &selection.model {
         config["model"] = json!(model);
     }
@@ -71,14 +96,17 @@ fn turn(
     } else {
         "thread/start"
     };
+    let expected = config.clone();
     let thread = client.request(method, config, cancelled)?;
+    confirm_codex_policy(&expected, &thread)?;
     let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
     ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
     let mut params = json!({
         "threadId":id, "input":[{"type":"text","text":prompt,"text_elements":[]}],
         "approvalPolicy":policy,
-        "sandboxPolicy": {"type":if read_only { "readOnly" } else { "workspaceWrite" }},
+        "sandboxPolicy": {"type":sandbox_type},
     });
+    if let Some(reviewer) = reviewer { params["approvalsReviewer"] = json!(reviewer); }
     if let Some(effort) = &selection.reasoning {
         params["effort"] = json!(effort);
     }
@@ -377,26 +405,32 @@ impl CodexTurn {
             }
             return client.answer(id, json!({"answers":answers}));
         }
+        if method == "item/permissions/requestApproval" {
+            let Some(permissions) = p["permissions"].as_object().filter(|value| !value.is_empty()
+                && value.keys().all(|name| matches!(name.as_str(), "network" | "fileSystem"))
+                && value.values().any(Value::is_object)) else { return deny(client, method, id); };
+            let display = json!({"cwd":p["cwd"],"reason":p["reason"],"permissions":permissions,"scope":"turn"});
+            let approved = client.approval(live, cancelled, "Permissions", &display, Some(&key)).approved
+                && !cancelled.load(Ordering::Acquire);
+            if approved { return client.answer(id, json!({"permissions":permissions,"scope":"turn"})); }
+            self.denied = true;
+            return deny(client, method, id);
+        }
         let (tool, command) = match method {
             "item/commandExecution/requestApproval" => ("Bash", true),
             "item/fileChange/requestApproval" => ("Edit", false),
             _ => return deny(client, method, id),
         };
-        if !p["networkApprovalContext"].is_null()
-            || !p["additionalPermissions"].is_null()
-            || !p["grantRoot"].is_null()
-        {
-            return deny(client, method, id);
-        }
         let previous = p["itemId"].as_str().and_then(|id| self.approvals.get(id));
         let display = if command && p["command"].as_str().is_some() {
             Some(json!({"command":p["command"],"cwd":p["cwd"],"reason":p["reason"]}))
         } else {
             previous.cloned()
         };
-        let Some(display) = display.filter(|value| {
+        let network = p["networkApprovalContext"]["host"].as_str().filter(|value| !value.is_empty());
+        let Some(mut display) = display.or_else(|| network.map(|_| json!({}))).filter(|value| {
             if command {
-                value["command"].as_str().is_some_and(|s| !s.is_empty())
+                network.is_some() || value["command"].as_str().is_some_and(|s| !s.is_empty())
             } else {
                 value["changes"]
                     .as_array()
@@ -405,6 +439,9 @@ impl CodexTurn {
         }) else {
             return deny(client, method, id);
         };
+        for field in ["networkApprovalContext", "additionalPermissions", "grantRoot", "reason"] {
+            if !p[field].is_null() { display[field] = p[field].clone(); }
+        }
         let allow_possible = p["availableDecisions"]
             .as_array()
             .is_none_or(|items| items.iter().any(|v| v == "accept"));
@@ -459,5 +496,44 @@ fn deny(client: &Rpc, method: &str, id: &Value) -> Result<()> {
             client.answer(id, json!({"action":"decline","content":null}))
         }
         _ => client.unsupported(id),
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "uses the installed Codex App Server without a model prompt"]
+fn installed_codex_roundtable_permissions_are_acknowledged() {
+    use permission::ChatPermission;
+    let cwd = std::env::temp_dir();
+    let cancelled = AtomicBool::new(false);
+    let mut id = None;
+    for permission in [ChatPermission::CodexFull, ChatPermission::CodexAsk, ChatPermission::CodexAutoReview] {
+        let mut command = resolve_command(AgentRuntimeKind::Codex).unwrap();
+        command.arg("app-server");
+        let mut client = Rpc::spawn(command, &cwd, false).unwrap();
+        client.request("initialize", json!({"clientInfo":{"name":"crewvela","version":"1"}}), &cancelled).unwrap();
+        client.notify("initialized", json!({})).unwrap();
+        let live = LiveTurn { permission: Some(permission), ..LiveTurn::default() };
+        let (policy, sandbox, _, reviewer) = codex_policy(&live, false);
+        let mut config = json!({
+            "cwd":runtime::external_command_path(&cwd),"sandbox":sandbox,"approvalPolicy":policy,
+            "approvalsReviewer":reviewer,
+        });
+        let method = if let Some(thread) = &id {
+            config["threadId"] = json!(thread);
+            config["excludeTurns"] = json!(true);
+            "thread/resume"
+        } else { "thread/start" };
+        let result = client.request(method, config.clone(), &cancelled).unwrap();
+        confirm_codex_policy(&config, &result).unwrap_or_else(|e| panic!("{permission:?}: {e}; returned policy={}, reviewer={}, sandbox={}",
+            result["approvalPolicy"], result["approvalsReviewer"], result["sandbox"]["type"]));
+        id = session_id(&result["thread"]["id"]);
+        assert!(id.is_some());
+        if method == "thread/start" {
+            client.request("thread/inject_items", json!({"threadId":id,"items":[
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic permission verification fixture."}]}
+            ]}), &cancelled).unwrap();
+        }
+        client.reap().unwrap();
     }
 }

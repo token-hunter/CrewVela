@@ -6,6 +6,62 @@ const SESSION: &str = "173c0542-60d0-4d88-aecb-507faef5f042";
 const FIXTURE_REPLY: &str = "正常完成 & 不把提示交给 shell";
 
 #[test]
+fn roundtable_explicit_permission_is_confirmed_before_the_prompt() {
+    use permission::ChatPermission;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
+    for (kind, choice, scenario) in [
+        (AgentRuntimeKind::Codex, ChatPermission::CodexAutoReview, "codex-explicit-permission"),
+        (AgentRuntimeKind::Antigravity, ChatPermission::AntigravityAuto, "antigravity-explicit-permission"),
+    ] {
+        let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+        command.arg(&fixture).arg(scenario);
+        if kind == AgentRuntimeKind::Antigravity { command.arg("acp"); }
+        let live = LiveTurn { permission: Some(choice), ..LiveTurn::default() };
+        let cancelled = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| protocol_turn(kind, command, &std::env::temp_dir(), "保持中文\n& literal",
+                Some(SESSION), TurnMode::Development, &cancelled, &live));
+            if kind == AgentRuntimeKind::Codex {
+                for (tool, clue, allow) in [("Permissions", "\"scope\": \"turn\"", true), ("Bash", "fixture.example", false)] {
+                    let deadline = Instant::now() + Duration::from_secs(6);
+                    let request = loop {
+                        if let Some(request) = live.approvals.pending() { break request; }
+                        assert!(!worker.is_finished() && Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(15));
+                    };
+                    assert_eq!(request.tool, tool);
+                    assert!(request.input.contains(clue));
+                    live.approvals.decide(&request.id, allow, None).unwrap();
+                }
+            }
+            worker.join().unwrap()
+        }).unwrap().unwrap();
+        assert_eq!(result.text, "本轮完成");
+        assert_eq!(result.permissions_limited, kind == AgentRuntimeKind::Codex);
+    }
+}
+
+#[test]
+#[ignore = "uses the installed Claude Code account with a synthetic prompt"]
+fn installed_claude_roundtable_permission_preflight_can_submit() {
+    let root = std::env::temp_dir().join(format!("crewvela-perm-claude-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let live = Arc::new(LiveTurn { permission: Some(permission::ChatPermission::ClaudeManual), ..LiveTurn::default() });
+    let cancelled = AtomicBool::new(false);
+    let answer = std::thread::scope(|scope| {
+        let job = scope.spawn(|| run_turn_with_options(AgentRuntimeKind::ClaudeCode, &root,
+            "Reply with only PERMISSION_READY_731. Do not use tools.", None, TurnMode::Development,
+            &cancelled, &Selection::default(), live));
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !job.is_finished() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(100)); }
+        if !job.is_finished() { cancelled.store(true, Ordering::Release); }
+        job.join().unwrap()
+    });
+    let _ = fs::remove_dir(&root);
+    assert_eq!(answer.unwrap().text.trim(), "PERMISSION_READY_731");
+}
+
+#[test]
 fn codex_native_child_history_has_its_own_route() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
     let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());

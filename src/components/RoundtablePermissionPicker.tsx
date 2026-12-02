@@ -1,0 +1,79 @@
+import { ShieldCheck, ShieldWarning } from "@phosphor-icons/react";
+import { useState } from "react";
+import { ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, type RoundtableAgent } from "../roundtableModel";
+import { permissionChoices, type ChatPermission, type ChatPermissions } from "../roundtablePermissions";
+import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
+
+const labels: Record<ChatPermission, RoundtableTextKey> = {
+  codex_ask: "请求批准", codex_auto_review: "帮我批准", codex_full: "完全访问",
+  antigravity_review: "请求审查", antigravity_default: "默认权限", antigravity_auto: "自动", antigravity_turbo: "Turbo",
+  deepseek_read_only: "仅可查看", deepseek_workspace: "工作区内修改", deepseek_full: "完全权限", deepseek_auto_review: "自动审查 EXP",
+  claude_manual: "Manual", claude_accept_edits: "Accept Edits", claude_plan: "Plan", claude_auto: "Auto", claude_yolo: "YOLO",
+};
+const descriptions: Record<ChatPermission, RoundtableTextKey> = {
+  codex_ask: "工作区内可修改，访问受限资源时请求确认。",
+  codex_auto_review: "保留沙盒，由 Codex 审查符合条件的请求。",
+  codex_full: "允许访问当前用户可访问的文件和网络。",
+  antigravity_review: "编辑、命令和联网操作按 CLI 规则请求确认。",
+  antigravity_default: "允许沙盒内操作，敏感操作请求确认。",
+  antigravity_auto: "由 Antigravity 判断命令，需账号和沙盒支持。",
+  antigravity_turbo: "关闭终端沙盒，仍以 CLI 实际生效规则为准。",
+  deepseek_read_only: "只读运行，拒绝临时扩大权限。",
+  deepseek_workspace: "允许在当前工作区内修改，超出范围时请求确认。",
+  deepseek_full: "允许访问当前用户可访问的文件和网络。",
+  deepseek_auto_review: "ACP 尚未确认自动审查插件，暂不可选。",
+  claude_manual: "按 Claude 的权限规则确认工具操作。",
+  claude_accept_edits: "允许工作区内编辑，其他操作仍按规则确认。",
+  claude_plan: "先探索和制定计划，圆桌拒绝规划期间的修改请求。",
+  claude_auto: "由 Claude 审查工具调用，需模型和账号支持。",
+  claude_yolo: "允许跳过 Claude 常规权限提示，仍受管理规则约束。",
+};
+const expanded = new Set<ChatPermission>(["codex_full", "antigravity_turbo", "deepseek_full", "claude_yolo"]);
+export const permissionLabel = (t: RoundtableText, choice: ChatPermission) => t(labels[choice]);
+
+export function RoundtablePermissionPicker({ t, primary, value, disabled, onChange }: {
+  t: RoundtableText; primary: RoundtableAgent; value: ChatPermissions; disabled: boolean;
+  onChange: (agent: RoundtableAgent, choice?: ChatPermission) => void;
+}) {
+  const [editing, setEditing] = useState<RoundtableAgent>();
+  const [confirm, setConfirm] = useState<ChatPermission>();
+  const agent = editing ?? primary;
+  const current = value[primary];
+  return <details className="roundtable-permissions"
+    onToggle={event => { if (!event.currentTarget.open) { setEditing(undefined); setConfirm(undefined); } }}
+    onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }}>
+    <summary aria-label={t("权限")} title={t("权限")}><ShieldCheck size={15} aria-hidden="true" />
+      <span>{current ? permissionLabel(t, current) : t("权限")}</span>
+    </summary>
+    <div className="roundtable-popup roundtable-permission-popup">
+      <select aria-label={t("设置权限的 Agent")} value={agent} onChange={event => {
+        setConfirm(undefined);
+        setEditing(event.target.value as RoundtableAgent);
+      }}>
+        {ROUNDTABLE_AGENTS.map(item => <option key={item} value={item}>{ROUNDTABLE_LABELS[item]}</option>)}
+      </select>
+      <div role="group" aria-label={t("权限模式")}>
+        <button type="button" disabled={disabled} aria-pressed={!value[agent]}
+          onClick={() => { setConfirm(undefined); onChange(agent); }}>{t("默认")}</button>
+        {permissionChoices[agent].map(choice => <button type="button" key={choice}
+          disabled={disabled || choice === "deepseek_auto_review"} aria-pressed={value[agent] === choice}
+          onClick={() => {
+            if (expanded.has(choice) && value[agent] !== choice) { setConfirm(choice); return; }
+            setConfirm(undefined);
+            onChange(agent, choice);
+          }}><span>{t(labels[choice])}</span><small>{t(descriptions[choice])}</small></button>)}
+      </div>
+      {confirm && <div className="roundtable-permission-confirm" role="group" aria-label={t("确认扩大权限")}>
+        <p><ShieldWarning size={15} />{t("这将扩大此 Agent 在本聊天中的访问范围。")}</p>
+        <button type="button" onClick={() => setConfirm(undefined)}>{t("取消")}</button>
+        <button type="button" disabled={disabled} onClick={() => { onChange(agent, confirm); setConfirm(undefined); }}>{t("确认启用")}</button>
+      </div>}
+    </div>
+  </details>;
+}

@@ -21,6 +21,7 @@ mod codex_server;
 mod antigravity_acp;
 pub(crate) mod deepseek_acp;
 pub(crate) mod goal;
+pub(crate) mod permission;
 use progress::TurnProgress;
 use std::sync::{Arc, Mutex};
 use crate::roundtable_approval::{ApprovalBridge, ApprovalInbox};
@@ -30,6 +31,7 @@ pub(crate) struct LiveTurn {
     pub(crate) progress: Arc<Mutex<TurnProgress>>,
     pub(crate) approvals: Arc<ApprovalInbox>,
     pub(crate) goal: Option<goal::LiveGoal>,
+    pub(crate) permission: Option<permission::ChatPermission>,
 }
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -346,6 +348,8 @@ pub(crate) fn run_turn_with_options(
 ) -> Result<TurnOutput> {
     before_native_turn((|| {
         supported(kind)?;
+        if let Some(permission) = live.permission { permission.validate(kind)?; }
+        ensure!(live.permission.is_none() || matches!(mode, TurnMode::Development), "此轮由历史职责限定权限");
         ensure!(!prompt.trim().is_empty(), "请输入一条消息");
         ensure!(
             prompt.len() <= MAX_INPUT,
@@ -397,6 +401,10 @@ pub(crate) fn run_turn_with_options(
         _ => None,
     };
     if let Some(output) = native { return Ok(output); }
+    before_native_turn((|| {
+        ensure!(live.permission.is_none(), "当前运行时无法确认所选权限，本轮未发送");
+        Ok(())
+    })())?;
     ensure!(live.goal.is_none(), "本机 Codex App Server 未能启动目标");
     run_command_with_progress(
         command,

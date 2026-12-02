@@ -20,6 +20,7 @@ import { roundtableFileReference } from "../roundtableFiles";
 import type { ProjectMemorySource } from "../projectMemory";
 import type { RoundtableOpenFile } from "./RoundtableEvidence";
 import { RelatedOpenButton, nativeChildStatus } from "./RoundtableRelated";
+import { permissionLabel } from "./RoundtablePermissionPicker";
 
 async function copyMessageText(text: string): Promise<boolean> {
   if (isTauri()) {
@@ -295,7 +296,8 @@ function ApprovalCard({ request, agent, t, onDecide }: {
     {state === "sent" ? <p role="status">{t(isQuestion ? "决定已提交" : "审批已提交")}</p> : <div className="roundtable-tool-approval-actions">
       <button type="button" disabled={disabled} onClick={() => void decide(false)}>{t(isQuestion ? "跳过提问" : "拒绝这次")}</button>
       <button type="button" disabled={disabled || Object.values(answers).some(answer => !answer)}
-        className="roundtable-tool-approval-allow" onClick={() => void decide(true)}>{t(isQuestion ? "提交回答" : "批准一次")}</button>
+        className="roundtable-tool-approval-allow" onClick={() => void decide(true)}>{t(isQuestion ? "提交回答"
+          : agent === "codex" && request.tool === "Permissions" ? "允许本轮" : "批准一次")}</button>
     </div>}
   </section>;
 }
@@ -337,6 +339,7 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
         {collaborate && <span>{t(roleText[step.role])}</span>}
         {config?.model && <code title={`${t("模型")} · ${roundtableModelLabel(step.agent, config.model)}`}>{roundtableModelLabel(step.agent, config.model)}</code>}
         {config?.reasoning && <code title={`${t("推理等级")} · ${config.reasoning}`}>{config.reasoning}</code>}
+        {config?.permission && <span title={t("权限模式")}>{permissionLabel(t, config.permission)}</span>}
         {!!config?.skills?.length && <span>{t("技能调用")}</span>}
         {step.status !== "running" && (step.status !== "completed" || collaborate) && <span className="roundtable-step-state">
           {step.status === "completed" && <CheckCircle size={15} />}

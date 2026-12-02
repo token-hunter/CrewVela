@@ -1,6 +1,7 @@
 import { ListBullets, PauseCircle, Play, X } from "@phosphor-icons/react";
 import { ROUNDTABLE_LABELS, type RoundtablePendingMessage } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
+import { permissionLabel } from "./RoundtablePermissionPicker";
 
 export function RoundtableQueue({ t, messages, paused, pauseReason, working, busy, onRemove, onResume }: {
   t: RoundtableText;
@@ -44,9 +45,12 @@ export function RoundtableQueue({ t, messages, paused, pauseReason, working, bus
             <p className="roundtable-queued-text">{text}</p>
           </details>
           <p className="roundtable-queued-targets">
-            {t(message.mode === "collaborate" ? "分工协作" : "独立回复")} · {agents.map(agent =>
-              ROUNDTABLE_LABELS[agent] + (message.perAgent?.[agent]?.skills?.length ? ` (${t("技能调用")})` : "")
-            ).join(" · ")}
+            {t(message.mode === "collaborate" ? "分工协作" : "独立回复")} · {agents.map(agent => {
+              const options = message.perAgent?.[agent];
+              const details = [options?.skills?.length ? t("技能调用") : undefined,
+                options?.permission ? permissionLabel(t, options.permission) : undefined].filter(Boolean);
+              return ROUNDTABLE_LABELS[agent] + (details.length ? ` (${details.join(" · ")})` : "");
+            }).join(" · ")}
             {message.testCommand && <> · <code>{message.testCommand}</code></>}
           </p>
           <button type="button" className="roundtable-icon-button" disabled={busy}

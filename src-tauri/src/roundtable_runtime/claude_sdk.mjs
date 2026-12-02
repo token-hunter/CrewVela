@@ -55,7 +55,10 @@ async function main() {
 
   // A streamed prompt keeps the SDK control channel available for permission
   // callbacks while still submitting exactly one message.
+  let releasePrompt;
+  const permissionReady = config.explicitPermission ? new Promise(resolve => { releasePrompt = resolve; }) : true;
   async function* prompt() {
+    if (!await permissionReady) return;
     yield {
       type: "user",
       message: { role: "user", content: config.prompt },
@@ -73,6 +76,7 @@ async function main() {
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code" },
       permissionMode: config.permissionMode,
+      ...(config.permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
       includePartialMessages: true,
       ...(config.resume ? { resume: config.resume } : {}),
       ...(config.model ? { model: config.model } : {}),
@@ -95,7 +99,24 @@ async function main() {
     },
   });
   try {
-    for await (const message of stream) await send(message);
+    if (config.explicitPermission) {
+      try {
+        await stream.setPermissionMode(config.permissionMode);
+        releasePrompt(true);
+      } catch {
+        releasePrompt(false);
+        await send({ type: "crewvela_permission_unavailable" });
+        return;
+      }
+    }
+    for await (const message of stream) {
+      if (config.explicitPermission && message.type === "system" && typeof message.permissionMode === "string"
+          && message.permissionMode !== config.permissionMode) {
+        await send({ type: "crewvela_permission_changed" });
+        return;
+      }
+      await send(message);
+    }
   } finally {
     stream.close?.();
   }

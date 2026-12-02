@@ -1,6 +1,7 @@
 use super::rpc::{self, Rpc};
 use super::*;
 use progress::ToolStatus;
+use permission::ChatPermission;
 
 pub(super) fn run(
     mut command: Command,
@@ -12,7 +13,19 @@ pub(super) fn run(
     selection: &Selection,
     live: &LiveTurn,
 ) -> Result<Option<TurnOutput>> {
-    command.args(["acp", "--sandbox"]);
+    let tool_policy = match live.permission {
+        Some(ChatPermission::AntigravityReview) => Some("request-review"),
+        Some(ChatPermission::AntigravityDefault | ChatPermission::AntigravityAuto) => Some("proceed-in-sandbox"),
+        Some(ChatPermission::AntigravityTurbo) => Some("always-proceed"),
+        _ => None,
+    };
+    let sandbox = live.permission != Some(ChatPermission::AntigravityTurbo);
+    if let Some(policy) = tool_policy {
+        command.args(["--settings", &json!({"toolPermission":policy,"enableTerminalSandbox":sandbox}).to_string()]);
+    }
+    command.arg("acp");
+    if sandbox { command.arg("--sandbox"); }
+    else { command.arg("--dangerously-skip-permissions"); }
     let Some(mut client) = rpc::begin(command, cwd, true, cancelled)? else {
         return Ok(None);
     };
@@ -26,7 +39,7 @@ pub(super) fn run(
         selection,
         live,
     );
-    client.finish(result)
+    if live.permission.is_some() { client.finish_explicit(result) } else { client.finish(result) }
 }
 
 fn turn(
@@ -88,8 +101,19 @@ fn turn(
         )?;
     }
     let read_only = matches!(mode, TurnMode::Review | TurnMode::Test(Some(_)));
-    let expected_mode = if read_only { "plan" } else { "accept-edits" };
-    if session["modes"]["currentModeId"] != expected_mode {
+    let expected_mode = if read_only { "plan" } else {
+        match live.permission {
+            Some(ChatPermission::AntigravityAuto) => "auto",
+            Some(_) => "default",
+            None => "accept-edits",
+        }
+    };
+    if live.permission.is_some() {
+        ensure!(session["modes"]["availableModes"].as_array().is_some_and(|entries|
+            entries.iter().any(|entry| entry["id"] == expected_mode)), "Antigravity 当前版本或账号未提供所选权限模式");
+        ensure!(config_current(&session, "mode").is_some(), "Antigravity 未返回可验证的当前权限模式");
+        set_config(client, &id, &mut session, "mode", expected_mode, cancelled)?;
+    } else if session["modes"]["currentModeId"] != expected_mode {
         let modes = session["modes"]["availableModes"].as_array();
         ensure!(
             modes.is_none_or(|entries| entries.iter().any(|entry| entry["id"] == expected_mode)),
@@ -199,7 +223,7 @@ fn set_config(
     )?;
     ensure!(
         config_current(&updated, category) == Some(value),
-        "Antigravity 未确认模型或推理级别"
+        "Antigravity 未确认选定的模型、推理级别或权限"
     );
     session["configOptions"] = updated["configOptions"].clone();
     Ok(())
@@ -259,6 +283,7 @@ impl AcpTurn {
                     Some("edit" | "delete" | "move") => "Edit",
                     Some("read") => "Read",
                     Some("search") => "Grep",
+                    _ if self.agent == "DeepSeek Harness" => "DeepSeek",
                     _ => self.agent,
                 };
                 if status == ToolStatus::Running {

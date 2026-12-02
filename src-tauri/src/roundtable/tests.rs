@@ -397,6 +397,42 @@ fn related_chat_inherits_only_its_source_and_uses_an_independent_session_for_eac
 }
 
 #[test]
+fn roundtable_permissions_are_snapshotted_and_deepseek_tightening_rebuilds_context() {
+    use roundtable_runtime::permission::ChatPermission;
+    let fixture = Fixture::new(false);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(move |_, _, prompt, prior, _, _| {
+        recorded.lock().unwrap().push((prompt.to_owned(), prior.map(str::to_owned)));
+        Ok(output("fixture reply", NATIVE_CODEX))
+    })).unwrap();
+    let mut first = fixture.request("permission-first", Agent::DeepSeekHarness, "先核对文件");
+    first.per_agent.insert(Agent::DeepSeekHarness, AgentOptions {
+        permission: Some(ChatPermission::CodexFull), ..AgentOptions::default()
+    });
+    assert!(manager.send(first.clone(), fixture.sessions()).is_err());
+    first.per_agent.get_mut(&Agent::DeepSeekHarness).unwrap().permission = Some(ChatPermission::DeepseekFull);
+    let original = manager.send(first, fixture.sessions()).unwrap();
+    let id = &original.summary.id;
+    await_round(&manager, id);
+
+    let mut followup = fixture.request("permission-second", Agent::DeepSeekHarness, "只复查结论");
+    followup.thread_id = Some(id.clone());
+    followup.per_agent.insert(Agent::DeepSeekHarness, AgentOptions {
+        permission: Some(ChatPermission::DeepseekReadOnly), ..AgentOptions::default()
+    });
+    let pending = manager.queue_message(followup.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&pending.pending_messages[0]).unwrap()["perAgent"]["deepseek_harness"]["permission"], "deepseek_read_only");
+    followup.per_agent.get_mut(&Agent::DeepSeekHarness).unwrap().permission = Some(ChatPermission::DeepseekFull);
+    assert!(manager.queue_message(followup).is_err());
+    manager.resume_queue(id, "permission-second", fixture.sessions()).unwrap();
+    let restored = await_round(&manager, id);
+    assert_eq!(restored.rounds[1].per_agent[&Agent::DeepSeekHarness].permission, Some(ChatPermission::DeepseekReadOnly));
+    let runs = events.lock().unwrap();
+    assert!(runs[1].0.contains("先核对文件") && runs[1].1.is_none());
+}
+
+#[test]
 fn first_send_uses_selected_branch_and_followups_keep_the_same_checkout() {
     let fixture = Fixture::new(true);
     let git = |args: &[&str]| crate::git_source_control::run_git_bytes(&fixture.work, args).unwrap();

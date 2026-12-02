@@ -151,6 +151,7 @@ fn native_resume_avoids_duplicate_context_and_keeps_unseen_peer_replies() {
     let previous = NativeSession {
         id: "native".into(),
         last_step: older.steps[1].id.clone(),
+        permission: None,
     };
     let current = round(
         "这一轮用户输入",
@@ -190,6 +191,7 @@ fn first_turn_and_resume_with_only_same_cli_do_not_show_a_handoff() {
     let previous = NativeSession {
         id: "native".into(),
         last_step: reply.id.clone(),
+        permission: None,
     };
     stored.data.rounds.push(round(
         "再想想",

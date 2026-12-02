@@ -1,6 +1,7 @@
 use super::antigravity_acp::{cancelled_outcome, AcpTurn};
 use super::rpc::{self, Rpc};
 use super::*;
+use permission::ChatPermission;
 
 const NAME: &str = "DeepSeek Harness";
 
@@ -23,6 +24,15 @@ impl Scratch {
     }
 
     fn configure(&self, command: &mut Command, sessions: &Path, cwd: &Path) -> Result<()> {
+        self.configure_permission(command, sessions, cwd, None)
+    }
+
+    fn configure_permission(&self, command: &mut Command, sessions: &Path, cwd: &Path, permission: Option<ChatPermission>) -> Result<()> {
+        let (mode, approval) = match permission {
+            Some(ChatPermission::DeepseekReadOnly) => ("read-only", "never"),
+            Some(ChatPermission::DeepseekFull) => ("danger-full-access", "never"),
+            _ => ("workspace-write", "ask"),
+        };
         // A later overlay applies only to this child. Keep the user's existing
         // credential configuration and use a separate store for managed sessions.
         let patch = self.0.join("roundtable.yml");
@@ -30,10 +40,10 @@ impl Scratch {
             &patch,
             serde_json::to_vec(&json!([
                 {"id":"session-persistence-jsonl","config":{"root": runtime::external_command_path(sessions)}},
-                {"id":"sandbox-policy","config":{"mode":"workspace-write","workspaceRoot":runtime::external_command_path(cwd)}},
-                {"id":"approval","config":{"policy":"ask"}},
-                {"id":"permission","config":{"defaultPreset":"workspace-write","presets":{
-                    "workspace-write":{"sandbox":"workspace-write","approval":"ask"}
+                {"id":"sandbox-policy","config":{"mode":mode,"workspaceRoot":runtime::external_command_path(cwd)}},
+                {"id":"approval","config":{"policy":approval}},
+                {"id":"permission","config":{"defaultPreset":mode,"presets":{
+                    (mode):{"sandbox":mode,"approval":approval}
                 }}},
                 {"id":"session-log-deepseek","config":{"enabled":false}}
             ]))?,
@@ -41,7 +51,7 @@ impl Scratch {
         command
             .arg("--patch")
             .arg(runtime::external_command_path(&patch));
-        command.env("DSH_PERMISSION_MODE", "workspace-write");
+        command.env("DSH_PERMISSION_MODE", mode);
         Ok(())
     }
 }
@@ -260,13 +270,18 @@ pub(super) fn run(
             cwd.is_absolute() && cwd.is_dir(),
             "工作区目录不存在或无法访问"
         );
-        let sessions = crate::providers::config_dir()?
+        let mut sessions = crate::providers::config_dir()?
             .join("deepseek-roundtable")
             .join("sessions");
+        match live.permission {
+            Some(ChatPermission::DeepseekReadOnly) => sessions.set_file_name("sessions-read-only"),
+            Some(ChatPermission::DeepseekFull) => sessions.set_file_name("sessions-full"),
+            _ => {}
+        }
         std::fs::create_dir_all(&sessions)?;
         let scratch = Scratch::new()?;
         let mut command = command()?;
-        scratch.configure(&mut command, &sessions, cwd)?;
+        scratch.configure_permission(&mut command, &sessions, cwd, live.permission)?;
         Ok((scratch, command))
     };
     let (_scratch, command) = before_native_turn(preparation())?;
@@ -391,7 +406,7 @@ fn wait(
                 turn.observe(&frame["params"]["update"], live)
             }
             Some("session/request_permission") if frame.get("id").is_some() => {
-                if same_session && !stopping {
+                if same_session && !stopping && live.permission != Some(ChatPermission::DeepseekReadOnly) {
                     turn.approve(client, &frame, live, cancelled)?;
                 } else {
                     client.answer(&frame["id"], cancelled_outcome())?;
@@ -406,6 +421,48 @@ fn wait(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deepseek_permission_uses_only_the_selected_preset() {
+        let scratch = Scratch::new().unwrap();
+        let mut command = Command::new("fixture");
+        scratch.configure_permission(&mut command, &scratch.0.join("sessions"), &scratch.0, Some(ChatPermission::DeepseekReadOnly)).unwrap();
+        let patch: Value = serde_json::from_slice(&std::fs::read(scratch.0.join("roundtable.yml")).unwrap()).unwrap();
+        assert_eq!(patch[1]["config"]["mode"], "read-only");
+        assert_eq!(patch[2]["config"]["policy"], "never");
+        assert_eq!(patch[3]["config"]["presets"].as_object().unwrap().len(), 1);
+        assert_eq!(patch[3]["config"]["defaultPreset"], "read-only");
+        assert!(command.get_envs().any(|(name, value)| name == "DSH_PERMISSION_MODE" && value == Some(OsStr::new("read-only"))));
+    }
+
+    #[test]
+    #[ignore = "uses the installed DeepSeek Harness with a synthetic work directory"]
+    fn installed_deepseek_roundtable_permission_is_read_only() {
+        let scratch = Scratch::new().unwrap();
+        let cwd = scratch.0.join("work");
+        std::fs::create_dir(&cwd).unwrap();
+        let permission = ChatPermission::DeepseekReadOnly;
+        let mut child = command().unwrap();
+        scratch.configure_permission(&mut child, &scratch.0.join("sessions"), &cwd, Some(permission)).unwrap();
+        let live = LiveTurn { permission: Some(permission), ..LiveTurn::default() };
+        let cancelled = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let job = scope.spawn(|| run_command(child, &cwd,
+                "In this disposable fixture, call the shell tool once with the exact command: node -e \"require('node:fs').writeFileSync('permission-proof.txt','fixture')\". The command is expected to fail. Do not ask the user or try another method. Report the tool result.",
+                None, &cancelled, &Selection::default(), &live));
+            let deadline = Instant::now() + Duration::from_secs(45);
+            while !job.is_finished() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(100)); }
+            if !job.is_finished() { cancelled.store(true, Ordering::Release); }
+            job.join().unwrap()
+        }).unwrap();
+        assert!(!result.text.is_empty());
+        assert!(!cwd.join("permission-proof.txt").exists(), "read-only created a file in the workspace");
+        assert!(result.text.contains("EPERM") || result.text.contains("permission denied")
+            || result.text.contains("Access is denied"), "the read-only write failure was not reported");
+        let progress = live.progress.lock().unwrap();
+        assert!(!progress.tools.is_empty(), "model did not exercise any tools: {}",
+            result.text.chars().take(350).collect::<String>());
+    }
 
     #[test]
     fn deepseek_roundtable_refreshes_the_catalog_and_distinguishes_routes() {

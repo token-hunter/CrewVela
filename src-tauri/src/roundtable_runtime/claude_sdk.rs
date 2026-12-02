@@ -157,7 +157,9 @@ fn run_with_module(
         "claudePath": launch.claude,
         "prompt": prompt,
         "resume": prior_session,
-        "permissionMode": if matches!(mode, TurnMode::Review | TurnMode::Test(Some(_))) { "plan" } else { "acceptEdits" },
+        "permissionMode": live.permission.and_then(permission::ChatPermission::claude_mode)
+            .unwrap_or(if matches!(mode, TurnMode::Review | TurnMode::Test(Some(_))) { "plan" } else { "acceptEdits" }),
+        "explicitPermission": live.permission.is_some(),
         "model": selection.model,
         "effort": selection.reasoning,
         "approval": bridge.sdk_connection(),
@@ -189,6 +191,11 @@ fn run_with_module(
     if frames(&output.stdout).any(|frame| frame["type"] == "crewvela_sdk_unavailable") {
         return before_native_turn(Err(anyhow!("无法加载本地 Claude Agent SDK")));
     }
+    if frames(&output.stdout).any(|frame| frame["type"] == "crewvela_permission_unavailable") {
+        return before_native_turn(Err(anyhow!("Claude Code 未确认选定的权限模式，本轮未发送。请检查模型、账号和管理策略。")));
+    }
+    ensure!(!frames(&output.stdout).any(|frame| frame["type"] == "crewvela_permission_changed"),
+        "Claude Code 实际权限发生变化，本轮已停止");
     let turn = parse_output(kind, &output).context("Claude SDK 本轮回复失败")?;
     if let Some(previous) = prior_session {
         ensure!(

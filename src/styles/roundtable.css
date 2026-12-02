@@ -627,6 +627,30 @@
   background: var(--rt-wash);
   color: var(--rt-text);
 }
+.roundtable-permissions { position: relative; min-width: 0; }
+.roundtable-permissions > summary {
+  display: flex; align-items: center; gap: 5px; padding: 3px 6px; cursor: pointer;
+  border: 1px solid transparent; border-radius: 8px; color: var(--rt-muted); list-style: none; white-space: nowrap;
+}
+.roundtable-permissions > summary svg { flex: none; }
+.roundtable-permissions > summary::-webkit-details-marker { display: none; }
+.roundtable-permissions[open] > summary, .roundtable-permissions > summary:hover { background: var(--rt-wash); color: var(--rt-text); }
+.roundtable .roundtable-permission-popup {
+  position: absolute; z-index: 9; inset: auto auto calc(100% + 6px) 0; width: min(295px, 82vw);
+  max-height: min(420px, 57vh); overflow: auto; display: grid; gap: 6px; padding: 8px;
+}
+.roundtable-permissions:not([open]) > .roundtable-permission-popup { display: none; }
+.roundtable-permission-popup select { min-width: 0; width: 100%; padding: 5px; background: var(--rt-bg); border: 1px solid var(--rt-line); border-radius: 6px; }
+.roundtable-permission-popup [role="group"] > button {
+  display: block; width: 100%; text-align: start; padding: 5px 7px; border: 0; border-radius: 6px; background: transparent;
+}
+.roundtable-permission-popup [role="group"] > button[aria-pressed="true"],
+.roundtable-permission-popup [role="group"] > button:not(:disabled):hover { background: var(--rt-wash); }
+.roundtable-permission-popup small { display: block; color: var(--rt-muted); line-height: 1.35; }
+.roundtable-permission-confirm { padding: 3px 4px; border-block-start: 1px solid var(--rt-line); }
+.roundtable-permission-confirm p { margin: 3px; }
+.roundtable-permission-confirm p svg { margin-inline-end: 4px; vertical-align: text-bottom; }
+.roundtable-permission-confirm[role="group"] > button { display: inline-block; width: auto; }
 .roundtable-attach-popup {
   position: absolute;
   inset-inline-start: 0;
@@ -1381,9 +1405,11 @@
   .roundtable-user-bubble,
   .roundtable-markdown { font-size: 15px; }
   .roundtable-attach-menu,
+  .roundtable-permissions,
   .roundtable-model-picker,
   .roundtable-telemetry-popover { position: static; }
   .roundtable-attach-popup,
+  .roundtable .roundtable-permission-popup,
   .roundtable-model-options,
   .roundtable-telemetry-card { inset-inline: 8px; width: auto; max-height: 54vh; overflow: auto; }
   .roundtable .roundtable-send { width: 30px; }

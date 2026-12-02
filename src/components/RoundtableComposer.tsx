@@ -17,6 +17,8 @@ import type { RoundtableText } from "../roundtableText";
 import { RoundtableModelPicker } from "./RoundtableModelPicker";
 import { RoundtableTelemetryPopover } from "./RoundtableTelemetryPopover";
 import { RelatedOpenButton } from "./RoundtableRelated";
+import { RoundtablePermissionPicker } from "./RoundtablePermissionPicker";
+import type { ChatPermission, ChatPermissions } from "../roundtablePermissions";
 
 function EnterSendIcon() {
   return (
@@ -72,11 +74,13 @@ interface Props {
   telemetryRevision: string | number;
   inputRef: RefObject<HTMLTextAreaElement>;
   membersRequest: number;
+  permissions: ChatPermissions;
+  onPermissionChange: (agent: RoundtableAgent, permission?: ChatPermission) => void;
 }
 
 export function RoundtableComposer({
   t, client, active, draft, primary, onChange, onSend, available, sending, blocked, queued, directory, threadId, telemetryRevision, inputRef, membersRequest,
-  onProjectMemory, onGoal, onCreateRelated, relatedBusy, sidePanel,
+  onProjectMemory, onGoal, onCreateRelated, relatedBusy, sidePanel, permissions, onPermissionChange,
 }: Props) {
   const listId = useId();
   const attachTitleId = useId();
@@ -544,6 +548,7 @@ export function RoundtableComposer({
             <span>{participants.length} {t("位成员")}</span>
           </button>
         )}
+        <RoundtablePermissionPicker t={t} primary={primary} value={permissions} disabled={sending} onChange={onPermissionChange} />
       </div>
       <div className="roundtable-composer-right">
         <RoundtableTelemetryPopover
