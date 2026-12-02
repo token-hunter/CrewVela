@@ -10,7 +10,7 @@ mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const failures = [];
 const evidence = [];
-const menus = ["常规", "Git", "通知", "外观", "陪伴", "项目管理", "自动化", "快捷指令",
+const menus = ["常规", "Git", "通知", "外观", "陪伴", "Agent 诊断", "项目管理", "自动化", "快捷指令",
   "浏览器控制", "Skills", "归档会话", "隐私"];
 const sizes = [
   { width: 687, height: 903 },

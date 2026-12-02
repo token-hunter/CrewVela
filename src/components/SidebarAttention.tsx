@@ -6,20 +6,29 @@ import { Modal } from "./ui/Modal";
 import type { SessionRecord } from "../types";
 import { sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
 import { ATTENTION_DISMISSED_KEY, attentionSummary, readDismissedAttention, sessionAttentionItems, type AttentionKind } from "../sidebarAttention";
+import { useCliAttention } from "../ptyPolling";
+import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/sidebar-attention.css";
 
-export function SidebarAttention({ sessions, onOpenSession }: {
+const EMPTY_UNREAD = new Set<string>();
+
+export function SidebarAttention({ sessions, onOpenSession, unread = EMPTY_UNREAD }: {
   sessions: readonly SessionRecord[];
   onOpenSession: (session: SessionRecord, kind: AttentionKind) => void;
+  unread?: ReadonlySet<string>;
 }) {
+  const t = useTranslation();
+  const blockers = useCliAttention();
   const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<"all" | "input" | "completed">("all");
   const [dismissed, setDismissed] = useState<string[]>(() => {
     try { return readDismissedAttention(window.localStorage.getItem(ATTENTION_DISMISSED_KEY)); }
     catch { return []; }
   });
   const [notice, setNotice] = useState("");
-  const items = sessionAttentionItems(sessions, dismissed);
+  const items = sessionAttentionItems(sessions, dismissed, blockers, unread);
   const summary = attentionSummary(items);
+  const visibleItems = items.filter(item => filter === "all" || (filter === "completed" ? item.kind === "completed" : item.kind !== "completed"));
   useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -41,17 +50,24 @@ export function SidebarAttention({ sessions, onOpenSession }: {
   };
   if (!items.length) return null;
   return <>
-    <button type="button" className="sidebar-attention-trigger" aria-label={`当前工作区待处理：${summary}`} title={`当前工作区：${summary}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => { setNotice(""); setOpen(true); }}>
+    <button type="button" className="sidebar-attention-trigger" aria-label={`当前工作区待处理：${summary}`} title={`当前工作区：${summary}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => { setNotice(""); setFilter("all"); setOpen(true); }}>
       <BellIcon size={15} aria-hidden="true" /><span>{summary}</span>
     </button>
     {open && createPortal(<Modal className="sidebar-attention-dialog" overlayClassName="dialog-overlay sidebar-attention-overlay" ariaLabel="当前工作区待处理" onClose={() => setOpen(false)} closeOnOverlayClick>
       <header><div><h2>待处理</h2><p>当前工作区 · {summary}</p></div><button type="button" className="sidebar-attention-close" aria-label="关闭待处理" onClick={() => setOpen(false)}><XIcon size={18} /></button></header>
+      <div className="sidebar-attention-filters" role="group" aria-label={t("筛选待处理会话")}>
+        {([["all", "全部"], ["input", "待我处理"], ["completed", "完成未读"]] as const).map(([id, label]) =>
+          <button key={id} type="button" className={`btn ${filter === id ? "secondary" : "ghost"}`} aria-pressed={filter === id}
+            onClick={() => setFilter(id)}>{t(label)}</button>)}
+      </div>
       <div className="sidebar-attention-list">
-        {items.map(({ session, kind, key }) => <article key={key}>
-          <span className={`sidebar-attention-kind ${kind}`}>{kind === "approval" ? "待授权" : "执行失败"}</span>
+        {visibleItems.length === 0 && <p className="sidebar-attention-empty">{t("当前筛选没有会话")}</p>}
+        {visibleItems.map(({ session, kind, key }) => <article key={key}>
+          <span className={`sidebar-attention-kind ${kind}`}>{t({ approval: "待授权", input: "待我处理", error: "执行失败", completed: "完成未读" }[kind])}</span>
           <strong>{sessionDisplayTitle(session)}</strong><small>{sessionDisplayProvider(session)}</small>
-          <p>{kind === "approval" ? "请进入会话核对并处理授权请求。" : "查看错误与历史记录，不会自动重试任务。"}</p>
-          <div className="sidebar-attention-actions"><button type="button" className="btn secondary" onClick={() => { onOpenSession(session, kind); setOpen(false); }}>{kind === "approval" ? "前往会话" : "查看失败记录"}</button>
+          <p>{t(kind === "input" ? ({ trust: "等待目录信任", update: "等待更新选择", dialog: "等待终端输入" }[blockers[session.id]] ?? "等待终端输入")
+            : { approval: "请进入会话核对并处理授权请求。", error: "查看错误与历史记录，不会自动重试任务。", completed: "后台执行完毕，打开会话查看结果。" }[kind])}</p>
+          <div className="sidebar-attention-actions"><button type="button" className="btn secondary" onClick={() => { onOpenSession(session, kind); setOpen(false); }}>{t(kind === "error" ? "查看失败记录" : "前往会话")}</button>
           {kind === "error" && <button type="button" className="btn ghost" aria-label={`忽略 ${sessionDisplayTitle(session)} 本次失败`} onClick={() => dismiss(key)}>忽略本次</button>}</div>
         </article>)}
       </div>

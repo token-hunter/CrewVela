@@ -25,6 +25,7 @@ interface Props {
   rightSidebarOpen: boolean;
   onToggleRightSidebar: () => void;
   viewMenu?: AppViewMenuProps;
+  onOpenTerminalLayouts?: () => void;
 }
 
 export function WorkspaceTabs({
@@ -41,6 +42,7 @@ export function WorkspaceTabs({
   rightSidebarOpen,
   onToggleRightSidebar,
   viewMenu,
+  onOpenTerminalLayouts,
 }: Props) {
   const t = useTranslation();
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -154,6 +156,22 @@ export function WorkspaceTabs({
       >
         <PlusIcon size={13} weight="bold" />
       </button>
+      {onOpenTerminalLayouts && (
+        <button
+          className="workspace-terminal-layout"
+          type="button"
+          onClick={onOpenTerminalLayouts}
+          aria-label={t("终端布局模板")}
+          title={t("终端布局模板")}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="18" height="15" rx="2.2" />
+            <line x1="13.5" y1="4.5" x2="13.5" y2="19.5" />
+            <line x1="13.5" y1="12" x2="21" y2="12" />
+            <polyline points="6.6 9.6 9.3 12 6.6 14.4" />
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         className={`workspace-right-sidebar-toggle${rightSidebarOpen ? " active" : ""}`}

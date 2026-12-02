@@ -10,6 +10,7 @@ import { DEFAULT_NOTIFICATION_SETTINGS } from "../../src/notificationSettings";
 import { DEFAULT_GENERAL_SETTINGS, type GeneralSettings } from "../../src/generalSettings";
 import type { PtyChunk, SessionRecord } from "../../src/types";
 import { usePtyPolling } from "../../src/ptyPolling";
+import type { CliTerminalStatus } from "../../src/components/cliTerminalStatus";
 import "../../src/styles.css";
 
 const callbacks = new Map<number, (event: any) => void>();
@@ -17,6 +18,7 @@ let callbackId = 0;
 const listeners = new Map<string, number>();
 const fontSettings = new URLSearchParams(location.search).has("fonts");
 const replayFixture = new URLSearchParams(location.search).has("replay");
+const statusFixture = new URLSearchParams(location.search).has("cli-status");
 const initialSettings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontFamily: "Consolas, monospace" };
 const installedFonts = [
   { family: "Arial", aliases: [], monospace: false },
@@ -28,6 +30,9 @@ const fixture = { terminal: null as Terminal | null, pending: null as null | ((v
   preview: null as Terminal | null, fontReads: 0, failFontRead: false, saves: [] as GeneralSettings[],
   replayTerminals: [] as Terminal[], replayPolls: 0,
   replayChunks: [{ appSessionId: "shared", data: "BEFORE_MOUNT\r\n", running: true, code: null }] as PtyChunk[],
+  cliStatus: { processRunning: true, inputReady: false, working: false, waitingForTrust: false, status: "running", blocker: null, queuedInput: false } as CliTerminalStatus,
+  copied: "", exported: "", statusReads: 0, inputs: 0,
+  receiptStage: "unconfirmed",
   emitAppearance(settings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 24 }) { callbacks.get(listeners.get("general-settings-changed")!)?.({ payload: settings }); },
   release() { fixture.pending?.({ settings: { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 10 } }); },
 };
@@ -55,13 +60,31 @@ Object.assign(window, { terminalMock: fixture, __TAURI_INTERNALS__: {
       return Promise.resolve({ settings: args.settings, proxyEnvActive: false, keepAwakeActive: null, warning: null });
     }
     if (command === "general_settings_get") return new Promise(resolve => { fixture.pending = resolve; });
+    if (command === "cli_terminal_status") {
+      fixture.statusReads++;
+      return Promise.resolve({ ...fixture.cliStatus });
+    }
+    if (command === "cli_message_receipts") return Promise.resolve([
+      { messageId: "peer-fixture-1", from: "source", to: "target", executionStage: fixture.receiptStage },
+    ]);
+    if (command === "plugin:clipboard-manager|write_text") {
+      fixture.copied = args.text;
+      return Promise.resolve(null);
+    }
+    if (command === "cli_export_terminal_text") {
+      fixture.exported = args.text;
+      return Promise.resolve(true);
+    }
     if (command === "pty_poll_all" && replayFixture) {
       const chunk = fixture.replayChunks.shift();
       if (chunk) ++fixture.replayPolls;
       return Promise.resolve({ sessions: [], chunks: chunk ? { 99: chunk } : {} });
     }
     if (command === "plugin:event|listen") { listeners.set(args.event, args.handler); return Promise.resolve(1); }
-    if (command === "pty_input" && fixture.rejectInput) return Promise.reject(Error("fixture input refused"));
+    if (command === "pty_input") {
+      fixture.inputs++;
+      if (fixture.rejectInput) return Promise.reject(Error("fixture input refused"));
+    }
     return Promise.resolve(null);
   },
 }, __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} } });
@@ -70,7 +93,8 @@ function Fixture() {
   const [visible, setVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(fontSettings);
   if (location.search.includes("drag")) return <MultiTerminal sessions={sessions} selectedSessionId={null} theme="dark" preview onClose={() => {}} onToggleMaximize={() => {}} onSessionsChange={() => {}} />;
-  const pane = visible && <TerminalPane sessionId={1} title="初始化测试" providerName="fixture" kind="terminal" shell="powershell" cwd="/fixture" status="running" theme="dark" hidden={false} onClose={() => setVisible(false)} />;
+  const pane = visible && <TerminalPane sessionId={1} title="初始化测试" providerName="fixture" kind="terminal" shell={statusFixture ? null : "powershell"}
+    agentRuntimeKind={statusFixture ? "codex" : undefined} cwd="/fixture" status="running" theme="dark" hidden={false} onClose={() => setVisible(false)} />;
   if (fontSettings) return <>{pane}{settingsOpen && <SettingsDialog initialSection="generalSettings" sessions={[]} archivedSessions={[]} projects={[]}
     appearance={DEFAULT_APPEARANCE} resolvedAppearanceTheme="dark" petSettings={DEFAULT_PET_SETTINGS} notificationSettings={DEFAULT_NOTIFICATION_SETTINGS}
     onAppearanceChange={() => {}} onPetSettingsChange={() => {}} onNotificationSettingsChange={() => {}}

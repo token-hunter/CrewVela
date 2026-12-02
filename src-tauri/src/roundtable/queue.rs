@@ -11,6 +11,7 @@ pub(super) fn request_digest(request: &str) -> String {
 pub(super) type ProbeHook = dyn Fn(&str) + Send + Sync;
 
 struct QueueCandidate {
+    thread_id: String,
     message_id: String,
     directory: String,
     shutdown_generation: u64,
@@ -19,6 +20,7 @@ struct QueueCandidate {
 impl QueueCandidate {
     fn first(thread: &Thread, shutdown_generation: u64) -> Option<Self> {
         Some(Self {
+            thread_id: thread.summary.id.clone(),
             message_id: thread.pending_messages.first()?.id.clone(),
             directory: thread.summary.directory.clone(),
             shutdown_generation,
@@ -102,9 +104,11 @@ impl PendingMessage {
     }
 }
 
-impl Thread {
+impl StoredThread {
     pub(super) fn project_directory(&self, requested: Option<&str>) -> Result<PathBuf> {
-        let bound = selected_directory(&self.summary.directory)?;
+        self.ensure_open()?;
+        let source = &self.data.summary.directory;
+        let bound = if self.worktree.is_some() { PathBuf::from(source) } else { selected_directory(source)? };
         if let Some(path) = requested {
             let supplied = selected_directory(path)?;
             ensure!(
@@ -112,9 +116,16 @@ impl Thread {
                 "此对话已绑定另一个项目目录"
             );
         }
+        if let Some(tree) = &self.worktree {
+            return crate::worktree::verified_worktree_cwd(tree, &self.data.summary.id)
+                .context("无法使用此对话绑定的工作树");
+        }
+        ensure!(self.data.summary.worktree.is_none(), "对话缺少工作树登记，无法续聊");
         Ok(bound)
     }
+}
 
+impl Thread {
     pub(super) fn pause_queue(&mut self, reason: &str) -> bool {
         if self.pending_messages.is_empty() || self.queue_paused {
             return false;
@@ -134,7 +145,8 @@ impl RoundtableManager {
     pub(crate) fn queue_message(&self, mut request: SendRequest) -> Result<Thread> {
         validate_request_id(&request.request_id)?;
         request.normalize_agent_options()?;
-        let thread_id = request.thread_id.as_deref().context("请先打开圆桌对话")?;
+        ensure!(request.worktree.is_none(), "只能在新建对话时选择工作树");
+        let thread_id = request.thread_id.as_deref().context("请先打开对话")?;
         let fingerprint = serde_json::to_string(&request)?;
         let before = {
             let inner = self.lock()?;
@@ -143,7 +155,7 @@ impl RoundtableManager {
             {
                 return Ok(thread);
             }
-            read_thread(&inner.connection, thread_id)?.data
+            read_thread(&inner.connection, thread_id)?
         };
         before.project_directory(request.directory.as_deref())?;
         let message = PendingMessage::new(&request)?;
@@ -153,11 +165,12 @@ impl RoundtableManager {
         {
             return Ok(thread);
         }
-        ensure!(inner.shutdowns == 0, "圆桌正在退出，请稍后重试");
+        ensure!(inner.shutdowns == 0, "对话任务正在停止，请稍后再试");
 
         let mut stored = read_thread(&inner.connection, thread_id)?;
+        stored.ensure_open()?;
         ensure!(
-            stored.data.summary.directory == before.summary.directory,
+            stored.data.summary.directory == before.data.summary.directory,
             "此对话的项目目录已变更，请重新选择"
         );
         ensure!(
@@ -193,6 +206,7 @@ impl RoundtableManager {
     pub(crate) fn remove_queued(&self, thread_id: &str, message_id: &str) -> Result<Thread> {
         let inner = self.lock()?;
         let mut stored = read_thread(&inner.connection, thread_id)?;
+        stored.ensure_open()?;
         if let Some(index) = stored
             .data
             .pending_messages
@@ -279,12 +293,14 @@ impl RoundtableManager {
             if let Some(hook) = &self.queue_probe_hook {
                 hook(&candidate.message_id);
             }
-            let directory = selected_directory(&candidate.directory)?;
-            ensure!(
-                normalize_directory(&directory)
-                    == normalize_directory(Path::new(&candidate.directory)),
-                "项目目录指向的位置已改变，请核对后再继续"
-            );
+            let stored = read_thread(&self.lock()?.connection, &candidate.thread_id)?;
+            let directory = stored.project_directory(None)?;
+            if stored.worktree.is_none() {
+                ensure!(
+                    normalize_directory(&directory) == normalize_directory(Path::new(&candidate.directory)),
+                    "项目目录指向的位置已改变，请核对后再继续"
+                );
+            }
             let project = Project::new(directory);
             ensure!(
                 !conflicting_session(
@@ -307,6 +323,7 @@ impl RoundtableManager {
         replacing_round: Option<&str>,
     ) -> Result<(Execution, Thread)> {
         let thread = &stored.data;
+        stored.ensure_open()?;
         inner.check_scope(Some(&thread.summary.id), &project.scope, replacing_round)?;
         ensure!(
             thread.rounds.iter().all(|round| !round.status.active()),

@@ -1,13 +1,12 @@
 import { Roundtable } from "./components/Roundtable";
-import { nativeRoundtableClient } from "./roundtableClient";
-import { directoryKey, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableSummary } from "./roundtableModel";
+import { manageRoundtableThread, nativeRoundtableClient } from "./roundtableClient";
+import { directoryKey, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableSidebarAction, type RoundtableSummary, type RoundtableThreadAction } from "./roundtableModel";
 import { readRoundtableView, saveRoundtableView } from "./roundtableStorage";
 import { loadPanelLayout, savePanelLayout, type PanelLayout } from "./workspacePanelLayout";
 import type { SettingControl } from "./settingsSearch";
 import { rememberProjectFile } from "./projectQuickOpen";
 import "./styles/session-desk.css";
-import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
-import { canReadSessionTranscript, sessionDisplayTitle } from "./sessionCapabilities";
+import { canReadSessionTranscript } from "./sessionCapabilities";
 import { useInterfaceLanguage, useTranslation } from "./useInterfaceLanguage";
 import { syncDesktopInterfaceLanguage } from "./interfaceLanguage";
 import { attentionOpenMode, type AttentionKind } from "./sidebarAttention";
@@ -19,7 +18,8 @@ import { useRuntimeAvailability, setRuntimeLaunchDefault } from "./runtimeAvaila
 import { invalidateSessionSnapshots } from "./sessionSnapshot";
 import { CliLaunchDialog } from "./components/CliLaunchDialog";
 import type { RuntimeLaunchSelection } from "./runtimeLaunch";
-import { canonicalRuntimeKind } from "./runtimeTaxonomy";
+import { TerminalLayoutDialog, type LayoutChoice } from "./components/TerminalLayoutDialog";
+import { layoutPaneForSession, layoutOrder, MAX_LAYOUT_PANES, readTerminalLayouts, TERMINAL_LAYOUT_KEY, type LayoutPane, type TerminalLayout } from "./terminalLayouts";
 import { resolveSessionDirectory } from "./sessionDirectory";
 import { projectServiceActive, useLocalProjectServices } from "./hooks/useLocalProjectServices";
 import { EmptyWorkspaceLauncher } from "./components/EmptyWorkspaceLauncher";
@@ -66,7 +66,6 @@ import { keepIfUnchanged } from "./stablePollState";
 import { MultiTerminal } from "./components/MultiTerminal";
 import { TerminalHandoffDialog, handoffList } from "./components/TerminalHandoffDialog";
 import { holdsSource, type Transfer } from "./terminalHandoff";
-import { RUNTIME_LABELS } from "./runtimeLogos";
 import { CountPrompt } from "./components/CountPrompt";
 import { hasOpenModal } from "./components/ui/Modal";
 import { MultiDirPrompt } from "./components/MultiDirPrompt";
@@ -125,6 +124,7 @@ const UI_PREVIEW =
   new URLSearchParams(window.location.search).get("ui-preview") === "1";
 
 const PREVIEW_ROUNDTABLE_CLIENT: RoundtableClient = {
+  worktreeOptions: async () => ({ branch: "main", hasHead: true, hasChanges: false, refs: ["refs/heads/main"] }),
   list: async () => [],
   thread: async () => { throw new Error("preview"); },
   requestThread: async () => null,
@@ -373,8 +373,17 @@ export default function App() {
     useState<WorkspaceTabState>(loadWorkspaceTabs);
   const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
   const chatActive = workspaceTab?.surface === "roundtable";
-  const [chatThreads, setChatThreads] = useState<RoundtableSummary[]>([]);
+  const [allChatThreads, setAllChatThreads] = useState<RoundtableSummary[]>([]);
+  const chatThreads = useMemo(() => allChatThreads.filter(thread => thread.archivedAt == null), [allChatThreads]);
+  const archivedChats = useMemo(() => allChatThreads.filter(thread => thread.archivedAt != null), [allChatThreads]);
+  const chatListRequest = useRef(0);
+  const [chatListRevision, setChatListRevision] = useState(0);
   const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
+  const [activeChatCheckout, setActiveChatCheckout] = useState<{ threadId: string; cwd: string } | null>(null);
+  const selectActiveChat = useCallback((threadId: string | null, worktreeCwd?: string) => {
+    setActiveChatThreadId(threadId);
+    setActiveChatCheckout(threadId && worktreeCwd ? { threadId, cwd: worktreeCwd } : null);
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 680);
   const [sessionTypeFilter, setSessionTypeFilter] =
     useState<SessionTypeFilter>("all");
@@ -414,6 +423,7 @@ export default function App() {
     tab: RightSidebarTab;
     cwd: string;
     entry: WorkspaceFileEntry;
+    focusPreview?: boolean;
   } | null>(null);
   const [filePanelRoots, setFilePanelRoots] = useState<NonNullable<PanelLayout["fileRoots"]>>({});
   const terminalFileRequest = useRef(0);
@@ -674,6 +684,7 @@ export default function App() {
     if (selectedSessionByWorkspace.current[tabId] === null) return undefined;
     const tab = workspace.tabs.find(item => item.id === tabId);
     const remembered = selectedSessionByWorkspace.current[tabId] ?? tab?.lastSessionId;
+    if (tab?.terminalLayout && !remembered) return undefined;
     return recentDeskSession(sessions, remembered, session => {
       if (isReadOnlySession(session) || sidebarTerminalIds.includes(session.id)) return false;
       const owner = workspace.assignments[session.id] ?? workspace.tabs.find(item => session.projectId && item.projectId === session.projectId)?.id;
@@ -839,6 +850,7 @@ export default function App() {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector(".sidebar-search-dialog")) return;
+      if (event.target instanceof Element && event.target.closest(".terminal-find")) return;
       if (event.target instanceof Element && event.target.closest(".desk-project-actions")) return;
       // SessionList 的会话操作菜单自行关闭 Esc，避免全局逻辑先清空当前会话选择。
       if (document.querySelector(".session-action-menu")) return;
@@ -1117,23 +1129,36 @@ export default function App() {
     }
   }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, chatActive]);
 
+  const refreshChatThreads = useCallback(async () => {
+    if (UI_PREVIEW || !isTauri()) return;
+    const request = ++chatListRequest.current;
+    const list = await nativeRoundtableClient.list(undefined, true);
+    if (request !== chatListRequest.current) return;
+    setAllChatThreads(current => {
+      const unchanged = current.length === list.length && current.every((thread, index) => {
+        const next = list[index];
+        return thread.id === next.id && thread.title === next.title && thread.directory === next.directory
+          && thread.primary === next.primary && thread.updatedAt === next.updatedAt
+          && thread.archivedAt === next.archivedAt && thread.activeRoundId === next.activeRoundId
+          && thread.worktree?.cwd === next.worktree?.cwd && thread.worktree?.branch === next.worktree?.branch;
+      });
+      return unchanged ? current : list;
+    });
+  }, []);
+
   useEffect(() => {
     if (UI_PREVIEW || !isTauri()) return;
     let live = true;
-    nativeRoundtableClient.list().then(list => {
-      if (live) setChatThreads(list);
-    }).catch(() => {});
-    return () => { live = false; };
-  }, []);
+    let timer: number | undefined;
+    const poll = async () => {
+      await refreshChatThreads().catch(() => {});
+      if (live) timer = window.setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => { live = false; chatListRequest.current += 1; window.clearTimeout(timer); };
+  }, [refreshChatThreads]);
 
-  const mergeChatThreads = useCallback((scoped: RoundtableSummary[]) => {
-    if (scoped.length === 0) return;
-    setChatThreads(current => {
-      const byId = new Map(current.map(item => [item.id, item]));
-      for (const item of scoped) byId.set(item.id, item);
-      return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
-    });
-  }, []);
+  const syncChatThreads = useCallback(() => { void refreshChatThreads().catch(() => {}); }, [refreshChatThreads]);
 
   useEffect(() => {
     if (UI_PREVIEW) return;
@@ -1613,7 +1638,7 @@ export default function App() {
 
   const selectRightSidebarTabRef = useRef(selectRightSidebarTab);
   selectRightSidebarTabRef.current = selectRightSidebarTab;
-  const openTerminalFile = useCallback(async (cwd: string, path: string, line?: number, column?: number) => {
+  const openTerminalFile = useCallback(async (cwd: string, path: string, line?: number, column?: number, focusPreview = false) => {
     const request = ++terminalFileRequest.current;
     const workspaceId = workspaceLocation.current.tabId;
     const requestedRoot = workspaceRootRef.current;
@@ -1629,13 +1654,15 @@ export default function App() {
         ? existingTab : `files:${crypto.randomUUID()}` as const;
       rememberProjectFile(cwd, entry.relativePath);
       setFilePanelRoots(current => ({ ...current, [tab]: { scope: requestedRoot, cwd } }));
-      setTerminalFile({ workspaceId, workspaceRoot: workspaceRootRef.current, tab, cwd, entry: { ...entry, line, column } });
+      setTerminalFile({ workspaceId, workspaceRoot: workspaceRootRef.current, tab, cwd, entry: { ...entry, line, column }, focusPreview });
       setSidebarMaximized(false);
       await selectRightSidebarTabRef.current(tab);
     } catch (error) {
       if (currentRequest()) showError(`打开文件失败：${String(error)}`);
     }
   }, [showError]);
+  const openRoundtableFile = useCallback((cwd: string, path: string, line?: number, column?: number) =>
+    openTerminalFile(cwd, path, line, column, true), [openTerminalFile]);
   useEffect(() => {
     if (UI_PREVIEW) return;
     let disposed = false;
@@ -1701,15 +1728,84 @@ export default function App() {
     selectedSessionId === null
       ? null
       : (sessions.find((session) => session.id === selectedSessionId) ?? null);
-  const selectedRuntime = canonicalRuntimeKind(selectedSession?.agentRuntimeKind);
   const roundtableDirectory = workspaceTab?.directory ?? workspaceProject ?? null;
-  const activeWorkspaceRoot = chatActive ? roundtableDirectory?.path ?? null :
+  const chatCheckout = activeChatCheckout?.threadId === activeChatThreadId ? activeChatCheckout?.cwd : undefined;
+  const activeWorkspaceRoot = chatActive ? chatCheckout ?? chatThreads.find(thread => thread.id === activeChatThreadId)?.worktree?.cwd ?? roundtableDirectory?.path ?? null :
     selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
       ? selectedSession.cwd
       : (selectedEmptyDirectory || workspaceProject ? emptyDirectory?.path : tabSessions[0]?.cwd) ?? emptyDirectory?.path ?? null;
   workspaceRootRef.current = activeWorkspaceRoot;
   const activeProjectId = chatActive ? roundtableDirectory?.id ?? null : selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
     ? selectedSession.projectId ?? workspaceProjectId : workspaceProjectId;
+  const terminalLayoutProject = activeProjects.find(project => project.id === (activeProjectId ?? tabSessions.find(session => session.projectId)?.projectId));
+  const terminalLayoutOrder = useRef<string[]>([]);
+  const rememberTerminalLayoutOrder = useCallback((ids: string[]) => { terminalLayoutOrder.current = ids; }, []);
+  const [layoutDialogProject, setLayoutDialogProject] = useState<Project | null>(null);
+  const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayout[]>(() => {
+    try { return readTerminalLayouts(localStorage.getItem(TERMINAL_LAYOUT_KEY)); } catch { return []; }
+  });
+  const saveTerminalLayouts = (update: (current: TerminalLayout[]) => TerminalLayout[]) => {
+    const next = update(readTerminalLayouts(localStorage.getItem(TERMINAL_LAYOUT_KEY)));
+    localStorage.setItem(TERMINAL_LAYOUT_KEY, JSON.stringify(next));
+    setTerminalLayouts(next);
+  };
+  const layoutSessions = new Map(liveSessions.filter(session => session.projectId === layoutDialogProject?.id && session.ptyId != null)
+    .map(session => [session.id, session]));
+  const layoutPanes = layoutOrder([...layoutSessions.keys()], terminalLayoutOrder.current)
+    .map(id => layoutPaneForSession(layoutSessions.get(id)!)).filter((pane): pane is LayoutPane => pane !== null);
+  const canResumeLayoutPane = (pane: LayoutPane) => "runtime" in pane && sessions.some(session => session.id === pane.sessionId
+    && session.projectId === layoutDialogProject?.id && session.cwd === pane.cwd && session.ptyId == null && session.archivedAt == null
+    && !isReadOnlySession(session) && !holdsSource(transfers, session.id) && !pendingSessionResumes.current.has(session.id));
+
+  const applyTerminalLayout = async (layout: TerminalLayout, choices: LayoutChoice[]) => {
+    if (layout.projectId !== layoutDialogProject?.id || !activeProjects.some(project => project.id === layout.projectId)) {
+      throw new Error(t("找不到模板所属项目"));
+    }
+    const origin = workspaceRef.current;
+    const tab = { ...createWorkspaceTab(origin.tabs), title: layout.name, projectId: layout.projectId, surface: "sessions" as const };
+    const created: SessionRecord[] = [];
+    const issues: string[] = [];
+    for (const [index, pane] of layout.panes.entries()) {
+      try {
+        const choice = choices[index];
+        const cwd = choice.cwd.trim();
+        if (!cwd) throw new Error(t("请选择工作目录"));
+        if ("runtime" in pane && !isRuntimeEnabled(pane.runtime)) throw new Error(t("该 Runtime 未启用或配置尚未加载"));
+        if (choice.resume && (!canResumeLayoutPane(pane) || cwd !== pane.cwd)) throw new Error(t("原会话不可恢复，请检查其目录和状态"));
+        let launched: SessionRecord;
+        if (UI_PREVIEW) {
+          const original = choice.resume && "runtime" in pane ? sessions.find(session => session.id === pane.sessionId) : undefined;
+          launched = { ...(original ?? PREVIEW_SESSIONS[0]), id: original?.id ?? `layout-${crypto.randomUUID()}`,
+            kind: "terminal", shell: "shell" in pane ? pane.shell : null, agentRuntimeKind: "runtime" in pane ? pane.runtime : null,
+            title: pane.title, cwd, projectId: layout.projectId, ptyId: Date.now() + index, status: "running", worktree: null };
+        } else if (choice.resume && "runtime" in pane) {
+          pendingSessionResumes.current.add(pane.sessionId);
+          try { launched = await invoke<SessionRecord>("resume_session", { sessionId: pane.sessionId, requireOriginal: true }); }
+          finally { pendingSessionResumes.current.delete(pane.sessionId); }
+        } else {
+          launched = "runtime" in pane
+            ? await invoke<SessionRecord>("launch_runtime_session", { runtimeKind: pane.runtime, cwd, projectId: layout.projectId })
+            : await invoke<SessionRecord>("launch_terminal", { shell: pane.shell, cwd, projectId: layout.projectId });
+        }
+        created.push(launched);
+      } catch (error) { issues.push(`${pane.title} · ${String(error)}`); }
+    }
+    if (!created.length) return issues;
+    const ids = created.map(session => session.id);
+    const idSet = new Set(ids);
+    invalidateSessionSnapshots();
+    selectedSessionByWorkspace.current[origin.activeTabId] = selectedSessionId;
+    selectedSessionByWorkspace.current[tab.id] = null;
+    setWorkspace(current => ({ ...current, activeTabId: tab.id,
+      tabs: [...current.tabs, { ...tab, terminalLayout: { sessionIds: ids, columns: layout.columns, wideLast: layout.wideLast } }],
+      assignments: { ...current.assignments, ...Object.fromEntries(ids.map(id => [id, tab.id])) },
+    }));
+    setSessions(items => [...created, ...items.filter(item => !idSet.has(item.id))]);
+    setSidebarMaximized(false);
+    setSessionTypeFilter("all");
+    setSelectedSessionId(null);
+    return issues;
+  };
   const projectResumeSessions = useMemo(() => {
     const latest = new Map<string, SessionRecord>();
     for (const session of sessions) {
@@ -1809,13 +1905,48 @@ export default function App() {
     () => openSettingsSection("generalSettings"),
     [openSettingsSection],
   );
+  const [unreadCliCompletions, setUnreadCliCompletions] = useState<ReadonlySet<string>>(() => new Set());
+  const previousCliSessions = useRef<SessionRecord[]>([]);
+  const viewedCliId = chatActive || settingsOpen ? null : selectedSessionId;
+  useEffect(() => {
+    const previous = new Map(previousCliSessions.current.map(record => [record.id, record]));
+    previousCliSessions.current = sessions;
+    setUnreadCliCompletions(current => {
+      const next = new Set<string>();
+      for (const session of sessions) {
+        if (session.status !== "completed" || session.archivedAt != null || session.runtimeCommandHost
+          || isReadOnlySession(session) || (!session.agentRuntimeKind && session.kind !== "claude")) continue;
+        if (session.id === viewedCliId && document.hasFocus()) continue;
+        const old = previous.get(session.id);
+        if (current.has(session.id) || (old?.ptyId != null && old.ptyId === session.ptyId
+          && (old.status === "running" || old.status === "waiting"))) next.add(session.id);
+      }
+      return next.size === current.size && [...next].every(id => current.has(id)) ? current : next;
+    });
+  }, [sessions, viewedCliId]);
+  const markCliCompletionRead = useCallback((id: string) => {
+    setUnreadCliCompletions(current => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (!viewedCliId) return;
+    const onFocus = () => markCliCompletionRead(viewedCliId);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [markCliCompletionRead, viewedCliId]);
   const openAttentionSession = useCallback((session: SessionRecord, kind: AttentionKind) => {
     const current = sessions.find(item => item.id === session.id);
     if (!current || current.archivedAt != null) return;
+    if (kind === "completed") markCliCompletionRead(current.id);
     // Viewing a failure must not restart an Agent or resubmit a prompt.
     if (attentionOpenMode(current, kind) === "history") { setTranscriptFor(current); return; }
+    setSurface("sessions");
     void selectSession(current.id);
-  }, [sessions, selectSession]);
+  }, [sessions, selectSession, markCliCompletionRead, setSurface]);
   const openNewSessionDialog = useCallback(
     () => setCliLaunchRequest({ runtime: "claude_code" }),
     [],
@@ -1865,7 +1996,7 @@ export default function App() {
     const saved = readRoundtableView(scope);
     if (saved.selected !== null) saveRoundtableView(scope, { ...saved, selected: null });
     setSelectedSessionId(null);
-    setActiveChatThreadId(null);
+    selectActiveChat(null);
     setWorkspace(current => ({
       ...current,
       tabs: current.tabs.map(tab => tab.id === current.activeTabId
@@ -1873,7 +2004,7 @@ export default function App() {
         : tab),
     }));
     requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")));
-  }, [activeProjects, roundtableDirectory, selectedEmptyDirectory, workspace.activeTabId, workspaceProject]);
+  }, [activeProjects, roundtableDirectory, selectedEmptyDirectory, workspace.activeTabId, workspaceProject, selectActiveChat]);
 
   const openChatThread = useCallback((thread: RoundtableSummary) => {
     const matchedProject = activeProjects.find(project => directoryKey(project.path) === directoryKey(thread.directory));
@@ -1882,7 +2013,7 @@ export default function App() {
     const saved = readRoundtableView(scope);
     if (saved.selected !== thread.id) saveRoundtableView(scope, { ...saved, selected: thread.id });
     setSelectedSessionId(null);
-    setActiveChatThreadId(thread.id);
+    selectActiveChat(thread.id, thread.worktree?.cwd);
     setWorkspace(current => ({
       ...current,
       tabs: current.tabs.map(tab => tab.id === current.activeTabId
@@ -1890,7 +2021,40 @@ export default function App() {
         : tab),
     }));
     requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-select", { detail: { threadId: thread.id } })));
-  }, [activeProjects, workspace.activeTabId]);
+  }, [activeProjects, workspace.activeTabId, selectActiveChat]);
+
+  const handleChatAction = useCallback(async (thread: RoundtableSummary, kind: RoundtableSidebarAction) => {
+    let action: RoundtableThreadAction | undefined;
+    if (kind === "rename") {
+      const title = window.prompt(t("会话标题"), thread.title)?.trim();
+      if (!title || title === thread.title) return;
+      action = { kind, title };
+    } else if (kind !== "stop") {
+      if (kind === "archive" && !window.confirm(t("归档聊天「{title}」？可在设置的归档会话中恢复。", { title: thread.title }))) return;
+      if (kind === "delete" && !window.confirm(t("删除聊天「{title}」？CrewVela 中的聊天记录将被删除，此操作无法撤销。", { title: thread.title }))) return;
+      action = { kind };
+    }
+
+    try {
+      if (action) await manageRoundtableThread(thread.id, action);
+      else if (thread.activeRoundId) await nativeRoundtableClient.stop(thread.id, thread.activeRoundId);
+      else return;
+    } catch (reason) {
+      showError(t("会话操作失败：{reason}", { reason: String(reason) }));
+      return;
+    }
+
+    if (kind === "restore") {
+      setSettingsOpen(false);
+      openChatThread(thread);
+    }
+    setChatListRevision(current => current + 1);
+    try {
+      await refreshChatThreads();
+    } catch (reason) {
+      showError(t("重新加载聊天列表失败：{reason}", { reason: String(reason) }));
+    }
+  }, [openChatThread, refreshChatThreads, showError, t]);
   const stopAllSessions = useCallback(() => void stopAll(), [stopAll]);
   const deleteAllTabSessions = useCallback(
     () => void deleteAllSessions(),
@@ -1978,6 +2142,7 @@ export default function App() {
         activeChatThreadId={activeChatThreadId}
         chatActive={chatActive}
         onSelectChatThread={openChatThread}
+        onManageChatThread={handleChatAction}
         onCollapse={collapseSidebar}
         rightSidebarMenuOpen={sidebarMenuOpen}
         onRightSidebarMenuChange={setSidebarMenuOpen}
@@ -2031,6 +2196,7 @@ export default function App() {
         onOpenSection={openSettingsSection}
         onOpenSettings={openGeneralSettings}
         onOpenAttentionSession={openAttentionSession}
+        unreadCliCompletions={unreadCliCompletions}
         viewMenu={viewMenu}
       />
       {!sidebarCollapsed && (
@@ -2067,8 +2233,19 @@ export default function App() {
           onToggleSidebar={toggleSidebar}
           rightSidebarOpen={rightSidebarOpen}
           onToggleRightSidebar={toggleRightSidebar}
+          onOpenTerminalLayouts={terminalLayoutProject ? () => setLayoutDialogProject(terminalLayoutProject) : undefined}
           viewMenu={viewMenu}
         />
+        {layoutDialogProject && <TerminalLayoutDialog project={layoutDialogProject}
+          templates={terminalLayouts.filter(layout => layout.projectId === layoutDialogProject.id)}
+          currentPanes={layoutPanes.length <= MAX_LAYOUT_PANES ? layoutPanes : []}
+          canResume={canResumeLayoutPane} onApply={applyTerminalLayout} onClose={() => setLayoutDialogProject(null)}
+          onSave={layout => saveTerminalLayouts(current => [...current, layout])}
+          onRemove={id => saveTerminalLayouts(current => current.filter(layout => layout.id !== id || layout.projectId !== layoutDialogProject.id))}
+          pickDirectory={async cwd => {
+            const picked = await open({ directory: true, multiple: false, defaultPath: cwd, title: t("选择工作目录") });
+            return typeof picked === "string" ? picked : null;
+          }} />}
         <div
           className={[
             "app",
@@ -2094,18 +2271,13 @@ export default function App() {
                   project={roundtableDirectory}
                   workspaceId={workspace.activeTabId}
                   onProjectChange={chooseRoundtableDirectory}
-                  onOpenFile={openTerminalFile}
-                  onThreadsChange={mergeChatThreads}
-                  onSelectedThreadChange={setActiveChatThreadId}
+                  onOpenFile={openRoundtableFile}
+                  onThreadsChange={syncChatThreads}
+                  threadListRevision={chatListRevision}
+                  onSelectedThreadChange={selectActiveChat}
                   active={!settingsOpen}
                   client={UI_PREVIEW && !isTauri() ? PREVIEW_ROUNDTABLE_CLIENT : nativeRoundtableClient}
                 />}
-                {!chatActive && selectedSession && <header className="desk-session-heading">
-                  <ClockCounterClockwiseIcon size={24} aria-hidden="true" />
-                  <div><h1>{sessionDisplayTitle(selectedSession)}</h1>
-                    <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {(selectedRuntime && RUNTIME_LABELS[selectedRuntime]) || selectedSession.providerName}</p>
-                  </div>
-                </header>}
                 {anyLivePtySessions && (
                   <div className="main-terminal-host" hidden={chatActive || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
                     <MemoMultiTerminal
@@ -2118,6 +2290,8 @@ export default function App() {
                       }
                       preview={UI_PREVIEW}
                       hiddenSessionIds={hiddenSessionIds}
+                      layout={workspaceTab?.terminalLayout}
+                      onLayoutOrder={rememberTerminalLayoutOrder}
                       onHandoff={s=>setHandoff({session:s,tab:workspace.activeTabId})}
                       onClose={closeSessionById}
                       onToggleMaximize={toggleMaximizeSession}
@@ -2245,6 +2419,7 @@ export default function App() {
                             key={workspace.activeTabId}
                             fileMemoryKey={JSON.stringify([workspace.activeTabId, tab])}
                             openFile={target?.entry}
+                            focusFilePreview={target?.focusPreview}
                             active={activeRightSidebarTab === tab}
                           />
                         </div>
@@ -2299,6 +2474,9 @@ export default function App() {
               onSessionsChange={handleSessionSnapshot}
               sessions={sessions}
               archivedSessions={archivedSessions}
+              archivedChats={archivedChats}
+              onRestoreArchivedChat={thread => void handleChatAction(thread, "restore")}
+              onDeleteArchivedChat={thread => void handleChatAction(thread, "delete")}
               projects={projects}
               projectManagement={{
                 activeProjectId: activeProjectId ?? undefined,

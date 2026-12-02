@@ -15,7 +15,7 @@ interface Props {
   active: boolean;
   threadId?: string;
   agent: RoundtableAgent;
-  revision: number;
+  revision: string | number;
 }
 
 function formatTokens(value: number, zh: boolean): string {
@@ -96,10 +96,10 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
   }, [active, agent, client, revision, threadId]);
 
   useEffect(() => {
-    if (open && active && !data && !loading) {
+    if (open && active) {
       void load(false);
     }
-  }, [active, data, load, loading, open]);
+  }, [active, load, open]);
 
   function dismiss(event: KeyboardEvent<HTMLDetailsElement>) {
     if (event.key !== "Escape" || !event.currentTarget.open) return;
@@ -113,7 +113,11 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
   const usedPercent = context?.usedPercent ?? null;
   const radius = 7.25;
   const circumference = 2 * Math.PI * radius;
-  const clamped = usedPercent == null ? 0 : Math.min(100, Math.max(0, usedPercent));
+  const clamped = usedPercent != null
+    ? Math.min(100, Math.max(0, usedPercent))
+    : context?.usedTokens
+      ? 12
+      : 0;
   const dashOffset = circumference * (1 - clamped / 100);
   const tone = ringTone(usedPercent);
 
@@ -124,7 +128,9 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
 
   const tooltip = usedPercent != null
     ? `${t("上下文与额度")} · ${usedPercent.toFixed(1)}%`
-    : `${t("上下文与额度")} · ${ROUNDTABLE_LABELS[agent]}`;
+    : context?.usedTokens != null
+      ? `${t("上下文与额度")} · ${formatTokens(context.usedTokens, zh)}`
+      : `${t("上下文与额度")} · ${ROUNDTABLE_LABELS[agent]}`;
 
   return (
     <details
@@ -169,7 +175,7 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
                 </span>
               )}
             </div>
-            {context ? (
+            {context && breakdownTotal > 0 ? (
               <>
                 <div className="roundtable-telemetry-bar" aria-hidden="true">
                   {context.cacheReadTokens > 0 && (
@@ -235,9 +241,12 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
                 )}
               </>
             ) : (
-              <p className="roundtable-telemetry-empty">
-                {loading ? t("正在读取…") : failed ? t("无法读取上下文与额度") : t("当前对话尚无上下文用量，发送消息后显示。")}
-              </p>
+              <>
+                {context?.maxTokens != null && <div className="roundtable-telemetry-bar" aria-hidden="true" />}
+                <p className="roundtable-telemetry-empty">
+                  {loading ? t("正在读取…") : failed ? t("无法读取上下文与额度") : t("当前对话尚无上下文用量，发送消息后显示。")}
+                </p>
+              </>
             )}
           </section>
 
@@ -261,7 +270,7 @@ export function RoundtableTelemetryPopover({ t, client, active, threadId, agent,
               </span>
             </div>
             {quota && quota.windows.length > 0 ? (
-              <div className="roundtable-quota-grid">
+              <div className="roundtable-quota-grid" data-count={quota.windows.length}>
                 {quota.windows.map(window => {
                   const remaining = window.remainingPercent ?? (window.usedPercent != null ? Math.max(0, 100 - window.usedPercent) : null);
                   const pct = remaining == null ? 0 : Math.min(100, Math.max(0, remaining));

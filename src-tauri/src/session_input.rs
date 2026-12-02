@@ -308,6 +308,7 @@ impl SessionActionQueue {
                 continue;
             }
             sessions.bind_automation_message(&session.id, &prompt.id, &clean);
+            sessions.bind_peer_message(&session.id, &prompt.id, pty, &clean);
             state.pending.insert(
                 session.id.clone(),
                 Pending {

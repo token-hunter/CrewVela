@@ -22,6 +22,7 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { Project, SessionRecord } from "../types";
 import { useTranslation } from "../useInterfaceLanguage";
 import { isSessionActive, sessionDisplayProvider, sessionDisplayTitle } from "../sessionCapabilities";
+import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSummary } from "../roundtableModel";
 import { AgentAvatar } from "./AgentAvatar";
 import "../styles/sidebar-search-modal.css";
 
@@ -34,6 +35,7 @@ interface SearchResultItem {
   title: string;
   subtitle?: string;
   session?: SessionRecord;
+  chat?: RoundtableSummary;
   project?: Project;
   statusTone?: "running" | "waiting" | "error" | "idle";
   onExecute: () => void;
@@ -49,6 +51,9 @@ interface Props {
   projects: Project[];
   selectedSessionId: string | null;
   onSelectSession: (id: string) => void;
+  chatThreads?: RoundtableSummary[];
+  activeChatThreadId?: string | null;
+  onSelectChatThread?: (thread: RoundtableSummary) => void;
   onRenameSession: (session: SessionRecord) => void;
   onStopSession: (session: SessionRecord) => void;
   onDeleteSession: (session: SessionRecord) => void;
@@ -96,6 +101,9 @@ export function SidebarSearchModal({
   projects,
   selectedSessionId,
   onSelectSession,
+  chatThreads,
+  activeChatThreadId,
+  onSelectChatThread,
   onRenameSession,
   onStopSession,
   onDeleteSession,
@@ -210,6 +218,25 @@ export function SidebarSearchModal({
       } else {
         recent.push(toSessionItem(s, "recent"));
       }
+    }
+    if (onSelectChatThread && (activeTab === "all" || activeTab === "sessions")) {
+      const projectNames = new Map(projects.map(project => [directoryKey(project.path), project.name]));
+      for (const chat of chatThreads ?? []) {
+        const provider = ROUNDTABLE_LABELS[chat.primary];
+        const projectName = projectNames.get(directoryKey(chat.directory));
+        if (kw && ![chat.title, provider, chat.directory, projectName ?? ""].some(value => value.toLocaleLowerCase().includes(kw))) continue;
+        recent.push({
+          id: `recent:chat:${chat.id}`,
+          section: "recent",
+          kind: "session",
+          title: chat.title,
+          subtitle: [t("聊天"), provider, projectName ?? shortPath(chat.directory)].join(" · "),
+          chat,
+          statusTone: chat.activeRoundId ? "running" : "idle",
+          onExecute: () => { onSelectChatThread(chat); onClose(); },
+        });
+      }
+      recent.sort((a, b) => (b.chat?.updatedAt ?? b.session?.updatedAt ?? 0) - (a.chat?.updatedAt ?? a.session?.updatedAt ?? 0));
     }
 
     const projectItems: SearchResultItem[] =
@@ -327,6 +354,8 @@ export function SidebarSearchModal({
     projectById,
     sessionCountByProject,
     onSelectSession,
+    chatThreads,
+    onSelectChatThread,
     onOpenProject,
     onNewSessionInProject,
     onNewSession,
@@ -489,7 +518,7 @@ export function SidebarSearchModal({
                   flatCursor += 1;
                   const idx = flatCursor;
                   const isActive = idx === activeIndex;
-                  const isSelectedSession = Boolean(item.session && item.session.id === selectedSessionId);
+                  const isSelectedSession = item.session ? item.session.id === selectedSessionId : item.chat && item.chat.id === activeChatThreadId;
                   const menuOpen = menuItemId === item.id && Boolean(item.session);
                   return (
                     <div
@@ -515,7 +544,7 @@ export function SidebarSearchModal({
                             ) : (
                               <ChatCircleTextIcon size={16} />
                             )
-                          ) : item.kind === "file" ? <FileTextIcon size={16} /> : item.kind === "setting" ? <GearIcon size={16} /> : item.kind === "project" ? (
+                          ) : item.chat ? <ChatCircleTextIcon size={16} /> : item.kind === "file" ? <FileTextIcon size={16} /> : item.kind === "setting" ? <GearIcon size={16} /> : item.kind === "project" ? (
                             <FolderIcon size={16} />
                           ) : item.id === "action:add-project" ? (
                             <FolderPlusIcon size={16} />

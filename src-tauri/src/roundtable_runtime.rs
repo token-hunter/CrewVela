@@ -14,6 +14,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+pub(crate) mod progress;
+use progress::TurnProgress;
+use std::sync::{Arc, Mutex};
+use crate::roundtable_approval::{ApprovalBridge, ApprovalInbox};
+
+#[derive(Default)]
+pub(crate) struct LiveTurn {
+    pub(crate) progress: Arc<Mutex<TurnProgress>>,
+    pub(crate) approvals: Arc<ApprovalInbox>,
+}
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_INPUT: usize = 512 * 1024;
@@ -42,7 +52,7 @@ pub(crate) fn before_native_turn<T>(result: Result<T>) -> Result<T> {
 
 pub(crate) fn check_before_native_turn(cancelled: &AtomicBool) -> Result<()> {
     before_native_turn(if cancelled.load(Ordering::Acquire) {
-        Err(anyhow!("圆桌回合已取消"))
+        Err(anyhow!("本次回复已取消"))
     } else {
         Ok(())
     })
@@ -74,7 +84,7 @@ pub(crate) fn wait_preflight<T: Send + 'static>(
             break PreflightSlot;
         }
         if Instant::now() >= deadline {
-            return before_native_turn(Err(anyhow!("等待圆桌运行环境检查超时")));
+            return before_native_turn(Err(anyhow!("等待运行环境检查超时")));
         }
         std::thread::sleep(PREFLIGHT_POLL);
     };
@@ -91,17 +101,17 @@ pub(crate) fn wait_preflight<T: Send + 'static>(
                         error.downcast_ref::<crate::title_summary::CliStopPending>()
                     {
                         if process.confirm_stop().is_err() {
-                            tracing::warn!("无法确认已取消的圆桌目录探测进程是否退出");
+                            tracing::warn!("无法确认已取消的目录探测进程是否退出");
                         }
                     }
                 }
             })
-            .context("启动圆桌运行环境检查失败"),
+            .context("启动运行环境检查失败"),
     )?;
     loop {
         check_before_native_turn(cancelled)?;
         if Instant::now() >= deadline {
-            return before_native_turn(Err(anyhow!("圆桌运行环境检查超时")));
+            return before_native_turn(Err(anyhow!("运行环境检查超时")));
         }
         match rx.recv_timeout(PREFLIGHT_POLL) {
             Ok(result) => {
@@ -116,7 +126,7 @@ pub(crate) fn wait_preflight<T: Send + 'static>(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return before_native_turn(Err(anyhow!("圆桌运行环境检查已中断")));
+                return before_native_turn(Err(anyhow!("运行环境检查已中断")));
             }
         }
     }
@@ -191,7 +201,7 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
             kind,
             AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity
         ),
-        "圆桌当前支持 Claude Code、Codex 和 Google Antigravity"
+        "当前聊天支持 Claude Code、Codex 和 Google Antigravity"
     );
     Ok(())
 }
@@ -236,6 +246,7 @@ fn prepare_turn(
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--include-partial-messages",
                 "--permission-mode",
                 permission,
             ]);
@@ -309,6 +320,7 @@ pub(crate) fn run_turn(
         mode,
         cancelled,
         &Selection::default(),
+        Arc::default(),
     )
 }
 
@@ -320,6 +332,7 @@ pub(crate) fn run_turn_with_options(
     mode: TurnMode,
     cancelled: &AtomicBool,
     selection: &Selection,
+    live: Arc<LiveTurn>,
 ) -> Result<TurnOutput> {
     before_native_turn((|| {
         supported(kind)?;
@@ -346,7 +359,7 @@ pub(crate) fn run_turn_with_options(
         }
         resolve_command(kind)
     })?;
-    run_command(
+    run_command_with_progress(
         command,
         kind,
         cwd,
@@ -356,6 +369,8 @@ pub(crate) fn run_turn_with_options(
         cancelled,
         TURN_TIMEOUT,
         selection,
+        live.progress.clone(),
+        Some(live.approvals.clone()),
     )
 }
 
@@ -502,7 +517,22 @@ fn windows_npm_command(
     Ok(command)
 }
 
+#[cfg(test)]
 fn run_command(
+    command: Command,
+    kind: AgentRuntimeKind,
+    cwd: &Path,
+    prompt: &str,
+    prior_session: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    selection: &Selection,
+) -> Result<TurnOutput> {
+    run_command_with_progress(command, kind, cwd, prompt, prior_session, mode, cancelled, timeout, selection, Arc::default(), None)
+}
+
+fn run_command_with_progress(
     mut command: Command,
     kind: AgentRuntimeKind,
     cwd: &Path,
@@ -512,6 +542,8 @@ fn run_command(
     cancelled: &AtomicBool,
     timeout: Duration,
     selection: &Selection,
+    progress: Arc<Mutex<TurnProgress>>,
+    approvals: Option<Arc<ApprovalInbox>>,
 ) -> Result<TurnOutput> {
     command.current_dir(cwd);
     let input = before_native_turn(prepare_turn(
@@ -522,17 +554,26 @@ fn run_command(
         mode,
         selection,
     ))?;
+    let _approval = if kind == AgentRuntimeKind::ClaudeCode && matches!(mode, TurnMode::Development) {
+        if let Some(inbox) = approvals {
+            let bridge = before_native_turn(ApprovalBridge::start(inbox))?;
+            let executable = before_native_turn(crate::sessions::SessionManager::hook_executable())?;
+            bridge.configure(&mut command, &executable);
+            Some(bridge)
+        } else { None }
+    } else { None };
     check_before_native_turn(cancelled)?;
-    let operation = format!("{} 圆桌回合", kind.as_str());
-    let output = crate::title_summary::run_cli_until_cancelled(
+    let operation = "本次回复";
+    let output = crate::title_summary::run_cli_with_stdout(
         command,
         Some(input),
         timeout,
         MAX_OUTPUT,
-        &operation,
+        operation,
         Some(cancelled),
+        Some(progress::stdout_observer(kind, progress, prior_session.map(str::to_owned))),
     )?;
-    ensure!(!cancelled.load(Ordering::Acquire), "圆桌回合已取消");
+    ensure!(!cancelled.load(Ordering::Acquire), "本次回复已取消");
     let turn =
         parse_output(kind, &output).map_err(|error| anyhow!("{operation}失败：{error:#}"))?;
     if let Some(previous) = prior_session {
@@ -803,8 +844,8 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                         reported_model = Some(model.trim().to_owned());
                     }
                 }
-                if let Some(parsed) = parse_generic_usage(&frame["usage"])
-                    .or_else(|| parse_generic_usage(&event["usage"]))
+                if let Some(parsed) = parse_antigravity_usage(&frame["usage"])
+                    .or_else(|| parse_antigravity_usage(&event["usage"]))
                 {
                     usage = Some(parsed);
                 }
@@ -817,19 +858,7 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                         tool["parameters"]["CommandLine"].as_str(),
                         tool["output"].as_str(),
                     ) {
-                        // agy's result prefixes command stdout with runner
-                        // metadata. Never treat an exit claim inside stdout as
-                        // a process status.
-                        let exit = output
-                            .split_once("\nCommand output:")
-                            .map(|(metadata, _)| metadata)
-                            .and_then(|metadata| {
-                                metadata.lines().find_map(|line| {
-                                    line.strip_prefix("Command exited with code ")
-                                        .and_then(|code| code.strip_suffix('.'))
-                                        .and_then(|code| code.parse::<i64>().ok())
-                                })
-                            });
+                        let exit = antigravity_command_exit(output);
                         if let Some(check) = tool_exit(command, exit) {
                             checks.push(check);
                         }
@@ -887,6 +916,12 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
     })
 }
 
+fn antigravity_command_exit(output: &str) -> Option<i64> {
+    // agy prefixes the command's user-controlled stdout with runner metadata.
+    let (metadata, _) = output.split_once("\nCommand output:")?;
+    metadata.lines().find_map(|line| line.strip_prefix("Command exited with code ")?.strip_suffix('.')?.parse().ok())
+}
+
 fn parse_claude_usage(usage: &Value) -> Option<TurnUsage> {
     if !usage.is_object() {
         return None;
@@ -931,13 +966,42 @@ fn parse_codex_usage(usage: &Value) -> Option<TurnUsage> {
     parsed.is_non_empty().then_some(parsed)
 }
 
-fn parse_generic_usage(usage: &Value) -> Option<TurnUsage> {
-    parse_claude_usage(usage).or_else(|| parse_codex_usage(usage))
+fn parse_antigravity_usage(usage: &Value) -> Option<TurnUsage> {
+    if !usage.is_object() {
+        return None;
+    }
+    let total_input = usage["input_tokens"].as_u64().unwrap_or(0);
+    let cached = usage["cache_read_tokens"]
+        .as_u64()
+        .or_else(|| usage["cached_input_tokens"].as_u64())
+        .or_else(|| usage["cache_read_input_tokens"].as_u64())
+        .unwrap_or(0);
+    let cache_write = usage["cache_write_tokens"]
+        .as_u64()
+        .or_else(|| usage["cache_creation_input_tokens"].as_u64())
+        .unwrap_or(0);
+    let parsed = TurnUsage {
+        input_tokens: total_input.saturating_sub(cached),
+        output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+        cache_read_tokens: cached,
+        cache_write_tokens: cache_write,
+        context_window: usage["context_window"]
+            .as_u64()
+            .or_else(|| usage["context_window_size"].as_u64()),
+        model: None,
+    };
+    parsed.is_non_empty().then_some(parsed)
 }
 
 pub(crate) fn known_context_window(model: &str) -> Option<u64> {
     let lower = model.to_ascii_lowercase();
-    if lower.contains("gpt-5") || lower.contains("gemini-2.5") || lower.contains("gemini-3") {
+    if lower.contains("gemini-4") || lower.contains("orchestrator") {
+        Some(1_048_576)
+    } else if lower.contains("gpt-5")
+        || lower.contains("gpt-6")
+        || lower.contains("gemini-2.5")
+        || lower.contains("gemini-3")
+    {
         Some(1_000_000)
     } else if lower.contains("claude-") {
         if lower.contains("1m") {

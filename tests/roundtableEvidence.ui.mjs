@@ -60,9 +60,9 @@ try {
   await page.locator(".roundtable").screenshot({ path: `${captures}/roundtable-dark-diff.png` });
   await page.setViewportSize({ width: 420, height: 750 });
   await panel.getByRole("button", { name: "关闭改动面板" }).click();
-  await page.locator(".roundtable-member-menu summary").click();
+  await page.locator(".roundtable-attach-trigger").click();
   await page.getByRole("checkbox", { name: "Codex", exact: true }).waitFor();
-  const geometry = await page.locator(".roundtable-members").boundingBox();
+  const geometry = await page.locator(".roundtable-attach-popup").boundingBox();
   assert.ok(geometry && geometry.x >= 0 && geometry.x + geometry.width <= 420);
   await page.locator(".roundtable").screenshot({ path: `${captures}/roundtable-narrow-members.png` });
   assert.deepEqual(errors, []);

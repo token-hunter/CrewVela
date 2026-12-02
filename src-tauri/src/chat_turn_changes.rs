@@ -17,6 +17,8 @@ pub(crate) struct TurnChanges {
     pub(crate) files: Vec<TurnFile>,
     pub(crate) checks: Vec<TurnCheck>,
     pub(crate) limited: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) new_artifacts: Vec<String>,
 }
 
 impl TurnChanges {
@@ -94,6 +96,16 @@ pub(crate) struct WorktreeSnapshot {
     root: PathBuf,
     files: BTreeMap<String, Option<String>>,
     limited: bool,
+    artifact_paths: Option<BTreeSet<String>>,
+}
+
+fn artifact_extension(path: &str) -> bool {
+    Path::new(path).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(),
+            "md" | "markdown" | "txt" | "csv" | "tsv" | "pdf" | "png" | "jpg" | "jpeg" | "gif"
+            | "webp" | "svg" | "bmp" | "mp4" | "webm" | "mov" | "m4v" | "ogv" | "html" | "htm"
+            | "docx" | "xlsx" | "pptx" | "zip")
+    })
 }
 
 pub(crate) fn is_exclusive(root: &Path, owner: &str, sessions: &crate::sessions::SessionManager) -> bool {
@@ -114,6 +126,13 @@ impl WorktreeSnapshot {
         let list = crate::git_source_control::run_git_bytes(
             &root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         )?;
+        // Record names independently from text diffs so binary deliverables
+        // and previous files beyond the diff's byte limit are accounted for.
+        let mut candidates = list.split(|&byte| byte == 0)
+            .filter_map(|path| std::str::from_utf8(path).ok())
+            .filter(|path| artifact_extension(path) && !crate::handoff_privacy::sensitive_path(path));
+        let artifact_paths = candidates.by_ref().take(MAX_PATHS).map(str::to_owned).collect();
+        let artifact_paths = candidates.next().is_none().then_some(artifact_paths);
         let mut files = BTreeMap::new();
         let mut total = 0;
         let mut limited = false;
@@ -136,12 +155,17 @@ impl WorktreeSnapshot {
             };
             files.insert(name.to_owned(), contents);
         }
-        Ok(Self { root, files, limited })
+        Ok(Self { root, files, limited, artifact_paths })
     }
 
     pub(crate) fn finish(self, checks: Vec<TurnCheck>) -> Result<TurnChanges> {
         let after = Self::capture(&self.root)?;
-        let mut result = TurnChanges { files: Vec::new(), checks, limited: self.limited || after.limited };
+        let new_artifacts = self.artifact_paths.as_ref().zip(after.artifact_paths.as_ref())
+            .map(|(before, after)| after.difference(before).filter(|path| {
+                crate::workspace_files::resolve_path(&self.root.to_string_lossy(), path)
+                    .is_ok_and(|file| file.is_file())
+            }).take(16).cloned().collect()).unwrap_or_default();
+        let mut result = TurnChanges { files: Vec::new(), checks, limited: self.limited || after.limited, new_artifacts };
         // An incomplete enumeration can make files look spuriously deleted.
         let paths = self.files.keys().chain(after.files.keys()).collect::<BTreeSet<_>>();
         let mut patch_bytes = 0;
@@ -256,14 +280,30 @@ mod tests {
         assert_eq!(changes.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["new.txt", "old.txt"]);
         assert!(changes.files[1].patch.contains("+changed this round"));
         assert_eq!(changes.checks.iter().map(|check| check.exit_code).collect::<Vec<_>>(), [Some(0), None]);
+        assert_eq!(changes.new_artifacts, ["new.txt"]);
         assert!(!changes.limited);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn binary_delivery_is_recorded_even_when_text_diff_cannot_preview_it() {
+        let root = std::env::temp_dir().join(format!("crewvela-artifact-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        crate::git_source_control::run_git_bytes(&root, &["init", "-q"]).unwrap();
+        fs::write(root.join("existing.png"), [0, 159, 0, 255]).unwrap();
+        let before = WorktreeSnapshot::capture(&root).unwrap();
+        fs::write(root.join("preview.png"), [0, 159, 0, 255]).unwrap();
+        fs::write(root.join("demo.mp4"), [0, 159, 0, 255]).unwrap();
+        fs::write(root.join("export.ts"), "source").unwrap();
+        let changes = before.finish(Vec::new()).unwrap();
+        assert_eq!(changes.new_artifacts, ["demo.mp4", "preview.png"]);
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn later_success_cannot_overwrite_a_failed_check_with_the_same_display_name() {
         let check = |exit_code| TurnCheck { command: "node --test".into(), exit_code, source: None };
-        let changes = TurnChanges { files: vec![], checks: vec![check(Some(1)), check(Some(0))], limited: false };
+        let changes = TurnChanges { files: vec![], checks: vec![check(Some(1)), check(Some(0))], limited: false, new_artifacts: Vec::new() };
         assert!(changes.has_failed_checks());
         assert!(!changes.checks_confirmed());
     }

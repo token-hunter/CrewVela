@@ -58,6 +58,10 @@ pub struct RuntimeTelemetrySnapshot {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredClaudeStatusline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    product: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan_tier: Option<String>,
     context: ContextTelemetry,
     last_turn: Option<TokenBreakdown>,
     quota_windows: Vec<QuotaWindow>,
@@ -65,6 +69,8 @@ struct StoredClaudeStatusline {
 }
 
 struct ParsedClaudeStatusline {
+    product: Option<String>,
+    plan_tier: Option<String>,
     context: ContextTelemetry,
     last_turn: Option<TokenBreakdown>,
     quota_windows: Vec<QuotaWindow>,
@@ -106,7 +112,7 @@ fn parse_claude_statusline_payload(payload: &str) -> Option<ParsedClaudeStatusli
     });
     let remaining_percent = percent("remaining_percentage")
         .or_else(|| used_percent.map(|used| round_one(clamp_percent(100.0 - used))));
-    let quota_windows = [("five_hour", "5 小时"), ("seven_day", "每周")]
+    let mut quota_windows: Vec<QuotaWindow> = [("five_hour", "5 小时"), ("seven_day", "每周")]
         .into_iter()
         .filter_map(|(key, label)| {
             let quota = value.pointer(&format!("/rate_limits/{key}"))?;
@@ -123,7 +129,55 @@ fn parse_claude_statusline_payload(payload: &str) -> Option<ParsedClaudeStatusli
             })
         })
         .collect();
+    if quota_windows.is_empty() {
+        if let Some(buckets) = value.get("quota").and_then(Value::as_object) {
+            let now_secs = now_millis() / 1000;
+            for (bucket_id, entry) in buckets {
+                let Some(rem_frac) = entry.get("remaining_fraction").and_then(Value::as_f64) else {
+                    continue;
+                };
+                let remaining = round_one(clamp_percent(rem_frac * 100.0));
+                let used = round_one(clamp_percent(100.0 - remaining));
+                let resets_at = entry
+                    .get("reset_time")
+                    .and_then(Value::as_str)
+                    .and_then(|iso| chrono::DateTime::parse_from_rfc3339(iso).ok())
+                    .map(|dt| dt.timestamp().max(0) as u64)
+                    .or_else(|| {
+                        entry
+                            .get("reset_in_seconds")
+                            .and_then(Value::as_u64)
+                            .map(|sec| now_secs.saturating_add(sec))
+                    });
+                let label = if bucket_id.contains("weekly") {
+                    "每周".to_string()
+                } else if bucket_id.contains("5h") || bucket_id.contains("five_hour") {
+                    "5 小时".to_string()
+                } else {
+                    bucket_id.clone()
+                };
+                quota_windows.push(QuotaWindow {
+                    label,
+                    used_percent: Some(used),
+                    remaining_percent: Some(remaining),
+                    resets_at,
+                });
+            }
+        }
+    }
+    let product = value
+        .get("product")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    let plan_tier = value
+        .get("plan_tier")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
     Some(ParsedClaudeStatusline {
+        product,
+        plan_tier,
         context: ContextTelemetry {
             used_tokens,
             max_tokens,
@@ -177,6 +231,8 @@ pub fn store_claude_statusline(
         .ok_or_else(|| anyhow::anyhow!("无效的 CrewVela 会话 ID"))?;
     fs::create_dir_all(&dir)?;
     let stored = StoredClaudeStatusline {
+        product: parsed.product,
+        plan_tier: parsed.plan_tier,
         context: parsed.context.clone(),
         last_turn: parsed.last_turn,
         quota_windows: parsed.quota_windows,

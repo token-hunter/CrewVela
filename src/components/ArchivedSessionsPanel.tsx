@@ -1,6 +1,7 @@
 import { getInterfaceLanguage } from "../interfaceLanguage";
 import { useTranslation } from "../useInterfaceLanguage";
 import { canReadSessionTranscript, sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
+import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSummary } from "../roundtableModel";
 import { useMemo, useState } from "react";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
@@ -18,6 +19,9 @@ import "../styles/settings-creative-modes.css";
 
 interface Props {
   sessions: SessionRecord[];
+  archivedChats?: RoundtableSummary[];
+  onRestoreChat?: (thread: RoundtableSummary) => void;
+  onDeleteChat?: (thread: RoundtableSummary) => void;
   projects: Project[];
   onRestore: (session: SessionRecord) => void | Promise<void>;
   onDelete: (session: SessionRecord) => void | Promise<void>;
@@ -45,6 +49,9 @@ function formatTinNumber(index: number): string {
 
 export function ArchivedSessionsPanel({
   sessions,
+  archivedChats,
+  onRestoreChat,
+  onDeleteChat,
   projects,
   onRestore,
   onDelete,
@@ -55,19 +62,39 @@ export function ArchivedSessionsPanel({
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const records = useMemo(() => {
+    const projectsByDirectory = new Map(projects.map(project => [directoryKey(project.path), project.id]));
+    return [
+      ...sessions.map(session => ({
+        id: session.id, title: session.title, label: sessionDisplayTitle(session), cwd: session.cwd,
+        projectId: session.projectId, providerName: session.providerName, agentRuntimeKind: session.agentRuntimeKind,
+        providerLabel: session.agentRuntimeKind === "oh_my_pi" ? "Oh My Pi（已移除）" : sessionDisplayProvider(session),
+        updatedAt: session.updatedAt, archivedAt: session.archivedAt,
+        restore: () => onRestore(session), delete: () => onDelete(session),
+        view: canReadSessionTranscript(session) ? () => onViewTranscript(session) : undefined,
+      })),
+      ...(archivedChats ?? []).map(thread => ({
+        id: `chat:${thread.id}`, title: thread.title, label: thread.title, cwd: thread.directory,
+        projectId: projectsByDirectory.get(directoryKey(thread.directory)), providerName: ROUNDTABLE_LABELS[thread.primary],
+        agentRuntimeKind: undefined, providerLabel: `${t("聊天")} · ${ROUNDTABLE_LABELS[thread.primary]}`,
+        updatedAt: thread.updatedAt, archivedAt: thread.archivedAt,
+        restore: () => onRestoreChat?.(thread), delete: () => onDeleteChat?.(thread), view: undefined,
+      })),
+    ];
+  }, [sessions, projects, archivedChats, onRestore, onDelete, onViewTranscript, onRestoreChat, onDeleteChat, t]);
   const filteredSessions = useMemo(
-    () => filterArchivedSessions(sessions, projects, query, projectId),
-    [sessions, projects, query, projectId],
+    () => filterArchivedSessions(records, projects, query, projectId),
+    [records, projects, query, projectId],
   );
   const groups = useMemo(
     () => groupArchivedSessions(filteredSessions, projects),
     [filteredSessions, projects],
   );
   const archivedProjectIds = useMemo(
-    () => new Set(sessions.flatMap((session) => (session.projectId ? [session.projectId] : []))),
-    [sessions],
+    () => new Set(records.flatMap((session) => (session.projectId ? [session.projectId] : []))),
+    [records],
   );
-  const hasUngrouped = sessions.some((session) => !session.projectId);
+  const hasUngrouped = records.some((session) => !session.projectId);
 
   const sessionIndexMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -88,17 +115,12 @@ export function ArchivedSessionsPanel({
     return map;
   }, [projects]);
 
-  const renderProviderLabel = (session: SessionRecord) =>
-    session.agentRuntimeKind === "oh_my_pi"
-      ? "Oh My Pi（已移除）"
-      : sessionDisplayProvider(session);
-
   if (viewStyle === "tea") {
     const selectedTinNo = selectedSession ? (sessionIndexMap.get(selectedSession.id) ?? "01") : "01";
     const selectedProjectName = selectedSession?.projectId
       ? (projectNameById.get(selectedSession.projectId) ?? "未分组")
       : "未分组";
-    const selectedProviderLabel = selectedSession ? renderProviderLabel(selectedSession) : "";
+    const selectedProviderLabel = selectedSession?.providerLabel ?? "";
 
     return (
       <div className="archived-settings-panel archived-tea-mode">
@@ -137,7 +159,7 @@ export function ArchivedSessionsPanel({
         {groups.length === 0 || !selectedSession ? (
           <div className="archived-settings-empty">
             <ArchiveIcon size={28} aria-hidden="true" />
-            <strong>{sessions.length === 0 ? t("还没有归档会话") : t("没有匹配的归档会话")}</strong>
+            <strong>{records.length === 0 ? t("还没有归档会话") : t("没有匹配的归档会话")}</strong>
             <span>{t("归档后的会话会保留在这里，可随时恢复。")}</span>
           </div>
         ) : (
@@ -183,8 +205,8 @@ export function ArchivedSessionsPanel({
                 <span className="archived-tea-kicker">
                   {t("当前启盖查香 ·")} {selectedProjectName} {t("· 藏罐 #")}{selectedTinNo}
                 </span>
-                <h3 className="archived-tea-title" title={sessionDisplayTitle(selectedSession)}>
-                  {sessionDisplayTitle(selectedSession)}
+                <h3 className="archived-tea-title" title={selectedSession.label}>
+                  {selectedSession.label}
                 </h3>
                 <div className="archived-tea-meta">
                   <em
@@ -198,11 +220,11 @@ export function ArchivedSessionsPanel({
                   {selectedSession.cwd}
                 </small>
                 <div className="archived-settings-actions archived-tea-actions">
-                  {canReadSessionTranscript(selectedSession) && (
+                  {selectedSession.view && (
                     <button
                       type="button"
                       className="archived-action-view"
-                      onClick={() => onViewTranscript(selectedSession)}
+                      onClick={selectedSession.view}
                     >
                       <FileTextIcon size={14} aria-hidden="true" />
                       {t("查看记录")}
@@ -211,7 +233,7 @@ export function ArchivedSessionsPanel({
                   <button
                     type="button"
                     className="archived-action-restore"
-                    onClick={() => void onRestore(selectedSession)}
+                    onClick={() => void selectedSession.restore()}
                   >
                     <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
                     {t("取消归档")}
@@ -219,7 +241,7 @@ export function ArchivedSessionsPanel({
                   <button
                     type="button"
                     className="danger archived-action-delete"
-                    onClick={() => void onDelete(selectedSession)}
+                    onClick={() => void selectedSession.delete()}
                   >
                     <TrashIcon size={14} aria-hidden="true" />
                     {t("永久删除")}
@@ -238,7 +260,7 @@ export function ArchivedSessionsPanel({
                   </header>
                   <div className="archived-tea-plank">
                     {group.sessions.map((session) => {
-                      const providerLabel = renderProviderLabel(session);
+                      const providerLabel = session.providerLabel;
                       const isSelected = selectedSession.id === session.id;
                       return (
                         <button
@@ -282,8 +304,8 @@ export function ArchivedSessionsPanel({
                             </g>
                           </svg>
                           <span className="archived-tea-card-body">
-                            <strong title={sessionDisplayTitle(session)}>
-                              {sessionDisplayTitle(session)}
+                            <strong title={session.label}>
+                              {session.label}
                             </strong>
                             <span className="archived-tea-card-sub">
                               <em className="archived-provider-badge">{providerLabel}</em>
@@ -340,7 +362,7 @@ export function ArchivedSessionsPanel({
       {groups.length === 0 ? (
         <div className="archived-settings-empty">
           <ArchiveIcon size={28} aria-hidden="true" />
-          <strong>{sessions.length === 0 ? t("还没有归档会话") : t("没有匹配的归档会话")}</strong>
+          <strong>{records.length === 0 ? t("还没有归档会话") : t("没有匹配的归档会话")}</strong>
           <span>{t("归档后的会话会保留在这里，可随时恢复。")}</span>
         </div>
       ) : (
@@ -354,14 +376,12 @@ export function ArchivedSessionsPanel({
               </header>
               <div className="archived-settings-list">
                 {group.sessions.map((session) => {
-                  const providerLabel = session.agentRuntimeKind === "oh_my_pi"
-                    ? "Oh My Pi（已移除）"
-                    : sessionDisplayProvider(session);
+                  const providerLabel = session.providerLabel;
                   return (
                     <article className="archived-settings-row" key={session.id}>
                       <div className="archived-settings-copy">
                         <div className="archived-settings-title-line">
-                          <strong>{sessionDisplayTitle(session)}</strong>
+                          <strong>{session.label}</strong>
                           <em className="archived-provider-badge">{providerLabel}</em>
                         </div>
                         <span>
@@ -370,20 +390,20 @@ export function ArchivedSessionsPanel({
                         <small title={session.cwd}>{session.cwd}</small>
                       </div>
                       <div className="archived-settings-actions">
-                        {canReadSessionTranscript(session) && (
-                          <button type="button" className="archived-action-view" onClick={() => onViewTranscript(session)}>
+                        {session.view && (
+                          <button type="button" className="archived-action-view" onClick={session.view}>
                             <FileTextIcon size={14} aria-hidden="true" />
                             {t("查看记录")}
                           </button>
                         )}
-                        <button type="button" className="archived-action-restore" onClick={() => void onRestore(session)}>
+                        <button type="button" className="archived-action-restore" onClick={() => void session.restore()}>
                           <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
                           {t("取消归档")}
                         </button>
                         <button
                           className="danger archived-action-delete"
                           type="button"
-                          onClick={() => void onDelete(session)}
+                          onClick={() => void session.delete()}
                         >
                           <TrashIcon size={14} aria-hidden="true" />
                           {t("永久删除")}

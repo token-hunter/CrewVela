@@ -17,6 +17,14 @@ const appUpdateFixture = new URLSearchParams(location.search).has("app-update-no
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
 const terminalFilesFixture = new URLSearchParams(location.search).has("terminal-files");
 const backgroundLaunchFixture = new URLSearchParams(location.search).has("cli-background-launch");
+const cliToolsFixture = new URLSearchParams(location.search).has("cli-tools");
+if (cliToolsFixture) {
+  sessions = [
+    { ...sessions[0], title: "Claude 开发", agentRuntimeKind: "claude_code", shell: null, status: "running", ptyId: 1 },
+    { ...sessions[1], title: "Codex 审查", agentRuntimeKind: "codex", shell: null, status: "running", ptyId: 2 },
+    { ...sessions[0], id: "test-shell", title: "测试终端", status: "running", ptyId: 3 },
+  ].map(session => ({ ...session, projectId: "fixture-project" } as SessionRecord));
+}
 const terminalFiles = {
   terminals: [] as Terminal[],
   calls: [] as Array<{ command: string; args: Record<string, unknown> | undefined }>,
@@ -119,6 +127,8 @@ const api = {
   runtimeStarts: [] as Array<{ command: string; sessionId: string }>,
   nativeLanguageUpdates: [] as unknown[],
   communicationDeliveries: [] as CommunicationDelivery[],
+  cliBlockers: {} as Record<string, string>,
+  layoutCalls: [] as Array<{ command: string; args: any }>,
   usages: {} as Record<string, unknown>,
   registerCallback(fn: (event: unknown) => void) { const id = ++nextCallbackId; callbacks.set(id, fn); return id; },
   unregisterCallback(id: number) { callbacks.delete(id); },
@@ -168,6 +178,20 @@ const api = {
       api.nativeLanguageUpdates.push(args?.language);
       if (new URLSearchParams(location.search).has("tray-language-failure")) throw new Error("无法写入偏好文件");
       return null;
+    }
+
+    if (cliToolsFixture) {
+      if (command === "list_projects") return [{ id: "fixture-project", name: "Fixture project", path: "C:\\fixture", createdAt: 1 }];
+      if (command === "launch_runtime_session" || command === "launch_terminal" || command === "resume_session" && args?.requireOriginal) {
+        api.layoutCalls.push({ command, args });
+        if (args?.cwd === "C:\\fixture\\missing") throw Error("fixture 工作目录不可用");
+        const ptyId = 100 + api.layoutCalls.length;
+        const original = sessions.find(session => session.id === args?.sessionId);
+        const source = original ?? sessions.find(session => (session.agentRuntimeKind ?? undefined) === args?.runtimeKind && !session.id.startsWith("layout-"))!;
+        const launched: SessionRecord = { ...source, id: original?.id ?? `layout-${ptyId}`, cwd: original?.cwd ?? String(args?.cwd), status: "running", ptyId };
+        sessions = [...sessions.filter(session => session.id !== launched.id), launched];
+        return launched;
+      }
     }
     if (location.search.includes('cli-launch')) {
       if (command === 'list_projects') return [{id:'fixture-project',name:'Fixture project',path:'C:\\fixture',createdAt:0}, {id:'second-project',name:'Second project',path:'D:\\Second 项目',createdAt:0}];
@@ -302,7 +326,8 @@ const api = {
     }
     if (command === "resume_session") { calls.push(String(args?.sessionId)); return new Promise<SessionRecord>((resolve, reject) => pending.push({ id: String(args?.sessionId), resolve, reject })); }
     if (["list_sessions", "session_snapshot"].includes(command)) return sessions;
-    if (command === "pty_poll_all") return { sessions, chunks: [], communicationDeliveries: api.communicationDeliveries.splice(0) };
+    if (command === "terminal_handoff_list") return [];
+    if (command === "pty_poll_all") return { sessions, chunks: [], cliAttention: { ...api.cliBlockers }, communicationDeliveries: api.communicationDeliveries.splice(0) };
     if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
     if (command === "session_usages") return shuffledKeys(structuredClone(api.usages));
     if (command === "plugin:event|listen") {
@@ -318,10 +343,10 @@ const api = {
 Object.assign(window, { appSessionMock: api });
 if(new URLSearchParams(location.search).has("app-help"))localStorage.setItem("crewvela-appearance",JSON.stringify({theme:new URLSearchParams(location.search).get("theme")==="light"?"light":"dark",accent:new URLSearchParams(location.search).get("accent")??"clay",followSystem:false}));
 localStorage.setItem("crewvela-notification-settings-v1", JSON.stringify({ enabled: false }));
-if (!coldRestore || !localStorage.getItem("crewvela-workspace-tabs")) {
+if ((!coldRestore && !cliToolsFixture) || !localStorage.getItem("crewvela-workspace-tabs")) {
   localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
     tabs: [
-      { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}) },
+      { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}), ...(cliToolsFixture ? { projectId: "fixture-project" } : {}) },
       { id: "b", title: "工作区 B", surface: backgroundLaunchFixture ? "roundtable" : "sessions",
         ...(new URLSearchParams(location.search).has("cli-project-owner") ? { projectId: "fixture-project" } : {}) },
     ],

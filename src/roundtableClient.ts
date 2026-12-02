@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { RoundtableClient } from "./roundtableModel";
+import type { RoundtableClient, RoundtableThreadAction } from "./roundtableModel";
 
 export const nativeRoundtableClient: RoundtableClient = {
-  list: directory => invoke("roundtable_list", { directory }),
+  decideApproval: (threadId, roundId, stepId, requestId, allow) =>
+    invoke("roundtable_decide_approval", { threadId, roundId, stepId, requestId, allow }),
+  list: (directory, includeArchived) => invoke("roundtable_list", { directory, includeArchived }),
   thread: threadId => invoke("roundtable_thread", { threadId }),
   requestThread: (requestId, directory) => invoke("roundtable_request_thread", { requestId, directory }),
   send: request => invoke("roundtable_send", { request }),
@@ -16,7 +18,12 @@ export const nativeRoundtableClient: RoundtableClient = {
   status: () => invoke("roundtable_status"),
   modelOptions: (agent, model) => invoke("cli_session_model_options", { runtimeKind: agent, model }),
   skills: (agent, directory) => invoke("roundtable_skills", { agent, directory: directory ?? null }),
+  worktreeOptions: directory => invoke("roundtable_worktree_options", { directory }),
   telemetry: (threadId, agent, forceRefresh) =>
     invoke("roundtable_telemetry", { threadId: threadId ?? null, agent, forceRefresh: forceRefresh ?? false }),
-  pickDirectory: defaultPath => open({ directory: true, multiple: false, defaultPath, title: "选择圆桌对话的工作目录" }),
+  pickDirectory: defaultPath => open({ directory: true, multiple: false, defaultPath, title: "选择聊天的工作目录" }),
 };
+
+export function manageRoundtableThread(threadId: string, action: RoundtableThreadAction): Promise<void> {
+  return invoke("roundtable_manage_thread", { threadId, action });
+}

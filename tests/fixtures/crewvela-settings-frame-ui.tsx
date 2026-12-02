@@ -16,6 +16,43 @@ document.documentElement.dataset.theme = theme;
 const accent = (params.get("accent") ?? DEFAULT_APPEARANCE.accent) as AppAppearance["accent"];
 document.documentElement.dataset.appearanceAccent = accent;
 if (params.get("mock") === "skills") installSkillRuntimeFixture(params);
+if (params.get("mock") === "diagnostics") {
+  const state = { roundtableUnavailable: false, failInventory: false, failCopy: false, copied: "", readCount: 0 };
+  Object.assign(window, { fixtureDiagnostics: state });
+  (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
+    if (command === "agent_diagnostic_incidents") {
+      state.readCount++;
+      return {
+        roundtableUnavailable: state.roundtableUnavailable,
+        incidents: [
+          ...(!state.roundtableUnavailable ? [
+            { agent: "claude_code", surface: "roundtable", kind: "permission_denied", at: 1796200920000, exitCode: null, rawError: "secret chat and tool arguments" },
+            { agent: "claude_code", surface: "roundtable", kind: "waiting_approval", at: 1796195880000, exitCode: null },
+          ] : []),
+          { agent: "codex", surface: "terminal", kind: "process_exited", at: null, exitCode: 7 },
+          { agent: "antigravity", surface: "terminal", kind: "unknown_failure", at: null, exitCode: null },
+        ],
+      };
+    }
+    if (command === "agent_diagnostic_cli_status") {
+      if (state.failInventory) throw Error("secret path C:/private/diagnostics");
+      return [
+        { agent: "claude_code", installed: true, version: "2.1.325", source: "local", executable: "C:/private/claude.exe" },
+        { agent: "codex", installed: true, version: "0.171.0", source: "managed" },
+        { agent: "antigravity", installed: false, version: null, source: null },
+      ];
+    }
+    if (command === "plugin:clipboard-manager|write_text") {
+      if (state.failCopy) throw Error("clipboard unavailable");
+      state.copied = args.text;
+      return;
+    }
+    if (command === "get_runtime_preferences") return { disabledRuntimes: [], defaultLaunchModes: {} };
+    if (command === "plugin:event|listen") return 1;
+    if (command === "plugin:event|unlisten") return;
+    throw Error(`Diagnostics fixture has no handler for ${command}`);
+  } };
+}
 if (params.get("mock") === "privacy") {
   const privacy = { calls: [] as Array<{command:string;args:any}>, path:"C:/fixture/CrewVela", readFails:false, openFails:false, copyFails:false, deferRead:false,
     pending:[] as Array<{resolve:(path:string)=>void;reject:(error:Error)=>void}>,

@@ -58,7 +58,7 @@ function addHeadingAnchors() {
   };
 }
 
-function WorkspaceMarkdownImage({ root, path, alt, title }: { root: string; path: string; alt: string; title?: string }) {
+export function WorkspaceMarkdownImage({ root, path, alt, title }: { root: string; path: string; alt: string; title?: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
     let current = true;

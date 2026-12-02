@@ -7,6 +7,7 @@ import type { AppTheme, SessionRecord } from "../types";
 import { isPtySession } from "../sessionCapabilities";
 import { isCliRuntime } from "../runtimeLaunch";
 import { canonicalRuntimeKind } from "../runtimeTaxonomy";
+import { layoutOrder, type AppliedTerminalLayout } from "../terminalLayouts";
 
 interface Props {
   sessions: SessionRecord[];
@@ -22,6 +23,8 @@ interface Props {
   onToggleMaximize: (id: string) => void;
   onSessionsChange: (sessions: SessionRecord[]) => void;
   onOpenFile?: (cwd: string, path: string) => void;
+  layout?: AppliedTerminalLayout;
+  onLayoutOrder?: (sessionIds: string[]) => void;
 }
 
 /** N → 网格列数：cols = ceil(sqrt(N))，rows = ceil(N/cols) 由 CSS 自动换行 */
@@ -43,6 +46,8 @@ export function MultiTerminal({
   onToggleMaximize,
   onSessionsChange,
   onOpenFile,
+  layout,
+  onLayoutOrder,
 }: Props) {
   const [slotIds, setSlotIds] = useState<string[]>([]);
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -89,10 +94,18 @@ export function MultiTerminal({
     });
   }, [sessions]);
 
+  useEffect(() => {
+    if (!layout) return;
+    setSlotIds(current => layoutOrder(current, layout.sessionIds));
+  }, [layout]);
+  useEffect(() => { onLayoutOrder?.(slotIds); }, [onLayoutOrder, slotIds]);
+
   const visibleCount = hiddenSessionIds
     ? slotIds.filter((id) => !hiddenSessionIds.has(id)).length
     : slotIds.length;
-  const cols = selectedSessionId === null ? gridCols(visibleCount) : 1;
+  const cols = selectedSessionId === null ? layout?.columns ?? gridCols(visibleCount) : 1;
+  const wideLast = Boolean(layout?.wideLast && selectedSessionId === null && visibleCount % cols === 1 && cols > 1);
+  const lastVisible = wideLast ? slotIds.filter(id => !hiddenSessionIds?.has(id)).slice(-1)[0] : undefined;
 
   const showMotion = communicationMotion && selectedSessionId === null && visibleCount > 1 && !draggedId;
   const motionLayout = showMotion ? JSON.stringify(slotIds.map(id => [
@@ -115,6 +128,7 @@ export function MultiTerminal({
         return (
           <TerminalPane
             key={`${session.id}:${session.ptyId}`}
+            fullWidth={id === lastVisible}
             sessionId={session.ptyId}
             communicationSessionId={showMotion && interactiveCli && !hidden ? session.id : undefined}
             title={sessionDisplayTitle(session)}

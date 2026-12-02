@@ -47,7 +47,7 @@ fn output(path: &Path, arguments: &[&str]) -> Result<std::process::Output> {
     crate::title_summary::run_cli_with_timeout(command, None, Duration::from_secs(10), 64 * 1024, "ZCode CLI 自检")
 }
 
-fn version(path: &Path) -> Result<String> {
+pub(crate) fn version(path: &Path) -> Result<String> {
     let result = output(path, &["--version"])?;
     ensure!(result.status.success(), "ZCode CLI 版本检测失败");
     let output = String::from_utf8_lossy(&result.stdout);

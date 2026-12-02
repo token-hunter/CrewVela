@@ -208,7 +208,9 @@ fn wait_cli_pipe<T>(
     }
 }
 
-fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> std::io::Result<CapturedPipe> {
+pub(crate) type StdoutObserver = Box<dyn FnMut(&[u8]) + Send>;
+
+fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool, mut observe: Option<StdoutObserver>) -> std::io::Result<CapturedPipe> {
     let mut bytes = Vec::new();
     let mut overflow = false;
     let mut buffer = [0u8; 8192];
@@ -217,7 +219,10 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> 
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             result => result?,
         };
-        if count == 0 { break; }
+        if count == 0 {
+            if let Some(observe) = &mut observe { observe(&[]); }
+            break;
+        }
         if limit == 0 { continue; }
         if keep_tail {
             bytes.extend_from_slice(&buffer[..count]);
@@ -227,6 +232,9 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool) -> 
             }
         } else {
             let kept = count.min(limit.saturating_sub(bytes.len()));
+            if kept > 0 {
+                if let Some(observe) = &mut observe { observe(&buffer[..kept]); }
+            }
             bytes.extend_from_slice(&buffer[..kept]);
             overflow |= kept < count;
         }
@@ -250,12 +258,24 @@ pub(crate) fn run_cli_with_timeout(
 }
 
 pub(crate) fn run_cli_until_cancelled(
+    command: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    stdout_limit: usize,
+    operation: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<std::process::Output> {
+    run_cli_with_stdout(command, input, timeout, stdout_limit, operation, cancel, None)
+}
+
+pub(crate) fn run_cli_with_stdout(
     mut command: Command,
     input: Option<Vec<u8>>,
     timeout: Duration,
     stdout_limit: usize,
     operation: &str,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    observe: Option<StdoutObserver>,
 ) -> Result<std::process::Output> {
     use std::io::Write;
     use std::sync::mpsc;
@@ -269,8 +289,8 @@ pub(crate) fn run_cli_until_cancelled(
         let (stdout_tx, stdout_rx) = mpsc::channel();
         let (stderr_tx, stderr_rx) = mpsc::channel();
         let stderr_limit = if stdout_limit == 0 { 0 } else { 256 * 1024 };
-        std::thread::spawn(move || { let _ = stdout_tx.send(capture_pipe(stdout, stdout_limit, false)); });
-        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true)); });
+        std::thread::spawn(move || { let _ = stdout_tx.send(capture_pipe(stdout, stdout_limit, false, observe)); });
+        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true, None)); });
         let input_rx = if let Some(input) = input {
             let mut stdin = child.stdin.take().context("子进程 stdin 不可用")?;
             let (tx, rx) = mpsc::channel();

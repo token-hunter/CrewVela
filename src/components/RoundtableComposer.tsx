@@ -1,5 +1,5 @@
 import {
-  CaretDown, ChatCircleDots, FileCode, FileText, GitBranch, Image as ImageIcon, ListPlus, Paperclip, Plus, Terminal, UsersThree, X,
+  CaretDown, ChatCircleDots, FileCode, FileText, Image as ImageIcon, ListPlus, Paperclip, Plus, Terminal, UsersThree, X,
 } from "@phosphor-icons/react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -23,6 +23,19 @@ function EnterSendIcon() {
     <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M13.5 4.25v4.25a2.5 2.5 0 0 1-2.5 2.5H4.5" />
       <path d="M7.5 8 4.5 11l3 3" />
+    </svg>
+  );
+}
+
+function CollaborateMeshIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="5.5" r="2.5" />
+      <circle cx="6" cy="17" r="2.5" />
+      <circle cx="18" cy="17" r="2.5" />
+      <path d="M10.7 7.7 7.3 14.8" />
+      <path d="M13.3 7.7 16.7 14.8" />
+      <path d="M8.5 17h7" />
     </svg>
   );
 }
@@ -64,7 +77,7 @@ interface Props {
   queued: boolean;
   directory?: string;
   threadId?: string;
-  telemetryRevision: number;
+  telemetryRevision: string | number;
   inputRef: RefObject<HTMLTextAreaElement>;
   membersRequest: number;
   testCommand?: RoundtableTestCommand;
@@ -78,7 +91,6 @@ export function RoundtableComposer({
   const listId = useId();
   const testCommandHintId = useId();
   const attachTitleId = useId();
-  const memberMenu = useRef<HTMLDetailsElement>(null);
   const attachMenu = useRef<HTMLDetailsElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputHighlight = useRef<HTMLDivElement>(null);
@@ -96,9 +108,9 @@ export function RoundtableComposer({
   useEffect(() => {
     if (handledMembersRequest.current === membersRequest) return;
     handledMembersRequest.current = membersRequest;
-    if (!memberMenu.current) return;
-    memberMenu.current.open = true;
-    memberMenu.current.querySelector("summary")?.focus();
+    if (!attachMenu.current) return;
+    attachMenu.current.open = true;
+    attachMenu.current.querySelector("summary")?.focus();
   }, [membersRequest]);
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
@@ -472,51 +484,51 @@ export function RoundtableComposer({
           <summary className="roundtable-attach-trigger" aria-label={t("添加内容")} title={t("添加内容")}>
             <Plus size={15} weight="bold" aria-hidden="true" />
           </summary>
-          <div className="roundtable-popup roundtable-attach-popup" role="menu" aria-label={t("添加内容")}>
+          <div className="roundtable-popup roundtable-attach-popup" aria-label={t("添加内容")}>
             <button type="button" role="menuitem" className="roundtable-attach-option" onClick={openAttachDialog}>
               <Paperclip size={16} aria-hidden="true" />
               <span>{t("上传或添加文件")}</span>
               <kbd>{IS_MAC ? "⌘U" : "Ctrl+U"}</kbd>
             </button>
+            <div className="roundtable-attach-divider" role="separator" />
+            <div className="roundtable-members">
+              <fieldset>
+                <legend>{t("回复成员")}</legend>
+                {ROUNDTABLE_AGENTS.map(agent => <label className="roundtable-member-option" key={agent}>
+                  <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
+                    disabled={available[agent]?.available === false || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
+                    onChange={() => toggleMember(agent)} />
+                  <RoundtableAgentMark agent={agent} />
+                  <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
+                </label>)}
+              </fieldset>
+              <fieldset className="roundtable-mode-options">
+                <legend>{t("成员设置")}</legend>
+                <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "reply"}
+                  onChange={() => onChange({ ...draft, mode: "reply" })} /><ChatCircleDots size={16} />{t("独立回复")}</label>
+                <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "collaborate"}
+                  onChange={() => onChange({ ...draft, mode: "collaborate" })} /><CollaborateMeshIcon />{t("分工协作")}</label>
+              </fieldset>
+              {draft.mode === "collaborate" && <div className="roundtable-role-preview">
+                {[primary, ...collaborators].map((agent, index) => <span key={agent}>{t(index === 0 ? "实现" : index === 1 ? "审查" : "测试")} · {ROUNDTABLE_LABELS[agent]}</span>)}
+              </div>}
+            </div>
           </div>
         </details>
-        <details className="roundtable-member-menu" ref={memberMenu}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
-          onKeyDown={event => {
-            if (event.key === "Escape" && memberMenu.current?.open) {
-              event.stopPropagation();
-              memberMenu.current.open = false;
-              memberMenu.current.querySelector("summary")?.focus();
-            }
-          }}>
-          <summary aria-label={t("回复成员")} title={t("回复成员")}>
-            <UsersThree size={16} aria-hidden="true" />
-            <strong>{draft.members.length || mentioned.length ? `${participants.length} ${t("位成员")}` : t("跟随主 Agent")}</strong>
-            <CaretDown size={11} aria-hidden="true" />
-          </summary>
-          <div className="roundtable-popup roundtable-members">
-            <fieldset>
-              <legend>{t("回复成员")}</legend>
-              {ROUNDTABLE_AGENTS.map(agent => <label className="roundtable-member-option" key={agent}>
-                <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
-                  disabled={available[agent]?.available === false || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
-                  onChange={() => toggleMember(agent)} />
-                <RoundtableAgentMark agent={agent} />
-                <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
-              </label>)}
-            </fieldset>
-            <fieldset className="roundtable-mode-options">
-              <legend>{t("成员设置")}</legend>
-              <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "reply"}
-                onChange={() => onChange({ ...draft, mode: "reply" })} /><ChatCircleDots size={16} />{t("独立回复")}</label>
-              <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "collaborate"}
-                onChange={() => onChange({ ...draft, mode: "collaborate" })} /><GitBranch size={16} />{t("分工协作")}</label>
-            </fieldset>
-            {draft.mode === "collaborate" && <div className="roundtable-role-preview">
-              {[primary, ...collaborators].map((agent, index) => <span key={agent}>{t(index === 0 ? "实现" : index === 1 ? "审查" : "测试")} · {ROUNDTABLE_LABELS[agent]}</span>)}
-            </div>}
-          </div>
-        </details>
+        {(draft.members.length > 0 || draft.mode === "collaborate") && (
+          <button
+            type="button"
+            className="roundtable-attach-status"
+            title={t("回复成员")}
+            onClick={() => {
+              if (!attachMenu.current) return;
+              attachMenu.current.open = !attachMenu.current.open;
+            }}
+          >
+            {draft.mode === "collaborate" ? <CollaborateMeshIcon /> : <UsersThree size={14} aria-hidden="true" />}
+            <span>{draft.mode === "collaborate" ? t("分工协作") : `${participants.length} ${t("位成员")}`}</span>
+          </button>
+        )}
         {draft.mode === "collaborate" && <label className="roundtable-test-command" title={
           collaborators.length === 2 ? t("本轮由 CrewVela 在当前项目目录运行一次。") : t("指定审查和测试成员后可选择本轮测试命令。")
         }>

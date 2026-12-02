@@ -45,6 +45,16 @@ test("忽略偏好格式校验和数量上限", () => {
   for (const raw of ["{", "{}", "[1]"]) assert.throws(() => readDismissedAttention(raw));
   assert.equal(readDismissedAttention(JSON.stringify(Array.from({length: 600}, (_, i) => String(i)))).length, 500);
 });
+test("目录信任和更新提示跟随原终端，完成未读不会混成待授权", () => {
+  const trust = session("trust", { status: "pending" });
+  const done = session("done", { status: "completed" });
+  const idle = session("idle", { status: "waiting" });
+  const items = sessionAttentionItems([trust, done, idle], [], { trust: "trust" }, new Set(["done"]));
+  assert.deepEqual(items.map(({ kind }) => kind), ["input", "completed"]);
+  assert.equal(attentionOpenMode(trust, items[0].kind), "session");
+  assert.equal(attentionSummary(items), "待我处理 1 · 完成未读 1");
+  assert.equal(sessionAttentionItems([trust, done, idle], [], { trust: "trust" }).length, 1);
+});
 test("首页移除旧额度请求链路，并把当前工作区会话交给待处理入口", () => {
   const sidebar = readFileSync(new URL("../src/components/AppSidebar.tsx", import.meta.url), "utf8");
   const attention = readFileSync(new URL("../src/components/SidebarAttention.tsx", import.meta.url), "utf8");

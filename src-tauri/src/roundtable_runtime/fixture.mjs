@@ -16,6 +16,26 @@ if (scenario === "auth") {
     emit({type: "turn.failed", error: {message: "401 Unauthorized DO_NOT_EXPOSE_SECRET"}});
     process.exit(1);
 }
+if (scenario === "stream-progress") {
+    assert.equal(kind, "claude_code");
+    assert(args.includes("--include-partial-messages") && args.includes("--resume"));
+    const { existsSync } = await import("node:fs");
+    emit({type: "system", subtype: "init", session_id: session});
+    const stream = (event) => emit({type: "stream_event", session_id: session, event});
+    stream({type: "message_start", message: {id: "fixture-message"}});
+    stream({type: "content_block_delta", index: 0, delta: {type: "thinking_delta", thinking: "可见的中文摘要🚀"}});
+    stream({type: "content_block_delta", index: 1, delta: {type: "text_delta", text: "已经有实时正文。"}});
+    stream({type: "content_block_start", index: 2, content_block: {type: "tool_use", id: "search-1", name: "WebSearch", input: {query: "DO_NOT_EXPOSE_SECRET"}}});
+    const deadline = Date.now() + 8000;
+    while (!existsSync("release-stream") && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(existsSync("release-stream"), "the test must observe the child before release");
+    emit({type: "assistant", session_id: session, message: {id: "fixture-message", content: [{type: "text", text: "已经有实时正文。"}]}});
+    emit({type: "result", subtype: "success", is_error: false, session_id: session, num_turns: 1, result: text,
+        permission_denials: [{tool_name: "WebSearch", tool_use_id: "search-1", tool_input: {query: "DO_NOT_EXPOSE_SECRET"}}]});
+    process.exit(0);
+}
 if (scenario === "success" || scenario === "options") {
     assert(args.includes(session));
     assert(!args.includes("--dangerously-skip-permissions"));

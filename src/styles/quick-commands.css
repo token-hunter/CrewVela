@@ -16,7 +16,7 @@
 .quick-center-search { display: flex; align-items: center; gap: 10px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 9px; padding: 8px 13px; color: var(--text-dim); transition: border-color 140ms ease, box-shadow 140ms ease; }
 .quick-center-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 /* 特异性需高于下方通用的 .quick-center :is(input…) 规则，否则搜索框会变成「外框套内框」。 */
-.quick-center .quick-center-search > input:not([type="checkbox"]) { width: 100%; background: transparent; border: none; padding: 0; box-shadow: none; min-width: 0; font-size: 13px; }
+.quick-center .quick-center-search > input:not([type="checkbox"]):not([type="radio"]) { width: 100%; background: transparent; border: none; padding: 0; box-shadow: none; min-width: 0; font-size: 13px; }
 .quick-center-toolbar { display: flex; align-items: stretch; gap: 10px; }
 .quick-center-toolbar .quick-center-search { flex: 1; min-width: 0; }
 .quick-center-toolbar > button { flex-shrink: 0; white-space: nowrap; }
@@ -52,7 +52,7 @@
 .quick-center-detail h3, .quick-center-receipts h3 { margin: 0; font-size: 15px; }
 .quick-center-detail-heading button { font-size: 12.5px; flex-shrink: 0; padding: 5px 11px; }
 .quick-center-detail > label, .quick-center-default { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; color: var(--text-dim); font-size: 12.5px; font-weight: 500; }
-.quick-center :is(input:not([type="checkbox"]), textarea, select) { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-sunken); color: var(--text); padding: 8px 11px; font: inherit; font-size: 13px; }
+.quick-center :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-sunken); color: var(--text); padding: 8px 11px; font: inherit; font-size: 13px; }
 .quick-center select :is(option, optgroup) { background-color: var(--bg-elev); color: var(--text); }
 .quick-center select option:disabled { color: var(--text-dim); }
 .quick-center textarea { resize: vertical; min-height: 92px; max-height: 260px; line-height: 1.55; }
@@ -72,10 +72,10 @@
 .quick-center-targets > label { display: flex; min-width: 0; gap: 10px; min-height: 54px; padding: 8px 12px; cursor: pointer; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); transition: all 140ms ease; }
 .quick-center-targets > label:hover { background: var(--bg-hover); border-color: var(--border-strong); }
 .quick-center-targets > label:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev)); }
-.quick-center-targets > label > span { min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; }
+.quick-center-targets > label > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; }
 .quick-center-targets > p { grid-column: 1 / -1; }
 .quick-center-targets > label:last-child { border-bottom: 1px solid var(--border); }
-.quick-center-targets input { accent-color: var(--accent); flex-shrink: 0; width: 15px; height: 15px; }
+.quick-center-targets input { accent-color: var(--accent); flex: none; width: 15px; height: 15px; margin: 0; padding: 0; border: 0; background: transparent; }
 .quick-center-targets small { display: block; color: var(--text-dim); font-size: 11.5px; font-weight: 400; margin-top: 2px; overflow-wrap: anywhere; }
 .quick-center-targets p, .quick-center-empty { color: var(--text-dim); padding: 8px 12px; font-size: 12.5px; }
 .quick-center-help, .quick-center-default small { font-size: 12px; color: var(--text-dim); margin: 10px 0; }

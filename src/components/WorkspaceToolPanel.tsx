@@ -29,13 +29,14 @@ const noProviders: [] = [];
 const noKeys = {};
 
 export const WorkspaceToolPanel = memo(function WorkspaceToolPanel({
-  tool, active, root, browserId, openFile, fileMemoryKey, terminalSession, onClose,
+  tool, active, root, browserId, openFile, focusFilePreview, fileMemoryKey, terminalSession, onClose,
 }: {
   tool: WorkspaceTool;
   active: boolean;
   root: string | null;
   browserId?: string;
   openFile?: WorkspaceFileEntry;
+  focusFilePreview?: boolean;
   fileMemoryKey?: string;
   terminalSession?: SessionRecord;
   onClose?: () => void;
@@ -44,7 +45,7 @@ export const WorkspaceToolPanel = memo(function WorkspaceToolPanel({
   const host = useContext(WorkspaceToolContext);
   switch (tool) {
     case "changes": return <WorkspaceChangesPanel root={root} active={active} />;
-    case "files": return <FileExplorerPanel root={root} active={active} openFile={openFile} memoryKey={fileMemoryKey} />;
+    case "files": return <FileExplorerPanel root={root} active={active} openFile={openFile} focusPreview={focusFilePreview} memoryKey={fileMemoryKey} />;
     case "browser": return <BrowserPanel panelId={browserId} active={active} />;
     case "git": return <GitSourceControlPanel key={root} variant="sidebar" root={root ?? undefined}
       sessions={host?.sessions ?? []} projects={host?.projects ?? []} providers={noProviders}

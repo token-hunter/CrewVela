@@ -380,6 +380,7 @@ export interface CommunicationDelivery {
 
 export interface PollResult {
   communicationDeliveries?: CommunicationDelivery[];
+  cliAttention?: Record<string, "trust" | "update" | "dialog">;
   workingCliPtyIds?: number[];
   chunks: Record<string, PtyChunk>;
   sessions: SessionRecord[];

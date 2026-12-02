@@ -32,7 +32,23 @@ export interface RoundtableSummary {
   directory: string;
   primary: RoundtableAgent;
   updatedAt: number;
+  archivedAt?: number;
+  activeRoundId?: string;
+  worktree?: { cwd: string; branch: string; baseRef: string; baseCommit: string };
 }
+
+export interface RoundtableWorktreeOptions {
+  branch: string | null;
+  hasHead: boolean;
+  hasChanges: boolean;
+  refs: string[];
+}
+
+export type RoundtableThreadAction =
+  | { kind: "rename"; title: string }
+  | { kind: "archive" | "restore" | "delete" };
+
+export type RoundtableSidebarAction = RoundtableThreadAction["kind"] | "stop";
 
 export interface RoundtableHandoffContext {
   includedEntries: number;
@@ -51,6 +67,23 @@ export interface RoundtableStep {
   hasChanges: boolean;
   changesNote?: string | null;
   handoffContext?: RoundtableHandoffContext | null;
+  artifacts?: string[];
+  startedAt?: number;
+  finishedAt?: number;
+  permissionsLimited?: boolean;
+  pendingApproval?: RoundtableApproval;
+  progress?: {
+    preview?: string;
+    thinking?: string;
+    thinkingUnavailable?: boolean;
+    tools?: { name: string; status: "running" | "completed" | "failed" | "denied" | "unconfirmed" }[];
+  };
+}
+
+export interface RoundtableApproval {
+  id: string;
+  tool: string;
+  input: string;
 }
 
 export interface RoundtableRound {
@@ -85,6 +118,7 @@ export interface RoundtableRequest {
   requestId: string;
   threadId?: string;
   directory?: string;
+  worktree?: { baseRef: string };
   text: string;
   primary: RoundtableAgent;
   recipients: RoundtableAgent[];
@@ -133,7 +167,8 @@ export interface RoundtableTelemetry {
 }
 
 export interface RoundtableClient {
-  list(directory?: string): Promise<RoundtableSummary[]>;
+  decideApproval?: (threadId: string, roundId: string, stepId: string, requestId: string, allow: boolean) => Promise<void>;
+  list(directory?: string, includeArchived?: boolean): Promise<RoundtableSummary[]>;
   thread(threadId: string): Promise<RoundtableThread>;
   requestThread(requestId: string, directory: string): Promise<RoundtableThread | null>;
   send(request: RoundtableRequest): Promise<RoundtableThread>;
@@ -145,6 +180,7 @@ export interface RoundtableClient {
   diff(threadId: string, roundId: string, stepId: string): Promise<RoundtableDiff | null>;
   status(): Promise<RoundtableAgentStatus[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  worktreeOptions(directory: string): Promise<RoundtableWorktreeOptions | null>;
   modelOptions(agent: RoundtableAgent, model?: string): Promise<RoundtableModelOptions>;
   skills(agent: RoundtableAgent, directory?: string): Promise<RoundtableSkill[]>;
   telemetry?(threadId: string | undefined, agent: RoundtableAgent, forceRefresh?: boolean): Promise<RoundtableTelemetry>;
@@ -160,6 +196,7 @@ export interface RoundtableDraft {
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
   mode: RoundtableMode;
+  worktreeBaseRef?: string;
   attachments?: RoundtableAttachment[];
   perAgent?: Partial<Record<RoundtableAgent, RoundtableAgentDraft>>;
   attempt?: { id: string; signature: string; draftSignature?: string };
@@ -323,6 +360,7 @@ export function draftFromStored(value: unknown): RoundtableDraft {
     primary: isAgent(draft.primary) ? draft.primary : null,
     members: Array.isArray(draft.members) ? [...new Set(draft.members.filter(isAgent))] : [],
     mode: draft.mode === "collaborate" ? "collaborate" : "reply",
+    ...(typeof draft.worktreeBaseRef === "string" && draft.worktreeBaseRef && { worktreeBaseRef: draft.worktreeBaseRef }),
     ...(attachments.length > 0 && { attachments }),
     ...(Object.keys(perAgent).length > 0 && { perAgent }),
     ...(attempt && typeof attempt.id === "string" && typeof attempt.signature === "string" ? { attempt } : {}),

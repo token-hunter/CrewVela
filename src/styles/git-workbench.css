@@ -186,6 +186,8 @@
   background: var(--bg-elev);
   color: var(--text);
 }
+.file-explorer-panel.file-explorer-preview-focus { grid-template-columns: minmax(0, 1fr); }
+.file-explorer-preview-focus > :is(.file-preview-divider, .file-explorer-browser) { display: none; }
 
 .file-preview-divider {
   position: absolute;

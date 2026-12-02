@@ -18,7 +18,11 @@ impl RoundtableManager {
             )
             .optional()?;
         thread_id
-            .map(|thread_id| read_thread(&state.connection, &thread_id).map(|record| record.data))
+            .map(|thread_id| {
+                let stored = read_thread(&state.connection, &thread_id)?;
+                stored.ensure_open()?;
+                Ok(stored.data)
+            })
             .transpose()
     }
 }

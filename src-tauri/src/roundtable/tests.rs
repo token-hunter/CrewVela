@@ -82,6 +82,7 @@ impl Fixture {
             request_id: id.into(),
             thread_id: None,
             directory: Some(self.work.to_string_lossy().into_owned()),
+            worktree: None,
             text: text.into(),
             primary,
             recipients: Vec::new(),
@@ -129,6 +130,229 @@ fn await_round_with_timeout(manager: &RoundtableManager, id: &str, timeout: Dura
 
 fn await_round(manager: &RoundtableManager, id: &str) -> Thread {
     await_round_with_timeout(manager, id, Duration::from_secs(20))
+}
+
+#[test]
+fn first_send_uses_selected_branch_and_followups_keep_the_same_checkout() {
+    let fixture = Fixture::new(true);
+    let git = |args: &[&str]| crate::git_source_control::run_git_bytes(&fixture.work, args).unwrap();
+    let commit = || git(&["-c", "user.name=CrewVela Test", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"]);
+    fs::write(fixture.work.join("version.txt"), "original").unwrap();
+    git(&["add", "version.txt"]);
+    commit();
+    git(&["checkout", "-qb", "review-base"]);
+    fs::write(fixture.work.join("version.txt"), "selected").unwrap();
+    git(&["add", "version.txt"]);
+    commit();
+    let expected_head = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap();
+    git(&["checkout", "-q", "-"]);
+    fs::write(fixture.work.join("version.txt"), "uncommitted").unwrap();
+    fs::write(fixture.work.join("private-draft.txt"), "draft").unwrap();
+
+    let mut manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(|kind, cwd, _, _, _, _| {
+        ensure!(fs::read_to_string(cwd.join("version.txt"))? == "selected", "wrong base commit");
+        ensure!(!cwd.join("private-draft.txt").exists(), "copied an untracked file");
+        Ok(output("done", if kind == AgentRuntimeKind::Codex { NATIVE_CODEX } else { NATIVE_CLAUDE }))
+    })).unwrap();
+    let managed = fixture.root.join("worktrees");
+    manager.test_worktree_root = Some(managed.clone());
+    let mut first = fixture.request("worktree-first", Agent::Codex, "selected base");
+    first.worktree = Some(WorktreeSelection { base_ref: "refs/heads/missing".to_owned() });
+    assert!(manager.send(first.clone(), fixture.sessions()).is_err());
+    assert!(manager.list(None).unwrap().is_empty());
+    first.worktree.as_mut().unwrap().base_ref = "refs/heads/review-base".to_owned();
+    let thread = manager.send(first.clone(), fixture.sessions()).unwrap();
+    let id = &thread.summary.id;
+    let checkout = thread.summary.worktree.as_ref().unwrap();
+    assert_eq!(checkout.base_commit, expected_head.trim());
+    assert_ne!(normalize_directory(Path::new(&checkout.cwd)), normalize_directory(&fixture.work));
+    assert_eq!(manager.send(first, fixture.sessions()).unwrap().summary.id, *id);
+    assert_eq!(fs::read_dir(&managed).unwrap().count(), 1);
+    assert_eq!(manager.request_thread("worktree-first", fixture.work.to_str().unwrap()).unwrap().unwrap().summary.id, *id);
+    assert_eq!(manager.list(fixture.work.to_str()).unwrap()[0].id, *id);
+    assert_eq!(await_round(&manager, id).rounds[0].status, Status::Completed);
+    assert_eq!(fs::read_to_string(fixture.work.join("version.txt")).unwrap(), "uncommitted");
+
+    drop(manager);
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(|kind, cwd, _, _, _, _| {
+        ensure!(kind == AgentRuntimeKind::ClaudeCode, "wrong followup agent");
+        ensure!(fs::read_to_string(cwd.join("version.txt"))? == "selected", "followup used the source directory");
+        Ok(output("continued", NATIVE_CLAUDE))
+    })).unwrap();
+    let mut next = fixture.request("worktree-next", Agent::ClaudeCode, "same checkout");
+    next.thread_id = Some(id.clone());
+    manager.queue_message(next).unwrap();
+    manager.resume_queue(id, "worktree-next", fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, id).rounds[1].status, Status::Completed);
+    let record = read_thread(&manager.lock().unwrap().connection, id).unwrap();
+    crate::worktree::remove_checkout(record.worktree.as_ref().unwrap(), id).unwrap();
+    let mut missing = fixture.request("worktree-missing", Agent::ClaudeCode, "checkout disappeared");
+    missing.thread_id = Some(id.clone());
+    assert!(manager.send(missing, fixture.sessions()).unwrap_err().to_string().contains("工作树"));
+}
+
+#[test]
+fn thread_management_preserves_history_on_restore_and_rejects_replay_after_deletion() {
+    let fixture = Fixture::new(false);
+    let runner: Arc<Runner> = Arc::new(|_, _, prompt, _, _, cancelled| {
+        if prompt.contains("management-stop-marker") {
+            while !cancelled.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return Err(anyhow!("fixture cancelled"));
+        }
+        Ok(output("fixture", NATIVE_CODEX))
+    });
+    let manager = RoundtableManager::with_runner(&fixture.db(), runner).unwrap();
+    let first = || fixture.request("manage-original", Agent::Codex, "original");
+    let id = manager.send(first(), fixture.sessions()).unwrap().summary.id;
+    let initial = await_round(&manager, &id);
+    assert_eq!(initial.rounds[0].status, Status::Completed);
+    let mut followup = fixture.request("manage-active", Agent::ClaudeCode, "management-stop-marker");
+    followup.thread_id = Some(id.clone());
+    let running = manager.send(followup, fixture.sessions()).unwrap();
+    let round_id = &running.rounds[1].id;
+    assert_eq!(manager.list(None).unwrap()[0].active_round_id.as_ref(), Some(round_id));
+    assert!(manager.manage_thread(&id, ThreadAction::Archive).is_err());
+    assert!(manager.manage_thread(&id, ThreadAction::Delete).is_err());
+    manager.stop(&id, round_id).unwrap();
+    assert_eq!(await_round(&manager, &id).rounds[1].status, Status::Cancelled);
+
+    assert!(manager.manage_thread(&id, ThreadAction::Rename { title: "\n ".into() }).is_err());
+    manager.manage_thread(&id, ThreadAction::Rename { title: " 新标题 ".into() }).unwrap();
+    manager.manage_thread(&id, ThreadAction::Archive).unwrap();
+    assert!(manager.list(None).unwrap().is_empty());
+    let archived = &manager.list_threads(None, true).unwrap()[0];
+    assert!(archived.archived_at.is_some());
+    assert!(archived.active_round_id.is_none());
+    let mut next = fixture.request("manage-next", Agent::Codex, "cannot send while archived");
+    next.thread_id = Some(id.clone());
+    assert!(manager.send(next, fixture.sessions()).is_err());
+    assert!(manager.send(first(), fixture.sessions()).is_err());
+    drop(manager);
+
+    let manager = RoundtableManager::open(&fixture.db()).unwrap();
+    assert!(manager.list(None).unwrap().is_empty());
+    manager.manage_thread(&id, ThreadAction::Restore).unwrap();
+    let restored = manager.thread(&id).unwrap();
+    assert_eq!(restored.summary.title, "新标题");
+    assert_eq!(restored.rounds[0].text, "original");
+    assert_eq!(restored.rounds[0].id, initial.rounds[0].id);
+    let stored = read_thread(&manager.lock().unwrap().connection, &id).unwrap();
+    assert_eq!(stored.native[&Agent::Codex].id, NATIVE_CODEX);
+    manager.manage_thread(&id, ThreadAction::Delete).unwrap();
+    assert!(manager.thread(&id).is_err());
+    assert!(manager.send(first(), fixture.sessions()).is_err());
+    assert!(manager.list_threads(None, true).unwrap().is_empty());
+}
+
+#[test]
+fn codex_rollout_and_claude_transcript_telemetry_parse_real_cli_schemas() {
+    let codex_lines = vec![
+        serde_json::json!({
+            "type": "turn_context",
+            "payload": { "model": "gpt-6.1-terra" }
+        })
+        .to_string(),
+        serde_json::json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "last_token_usage": {
+                        "input_tokens": 40655,
+                        "cached_input_tokens": 7168,
+                        "cache_write_input_tokens": 0,
+                        "output_tokens": 6
+                    },
+                    "model_context_window": 828400
+                },
+                "rate_limits": {
+                    "primary": {
+                        "used_percent": 1.0,
+                        "window_minutes": 10080,
+                        "resets_at": 1796792643
+                    },
+                    "secondary": null,
+                    "plan_type": "prolite"
+                }
+            }
+        })
+        .to_string(),
+    ];
+    let codex = parse_codex_rollout_lines(&codex_lines, None);
+    let ctx = codex.context.expect("codex context");
+    assert_eq!(ctx.used_tokens, Some(40655));
+    assert_eq!(ctx.max_tokens, Some(828400));
+    assert_eq!(ctx.used_percent, Some(4.9));
+    assert_eq!(ctx.cache_read_tokens, 7168);
+    assert_eq!(ctx.input_tokens, 33487);
+    assert_eq!(ctx.output_tokens, 6);
+    assert_eq!(ctx.model.as_deref(), Some("gpt-6.1-terra"));
+    let quota = codex.quota.expect("codex quota");
+    assert_eq!(quota.plan.as_deref(), Some("prolite"));
+    assert_eq!(quota.windows.len(), 1);
+    assert_eq!(quota.windows[0].label, "每周");
+    assert_eq!(quota.windows[0].remaining_percent, Some(99.0));
+
+    let claude_lines = vec![serde_json::json!({
+        "type": "assistant",
+        "message": {
+            "model": "glm-5.3-flash",
+            "usage": {
+                "input_tokens": 1734,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 40128,
+                "output_tokens": 12
+            }
+        }
+    })
+    .to_string()];
+    let claude = parse_claude_transcript_lines(&claude_lines, None).expect("claude context");
+    assert_eq!(claude.used_tokens, Some(41862));
+    assert_eq!(claude.cache_read_tokens, 40128);
+    assert_eq!(claude.input_tokens, 1734);
+    assert_eq!(claude.output_tokens, 12);
+    assert_eq!(claude.cache_hit_percent, Some(95.9));
+
+    assert_eq!(parse_model_window_tag("glm-5.3-flash[1M]"), Some(1_000_000));
+    assert_eq!(parse_model_window_tag("claude-sonnet-4[200k]"), Some(200_000));
+
+    let bigmodel = parse_bigmodel_quota_response(
+        &serde_json::json!({
+            "code": 200,
+            "data": {
+                "level": "pro",
+                "limits": [
+                    {
+                        "type": "TOKENS_LIMIT",
+                        "unit": 3,
+                        "number": 5,
+                        "percentage": 16,
+                        "nextResetTime": 1796792643000_i64
+                    },
+                    {
+                        "type": "TOKENS_LIMIT",
+                        "unit": 6,
+                        "percentage": 4,
+                        "nextResetTime": 1796892643000_i64
+                    }
+                ]
+            }
+        }),
+        "智谱 GLM",
+    )
+    .expect("bigmodel quota");
+    assert_eq!(bigmodel.provider_label, "智谱 GLM · pro");
+    assert_eq!(bigmodel.windows.len(), 2);
+    assert_eq!(bigmodel.windows[0].label, "5 小时");
+    assert_eq!(bigmodel.windows[0].remaining_percent, Some(84.0));
+    assert_eq!(bigmodel.windows[1].label, "每周");
+    assert_eq!(bigmodel.windows[1].remaining_percent, Some(96.0));
+    assert_eq!(
+        roundtable_runtime::known_context_window("gemini-4-neon-high"),
+        Some(1_048_576)
+    );
 }
 
 #[test]

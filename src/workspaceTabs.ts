@@ -1,3 +1,5 @@
+import type { AppliedTerminalLayout } from "./terminalLayouts";
+
 export interface WorkspaceTab {
   id: string;
   title: string;
@@ -5,6 +7,7 @@ export interface WorkspaceTab {
   lastSessionId?: string;
   surface?: "roundtable" | "sessions";
   directory?: { id?: string; name: string; path: string };
+  terminalLayout?: AppliedTerminalLayout;
 }
 
 export interface WorkspaceTabState {
@@ -54,6 +57,9 @@ export function loadWorkspaceTabs(): WorkspaceTabState {
     for (const tab of tabs) {
       if (tab.directory && (typeof tab.directory.path !== "string" || typeof tab.directory.name !== "string")) delete tab.directory;
       if (tab.surface !== "sessions" && tab.surface !== "roundtable") delete tab.surface;
+      const layout = tab.terminalLayout;
+      if (layout && (!Array.isArray(layout.sessionIds) || layout.sessionIds.some(id => typeof id !== "string")
+        || !Number.isInteger(layout.columns) || layout.columns < 1 || layout.columns > 4 || typeof layout.wideLast !== "boolean")) delete tab.terminalLayout;
     }
     const activeTabId =
       typeof parsed.activeTabId === "string" &&

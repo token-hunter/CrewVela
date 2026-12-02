@@ -2,18 +2,20 @@ import type { Project, SessionRecord } from "./types";
 
 export const UNGROUPED_ARCHIVE_PROJECT_ID = "__ungrouped__";
 
-export interface ArchivedSessionGroup {
+type ArchiveFields = Pick<SessionRecord, "projectId" | "title" | "providerName" | "cwd" | "agentRuntimeKind" | "updatedAt" | "archivedAt">;
+
+export interface ArchivedSessionGroup<T = SessionRecord> {
   projectId: string;
   projectName: string;
-  sessions: SessionRecord[];
+  sessions: T[];
 }
 
-export function filterArchivedSessions(
-  sessions: SessionRecord[],
+export function filterArchivedSessions<T extends ArchiveFields>(
+  sessions: T[],
   projects: Project[],
   query: string,
   projectId: string,
-): SessionRecord[] {
+): T[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
 
@@ -45,12 +47,12 @@ export function filterArchivedSessions(
     );
 }
 
-export function groupArchivedSessions(
-  sessions: SessionRecord[],
+export function groupArchivedSessions<T extends ArchiveFields>(
+  sessions: T[],
   projects: Project[],
-): ArchivedSessionGroup[] {
+): ArchivedSessionGroup<T>[] {
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const groups = new Map<string, ArchivedSessionGroup>();
+  const groups = new Map<string, ArchivedSessionGroup<T>>();
 
   for (const session of sessions) {
     const projectId = session.projectId ?? UNGROUPED_ARCHIVE_PROJECT_ID;

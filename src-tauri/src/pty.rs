@@ -713,6 +713,24 @@ impl PtyManager {
         }
     }
 
+    pub(crate) fn app_session_running(&self, app_session_id: &str) -> bool {
+        self.session_arc_by_app_id(app_session_id).is_some_and(|session| {
+            let session = session.lock().unwrap();
+            session.exit_code.lock().is_ok_and(|code| code.is_none())
+        })
+    }
+
+    pub(crate) fn awaiting_workspace_trust(&self) -> HashSet<String> {
+        let active: Vec<_> = self.sessions.lock().unwrap().values().cloned().collect();
+        active.into_iter().filter_map(|session| {
+            let session = session.lock().unwrap();
+            (session.awaiting_workspace_trust.load(Ordering::SeqCst)
+                && !session.workspace_trust_resolved.load(Ordering::SeqCst)
+                && session.exit_code.lock().is_ok_and(|code| code.is_none()))
+                .then(|| session.app_session_id.clone())
+        }).collect()
+    }
+
     pub fn confirm_workspace_trust(
         &self,
         app_session_ids: &HashSet<String>,

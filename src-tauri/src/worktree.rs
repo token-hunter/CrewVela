@@ -245,6 +245,34 @@ pub fn branches(dir: &Path) -> Result<Vec<String>> {
     .collect())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatWorktreeOptions {
+    branch: Option<String>,
+    has_head: bool,
+    has_changes: bool,
+    refs: Vec<String>,
+}
+
+pub(crate) fn chat_options(dir: &Path) -> Result<Option<ChatWorktreeOptions>> {
+    ensure!(dir.is_absolute() && dir.is_dir(), "工作目录不存在或无法访问");
+    let probe = git_output(dir, &["rev-parse", "--is-inside-work-tree"])?;
+    if !probe.status.success() || String::from_utf8_lossy(&probe.stdout).trim() != "true" {
+        return Ok(None);
+    }
+    let root = repo_root(dir)?;
+    let head = git_text(&root, &["rev-parse", "--verify", "--short", "HEAD^{commit}"]).ok();
+    let branch = git_text(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .ok()
+        .or_else(|| head.clone());
+    Ok(Some(ChatWorktreeOptions {
+        branch,
+        has_head: head.is_some(),
+        has_changes: !git_text(&root, &["status", "--porcelain=v1", "--untracked-files=normal"])?.is_empty(),
+        refs: branches(&root)?,
+    }))
+}
+
 pub fn create_session_worktree(
     dir: &Path,
     session_id: &str,
@@ -264,7 +292,17 @@ pub(crate) fn create_session_worktree_in(
     session_id: &str,
     managed: &Path,
 ) -> Result<SessionWorktree> {
-    let tree = create_in(dir, session_id, managed, &WorktreeOptions::default())?;
+    create_test_worktree(dir, session_id, managed, &WorktreeOptions::default())
+}
+
+#[cfg(test)]
+pub(crate) fn create_test_worktree(
+    dir: &Path,
+    session_id: &str,
+    managed: &Path,
+    options: &WorktreeOptions,
+) -> Result<SessionWorktree> {
+    let tree = create_in(dir, session_id, managed, options)?;
     FIXTURE_ROOTS.lock().unwrap().insert(physical(managed)?);
     Ok(tree)
 }
@@ -574,18 +612,22 @@ pub fn verify_managed_worktree(worktree: &SessionWorktree, session_id: &str) -> 
 
 pub fn verify_session_cwd(record: &crate::sessions::SessionRecord) -> Result<()> {
     if let Some(tree) = &record.worktree {
-        validate_location(tree, &record.id)?;
-        verify_registration(tree, true, false)?;
-        check_owner(tree, &record.id)?;
-        let expected = tree.cwd();
+        let expected = verified_worktree_cwd(tree, &record.id)?;
         ensure!(
-            expected.is_dir()
-                && physical(&expected)? == expected
-                && physical(Path::new(&record.cwd))? == expected,
+            physical(Path::new(&record.cwd))? == expected,
             "会话工作目录与登记的工作树不一致，请先恢复原工作树"
         );
     }
     Ok(())
+}
+
+pub(crate) fn verified_worktree_cwd(tree: &SessionWorktree, id: &str) -> Result<PathBuf> {
+    validate_location(tree, id)?;
+    verify_registration(tree, true, false)?;
+    check_owner(tree, id)?;
+    let cwd = tree.cwd();
+    ensure!(cwd.is_dir() && physical(&cwd)? == cwd, "工作树的执行目录缺失或已重定向");
+    Ok(cwd)
 }
 
 pub fn worktree_has_changes(path: &Path) -> Result<bool> {

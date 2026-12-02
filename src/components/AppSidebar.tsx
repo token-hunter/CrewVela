@@ -24,6 +24,7 @@ import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
 import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
@@ -65,6 +66,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   notifications: () => <BellIcon size={17} />,
   appearance: () => <PaletteIcon size={17} />,
   companionship: () => <HeartIcon size={17} />,
+  agentDiagnostics: () => <PulseIcon size={17} />,
   projectManagement: () => <ProjectManagementIcon size={17} />,
   automation: () => <AutomationIcon size={17} />,
   quickCommands: () => <TerminalIcon size={17} aria-hidden="true" />,
@@ -74,7 +76,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   privacy: () => <LockIcon size={17} />,
 };
 
-interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject" | "onManageProjects" | "projectResumeIds" | "onContinueProject" | "projectServiceAction" | "chatThreads" | "activeChatThreadId" | "chatActive" | "onSelectChatThread"> {
+interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject" | "onManageProjects" | "projectResumeIds" | "onContinueProject" | "projectServiceAction" | "chatThreads" | "activeChatThreadId" | "chatActive" | "onSelectChatThread" | "onManageChatThread"> {
   workspaceId: string;
   workspaceName: string;
   sessions: SessionRecord[];
@@ -121,6 +123,7 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onOpenFileLocation?: (root: string, path: string, line?: number, column?: number) => void;
   onOpenSettingControl?: (control: SettingControl) => void;
   onOpenAttentionSession: (session: SessionRecord, kind: AttentionKind) => void;
+  unreadCliCompletions?: ReadonlySet<string>;
   viewMenu?: AppViewMenuProps;
 }
 
@@ -227,6 +230,9 @@ export function AppSidebar(props: Props) {
         sessions={props.sessions}
         projects={props.projects}
         selectedSessionId={props.selectedSessionId}
+        chatThreads={props.chatThreads}
+        activeChatThreadId={props.chatActive ? props.activeChatThreadId ?? null : null}
+        onSelectChatThread={props.onSelectChatThread}
         onSelectSession={props.onSelectSession}
         onRenameSession={props.onRenameSession}
         onStopSession={props.onStopSession}
@@ -401,6 +407,7 @@ export function AppSidebar(props: Props) {
           activeChatThreadId={props.activeChatThreadId}
           chatActive={props.chatActive}
           onSelectChatThread={props.onSelectChatThread}
+          onManageChatThread={props.onManageChatThread}
         />
       </div>
 
@@ -476,7 +483,7 @@ export function AppSidebar(props: Props) {
           <GearSixIcon size={17} />
           <span>{t("设置")}</span>
         </button>
-        <SidebarAttention sessions={props.sessions} onOpenSession={props.onOpenAttentionSession} />
+        <SidebarAttention sessions={props.sessions} onOpenSession={props.onOpenAttentionSession} unread={props.unreadCliCompletions} />
       </footer>
 
       {deleteRequest?.workspaceId === props.workspaceId && createPortal(

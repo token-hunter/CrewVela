@@ -1,11 +1,49 @@
 use super::*;
 
 #[test]
+fn step_progress_is_visible_during_the_round_and_final_reply_replaces_the_preview() {
+    let fixture = Fixture::new(false);
+    let (observed, ready) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, _, _, _, _, live| {
+        {
+            let mut progress = live.progress.lock().unwrap();
+            progress.preview = "正在核对".to_owned();
+            progress.thinking = "核对可见信息".to_owned();
+        }
+        observed.send(()).unwrap();
+        wait.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut result = output("已提供回答", "173c0542-60d0-4d88-aecb-507faef5f042");
+        result.permissions_limited = true;
+        Ok(result)
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(), runner, RuntimeAdmission::default(),
+    ).unwrap();
+    let thread = manager.send(fixture.request("progress", Agent::ClaudeCode, "核对内容"), fixture.sessions()).unwrap();
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let live = manager.thread(&thread.summary.id).unwrap();
+    release.send(()).unwrap();
+    let step = &live.rounds[0].steps[0];
+    assert_eq!(step.status, Status::Running);
+    assert_eq!(step.progress.preview, "正在核对");
+    assert!(step.text.is_none());
+    let completed = await_round(&manager, &thread.summary.id);
+    let step = &completed.rounds[0].steps[0];
+    assert!(step.progress.preview.is_empty());
+    assert_eq!(step.progress.thinking, "核对可见信息");
+    assert_eq!(step.text.as_deref(), Some("已提供回答"));
+    assert!(step.permissions_limited);
+    assert_eq!(step.status, Status::Failed);
+}
+
+#[test]
 fn preflight_rejection_keeps_the_native_session_for_retry_and_followup() {
     let fixture = Fixture::new(false);
     let (observed, receipts) = mpsc::channel();
     let fail_once = AtomicBool::new(true);
-    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, _, selection| {
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, _, selection, _| {
         observed.send(prior.map(str::to_owned))?;
         if selection.is_custom() && fail_once.swap(false, Ordering::AcqRel) {
             return roundtable_runtime::before_native_turn(Err(anyhow!(
@@ -73,7 +111,7 @@ fn stop_releases_the_directory_while_catalog_checks_are_still_running() {
     let (finish_probe, release_probe) = mpsc::channel();
     let release_probe = Mutex::new(Some(release_probe));
     let (observed, receipts) = mpsc::channel();
-    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, cancelled, selection| {
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, cancelled, selection, _| {
         if selection.is_custom() {
             let release_probe = release_probe.lock().unwrap().take().unwrap();
             let started = started.clone();
@@ -261,7 +299,7 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
     let fixture = Fixture::new(false);
     let (observed, receive) = mpsc::channel();
     let fail_once = AtomicBool::new(true);
-    let run: Arc<ConfiguredRunner> = Arc::new(move |kind, _, _, prior, _, _, selection| {
+    let run: Arc<ConfiguredRunner> = Arc::new(move |kind, _, _, prior, _, _, selection, _| {
         observed.send((
             kind,
             prior.map(str::to_owned),

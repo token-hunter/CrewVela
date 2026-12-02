@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { CanvasAddon } from "@xterm/addon-canvas";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { useTranslation } from "../useInterfaceLanguage";
 import "@xterm/xterm/css/xterm.css";
 import "../styles/file-types.css";
 import { invoke } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
 import { CornersInIcon } from "@phosphor-icons/react/dist/csr/CornersIn";
 import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
-import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { SessionPet } from "./SessionPet";
 import { CliSessionPet, isCliPetRuntimeKind } from "./CliSessionPet";
@@ -38,6 +41,7 @@ import { installTerminalFileLinks } from "./terminalFileLinks";
 import { launchModeLabel } from "../runtimeLaunch";
 import { resolveTerminalTheme } from "../terminalPalette";
 import { recentPtyOutput, useCliPtyWorking } from "../ptyPolling";
+import { TerminalStatusDetails } from "./TerminalStatusDetails";
 
 interface Props {
   sessionId: number;
@@ -54,6 +58,7 @@ interface Props {
   preview?: boolean;
   hidden: boolean;
   maximized?: boolean;
+  fullWidth?: boolean;
   communicationSessionId?: string;
   onHandoff?: () => void;
   onClose: () => void;
@@ -180,6 +185,7 @@ export function TerminalPane({
   preview = false,
   hidden,
   maximized = false,
+  fullWidth = false,
   communicationSessionId,
   onHandoff,
   onClose,
@@ -193,6 +199,7 @@ export function TerminalPane({
   onPaneDragLeave,
   onPaneDrop,
 }: Props) {
+  const t = useTranslation();
   const header = terminalPaneHeaderPresentation({
     title,
     providerName,
@@ -208,6 +215,43 @@ export function TerminalPane({
   const fileLinksEnabled = Boolean(onOpenFile && (header.runtimeKind === "claude_code" || header.runtimeKind === "codex"));
   openFileRef.current = fileLinksEnabled && onOpenFile ? (path) => onOpenFile(cwd, path) : null;
   const fitRef = useRef<FitAddon | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matched, setMatched] = useState(false);
+  const [scrolledBack, setScrolledBack] = useState(false);
+  const openSearch = () => {
+    const terminal = termRef.current;
+    if (!terminal) return;
+    if (!searchRef.current) {
+      const addon = new SearchAddon();
+      terminal.loadAddon(addon);
+      searchRef.current = addon;
+    }
+    setSearchOpen(true);
+    searchField.current?.focus();
+  };
+  const closeSearch = (focus = true) => {
+    if (!searchRef.current) return;
+    searchRef.current.dispose();
+    searchRef.current = null;
+    termRef.current?.clearSelection();
+    setQuery("");
+    setSearchOpen(false);
+    if (focus) termRef.current?.focus();
+  };
+  const search = (text: string, reverse = false, incremental = false) => {
+    const addon = searchRef.current;
+    if (!addon) return;
+    if (!text) addon.clearDecorations();
+    setMatched(Boolean(text) && (reverse ? addon.findPrevious(text) : addon.findNext(text, { incremental })));
+  };
+  const returnToLive = () => {
+    closeSearch(false);
+    termRef.current?.scrollToBottom();
+    termRef.current?.focus();
+  };
   const [imageDropActive, setImageDropActive] = useState(false);
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // 从 pane-head-actions（按钮 / 宠物区）按下时阻断整行 dragstart，避免误触发拖拽。
@@ -249,6 +293,13 @@ export function TerminalPane({
       });
 
       term.attachCustomKeyEventHandler((event) => {
+        if (event.type === "keydown" && !event.isComposing && (event.ctrlKey || event.metaKey)
+          && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+          event.preventDefault();
+          event.stopPropagation();
+          openSearch();
+          return false;
+        }
         if (!isTerminalPasteShortcut(event)) return true;
 
         event.preventDefault();
@@ -256,6 +307,9 @@ export function TerminalPane({
         void pasteClipboard(term, sessionId);
         return false;
       });
+      const updateScroll = () => setScrolledBack(term.buffer.active.viewportY < term.buffer.active.baseY);
+      term.onScroll(updateScroll);
+      term.onWriteParsed(updateScroll);
 
       term.onData((data: string) => {
         // 过滤 xterm focus reporting(1004)，避免 claude 对话框误退出
@@ -303,10 +357,13 @@ export function TerminalPane({
         window.removeEventListener("pty:chunk", onChunk as EventListener);
         unsubscribeAppearance();
         term.dispose();
+        searchRef.current = null;
         termRef.current = null;
         fitRef.current = null;
     };
   }, [preview, sessionId]);
+
+  useEffect(() => { if (hidden) closeSearch(false); }, [hidden]);
 
   useEffect(() => {
     const terminal = termRef.current;
@@ -341,6 +398,7 @@ export function TerminalPane({
         (header.runtimeKind === "claude_code" ? " pane-has-session-pet" : "") +
         (hidden ? " pane-hidden" : "") +
         (maximized ? " pane-maximized" : "") +
+        (fullWidth ? " pane-layout-wide" : "") +
         (terminalTransparent ? " pane-transparent" : "") +
         (dragged ? " pane-dragging" : "") +
         (dropTarget || imageDropActive ? " pane-drop-target" : "")
@@ -400,7 +458,7 @@ export function TerminalPane({
           const target = event.target;
           blockDragRef.current =
             target instanceof Element &&
-            Boolean(target.closest(".pane-head-actions"));
+            Boolean(target.closest(".pane-head-actions, .pane-status-trigger"));
         }}
         onPointerUpCapture={() => {
           blockDragRef.current = false;
@@ -433,19 +491,52 @@ export function TerminalPane({
           {header.subtitle && <span>· {header.subtitle}</span>}
           {cliLaunchMode && <span className="pane-launch-mode" title="创建此会话时选择的启动模式；运行中切换以 CLI 自身显示为准">· 启动：{launchModeLabel(agentRuntimeKind, cliLaunchMode)}</span>}
         </span>
-        <span className={`pane-status ${status}`} title={STATUS_LABELS[status]}>
-          <span className={`status-dot ${status}`} />
-          <span className="pane-status-label">{STATUS_LABELS[status]}</span>
-        </span>
+        {kind === "terminal" && header.runtimeKind && !preview && !hidden
+          ? <TerminalStatusDetails key={sessionId} ptyId={sessionId} status={status} label={STATUS_LABELS[status]} terminal={termRef} />
+          : <span className={`pane-status ${status}`} title={STATUS_LABELS[status]}>
+            <span className={`status-dot ${status}`} />
+            <span className="pane-status-label">{STATUS_LABELS[status]}</span>
+          </span>}
         <div className="pane-head-actions">
           {header.runtimeKind === "claude_code" && <SessionPet status={status} />}
           {cliPetKind && (
             <CliSessionPet runtimeKind={cliPetKind} working={preview ? status === "running" : cliWorking} hidden={hidden} />
           )}
-          {onHandoff && <button type="button" className="pane-handoff" title="把当前工作交接给其它 Agent" aria-label="工作交接" onClick={onHandoff}><ArrowsLeftRightIcon size={16}/></button>}
+          {onHandoff && (
+            <button
+              type="button"
+              className="pane-handoff pane-handoff-relay"
+              title="把当前工作交接给其它 Agent"
+              aria-label="工作交接"
+              onClick={onHandoff}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="6.5" cy="8" r="2.75" />
+                <path d="M2.5 18c.5-2.6 2-4 4-4s3.5 1.4 4 4" />
+                <path d="M13 8.5h7" />
+                <path d="M17.5 6 20 8.5 17.5 11" />
+                <circle cx="17.5" cy="16.5" r="2.5" />
+              </svg>
+            </button>
+          )}
+          {!preview && (
+            <button
+              type="button"
+              className={`pane-handoff pane-search${searchOpen ? " is-active" : ""}`}
+              title={`${t("搜索终端输出")} (Ctrl+F)`}
+              aria-label={t("搜索终端输出")}
+              aria-expanded={searchOpen}
+              onClick={openSearch}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" />
+                <path d="M16 16l4.5 4.5" />
+              </svg>
+            </button>
+          )}
           {onToggleMaximize && (
             <button
-              className="pane-maximize"
+              className={`pane-maximize${maximized ? " is-active" : ""}`}
               type="button"
               aria-label={maximized ? "还原会话" : "最大化会话"}
               title={maximized ? "还原会话（Esc）" : "最大化会话"}
@@ -453,9 +544,19 @@ export function TerminalPane({
               onClick={onToggleMaximize}
             >
               {maximized ? (
-                <CornersInIcon size={14} />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 10h-5V5" />
+                  <path d="M14 10l6-6" />
+                  <path d="M5 14h5v5" />
+                  <path d="M10 14l-6 6" />
+                </svg>
               ) : (
-                <CornersOutIcon size={14} />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 4h5v5" />
+                  <path d="M14 10l6-6" />
+                  <path d="M9 20H4v-5" />
+                  <path d="M10 14l-6 6" />
+                </svg>
               )}
             </button>
           )}
@@ -466,6 +567,25 @@ export function TerminalPane({
       </div>
       {terminalError && <p role="alert" className="pane-terminal-error">{terminalError}</p>}
       <div className="pane-term" onClick={() => termRef.current?.focus()}>
+        {!hidden && searchOpen && <div className="terminal-find" role="search" onClick={event => event.stopPropagation()}
+          onKeyDown={event => {
+            if (event.key === "Escape") { event.stopPropagation(); closeSearch(); }
+          }}>
+          <input ref={searchField} autoFocus aria-label={t("搜索终端输出")} placeholder={t("搜索终端输出")} value={query}
+            onChange={event => { setQuery(event.target.value); search(event.target.value, false, true); }}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); search(query, event.shiftKey); }
+            }} />
+          {query && !matched && <span role="status">{t("没有匹配")}</span>}
+          <button type="button" disabled={!query} onClick={() => search(query, true)} aria-label={t("上一个匹配")}>↑</button>
+          <button type="button" disabled={!query} onClick={() => search(query)} aria-label={t("下一个匹配")}>↓</button>
+          {scrolledBack && <button type="button" onClick={returnToLive} title={t("返回实时输出")} aria-label={t("返回实时输出")}>⇊</button>}
+          <button type="button" onClick={() => closeSearch()} aria-label={t("关闭搜索")}>×</button>
+        </div>}
+        {!hidden && !searchOpen && scrolledBack && <button type="button" className="terminal-return-live" onClick={event => {
+          event.stopPropagation();
+          returnToLive();
+        }}>{t("返回实时输出")} ↓</button>}
         {preview ? (
           <div className="terminal-preview" aria-label={`${title} 终端预览`}>
             {kind === "terminal" ? (

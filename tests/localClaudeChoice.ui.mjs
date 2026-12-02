@@ -21,7 +21,8 @@ try {
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch=1`);
     await page.waitForFunction(()=>window.appSessionMock);
-    await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).waitFor();
+    const projectRow = page.locator(".session-project-head").filter({ hasText: "Fixture project" });
+    await projectRow.waitFor();
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     let dialog=await choose(page);
     assert.equal(await dialog.getByRole('combobox',{name:'工作目录',exact:true}).inputValue(),'fixture-project');
@@ -30,7 +31,7 @@ try {
     let call=await page.evaluate(()=>window.appSessionMock.cliLaunch.calls.at(-1));
     assert.equal(call.args.cwd,'C:\\fixture'); assert.equal(call.args.projectId,'fixture-project');
     assert.equal(await page.evaluate(()=>window.appSessionMock.cliLaunch.pickerCalls.length),0,'launch reuses shown path');
-    await page.getByRole('button', { name: '项目操作 · Fixture project', exact: true }).click();
+    await projectRow.hover();
     await page.getByTitle('在「Fixture project」下新建会话').click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
     assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),7);

@@ -35,7 +35,7 @@ import type {
 import { formatTokens } from "../format";
 import { AgentAvatar } from "./AgentAvatar";
 import { RUNTIME_LABELS } from "../runtimeLogos";
-import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSummary } from "../roundtableModel";
+import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSidebarAction, type RoundtableSummary } from "../roundtableModel";
 import { loadSidebarPins, pinnedFirst, toggleSidebarPin, PINNED_PROJECTS_STORAGE_KEY, PINNED_SESSIONS_STORAGE_KEY } from "../sidebarPins";
 
 const FAVORITES_STORAGE_KEY = "crewvela-favorite-sessions";
@@ -89,7 +89,10 @@ interface Props {
   activeChatThreadId?: string | null;
   chatActive?: boolean;
   onSelectChatThread?: (thread: RoundtableSummary) => void;
+  onManageChatThread?: (thread: RoundtableSummary, action: RoundtableSidebarAction) => void;
 }
+
+const chatKey = (id: string) => `chat:${id}`;
 
 function shortPath(path: string): string {
   const normalized = path.replace(/[\\/]+$/, "");
@@ -154,11 +157,11 @@ export function SessionList({
   activeChatThreadId = null,
   chatActive = false,
   onSelectChatThread,
+  onManageChatThread,
 }: Props) {
   const t = useTranslation();
   const [filter, setFilter] = useState<SessionFilter>("running");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [projectActionsId, setProjectActionsId] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
   const [pinnedSessions, setPinnedSessions] = useState(() => loadPins(PINNED_SESSIONS_STORAGE_KEY));
   const [pinnedProjects, setPinnedProjects] = useState(() => loadPins(PINNED_PROJECTS_STORAGE_KEY));
@@ -178,8 +181,9 @@ export function SessionList({
   const actionMenuItemsRef = useRef<HTMLButtonElement[]>([]);
   const liveCount = sessions.filter(isSessionActive).length;
   const stoppedCount = sessions.filter(session => !isSessionActive(session)).length;
-  const favoriteCount = sessions.filter((session) => favorites.has(session.id)).length;
-  const claudeCount = sessions.filter((session) => sessionType(session) === "claude").length;
+  const favoriteCount = sessions.filter((session) => favorites.has(session.id)).length
+    + (typeFilter === "terminal" ? 0 : chatThreads.filter(thread => favorites.has(chatKey(thread.id))).length);
+  const claudeCount = sessions.filter((session) => sessionType(session) === "claude").length + chatThreads.length;
   const terminalCount = sessions.filter((session) => sessionType(session) === "terminal").length;
 
   useEffect(() => {
@@ -422,9 +426,10 @@ export function SessionList({
   // 仅 AI 会话视图按项目分组；终端视图没有项目归属，平铺即可。
   const groupByProject = projects.length > 0 && typeFilter !== "terminal";
   const visibleChatThreads = useMemo(() => {
-    if (typeFilter === "terminal" || filter === "stopped" || filter === "favorites") return [];
-    return [...chatThreads].sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [chatThreads, filter, typeFilter]);
+    if (typeFilter === "terminal" || filter === "stopped") return [];
+    return chatThreads.filter(thread => filter !== "favorites" || favorites.has(chatKey(thread.id)))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [chatThreads, favorites, filter, typeFilter]);
   const projectGroups = useMemo(() => {
     if (!groupByProject) return null;
     const knownProjectIds = new Set(projects.map((project) => project.id));
@@ -491,7 +496,7 @@ export function SessionList({
     tone: string;
   }> = [
     { id: "running", label: "运行中", count: liveCount, tone: "running" },
-    { id: "all", label: "全部会话", count: sessions.length, tone: "all" },
+    { id: "all", label: "全部会话", count: sessions.length + (typeFilter === "terminal" ? 0 : chatThreads.length), tone: "all" },
     { id: "stopped", label: "已停止", count: stoppedCount, tone: "stopped" },
     { id: "favorites", label: "收藏", count: favoriteCount, tone: "favorite" },
   ];
@@ -517,6 +522,30 @@ export function SessionList({
 
     event.preventDefault();
     options[nextIndex]?.focus();
+  };
+
+  const renderActionTrigger = (id: string, title: string) => {
+    const open = actionMenuSessionId === id;
+    return <div className="session-actions">
+      <button
+        ref={open ? actionMenuTriggerRef : undefined}
+        type="button"
+        className="session-actions-trigger"
+        aria-label={`${title}${t("更多操作")}`}
+        title={t("更多操作")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? "session-action-menu" : undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (open) closeActionMenu();
+          else openActionMenu(id, event.currentTarget);
+        }}
+        onKeyDown={(event) => handleActionMenuTriggerKeyDown(event, id)}
+      >
+        <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+      </button>
+    </div>;
   };
 
   const renderSessionItem = (session: SessionRecord) => {
@@ -582,35 +611,17 @@ export function SessionList({
             </>
           )}
         </div>
-        <div className="session-actions">
-          <button
-            ref={actionMenuSessionId === session.id ? actionMenuTriggerRef : undefined}
-            type="button"
-            className="session-actions-trigger"
-            aria-label={`${sessionDisplayTitle(session)}更多操作`}
-            title={t("更多操作")}
-            aria-haspopup="menu"
-            aria-expanded={actionMenuSessionId === session.id}
-            aria-controls={actionMenuSessionId === session.id ? "session-action-menu" : undefined}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (actionMenuSessionId === session.id) closeActionMenu();
-              else openActionMenu(session.id, event.currentTarget);
-            }}
-            onKeyDown={(event) => handleActionMenuTriggerKeyDown(event, session.id)}
-          >
-            <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
-          </button>
-        </div>
+        {renderActionTrigger(session.id, sessionDisplayTitle(session))}
       </div>
     );
   };
 
   const renderChatItem = (thread: RoundtableSummary) => {
     const active = chatActive && activeChatThreadId === thread.id;
+    const key = chatKey(thread.id);
     return (
       <div
-        key={`chat-${thread.id}`}
+        key={key}
         className={`session-item session-chat-item${active ? " active" : ""}`}
         onClick={() => onSelectChatThread?.(thread)}
       >
@@ -618,7 +629,10 @@ export function SessionList({
           <span className="session-kind-icon chat" aria-hidden="true">
             <ChatCircleDotsIcon size={15} />
           </span>
+          {thread.activeRoundId && <span className="status-dot running" title={t("运行中")} />}
           <span className="session-title">{thread.title}</span>
+          {pinnedSessions.has(key) && <PushPinIcon className="session-pin-mark" size={12} weight="fill" aria-label={t("已置顶会话")} />}
+          {favorites.has(key) && <StarIcon className="session-favorite-mark" size={12} weight="fill" />}
         </div>
         <div className="session-meta">
           <span>{t("聊天")}</span>
@@ -627,9 +641,15 @@ export function SessionList({
           <span>·</span>
           <span title={thread.directory}>{shortPath(thread.directory)}</span>
         </div>
+        {onManageChatThread && renderActionTrigger(key, thread.title)}
       </div>
     );
   };
+
+  const renderItems = (chats: RoundtableSummary[], records: SessionRecord[]) => pinnedFirst([
+    ...chats.map(thread => ({ id: chatKey(thread.id), element: renderChatItem(thread) })),
+    ...records.map(session => ({ id: session.id, element: renderSessionItem(session) })),
+  ], pinnedSessions, item => item.id).map(item => item.element);
 
   const renderProjectGroup = (project: Project, groupSessions: SessionRecord[], groupChats: RoundtableSummary[]) => {
     const collapsed = collapsedProjects.has(project.id);
@@ -665,22 +685,7 @@ export function SessionList({
             <span className="session-project-name" title={project.path}>{project.name}</span>}
           {pinnedProjects.has(project.id) && <PushPinIcon className="session-pin-mark" size={12} weight="fill" aria-label={t("已置顶项目")} />}
           <span className="section-count">{totalCount}</span>
-          <button type="button" className="desk-project-tools"
-            aria-label={`${t("项目操作")} · ${project.name}`} aria-expanded={projectActionsId === project.id}
-            onClick={() => setProjectActionsId(current => current === project.id ? null : project.id)}>
-            <DotsThreeIcon size={17} weight="bold" aria-hidden="true" />
-          </button>
-        </div>
-        {projectActionsId === project.id && (
-          <div className="session-project-actions desk-project-actions" role="group" aria-label={t("项目操作")}
-            onClick={event => { if ((event.target as Element).closest("button")) setProjectActionsId(null); }}
-            onKeyDown={event => {
-              if (event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".desk-project-tools")?.focus();
-              setProjectActionsId(null);
-            }}>
+          <div className="session-project-actions" role="group" aria-label={t("项目操作")}>
             {onContinueProject && projectResumeIds?.has(project.id) && <button type="button" title={`继续「${project.name}」的会话`}
               aria-label={`继续「${project.name}」的会话`} onClick={() => onContinueProject(project)}><CaretRightIcon size={14} /></button>}
             {service && <button type="button" title={service.label} aria-label={service.label} onClick={service.run}>
@@ -732,9 +737,8 @@ export function SessionList({
               </button>
             )}
           </div>
-        )}
-        {!collapsed && groupChats.map(renderChatItem)}
-        {!collapsed && groupSessions.map(renderSessionItem)}
+        </div>
+        {!collapsed && renderItems(groupChats, groupSessions)}
         {!collapsed && totalCount === 0 && (
           <div className="session-project-empty">{t("暂无会话，点 + 在项目下新建")}</div>
         )}
@@ -745,6 +749,8 @@ export function SessionList({
   const actionMenuSession = actionMenuSessionId
     ? sessions.find((session) => session.id === actionMenuSessionId) ?? null
     : null;
+  const actionMenuChat = visibleChatThreads.find(thread => chatKey(thread.id) === actionMenuSessionId);
+  const actionMenuTitle = actionMenuSession ? sessionDisplayTitle(actionMenuSession) : actionMenuChat?.title;
   const actionMenuItems: Array<{
     label: string;
     icon: ReactNode;
@@ -796,6 +802,24 @@ export function SessionList({
       danger: true,
       dividerBefore: true,
     });
+  }
+  if (actionMenuChat && onManageChatThread) {
+    const id = chatKey(actionMenuChat.id);
+    const pinned = pinnedSessions.has(id);
+    const favorite = favorites.has(id);
+    actionMenuItems.push(
+      { label: pinned ? "取消置顶会话" : "置顶会话", icon: <PushPinIcon size={15} weight={pinned ? "fill" : "regular"} />, action: () => togglePin(id, "session") },
+      { label: favorite ? "取消收藏" : "收藏", icon: <StarIcon size={15} weight={favorite ? "fill" : "regular"} />, action: () => toggleFavorite(id) },
+      { label: "重命名", icon: <PencilSimpleIcon size={15} />, action: () => onManageChatThread(actionMenuChat, "rename") },
+    );
+    if (actionMenuChat.activeRoundId) {
+      actionMenuItems.push({ label: "停止本轮", icon: <StopIcon size={15} weight="fill" />, action: () => onManageChatThread(actionMenuChat, "stop") });
+    } else {
+      actionMenuItems.push(
+        { label: "归档会话", icon: <ArchiveIcon size={15} />, action: () => onManageChatThread(actionMenuChat, "archive") },
+        { label: "从列表删除", icon: <TrashIcon size={15} />, action: () => onManageChatThread(actionMenuChat, "delete"), danger: true, dividerBefore: true },
+      );
+    }
   }
 
   const isFiltered = typeFilter !== "all" || filter !== "running";
@@ -979,26 +1003,24 @@ export function SessionList({
                   <span className="session-project-name">{t("未分组")}</span>
                   <span className="section-count">{projectGroups.ungrouped.length + projectGroups.ungroupedChats.length}</span>
                 </div>
-                {projectGroups.ungroupedChats.map(renderChatItem)}
-                {projectGroups.ungrouped.map(renderSessionItem)}
+                {renderItems(projectGroups.ungroupedChats, projectGroups.ungrouped)}
               </div>
             )}
           </>
         ) : (
           <>
-            {visibleChatThreads.map(renderChatItem)}
-            {visibleSessions.map(renderSessionItem)}
+            {renderItems(visibleChatThreads, visibleSessions)}
           </>
         )}
       </div>
     </section>
-    {actionMenuSession && createPortal(
+    {actionMenuTitle && createPortal(
       <div
         id="session-action-menu"
         ref={actionMenuRef}
         className="session-action-menu"
         role="menu"
-        aria-label={`${sessionDisplayTitle(actionMenuSession)}操作`}
+        aria-label={`${actionMenuTitle}${t("操作")}`}
         style={{
           left: actionMenuPosition.left,
           top: actionMenuPosition.top,

@@ -11,6 +11,8 @@ let polling = false;
 let signature = "";
 let workingCliPtys = new Set<number>();
 const cliWorkListeners = new Set<() => void>();
+const attentionListeners = new Set<() => void>();
+let cliAttention: NonNullable<PollResult["cliAttention"]> = {};
 const OUTPUT_REPLAY_CHARS = 64 * 1024;
 const OUTPUT_REPLAY_TERMINALS = 64;
 const EXIT_OUTPUT_AGE_MS = 30_000;
@@ -70,6 +72,15 @@ export function useCliPtyWorking(ptyId: number | null): boolean {
   return useSyncExternalStore(subscribeCliWork, () => ptyId !== null && workingCliPtys.has(ptyId));
 }
 
+function subscribeCliAttention(listener: () => void) {
+  attentionListeners.add(listener);
+  return () => { attentionListeners.delete(listener); };
+}
+
+export function useCliAttention() {
+  return useSyncExternalStore(subscribeCliAttention, () => cliAttention);
+}
+
 export function subscribePtyPolling(onSessions: (sessions: SessionRecord[]) => void): () => void {
   // 每个订阅实例独立，两个视图传入同一 callback 也不能互相取消。
   const subscriber = (sessions: SessionRecord[]) => onSessions(sessions);
@@ -91,6 +102,12 @@ export function subscribePtyPolling(onSessions: (sessions: SessionRecord[]) => v
         window.dispatchEvent(new CustomEvent("pty:chunk", { detail: result.chunks }));
         if (revision !== sessionSnapshotRevision()) return;
         setWorkingCliPtys(result.workingCliPtyIds ?? []);
+        const attention = result.cliAttention ?? {};
+        const attentionKeys = Object.keys(attention);
+        if (attentionKeys.length !== Object.keys(cliAttention).length || attentionKeys.some(id => attention[id] !== cliAttention[id])) {
+          cliAttention = attention;
+          for (const listener of attentionListeners) listener();
+        }
         const next = result.sessions.map(session => [session.id, session.status, session.ptyId,
           sessionDisplayTitle(session), session.updatedAt]).flat().join("|");
         if (next !== signature) {

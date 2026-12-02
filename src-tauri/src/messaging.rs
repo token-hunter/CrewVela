@@ -9,6 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -211,10 +212,125 @@ pub(crate) fn submitted(mailbox: &Path, id: &str) -> Result<Option<Communication
         )
         .optional()?)
 }
+
+fn execution_stage(stage: &str) -> &str {
+    match stage { "submitted" => "unconfirmed", _ => stage }
+}
+
+pub(crate) struct PeerExecutionReceipt {
+    pub(crate) id: String,
+    pub(crate) target: String,
+    pub(crate) stage: &'static str,
+}
+
+pub(crate) fn store_execution(mailbox: &Path, receipt: &PeerExecutionReceipt) -> Result<()> {
+    let db = open(mailbox)?;
+    db.busy_timeout(Duration::ZERO)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS message_execution (id TEXT PRIMARY KEY, state TEXT NOT NULL)")?;
+    db.execute("INSERT INTO message_execution(id,state)
+        SELECT id,?3 FROM messages WHERE id=?1 AND target=?2 AND stage='submitted'
+        ON CONFLICT(id) DO UPDATE SET state=excluded.state
+        WHERE message_execution.state NOT IN ('completed','unconfirmed')", params![receipt.id, receipt.target, receipt.stage])?;
+    Ok(())
+}
+
+struct PeerTurn { id: String, pty: u32, text: String, bound_at: u64, stage: &'static str }
+
+#[derive(Default)]
+pub(crate) struct PeerTurns {
+    active: HashMap<String, PeerTurn>,
+    receipts: VecDeque<PeerExecutionReceipt>,
+}
+
+impl PeerTurns {
+    pub(crate) fn bind(&mut self, target: &str, id: &str, pty: u32, text: &str, bound_at: u64) {
+        // Bound only messages actually pasted to a terminal. Each prompt
+        // contains its own message ID, including when the sender repeats text.
+        if !id.starts_with("peer-") { return; }
+        if self.active.len() >= 128 && !self.active.contains_key(target) {
+            if let Some(target) = self.active.iter().min_by_key(|(_, turn)| turn.bound_at).map(|(id, _)| id.clone()) {
+                self.finish_unconfirmed(&target);
+            }
+        }
+        self.finish_unconfirmed(target);
+        self.active.insert(target.into(), PeerTurn { id: id.into(), pty, text: text.into(), bound_at, stage: "submitted" });
+    }
+
+    fn finish_unconfirmed(&mut self, target: &str) {
+        if let Some(turn) = self.active.remove(target) {
+            if turn.stage != "submitted" {
+                self.push(PeerExecutionReceipt { id: turn.id, target: target.into(), stage: "unconfirmed" });
+            }
+        }
+    }
+
+    pub(crate) fn observe(&mut self, target: &str, pty: Option<u32>, at: u64, name: &str, prompt: Option<&str>, background: bool) {
+        let Some(turn) = self.active.get_mut(target) else { return; };
+        if Some(turn.pty) != pty || name == "SessionEnd" {
+            self.finish_unconfirmed(target);
+            return;
+        }
+        if at <= turn.bound_at { return; }
+        let matching = prompt == Some(turn.text.as_str());
+        let stage = match (name, turn.stage, matching) {
+            ("UserPromptSubmit", "submitted", true) => "running",
+            ("UserPromptSubmit", _, false) => { self.finish_unconfirmed(target); return; }
+            ("PermissionRequest" | "agent_needs_input" | "permission_prompt", "running", true) => "waiting",
+            ("Stop", "running" | "waiting", true) if !background => "completed",
+            // The verified Codex completion reports the exact original input,
+            // including our unique message ID, without requiring a start hook.
+            ("AgentTurnComplete", _, true) if !background => "completed",
+            _ => return,
+        };
+        turn.stage = stage;
+        let id = turn.id.clone();
+        if stage == "completed" { self.active.remove(target); }
+        self.push(PeerExecutionReceipt { id, target: target.into(), stage });
+    }
+
+    fn push(&mut self, receipt: PeerExecutionReceipt) {
+        if self.receipts.len() == 256 { self.receipts.pop_front(); }
+        self.receipts.push_back(receipt);
+    }
+
+    pub(crate) fn flush(&mut self, mailbox: &Path) -> Result<()> {
+        while let Some(receipt) = self.receipts.front() {
+            store_execution(mailbox, receipt)?;
+            self.receipts.pop_front();
+        }
+        Ok(())
+    }
+}
+
+fn receipt_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let stage = row.get::<_, String>(3)?;
+    let execution = row.get::<_, Option<String>>(4)?;
+    Ok(json!({"messageId":row.get::<_,String>(0)?,"from":row.get::<_,String>(1)?,"to":row.get::<_,String>(2)?,
+        "stage":stage,"executionStage":execution.as_deref().unwrap_or_else(|| execution_stage(&stage))}))
+}
+
+fn read_receipts(db: &Connection) -> Result<&'static str> {
+    let has_execution: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_execution' AND type='table')", [], |row| row.get(0))?;
+    Ok(if has_execution {
+        "SELECT id,sender,target,stage,(SELECT state FROM message_execution WHERE id=messages.id) FROM messages"
+    } else {
+        "SELECT id,sender,target,stage,NULL FROM messages"
+    })
+}
+
+pub(crate) fn recent(mailbox: &Path, session: &str) -> Result<Vec<Value>> {
+    if !mailbox.try_exists()? { return Ok(Vec::new()); }
+    let db = open(mailbox)?;
+    let mut statement = db.prepare(&format!("{} WHERE sender=?1 OR target=?1 ORDER BY created DESC, rowid DESC LIMIT 10", read_receipts(&db)?))?;
+    let receipts = statement.query_map([session], receipt_json)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(receipts)
+}
+
 pub(crate) fn status(mailbox: &Path, sender: &str, id: &str) -> Result<Value> {
     ensure!(mailbox.try_exists()?, "找不到这条消息的回执");
-    Ok(open(mailbox)?.query_row("SELECT sender,target,stage FROM messages WHERE id=?1 AND (sender=?2 OR target=?2)",
-        params![id,sender], |r| Ok(json!({"messageId":id,"from":r.get::<_,String>(0)?,"to":r.get::<_,String>(1)?,"stage":r.get::<_,String>(2)?})))
+    let db = open(mailbox)?;
+    Ok(db.query_row(&format!("{} WHERE id=?1 AND (sender=?2 OR target=?2)", read_receipts(&db)?),
+        params![id,sender], receipt_json)
         .optional()?.context("找不到此会话参与的消息")?)
 }
 pub fn run_cli(command: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
@@ -263,3 +379,55 @@ pub fn run_cli(command: &str, mut args: impl Iterator<Item = String>) -> Result<
 
 #[cfg(test)]
 mod live;
+
+#[cfg(test)]
+mod execution_tests {
+    use super::*;
+
+    #[test]
+    fn execution_receipts_require_matching_prompt_pty_and_native_evidence() -> Result<()> {
+        let mailbox = std::env::temp_dir().join(format!("crewvela-execution-receipt-{}.sqlite3", uuid::Uuid::new_v4()));
+        let db = open(&mailbox)?;
+        db.execute_batch("CREATE TABLE messages(id TEXT, sender TEXT, target TEXT, stage TEXT, created INTEGER);
+            INSERT INTO messages VALUES ('peer-first','source','target','submitted',1), ('peer-codex','source','codex','submitted',2),
+            ('peer-attempt','source','target','attempting',3);")?;
+        let mut turns = PeerTurns::default();
+        let get = |id| -> Result<Value> { Ok(status(&mailbox, "source", id)?["executionStage"].clone()) };
+        assert_eq!(get("peer-first")?, "unconfirmed");
+        assert!(status(&mailbox, "unspecified", "peer-first").is_err());
+        turns.bind("target", "peer-first", 2, "peer-first payload", 10);
+        turns.observe("target", Some(2), 9, "UserPromptSubmit", Some("peer-first payload"), false);
+        turns.observe("target", Some(2), 11, "Stop", Some("peer-first payload"), false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "unconfirmed");
+        turns.observe("target", Some(2), 12, "UserPromptSubmit", Some("peer-first payload"), false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "running");
+        turns.observe("target", Some(2), 13, "PermissionRequest", None, false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "running");
+        turns.observe("target", Some(2), 14, "PermissionRequest", Some("peer-first payload"), false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "waiting");
+        turns.observe("target", Some(2), 15, "Stop", Some("peer-first payload"), true);
+        turns.observe("target", Some(2), 16, "Stop", Some("other input"), false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "waiting");
+        turns.observe("target", Some(2), 17, "Stop", Some("peer-first payload"), false);
+        turns.bind("codex", "peer-codex", 3, "peer-codex payload", 10);
+        turns.observe("codex", Some(3), 20, "AgentTurnComplete", Some("peer-codex payload"), false);
+        turns.bind("target", "peer-attempt", 5, "peer-attempt payload", 30);
+        turns.observe("target", Some(6), 31, "UserPromptSubmit", Some("peer-attempt payload"), false);
+        turns.bind("target", "peer-attempt", 5, "peer-attempt payload", 32);
+        turns.observe("target", Some(5), 33, "UserPromptSubmit", Some("peer-attempt payload"), false);
+        turns.flush(&mailbox)?;
+        assert_eq!(get("peer-first")?, "completed");
+        assert_eq!(get("peer-codex")?, "completed");
+        assert_eq!(get("peer-attempt")?, "attempting");
+        assert_eq!(status(&mailbox, "source", "peer-first")?["stage"], "submitted");
+        assert_eq!(recent(&mailbox, "target")?.len(), 2);
+        drop(db);
+        std::fs::remove_file(mailbox)?;
+        Ok(())
+    }
+}

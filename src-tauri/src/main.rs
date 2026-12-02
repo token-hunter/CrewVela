@@ -18,6 +18,12 @@ fn main() {
         first=None;
     }
     match first.as_deref() {
+        Some("--roundtable-approval-mcp") => {
+            let result = if args.next().is_none() { crewvela_lib::run_roundtable_approval_mcp() }
+                else { Err(anyhow::anyhow!("工具审批 MCP 不接受参数")) };
+            if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
+            return;
+        }
         Some(command @ ("sessions" | "send" | "message-status" | "--session-message-mcp")) => {
             let result = if command == "--session-message-mcp" {
                 match (args.next(), args.next()) {

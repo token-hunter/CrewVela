@@ -11,7 +11,9 @@ const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get("theme") ?? "light";
 const exampleDirectory = "F:/fixture/销售报表";
 const otherDirectory = "F:/fixture/客户管理";
-const book = "crewvela-test-roundtable";
+const approvalPreview = params.has("approval-preview");
+const book = approvalPreview ? "crewvela-test-roundtable-approval"
+  : params.has("activity-preview") ? "crewvela-test-roundtable-activity" : "crewvela-test-roundtable";
 const fixtureError = "测试夹具：提交结果暂时无法确认";
 const stamp = Date.parse("2026-12-01T10:24:00+08:00");
 const responseText: Record<RoundtableAgent, string> = {
@@ -35,7 +37,32 @@ const sample: RoundtableThread = {
       ] },
   ],
 };
-const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? JSON.stringify(params.has("sample") ? [sample] : []));
+const secondary = { ...sample, id: "csv-peer", title: "检查 CSV 列顺序", updatedAt: stamp + 1 };
+const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
+const previewDirectory = "F:/fixture/worktrees/preview";
+const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm"];
+const previewThread: RoundtableThread = {
+  ...sample, title: "修复 CSV 导出", worktree: { cwd: previewDirectory, branch:"crewvela/preview", baseRef:"HEAD", baseCommit:"fixture" },
+  rounds: [{
+    ...sample.rounds[0], text: "修复 CSV 表头，生成一份验证报告。",
+    steps: [{ ...sample.rounds[0].steps[0], artifacts: demoFiles.slice(1), text: [
+      "已修复表头顺序，验证报告已生成。", "", "`src/export.ts:42:3`", "", "```ts",
+      "const headers = ['日期', '销售额'];", "writeCsv(headers, rows);", "```", "",
+      "![图片引用](<导出预览.png>) · [视频引用](<操作演示.webm>) · [目录外文件](../secret.txt)",
+    ].join("\n") }],
+  }, sample.rounds[1]],
+};
+const activityThread: RoundtableThread = { ...sample, title: "核对 CSV 导出规范", primary: "claude_code", rounds: [{
+  ...sample.rounds[0], text: "看看 CSV 表头是否符合文档，再说明哪些已核对。", primary: "claude_code",
+  status: "running", createdAt: Date.now() - 7000,
+  steps: [{ id: "preview-activity", agent: "claude_code", role: "reply", status: "running", hasChanges: false,
+    pendingApproval: approvalPreview ? { id: "fixture-approval", tool: "WebSearch", input: '{"query":"RFC 4180 CSV specification"}' } : undefined,
+    startedAt: Date.now() - 6000, progress: { thinking: "先核对项目文档与表头实现。外部规范只引用能核实的资料。",
+      preview: "我先核对项目里现有的导出说明。", tools: [{ name: "Read", status: "completed" }, { name: "WebSearch", status: "running" }] } }],
+}] };
+const seed = approvalPreview || params.has("activity-preview") ? [activityThread] : params.has("file-preview") ? [previewThread]
+  : params.has("session-management") ? [sample, secondary, ungrouped] : params.has("sample") ? [sample] : [];
+const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? JSON.stringify(seed));
 const save = (threads: RoundtableThread[]) => localStorage.setItem(book, JSON.stringify(threads));
 const calls: { command: string; payload: unknown }[] = [];
 const fixture = {
@@ -49,6 +76,29 @@ const fixture = {
   directoryToPick: exampleDirectory,
   extraSkills: [] as Array<{ id: string; name: string; description: string }>,
   available: ROUNDTABLE_AGENTS.filter(agent => !params.has("without-antigravity") || agent !== "antigravity"),
+  updateProgress(threadId: string, progress: NonNullable<RoundtableRound["steps"][number]["progress"]>, denied = false) {
+    const threads = load();
+    const thread = getThread(threads, threadId);
+    const round = thread.rounds.find(round => round.status === "running")!;
+    const step = round.steps.find(step => step.status === "running")!;
+    step.startedAt ??= Date.now() - 3_000;
+    step.progress = progress;
+    if (denied) {
+      step.status = round.status = "failed";
+      step.finishedAt = Date.now();
+      step.permissionsLimited = true;
+      step.error = "执行权限不足";
+      step.text = "这是最终答复，搜索结果未能核验。";
+    }
+    save(threads);
+  },
+  requestApproval(threadId: string, id: string, tool: string, input: string) {
+    const threads = load();
+    const thread = getThread(threads, threadId);
+    const step = thread.rounds.find(round => round.status === "running")!.steps.find(step => step.status === "running")!;
+    step.pendingApproval = { id, tool, input };
+    save(threads);
+  },
   file: null as { root: string; path: string; line?: number; column?: number } | null,
   finishRound(threadId: string, status: "completed" | "failed", delayClaim = false) {
     const threads = load();
@@ -126,6 +176,22 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
+    case "workspace_list_directory": return [];
+    case "workspace_resolve_terminal_file": {
+      const path = String(payload.path);
+      if (payload.root !== previewDirectory || !demoFiles.includes(path)) throw new Error("文件不属于当前工作区");
+      return { name: path.split("/").pop(), relativePath: path, extension: path.split(".").pop(), size: 1024, directory: false };
+    }
+    case "workspace_read_text": return payload.relativePath === "验证报告.md"
+      ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
+    case "workspace_media_path": return payload.relativePath === "操作演示.webm"
+      ? "/tests/fixtures/conversation-preview.webm" : "/src/assets/agent-codex.png";
+    case "workspace_reveal_path": case "workspace_save_file_copy": case "plugin:clipboard-manager|write_text": return null;
+    case "roundtable_worktree_options":
+      return payload.directory === otherDirectory ? null : {
+        branch: "main", hasHead: true, hasChanges: true, refs: ["refs/heads/main", "refs/heads/review"],
+      };
+    case "workspace_quick_open": return { entries: [], truncated: false };
     case "cli_session_model_options": {
       const runtime = String(payload.runtimeKind);
       const ids = runtime === "codex" ? ["gpt-demo", "gpt-fast"] : runtime === "claude_code" ? ["sonnet", "haiku"] : ["gemini-pro", "orchestrator"];
@@ -143,10 +209,29 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
     }
     case "roundtable_list": {
       const directory = payload.directory;
-      return threads.filter(t => !directory || t.directory === directory)
-        .map(({ rounds: _, ...t }): RoundtableSummary => t).sort((a, b) => b.updatedAt - a.updatedAt);
+      return threads.filter(t => (!directory || t.directory === directory) && (payload.includeArchived || !t.archivedAt))
+        .map(({ rounds, ...t }): RoundtableSummary => ({ ...t, activeRoundId: rounds.find(round => isRoundActive(round.status))?.id }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+    case "roundtable_manage_thread": {
+      const thread = getThread(threads, String(payload.threadId));
+      const action = payload.action as { kind: string; title?: string };
+      if (action.kind === "rename") thread.title = action.title!;
+      if (action.kind === "archive") thread.archivedAt = Date.now();
+      if (action.kind === "restore") delete thread.archivedAt;
+      save(action.kind === "delete" ? threads.filter(item => item.id !== thread.id) : threads);
+      return null;
     }
     case "roundtable_thread": return getThread(threads, String(payload.threadId));
+    case "roundtable_decide_approval": {
+      const thread = getThread(threads, String(payload.threadId));
+      const round = thread.rounds.find(round => round.id === payload.roundId && round.status === "running");
+      const step = round?.steps.find(step => step.id === payload.stepId && step.status === "running");
+      if (!step?.pendingApproval || step.pendingApproval.id !== payload.requestId) throw new Error("审批已失效");
+      delete step.pendingApproval;
+      save(threads);
+      return null;
+    }
     case "roundtable_request_thread": return threads.find(thread => thread.directory === payload.directory
       && (thread.pendingMessages?.some(item => item.id === payload.requestId)
         || thread.rounds.some(round => round.requestId === payload.requestId))) ?? null;
@@ -196,8 +281,12 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const request = payload.request as RoundtableRequest;
       const prior = threads.find(thread => thread.rounds.some(round => round.requestId === request.requestId));
       if (prior) return prior;
-      const thread = request.threadId ? getThread(threads, request.threadId) : {
+      const thread: RoundtableThread = request.threadId ? getThread(threads, request.threadId) : {
         id: crypto.randomUUID(), title: request.text.trim() || "技能调用", directory: request.directory!, primary: request.primary, updatedAt: stamp, rounds: [],
+      };
+      if (request.worktree) thread.worktree = {
+        branch: "crewvela/session-test", baseRef: request.worktree.baseRef, baseCommit: "1234567890",
+        cwd: "F:/fixture/worktrees/chat-test",
       };
       const round = makeRound(request, thread);
       thread.rounds.push(round);
@@ -292,7 +381,8 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
 
 let callback = 0;
 Object.assign(window, {
-  __TAURI_INTERNALS__: { invoke, metadata: { currentWindow: { label: "main" } }, transformCallback: () => ++callback },
+  isTauri: params.has("app"),
+  __TAURI_INTERNALS__: { invoke, metadata: { currentWindow: { label: "main" } }, transformCallback: () => ++callback, convertFileSrc: (path: string) => path },
   __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
   roundtableFixture: fixture,
 });

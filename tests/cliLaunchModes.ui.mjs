@@ -83,7 +83,7 @@ try {
     await page.waitForFunction(() => window.heldLaunchSnapshot.fresh >= 2);
     assert.equal((await page.evaluate(currentWorkspace)).assignments[launched.id], 'a',
       `${command} issued before the launch cannot erase the new assignment`);
-    await page.locator('.desk-session-heading').filter({ hasText: 'claude_code' }).waitFor();
+    await page.locator('.main-terminal-host .pane:not(.pane-hidden) .pane-id').filter({ hasText: 'claude_code' }).waitFor();
     await page.close();
   }
   const closedOwner = await browser.newPage();
@@ -105,7 +105,7 @@ try {
   assert.equal(saved.tabs[0].surface, 'roundtable', 'the reply does not replace the remaining workspace view');
   await closedOwner.getByRole('button', { name: '独立会话与终端', exact: true }).click();
   await closedOwner.locator('.session-item').filter({ hasText: 'codex' }).click();
-  await closedOwner.locator('.desk-session-heading').filter({ hasText: 'codex' }).waitFor();
+  await closedOwner.locator('.main-terminal-host .pane:not(.pane-hidden) .pane-id').filter({ hasText: 'codex' }).waitFor();
   await closedOwner.close();
 
   const panelCover = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -165,7 +165,7 @@ try {
   await earlyOutput.waitForFunction(() => window.startupOutput.first);
   await earlyOutput.evaluate(() => window.startupOutput.release());
   await earlyDialog.waitFor({ state: 'detached' });
-  await earlyOutput.locator('.desk-session-heading').filter({ hasText: 'codex' }).waitFor();
+  await earlyOutput.locator('.main-terminal-host .pane:not(.pane-hidden) .pane-id').filter({ hasText: 'codex' }).waitFor();
   await earlyOutput.evaluate(() => { window.startupOutput.live = true; });
   await earlyOutput.waitForFunction(() => {
     const element = document.querySelector('.main-terminal-host .pane:not(.pane-hidden) .xterm');

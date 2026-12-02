@@ -52,6 +52,7 @@ interface Props {
   root: string | null;
   active: boolean;
   openFile?: WorkspaceFileEntry;
+  focusPreview?: boolean;
   memoryKey?: string;
 }
 
@@ -113,7 +114,7 @@ type FileDraft = { content: string; draft: string; error?: string };
 // Keep unsaved editor buffers across workspace/panel switches in this window.
 const workspaceDrafts = new Map<string, Map<string, FileDraft>>();
 
-export function FileExplorerPanel({ root, active, openFile, memoryKey }: Props) {
+export function FileExplorerPanel({ root, active, openFile, focusPreview, memoryKey }: Props) {
   const [children, setChildren] = useState<Record<string, WorkspaceFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set([""]));
   const [loading, setLoading] = useState<Set<string>>(new Set());
@@ -612,7 +613,7 @@ export function FileExplorerPanel({ root, active, openFile, memoryKey }: Props) 
   }, [active, selected, editing, content, targetLine, targetColumn]);
 
   return (
-    <section className="file-explorer-panel" aria-label="项目文件" style={panelStyle}>
+    <section className={`file-explorer-panel${focusPreview && selected ? " file-explorer-preview-focus" : ""}`} aria-label="项目文件" style={panelStyle}>
       <div className="file-preview-pane">
         {!selected || !kind ? (
           <EmptyState className="file-preview-empty" icon={<FileIcon size={28} />} title="选择文件进行预览" titleAs="span" />
@@ -671,7 +672,8 @@ export function FileExplorerPanel({ root, active, openFile, memoryKey }: Props) 
             ) : kind === "image" ? (
               <div className="file-preview-image"><div><button type="button" onClick={() => setZoom((value) => Math.max(.25, value - .25))}>−</button><span>{Math.round(zoom * 100)}%</span><button type="button" onClick={() => setZoom((value) => Math.min(4, value + .25))}>＋</button></div>{mediaUrl && <img src={mediaUrl} alt={selected.name} style={{ width: `${zoom * 100}%` }} />}</div>
             ) : kind === "video" ? (
-              <div className="file-preview-media">{mediaUrl && <video src={mediaUrl} controls playsInline preload="metadata" />}</div>
+              <div className="file-preview-media">{mediaUrl && <video src={mediaUrl} controls playsInline preload="metadata"
+                onError={() => setError("无法播放此视频，可通过标题栏使用系统应用打开。")} />}</div>
             ) : kind === "pdf" ? (
               <iframe className="file-preview-frame" title={selected.name} src={mediaUrl} />
             ) : kind === "html" && !selected.line ? (

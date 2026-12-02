@@ -554,6 +554,7 @@ pub struct SessionManager {
     summary_requests: Arc<Mutex<Vec<SummaryRequest>>>,
     agent_turns: Arc<Mutex<HashMap<String, AgentTurnCompletion>>>,
     automation_turns: Arc<Mutex<HashMap<String, AutomationTurnEvidence>>>,
+    peer_turns: Arc<Mutex<crate::messaging::PeerTurns>>,
     active_agent_prompts: Arc<Mutex<HashMap<String, String>>>,
     transitions: Arc<Mutex<Vec<SessionTransition>>>,
     native_turn_outcomes: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
@@ -588,8 +589,9 @@ struct AutomationTurnEvidence {
     detail: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RuntimePromptBlocker {
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RuntimePromptBlocker {
     Busy,
     Update,
     Dialog,
@@ -711,6 +713,7 @@ impl SessionManager {
             summary_requests: Arc::new(Mutex::new(Vec::new())),
             agent_turns: Arc::new(Mutex::new(HashMap::new())),
             automation_turns: Arc::new(Mutex::new(HashMap::new())),
+            peer_turns: Arc::default(),
             active_agent_prompts: Arc::new(Mutex::new(HashMap::new())),
             transitions: Arc::new(Mutex::new(Vec::new())),
             native_turn_outcomes: Arc::new(Mutex::new(HashMap::new())),
@@ -1968,6 +1971,13 @@ impl SessionManager {
         });
 
         self.observe_automation_hook(&session.id, event_name, event);
+        if let Some(at) = event["_crewvela_queued_at"].as_u64() {
+            let prompt = if event_name == "UserPromptSubmit" {
+                event["prompt"].as_str().map(claude_pasted_transcript_text).map(ToOwned::to_owned)
+            } else { event_prompt(event) };
+            let signal = if event_name == "Notification" { event["notification_type"].as_str().unwrap_or(event_name) } else { event_name };
+            self.peer_turns.lock().unwrap().observe(&session.id, session.pty_id, at, signal, prompt.as_deref(), has_background_tasks(event));
+        }
         let ready_for_prompt = match event_name {
             "SessionStart" => {
                 active_background_sessions.remove(&session.id);
@@ -2216,6 +2226,24 @@ impl SessionManager {
 
     pub fn runtime_prompt_is_blocked(&self, id: &str) -> bool {
         self.runtime_prompt_blockers.lock().unwrap().contains_key(id)
+    }
+
+    pub(crate) fn interactive_cli_blockers(&self) -> HashMap<String, RuntimePromptBlocker> {
+        self.runtime_prompt_blockers.lock().unwrap().iter()
+            .filter(|(_, blocker)| matches!(blocker, RuntimePromptBlocker::Update | RuntimePromptBlocker::Dialog))
+            .map(|(id, blocker)| (id.clone(), *blocker))
+            .collect()
+    }
+
+    pub(crate) fn cli_prompt_diagnostics(&self, pty_id: u32) -> Option<(SessionRecord, bool, Option<RuntimePromptBlocker>)> {
+        let record = self.data.lock().unwrap().sessions.iter().find(|record| {
+            record.pty_id == Some(pty_id) && record.agent_runtime_kind.is_some()
+                && !record.retired_agent_runtime
+        })?.clone();
+        let ready = self.ready_for_prompt.lock().unwrap();
+        let blocker = self.runtime_prompt_blockers.lock().unwrap().get(&record.id).copied();
+        let input_ready = ready.contains(&record.id) && blocker.is_none();
+        Some((record, input_ready, blocker))
     }
 
     /// A live terminal is not necessarily executing an Agent turn. Keep this
@@ -2553,6 +2581,16 @@ impl SessionManager {
 
     pub(crate) fn automation_message_evidence(&self, message: &str) -> Option<(String, String)> {
         self.automation_turns.lock().unwrap().get(message).map(|t| (t.stage.clone(), t.detail.clone()))
+    }
+
+    pub(crate) fn bind_peer_message(&self, session: &str, message: &str, pty: u32, prompt: &str) {
+        if message.starts_with("peer-") { self.peer_turns.lock().unwrap().bind(session, message, pty, prompt, now_nanos()); }
+    }
+
+    pub(crate) fn flush_peer_receipts(&self) {
+        if let Err(error) = self.peer_turns.lock().unwrap().flush(&self.registry_directory().join(crate::messaging::MAILBOX)) {
+            eprintln!("[crewvela] 保存会话执行回执失败，稍后重试：{error:#}");
+        }
     }
 
     pub fn agent_turn_summary_after(
@@ -4394,6 +4432,39 @@ mod tests {
         ));
         assert!(manager.is_ready_for_prompt(&session.id));
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn cli_diagnostics_report_existing_input_gate_without_consuming_it() {
+        let (path, events_dir) = test_paths("cli-diagnostic-projection");
+        let manager = SessionManager::open_at(path.clone(), events_dir).unwrap();
+        let session = manager.create_runtime(NewRuntimeSession {
+            runtime_kind: "codex".into(),
+            cwd: ".".into(),
+            project_id: None,
+        }).unwrap();
+        manager.attach_runtime(&session.id, 14).unwrap();
+        assert!(!manager.cli_prompt_diagnostics(14).unwrap().1);
+        manager.mark_runtime_prompt_ready(&session.id);
+        assert!(manager.cli_prompt_diagnostics(14).unwrap().1);
+        assert!(manager.is_ready_for_prompt(&session.id));
+
+        manager.observe_runtime_prompt_output_with_blocker(
+            &session.id,
+            "Update available!\nUpdate now\nSkip until next version\nPress enter to continue",
+            |_| false,
+            |_| true,
+        );
+        let (_, ready, blocker) = manager.cli_prompt_diagnostics(14).unwrap();
+        assert!(!ready && matches!(blocker, Some(RuntimePromptBlocker::Update)));
+        assert!(manager.runtime_prompt_is_blocked(&session.id));
+
+        manager.attach_runtime(&session.id, 15).unwrap();
+        assert!(manager.cli_prompt_diagnostics(14).is_none());
+        let (_, ready, blocker) = manager.cli_prompt_diagnostics(15).unwrap();
+        assert!(!ready && blocker.is_none());
+        drop(manager);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

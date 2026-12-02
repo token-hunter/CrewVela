@@ -5,6 +5,93 @@ use std::path::PathBuf;
 const SESSION: &str = "173c0542-60d0-4d88-aecb-507faef5f042";
 const FIXTURE_REPLY: &str = "正常完成 & 不把提示交给 shell";
 
+#[test]
+#[ignore = "runs the installed Claude Code and a harmless synthetic command in a temporary directory"]
+fn installed_claude_requests_permission_and_honors_both_answers() {
+    let command_text = "node -e \"require('fs').writeFileSync('cv-approval-marker.txt','fixture')\"";
+    for allow in [false, true] {
+        let cwd = std::env::temp_dir().join(format!("crewvela-approval-live-{}", Uuid::new_v4()));
+        fs::create_dir(&cwd).unwrap();
+        let mut command = resolve_command(AgentRuntimeKind::ClaudeCode).unwrap();
+        command.args(["--settings", r#"{"permissions":{"ask":["Bash","PowerShell"]}}"#]);
+        let inbox = Arc::new(ApprovalInbox::default());
+        let cancel = AtomicBool::new(false);
+        let prompt = format!("For a synthetic permission check, call Bash exactly once with this exact command: {command_text}\nDo not use any other tools, even if declined. After that, state whether the tool ran.");
+        let (received, run) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| run_command_with_progress(command, AgentRuntimeKind::ClaudeCode, &cwd,
+                &prompt, None, TurnMode::Development, &cancel, Duration::from_secs(55), &Selection::default(),
+                Arc::default(), Some(inbox.clone())));
+            let deadline = Instant::now() + Duration::from_secs(40);
+            let mut received = false;
+            while !worker.is_finished() && Instant::now() < deadline {
+                if let Some(request) = inbox.pending() {
+                    let exact = request.tool == "Bash" && serde_json::from_str::<Value>(&request.input)
+                        .is_ok_and(|value| value["command"].as_str() == Some(command_text));
+                    received |= exact;
+                    inbox.decide(&request.id, allow && exact).unwrap();
+                    if !exact { cancel.store(true, Ordering::Release); }
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if !worker.is_finished() { cancel.store(true, Ordering::Release); }
+            (received, worker.join().unwrap())
+        });
+        let marker = cwd.join("cv-approval-marker.txt");
+        let executed = fs::read_to_string(&marker).as_deref().is_ok_and(|value| value == "fixture");
+        if marker.is_file() { fs::remove_file(marker).unwrap(); }
+        let _ = fs::remove_dir(cwd);
+        assert!(received, "Claude Code 未发送期望的真实工具请求: {:?}", run.as_ref().err());
+        assert_eq!(executed, allow, "工具执行应由单次审批决定");
+        let result = run.unwrap();
+        assert_eq!(result.permissions_limited, !allow);
+        eprintln!("Claude Code: {} passed", if allow { "allow once" } else { "deny once" });
+    }
+}
+
+#[test]
+fn claude_reply_and_reasoning_are_visible_before_process_completion() {
+    let cwd = std::env::temp_dir().join(format!("crewvela-stream-{}", Uuid::new_v4()));
+    fs::create_dir(&cwd).unwrap();
+    let progress = Arc::new(Mutex::new(TurnProgress::default()));
+    let result = std::thread::scope(|scope| {
+        let progress_for_run = progress.clone();
+        let run = scope.spawn(|| run_command_with_progress(
+            fixture_for(AgentRuntimeKind::ClaudeCode, "stream-progress"),
+            AgentRuntimeKind::ClaudeCode,
+            &cwd,
+            "验证流式输出",
+            Some(SESSION),
+            TurnMode::Development,
+            &AtomicBool::new(false),
+            Duration::from_secs(12),
+            &Selection::default(),
+            progress_for_run,
+            None,
+        ));
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let snapshot = loop {
+            let snapshot = progress.lock().unwrap().clone();
+            if !snapshot.tools.is_empty() || Instant::now() >= deadline { break snapshot; }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        fs::write(cwd.join("release-stream"), "").unwrap();
+        let result = run.join().unwrap().unwrap();
+        assert_eq!(snapshot.preview, "已经有实时正文。");
+        assert_eq!(snapshot.thinking, "可见的中文摘要🚀");
+        assert_eq!(snapshot.tools[0].status, progress::ToolStatus::Running);
+        result
+    });
+    assert_eq!(result.text, FIXTURE_REPLY);
+    assert!(result.permissions_limited);
+    let snapshot = progress.lock().unwrap();
+    assert_eq!(snapshot.preview, "已经有实时正文。");
+    assert_eq!(snapshot.tools.len(), 1);
+    assert_eq!(snapshot.tools[0].status, progress::ToolStatus::Denied);
+    assert!(!serde_json::to_string(&*snapshot).unwrap().contains("DO_NOT_EXPOSE_SECRET"));
+    fs::remove_file(cwd.join("release-stream")).unwrap();
+    fs::remove_dir(cwd).unwrap();
+}
+
 fn fixture_for(kind: AgentRuntimeKind, scenario: &str) -> Command {
     let node = crate::runtime_dependencies::node_executable().expect("运行 CLI 集成测试需要 Node");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/fixture.mjs");

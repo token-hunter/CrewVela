@@ -10,6 +10,7 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { HeartIcon } from "@phosphor-icons/react/dist/csr/Heart";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
+import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
@@ -55,6 +56,7 @@ import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
+import { AgentDiagnosticsPanel } from "./AgentDiagnosticsPanel";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { PrivacySettingsPanel } from "./PrivacySettingsPanel";
 import {
@@ -68,6 +70,9 @@ interface Props {
   onSessionsChange?: (sessions: SessionRecord[]) => void;
   sessions: SessionRecord[];
   archivedSessions: SessionRecord[];
+  archivedChats?: ComponentProps<typeof ArchivedSessionsPanel>["archivedChats"];
+  onRestoreArchivedChat?: ComponentProps<typeof ArchivedSessionsPanel>["onRestoreChat"];
+  onDeleteArchivedChat?: ComponentProps<typeof ArchivedSessionsPanel>["onDeleteChat"];
   projects: Project[];
   projectManagement?: Omit<
     ComponentProps<typeof ProjectManagementPanel>,
@@ -90,6 +95,7 @@ interface Props {
 
 export type SettingsSection =
   | "generalSettings"
+  | "agentDiagnostics"
   | "projectManagement"
   | "automation"
   | "quickCommands"
@@ -108,6 +114,9 @@ export function SettingsDialog({
   onSessionsChange,
   sessions,
   archivedSessions,
+  archivedChats,
+  onRestoreArchivedChat,
+  onDeleteArchivedChat,
   projects,
   projectManagement,
   appearance,
@@ -236,6 +245,12 @@ export function SettingsDialog({
       label: "智能体",
       items: [
         {
+          id: "agentDiagnostics" as const,
+          label: "Agent 诊断",
+          keywords: "智能体 CLI 诊断 diagnostics 故障 启动 审批 权限 投递 脱敏报告",
+          icon: <PulseIcon size={16} />,
+        },
+        {
           id: "projectManagement" as const,
           label: "项目管理",
           keywords: "本地项目 工作目录 启动配置 归档",
@@ -291,6 +306,7 @@ export function SettingsDialog({
         "配置网络代理、窗口与电源、终端字体和渲染选项。",
       note: "",
     },
+    agentDiagnostics: { eyebrow: "", title: "Agent 诊断", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
     quickCommands: { eyebrow: "设置 / 智能体", title: "快捷指令", description: "常用操作，选定目标后执行。", note: "" },
     automation: {
@@ -459,7 +475,7 @@ export function SettingsDialog({
             className="settings-content-inner"
             data-settings-section={activeSection}
           >
-            {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
+            {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "agentDiagnostics" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
                 <div>
                   <h2 id="settings-title">{t(activeSection === "automation" && automationEditing ? automationEditing === "edit" ? "编辑定时任务" : "创建自动化" : sectionCopy.title)}</h2>
                   {sectionCopy.description && !(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
@@ -610,6 +626,8 @@ export function SettingsDialog({
                 viewStyle={resolvePrivacySettingsStyle(appearance)}
                 onNavigate={destination => { privacyNavigationTarget.current = destination; setNavQuery(""); setActiveSection(destination); }}
               />
+            ) : activeSection === "agentDiagnostics" ? (
+              <AgentDiagnosticsPanel />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}
@@ -669,6 +687,9 @@ export function SettingsDialog({
             ) : activeSection === "archivedSessions" ? (
               <ArchivedSessionsPanel
                 sessions={archivedSessions}
+                archivedChats={archivedChats}
+                onRestoreChat={onRestoreArchivedChat}
+                onDeleteChat={onDeleteArchivedChat}
                 projects={projects}
                 onRestore={onRestoreArchivedSession}
                 onDelete={onDeleteArchivedSession}

@@ -30,3 +30,6 @@
 .sidebar-attention-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .sidebar-attention-dialog footer, .sidebar-attention-notice { padding: 12px 18px; margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-dim); border-top: 1px solid var(--border); }
 .sidebar-attention-notice { color: var(--danger); }
+.sidebar-attention-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
+.sidebar-attention-empty { padding: 0 18px; }
+.sidebar-attention-kind.completed { color: var(--accent); }

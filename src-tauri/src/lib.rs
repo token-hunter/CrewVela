@@ -1,4 +1,5 @@
 mod acp;
+mod agent_diagnostics;
 mod app_instance;
 mod app_help;
 mod app_updater;
@@ -26,6 +27,8 @@ mod communication_skill;
 mod session_mcp;
 pub use messaging::run_cli as run_messaging_cli;
 pub use session_mcp::run_stdio as run_session_message_mcp;
+mod roundtable_approval;
+pub use roundtable_approval::run_stdio as run_roundtable_approval_mcp;
 pub mod general_settings;
 mod native_language;
 mod terminal_fonts;
@@ -836,13 +839,59 @@ async fn roundtable_status() -> Result<Vec<roundtable::Availability>, String> {
     blocking_command(|| Ok(roundtable::availability())).await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentDiagnosticIncidents {
+    incidents: Vec<agent_diagnostics::Incident>,
+    roundtable_unavailable: bool,
+}
+
+#[tauri::command]
+async fn agent_diagnostic_incidents(app: AppHandle) -> Result<AgentDiagnosticIncidents, String> {
+    blocking_command(move || {
+        let mut incidents = agent_diagnostics::terminal_incidents(&app.state::<SessionManager>(),
+            &app.state::<PtyManager>(), &app.state::<SessionActionQueue>());
+        let chat_state = app.state::<roundtable::RoundtableState>();
+        let chat = chat_state.manager().ok().and_then(|manager| manager.diagnostic_incidents().ok());
+        let roundtable_unavailable = chat.is_none();
+        incidents.extend(chat.unwrap_or_default());
+        agent_diagnostics::newest_first(&mut incidents);
+        Ok(AgentDiagnosticIncidents { incidents, roundtable_unavailable })
+    }).await
+}
+
+#[tauri::command]
+async fn agent_diagnostic_cli_status() -> Result<Vec<agent_diagnostics::CliStatus>, String> {
+    blocking_command(|| Ok(agent_diagnostics::cli_inventory())).await
+}
+
+#[tauri::command]
+async fn roundtable_worktree_options(directory: String) -> Result<Option<worktree::ChatWorktreeOptions>, String> {
+    blocking_command(move || worktree::chat_options(std::path::Path::new(&directory)).map_err(to_err)).await
+}
+
 #[tauri::command]
 async fn roundtable_list(
     directory: Option<String>,
+    include_archived: Option<bool>,
     state: State<'_, roundtable::RoundtableState>,
 ) -> Result<Vec<roundtable::ThreadSummary>, String> {
     let manager = state.manager()?.clone();
-    blocking_command(move || manager.list(directory.as_deref()).map_err(to_err)).await
+    blocking_command(move || {
+        manager
+            .list_threads(directory.as_deref(), include_archived.unwrap_or(false))
+            .map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
+async fn roundtable_manage_thread(
+    thread_id: String,
+    action: roundtable::ThreadAction,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<(), String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.manage_thread(&thread_id, action).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -946,6 +995,21 @@ async fn roundtable_stop(
 }
 
 #[tauri::command]
+async fn roundtable_decide_approval(
+    window: tauri::WebviewWindow,
+    thread_id: String,
+    round_id: String,
+    step_id: String,
+    request_id: String,
+    allow: bool,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("只能从圆桌工作区处理工具审批".into()); }
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.decide_approval(&thread_id, &round_id, &step_id, &request_id, allow).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn roundtable_diff(
     thread_id: String,
     round_id: String,
@@ -964,12 +1028,19 @@ async fn roundtable_telemetry(
     state: State<'_, roundtable::RoundtableState>,
 ) -> Result<roundtable::RoundtableTelemetry, String> {
     let manager = state.manager()?.clone();
-    blocking_command(move || {
+    let refresh = force_refresh.unwrap_or(false);
+    let mut telemetry = blocking_command(move || {
         manager
-            .telemetry(thread_id.as_deref(), agent, force_refresh.unwrap_or(false))
+            .telemetry(thread_id.as_deref(), agent, refresh)
             .map_err(to_err)
     })
-    .await
+    .await?;
+    if agent == roundtable::Agent::ClaudeCode {
+        if let Some(remote_quota) = roundtable::fetch_claude_remote_quota(refresh).await {
+            telemetry.quota = remote_quota;
+        }
+    }
+    Ok(telemetry)
 }
 
 #[tauri::command]
@@ -1658,6 +1729,17 @@ fn open_runtime_session_checked(
     yolo: bool,
     launch_models: Option<&runtime::models::Selection>,
 ) -> Result<SessionRecord, String> {
+    open_runtime_session_with_resume_policy(record, pty_state, session_state, yolo, launch_models, false)
+}
+
+fn open_runtime_session_with_resume_policy(
+    record: &SessionRecord,
+    pty_state: &PtyManager,
+    session_state: &SessionManager,
+    yolo: bool,
+    launch_models: Option<&runtime::models::Selection>,
+    require_original: bool,
+) -> Result<SessionRecord, String> {
     let _admission = pty_state.admit_start().map_err(to_err)?;
     worktree_management::verify_start(record, session_state).map_err(to_err)?;
     let kind = standalone_runtime_kind(record)?;
@@ -1668,7 +1750,11 @@ fn open_runtime_session_checked(
         }
         pty_state.kill(pty_id).map_err(to_err)?;
     }
-    pty_state.kill_for_app_session(&record.id).map_err(to_err)?;
+    if require_original {
+        if pty_state.app_session_running(&record.id) { return Err("原终端进程仍在运行".into()); }
+    } else {
+        pty_state.kill_for_app_session(&record.id).map_err(to_err)?;
+    }
 
     let executable = runtime::resolve_runtime_executable_checked(kind)?;
     let _starting = session_state
@@ -1687,9 +1773,14 @@ fn open_runtime_session_checked(
     if kind == AgentRuntimeKind::Antigravity { runtime_installation::configure_managed_antigravity(&mut command, &executable); }
     command.current_dir(&runtime_cwd);
     command.env("TERM", "xterm-256color");
+    let previous_arg_count = command.get_args().count();
     session_state
         .configure_runtime_resume(&mut command, record)
         .map_err(to_err)?;
+    if require_original && !command.get_args().skip(previous_arg_count)
+        .any(|arg| matches!(arg.to_str(), Some("resume" | "--resume" | "--session"))) {
+        return Err("该 CLI 没有可用的原生会话定位，未启动新会话".into());
+    }
     configure_runtime_hooks(kind, &mut command, record, session_state)?;
         if let Some(mode) = record.cli_launch_mode.as_deref() {
             runtime_launch::configure(&mut command, kind.as_str(), mode).map_err(to_err)?;
@@ -2006,6 +2097,7 @@ async fn session_transcript(
 #[tauri::command]
 async fn resume_session(
     session_id: String,
+    require_original: Option<bool>,
     pty_state: State<'_, PtyManager>,
     session_state: State<'_, SessionManager>,
 ) -> Result<SessionRecord, String> {
@@ -2024,16 +2116,28 @@ async fn resume_session(
         if record.retired_agent_runtime {
             return Err("该历史会话的运行时已退役".into());
         }
+        let strict_resume = require_original == Some(true);
+        if strict_resume {
+            if record.pty_id.is_some() || record.archived_at.is_some() {
+                return Err("原会话正在运行或已归档，请先到原工作区处理".into());
+            }
+            if record.kind == SessionKind::Terminal && record.agent_runtime_kind.is_none() {
+                return Err("普通终端没有可恢复的原生 Agent 会话".into());
+            }
+            if record.kind != SessionKind::Terminal && record.claude_session_id.is_empty() {
+                return Err("该会话没有可用的原生会话 ID".into());
+            }
+        }
         if record.kind == SessionKind::Terminal {
             let opened = if record.agent_runtime_kind.is_some() {
-                open_runtime_session(&record, &pty_state, &session_state)
+                open_runtime_session_with_resume_policy(&record, &pty_state, &session_state, false, None, strict_resume)
             } else {
                 open_terminal_session(&record, &pty_state, &session_state)
             };
             return match opened {
                 Ok(started) => Ok(started),
                 Err(error) => {
-                    let _ = session_state.mark_error(&record.id, error.clone());
+                    if !strict_resume { let _ = session_state.mark_error(&record.id, error.clone()); }
                     Err(error)
                 }
             };
@@ -2045,7 +2149,7 @@ async fn resume_session(
         match open_session(&record, &provider, &key, true, &pty_state, &session_state) {
             Ok(started) => Ok(started),
             Err(error) => {
-                let _ = session_state.mark_error(&record.id, error.clone());
+                if !strict_resume { let _ = session_state.mark_error(&record.id, error.clone()); }
                 Err(error)
             }
         }
@@ -2318,6 +2422,7 @@ fn automation_tick(
     )?;
     action_queue.flush_ready(&session_state, &pty_state);
     action_queue.flush_pending_submits(&session_state, &pty_state);
+    session_state.flush_peer_receipts();
     automation_state.reconcile(&action_queue, &session_state, automation::now_millis()).map_err(to_err)?;
     Ok(())
 }
@@ -2655,11 +2760,64 @@ fn preview_cron_trigger(expr: String) -> Result<Vec<u64>, String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct CliTerminalStatus {
+    process_running: bool,
+    input_ready: bool,
+    working: bool,
+    waiting_for_trust: bool,
+    status: SessionStatus,
+    blocker: Option<sessions::RuntimePromptBlocker>,
+    queued_input: bool,
+}
+
+#[tauri::command(async)]
+fn cli_terminal_status(
+    pty_id: u32,
+    pty_state: State<'_, PtyManager>,
+    session_state: State<'_, SessionManager>,
+    action_queue: State<'_, SessionActionQueue>,
+) -> Option<CliTerminalStatus> {
+    let (record, input_ready, blocker) = session_state.cli_prompt_diagnostics(pty_id)?;
+    Some(CliTerminalStatus {
+        process_running: pty_state.is_running(pty_id),
+        input_ready,
+        working: !session_state.working_cli_pty_ids(std::slice::from_ref(&record)).is_empty(),
+        waiting_for_trust: matches!(pty_state.workspace_trust_state(&record.id), pty::WorkspaceTrustState::Awaiting),
+        status: record.status,
+        blocker,
+        queued_input: action_queue.has_pending_work(&record.id),
+    })
+}
+
+#[tauri::command(async)]
+fn cli_message_receipts(pty_id: u32, state: State<'_, SessionManager>) -> Result<Vec<serde_json::Value>, String> {
+    let Some((record, _, _)) = state.cli_prompt_diagnostics(pty_id) else { return Ok(Vec::new()); };
+    messaging::recent(&state.registry_directory().join(messaging::MAILBOX), &record.id).map_err(to_err)
+}
+
+#[tauri::command]
+async fn cli_export_terminal_text(window: tauri::WebviewWindow, text: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    if text.trim().is_empty() || text.len() > 1024 * 1024 {
+        return Err("终端输出为空或超过导出大小上限".into());
+    }
+    let (selected, selection) = tokio::sync::oneshot::channel();
+    window.dialog().file().set_parent(&window).set_file_name("terminal-output.txt")
+        .save_file(move |path| { let _ = selected.send(path); });
+    let Some(destination) = selection.await.map_err(|_| "无法打开保存窗口")? else { return Ok(false); };
+    let destination = destination.into_path().map_err(to_err)?;
+    blocking_command(move || providers::write_atomic(&destination, text.as_bytes()).map(|()| true).map_err(to_err)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PollResult {
     chunks: std::collections::HashMap<u32, pty::PtyChunk>,
     sessions: Vec<SessionRecord>,
     working_cli_pty_ids: Vec<u32>,
     communication_deliveries: Vec<messaging::CommunicationDelivery>,
+    cli_attention: std::collections::HashMap<String, &'static str>,
 }
 
 fn mark_interactive_runtime_prompts(
@@ -2736,10 +2894,27 @@ fn pty_poll_all(
     action_queue.flush_ready(&session_state, &pty_state);
     // 文本已投递的会话补发提交回车（延迟到达的在本轮生效）。
     action_queue.flush_pending_submits(&session_state, &pty_state);
+    session_state.flush_peer_receipts();
     let sessions = session_state.list();
     let working_cli_pty_ids = session_state.working_cli_pty_ids(&sessions);
     let communication_deliveries = action_queue.take_communication_deliveries();
-    Ok(PollResult { chunks, sessions, working_cli_pty_ids, communication_deliveries })
+    let blockers = session_state.interactive_cli_blockers();
+    let awaiting_trust = pty_state.awaiting_workspace_trust();
+    let cli_attention = sessions.iter().filter(|record| {
+        record.pty_id.is_some() && messaging::is_agent(record)
+    }).filter_map(|record| {
+        let reason = if awaiting_trust.contains(&record.id) {
+            "trust"
+        } else if let Some(blocker) = blockers.get(&record.id) {
+            match blocker {
+                sessions::RuntimePromptBlocker::Update => "update",
+                sessions::RuntimePromptBlocker::Dialog => "dialog",
+                sessions::RuntimePromptBlocker::Busy => return None,
+            }
+        } else { return None; };
+        Some((record.id.clone(), reason))
+    }).collect();
+    Ok(PollResult { chunks, sessions, working_cli_pty_ids, communication_deliveries, cli_attention })
 }
 
 #[tauri::command]
@@ -3027,6 +3202,10 @@ pub fn run() {
             roundtable_status,
             roundtable_skills,
             roundtable_list,
+            agent_diagnostic_incidents,
+            agent_diagnostic_cli_status,
+            roundtable_worktree_options,
+            roundtable_manage_thread,
             roundtable_thread,
             roundtable_request_thread,
             roundtable_send,
@@ -3035,6 +3214,7 @@ pub fn run() {
             roundtable_resume_queue,
             roundtable_retry,
             roundtable_stop,
+            roundtable_decide_approval,
             roundtable_diff,
             roundtable_telemetry,
             workspace_media_path,
@@ -3136,6 +3316,9 @@ pub fn run() {
             automation_tick,
             optimize_prompt,
             pty_poll_all,
+            cli_terminal_status,
+            cli_message_receipts,
+            cli_export_terminal_text,
             pty_input,
             pty_resize,
             pty_kill_all,

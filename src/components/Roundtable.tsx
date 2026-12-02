@@ -1,5 +1,5 @@
 import {
-  ArrowsClockwise, ChatCircleText, ClockCounterClockwise, FolderSimple, Plus, TerminalWindow,
+  ArrowsClockwise, CaretDown, CaretUp, ChatCircleText, ClockCounterClockwise, FolderSimple, GitBranch, MagnifyingGlass, Plus, TerminalWindow, X,
 } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { nativeRoundtableClient } from "../roundtableClient";
@@ -8,6 +8,7 @@ import {
   roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTestMember, roundtableTitle,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableClient, type RoundtableDraft,
   type RoundtableRequest, type RoundtableSummary, type RoundtableTestCommand, type RoundtableThread,
+  type RoundtableWorktreeOptions,
 } from "../roundtableModel";
 import {
   readRoundtableDirectory, readRoundtableView, roundtableScope, saveRoundtableDirectory, saveRoundtableView,
@@ -29,7 +30,8 @@ export interface RoundtableProps {
   onHistory?: () => void;
   embedded?: boolean;
   onThreadsChange?: (threads: RoundtableSummary[]) => void;
-  onSelectedThreadChange?: (threadId: string | null) => void;
+  threadListRevision?: number;
+  onSelectedThreadChange?: (threadId: string | null, worktreeCwd?: string) => void;
   active?: boolean;
   client?: RoundtableClient;
 }
@@ -45,7 +47,8 @@ function editableDraftSignature(draft: RoundtableDraft) {
       : [];
   });
   const files = draft.attachments?.map(file => file.path) ?? [];
-  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(files.length ? [files] : []), ...(config.length ? [config] : [])]);
+  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(files.length ? [files] : []), ...(config.length ? [config] : []),
+    ...(draft.worktreeBaseRef ? [{ worktreeBaseRef: draft.worktreeBaseRef }] : [])]);
 }
 
 function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
@@ -53,7 +56,8 @@ function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
 }
 
 function hasDraftContent(draft: RoundtableDraft | undefined) {
-  return !!draft?.text.trim() || !!draft?.attachments?.length || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
+  return !!draft?.text.trim() || !!draft?.attachments?.length || !!draft?.worktreeBaseRef
+    || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
 }
 
 function retryingDraft(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">) {
@@ -104,10 +108,10 @@ export function Roundtable(props: RoundtableProps) {
         const destination = readRoundtableView(nextScope);
         const existing = destination.drafts[newDraftKey];
         const conflict = hasDraftContent(existing);
-        const { attempt, perAgent, ...movingDraft } = draft;
+        const { attempt, perAgent, worktreeBaseRef, ...movingDraft } = draft;
         const scopedSkills = project?.path && Object.values(perAgent ?? {}).some(options => options.skills?.length);
         // Without a directory, any selected skill is from the global catalog.
-        const next = { ...movingDraft, perAgent: project?.path ? existing?.perAgent : perAgent ?? existing?.perAgent };
+        const next = { ...movingDraft, perAgent: project?.path ? existing?.perAgent : perAgent ?? existing?.perAgent, worktreeBaseRef: existing?.worktreeBaseRef };
         const drafts = conflict ? destination.drafts : { ...destination.drafts, [newDraftKey]: next };
         if (!saveRoundtableView(nextScope, { ...destination, selected: null, drafts })) {
           setDirectoryNotice({ scope, text: "无法保存目标目录的草稿。请重试。" });
@@ -120,7 +124,7 @@ export function Roundtable(props: RoundtableProps) {
         } else if (!attempt) {
           const original = readRoundtableView(scope);
           const sourceDrafts = { ...original.drafts };
-          if (project?.path && perAgent) sourceDrafts[newDraftKey] = { ...movingDraft, text: "", perAgent };
+          if (project?.path && (perAgent || worktreeBaseRef)) sourceDrafts[newDraftKey] = { ...movingDraft, text: "", perAgent, worktreeBaseRef };
           else delete sourceDrafts[newDraftKey];
           saveRoundtableView(scope, { ...original, drafts: sourceDrafts });
         }
@@ -138,7 +142,7 @@ type WorkspaceProps = RoundtableProps & {
 
 function RoundtableWorkspace({
   scope, project, directoryNotice, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
-  embedded = false, onThreadsChange, onSelectedThreadChange, active = true,
+  embedded = false, onThreadsChange, onSelectedThreadChange, active = true, threadListRevision,
   client = nativeRoundtableClient,
 }: WorkspaceProps) {
   const t = useRoundtableText();
@@ -166,6 +170,9 @@ function RoundtableWorkspace({
   const [directoryError, setDirectoryError] = useState("");
   const [agentStatusError, setAgentStatusError] = useState(false);
   const [reload, setReload] = useState(0);
+  const [worktreeProbe, setWorktreeProbe] = useState(0);
+  const [worktreeOptions, setWorktreeOptions] = useState<RoundtableWorktreeOptions | null>();
+  const [worktreeError, setWorktreeError] = useState("");
   const [probe, setProbe] = useState(0);
   const [membersRequest, setMembersRequest] = useState(0);
   const [testGrant, setTestGrant] = useState<{ draftKey: string; agent: RoundtableAgent; command: RoundtableTestCommand }>();
@@ -177,6 +184,8 @@ function RoundtableWorkspace({
   const focusRequest = useRef<number>();
   const viewport = useRef<HTMLDivElement>(null);
   const followConversation = useRef(true);
+  const [search, setSearch] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
   const selected = project?.path ? view.selected : null;
   const draftKey = selected ?? newDraftKey;
   const draft = view.drafts[draftKey] ?? emptyDraft();
@@ -184,6 +193,16 @@ function RoundtableWorkspace({
   const working = current?.rounds.some(round => isRoundActive(round.status)) ?? false;
   const pendingMessages = current?.pendingMessages ?? [];
   const directory = current?.directory ?? project?.path;
+  const worktree = current?.worktree ?? threads?.find(item => item.id === selected)?.worktree;
+  const executionDirectory = worktree?.cwd ?? directory;
+  const searchQuery = search.trim().toLocaleLowerCase();
+  const searchResults = searchQuery ? (current?.rounds ?? []).filter(round =>
+    [round.text, ...round.steps.flatMap(step => [step.text, step.error, ...(step.artifacts ?? [])])]
+      .some(text => text?.toLocaleLowerCase().includes(searchQuery))) : [];
+  const focusedResult = searchResults[Math.min(searchIndex, searchResults.length - 1)]?.id;
+  const baseRef = !selected ? draft.worktreeBaseRef : undefined;
+  const availableBases = worktreeOptions ? [...(worktreeOptions.hasHead ? ["HEAD"] : []), ...worktreeOptions.refs] : [];
+  const worktreeReady = !baseRef || availableBases.includes(baseRef);
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const tester = roundtableTestMember(draft, primary);
@@ -192,6 +211,7 @@ function RoundtableWorkspace({
   const recipients = draft.mode === "collaborate" ? responders.filter(agent => agent !== primary) : responders;
   const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
     ...(current ? { threadId: current.id } : { directory }), ...roundtableMessage(draft, responders), primary, recipients, mode: draft.mode,
+    ...(baseRef && { worktree: { baseRef } }),
     ...(testCommand ? { testCommand } : {}),
   };
   const signature = JSON.stringify(requestWithoutId);
@@ -232,8 +252,23 @@ function RoundtableWorkspace({
 
   useEffect(() => {
     if (!active) return;
-    onSelectedThreadChangeRef.current?.(selected ?? null);
-  }, [active, selected]);
+    onSelectedThreadChangeRef.current?.(selected ?? null, worktree?.cwd);
+  }, [active, selected, worktree?.cwd]);
+
+  useEffect(() => {
+    if (!active || selected || !directory) return;
+    let live = true;
+    setWorktreeError("");
+    client.worktreeOptions(directory).then(options => {
+      if (live) setWorktreeOptions(options);
+    }).catch(reason => {
+      if (live) {
+        setWorktreeOptions(undefined);
+        setWorktreeError(String(reason));
+      }
+    });
+    return () => { live = false; };
+  }, [active, client, directory, selected, worktreeProbe]);
 
   useEffect(() => {
     if (!active) return;
@@ -257,12 +292,15 @@ function RoundtableWorkspace({
       const lastView = workspaceStore.snapshot().view;
       if (project?.path && list.length > 0 && lastView.selected === undefined && !hasDraftContent(lastView.drafts[newDraftKey])) {
         setSavedView(value => ({ ...value, selected: list[0].id }));
+      } else if (project?.path && lastView.selected && !list.some(item => item.id === lastView.selected)) {
+        setLoadError("");
+        setSavedView(value => ({ ...value, selected: null, evidence: undefined }));
       }
     }).catch(reason => {
       if (live && requestedVersion === workspaceStore.snapshot().version) setLoadError(String(reason));
     });
     return () => { live = false; };
-  }, [active, acknowledged, client, project?.path, reload, workspaceStore]);
+  }, [active, acknowledged, client, project?.path, reload, threadListRevision, workspaceStore]);
 
   useEffect(() => {
     if (active && acknowledged?.id === selected) setThread(acknowledged);
@@ -311,11 +349,27 @@ function RoundtableWorkspace({
       live = false;
       window.clearTimeout(timer);
     };
-  }, [active, acknowledged, client, reload, selected, workspaceStore]);
+  }, [active, acknowledged, client, reload, selected, threadListRevision, workspaceStore]);
 
   useLayoutEffect(() => {
     followConversation.current = true;
+    setSearch("");
+    setSearchIndex(0);
   }, [selected]);
+
+  useLayoutEffect(() => {
+    if (!focusedResult) return;
+    const row = viewport.current?.querySelector<HTMLElement>(`[data-round-id="${CSS.escape(focusedResult)}"]`);
+    if (row) {
+      followConversation.current = false;
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [focusedResult]);
+
+  const moveSearch = (offset: number) => {
+    const count = searchResults.length;
+    if (count) setSearchIndex((value) => (Math.min(value, count - 1) + offset + count) % count);
+  };
 
   useLayoutEffect(() => {
     if (viewport.current && followConversation.current && active) viewport.current.scrollTop = viewport.current.scrollHeight;
@@ -379,7 +433,7 @@ function RoundtableWorkspace({
   }
   const send = () => {
     if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !hasRoundtableMessage(draft, responders)
-      || (selected && !current)) return;
+      || (selected && !current) || !worktreeReady) return;
     if (draft.mode === "collaborate" && recipients.length === 0) return;
     if (responders.some(agent => agentStatus[agent]?.available === false)) return;
     const requestId = attempt?.id ?? crypto.randomUUID();
@@ -395,7 +449,7 @@ function RoundtableWorkspace({
       setSavedView(value => {
         const latest = value.drafts[draftKey];
         if (latest?.attempt?.id !== requestId) return value;
-        const { attempt: _, ...retained } = latest;
+        const { attempt: _, worktreeBaseRef: _base, ...retained } = latest;
         const nextDraft = sameEditableDraft(latest, draft) ? clearRoundtableSkills({ ...retained, text: "" }) : retained;
         const drafts = { ...value.drafts };
         if (result.id !== draftKey && hasDraftContent(drafts[result.id])) {
@@ -474,6 +528,24 @@ function RoundtableWorkspace({
     </header>}
     <div className="roundtable-main">
       <div className="roundtable-conversation">
+        {current && <div className="roundtable-conversation-bar">
+          {embedded && <h2>{title}</h2>}
+          <div className="roundtable-message-search">
+            <MagnifyingGlass size={16} aria-hidden="true" />
+            <input type="search" aria-label={t("查找消息")} placeholder={t("查找消息")} value={search}
+              onChange={event => { setSearch(event.target.value); setSearchIndex(0); }}
+              onKeyDown={event => {
+                if (event.key === "Enter") { event.preventDefault(); moveSearch(event.shiftKey ? -1 : 1); }
+                if (event.key === "Escape" && search) { event.stopPropagation(); setSearch(""); }
+              }} />
+            {searchQuery && <>
+              <span role="status" aria-label={t("匹配消息轮次")}>{searchResults.length ? `${Math.min(searchIndex + 1, searchResults.length)}/${searchResults.length}` : "0"}</span>
+              <button type="button" aria-label={t("上一条匹配")} disabled={!searchResults.length} onClick={() => moveSearch(-1)}><CaretUp size={14} /></button>
+              <button type="button" aria-label={t("下一条匹配")} disabled={!searchResults.length} onClick={() => moveSearch(1)}><CaretDown size={14} /></button>
+              <button type="button" aria-label={t("清除查找")} onClick={() => setSearch("")}><X size={14} /></button>
+            </>}
+          </div>
+        </div>}
         {!embedded && <div className="roundtable-participants" aria-label={t("参与成员")}>
           {[...participants].map(agent => <span key={agent} data-unavailable={agentStatus[agent]?.available === false || undefined}
             title={agentStatus[agent]?.detail ?? undefined}>
@@ -501,6 +573,8 @@ function RoundtableWorkspace({
               <p>{t("从一位 Agent 开始，随时邀请其他成员。")}</p>
             </div>}
             {current && <RoundtableTimeline t={t} thread={current} evidence={evidence} busy={busy}
+              directory={executionDirectory} onOpenFile={onOpenFile} foundRoundId={focusedResult}
+              onDecideApproval={client.decideApproval?.bind(client, current.id)}
               onDiff={selection => setSavedView(value => ({ ...value, evidence: selection }))}
               onStop={roundId => handleRoundAction(roundId, "stop")}
               onRetry={(roundId, command) => handleRoundAction(roundId, "retry", command)}
@@ -517,10 +591,40 @@ function RoundtableWorkspace({
           </div>
         </div>
         <div className="roundtable-composer-area">
-          {embedded && !directory && <button type="button" className="roundtable-directory-button"
-            onClick={() => void pickDirectory()} disabled={pickingDirectory || busy} aria-label={t("选择目录")}>
-            <FolderSimple size={15} /><span>{t("选择目录")}</span>
-          </button>}
+          {(!selected || worktree) && <div className="roundtable-worktree-context">
+            {embedded && !selected && <button type="button" className="roundtable-directory-button"
+              onClick={() => void pickDirectory()} disabled={pickingDirectory || busy} aria-label={t("选择目录")} title={directory}>
+              <FolderSimple size={15} /><span>{projectName ?? t("选择目录")}</span>
+            </button>}
+            {!selected && directory && <details className="roundtable-worktree-picker"
+              onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+              onKeyDown={event => {
+                if (event.key !== "Escape" || !event.currentTarget.open) return;
+                event.stopPropagation();
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }}>
+              <summary className="roundtable-directory-button" aria-label={t("工作树与分支")}>
+                <GitBranch size={15} /><span>{[t(baseRef ? "独立工作树" : "当前目录"), (baseRef && baseRef !== "HEAD" ? baseRef.replace(/^refs\/(heads|remotes)\//, "") : worktreeOptions?.branch)].filter(Boolean).join(" · ")}</span>
+              </summary>
+              <div className="roundtable-popup roundtable-worktree-popup" aria-label={t("工作树与分支")}>
+                <label><input type="checkbox" checked={!!baseRef} disabled={busy || (!baseRef && availableBases.length === 0)}
+                  onChange={event => updateDraft({ ...draft, worktreeBaseRef: event.target.checked ? availableBases[0] : undefined })} /> {t("使用独立工作树")}</label>
+                {baseRef && <label>{t("基准分支")}<select value={availableBases.includes(baseRef) ? baseRef : ""} disabled={busy || availableBases.length === 0}
+                  onChange={event => updateDraft({ ...draft, worktreeBaseRef: event.target.value })}>
+                  {!availableBases.includes(baseRef) && <option value="" disabled>{t("请选择可用的基准分支")}</option>}
+                  {availableBases.map(ref => <option key={ref} value={ref}>{ref === "HEAD" ? t("当前提交（HEAD）") : ref.replace(/^refs\/(heads|remotes)\//, "")}</option>)}
+                </select></label>}
+                {worktreeError ? <><small role="alert">{worktreeError}</small><button type="button" onClick={() => setWorktreeProbe(value => value + 1)}>{t("重试")}</button></>
+                  : worktreeOptions === undefined ? <small role="status">{t("正在读取 Git 分支…")}</small>
+                  : worktreeOptions === null ? <small>{t("所选目录不是 Git 仓库，可以在当前目录继续聊天。")}</small>
+                  : availableBases.length === 0 ? <small>{t("仓库还没有可用于创建工作树的提交。")}</small>
+                  : <small>{t("发送首条消息时从所选提交创建工作树。")}</small>}
+              </div>
+            </details>}
+            {worktree && <span className="roundtable-worktree-bound" title={worktree.cwd}><GitBranch size={15} />{t("独立工作树")} · {worktree.branch}</span>}
+            {baseRef && <small>{t(worktreeOptions?.hasChanges ? "当前目录有未提交改动，这些改动不会带入新工作树。" : "新工作树仅包含基准提交中的文件。")}</small>}
+          </div>}
           {directoryNotice && <p role="status" className="roundtable-message-muted">{t(directoryNotice)}</p>}
           {directoryError && <p role="alert" className="roundtable-error">{directoryError}</p>}
           {actionError && <p role="alert" className="roundtable-error">{actionError}</p>}
@@ -528,17 +632,18 @@ function RoundtableWorkspace({
           <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
-            available={agentStatus} sending={busy} blocked={!!selected && !current} queued={queued} directory={directory}
-            threadId={current?.id} telemetryRevision={current?.rounds.length ?? 0}
+            available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady} queued={queued} directory={executionDirectory}
+            threadId={current?.id}
+            telemetryRevision={`${current?.id ?? ""}:${current?.updatedAt ?? 0}:${current?.rounds.map(r => `${r.id}:${r.status}`).join(",") ?? ""}`}
             inputRef={inputRef} membersRequest={membersRequest} testCommand={testCommand}
             onTestCommandChange={command => {
               setTestGrant(command && tester ? { draftKey, agent: tester, command } : undefined);
             }} />
         </div>
       </div>
-      {evidence && directory && <RoundtableEvidence key={`${evidence.threadId}:${evidence.roundId}:${evidence.stepId}`}
+      {evidence && executionDirectory && <RoundtableEvidence key={`${evidence.threadId}:${evidence.roundId}:${evidence.stepId}`}
         t={t} client={client} selection={evidence}
-        active={active} root={directory} onOpenFile={onOpenFile}
+        active={active} root={executionDirectory} onOpenFile={onOpenFile}
         roundNumber={(current?.rounds.findIndex(round => round.id === evidence.roundId) ?? -1) + 1}
         onPositionChange={(file, line) => setSavedView(value => ({ ...value, evidence: { ...evidence, file, line } }))}
         onClose={() => setSavedView(value => ({ ...value, evidence: undefined }))}
