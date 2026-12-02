@@ -26,7 +26,7 @@ try {
 
     // 只保留目录卡片，移除吉祥物并收回其顶部空间。
     assert.equal(await empty.getByText("这个工作区还没有会话").count(), 0, `${size}: old heading removed`);
-    assert.deepEqual(await empty.locator("h1, p, small").allTextContents(), ["新建会话"], `${size}: only the launcher heading is shown`);
+    assert.deepEqual(await empty.locator("h1, p, small").allTextContents(), [], `${size}: no redundant launcher heading is shown`);
     assert.equal(await card.locator("img.ews-mascot").count(), 0, `${size}: empty workspace mascot removed`);
     const topPadding = await empty.evaluate(element => parseFloat(getComputedStyle(element).paddingTop));
     assert.ok(Math.abs(topPadding - Math.min(188, Math.max(24, height * 0.26 - 52))) < 1, `${size}: mascot headroom reclaimed`);

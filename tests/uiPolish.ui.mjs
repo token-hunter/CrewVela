@@ -46,6 +46,21 @@ try {
         page.locator(row).locator(part).evaluate(el => el.getBoundingClientRect().left)));
       assert.ok(Math.max(...leftEdges) - Math.min(...leftEdges) < 1, `${size.name}: sidebar ${part} left edges ${leftEdges}`);
     }
+    const actionStack = await page.locator(".sidebar-new-session-button, .sidebar-search-trigger, .unified-sidebar-nav > button, .session-filter-trigger").evaluateAll(els =>
+      els.map(el => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, height: r.height, center: (r.top + r.bottom) / 2 };
+      }));
+    const actionGaps = actionStack.slice(1).map((item, idx) => item.top - actionStack[idx].bottom);
+    const actionPitches = actionStack.slice(1).map((item, idx) => item.center - actionStack[idx].center);
+    assert.ok(
+      Math.max(...actionGaps) - Math.min(...actionGaps) < 1,
+      `${size.name}: sidebar action vertical gaps should match (${actionGaps.join(", ")})`,
+    );
+    assert.ok(
+      Math.max(...actionPitches) - Math.min(...actionPitches) < 1,
+      `${size.name}: sidebar action vertical pitches should match (${actionPitches.join(", ")})`,
+    );
     await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-main.png` });
 
     await direct.click();
@@ -57,7 +72,14 @@ try {
       assert.equal(filter, size.theme === "light" ? "none" : "invert(1)", `${size.name}: ${runtime} logo contrast follows the theme`);
     }
     assert.doesNotMatch(directItems.join(" "), /Hermes|Chat|ZCode Desktop|DeepSeek Harness/);
-    assert.ok(directItems.includes("管理 Agent"));
+    assert.equal(directItems.includes("管理 Agent"), false, `${size.name}: 管理 Agent removed from sidebar new menu`);
+    assert.ok(directItems.includes("聊天"), `${size.name}: 聊天 added to sidebar new menu`);
+    assert.equal(
+      directItems.indexOf("聊天"),
+      directItems.findIndex(item => /PowerShell|CMD|Terminal|zsh|bash/i.test(item)) - 1,
+      `${size.name}: 聊天 sits right below the runtime agents (${directItems.join(", ")})`,
+    );
+    assert.equal(await page.locator(".roundtable-home-button").count(), 0, `${size.name}: top sidebar roundtable button removed`);
     if (size.name === "1440-dark") await page.screenshot({ path: `${output}/${size.name}-new-session-menu.png` });
     const bounds = await menu.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
@@ -116,13 +138,12 @@ try {
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     await direct.click();
-    await menu.getByRole("menuitem", { name: "管理 Agent", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "Codex CLI", exact: true }).click();
+    const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
+    await launch.getByRole("button", { name: "管理 Agent", exact: true }).click();
     const manage = page.getByRole("dialog", { name: "管理 Runtime", exact: true });
     assert.equal(await manage.getByRole("combobox").count(), 7);
     await manage.getByRole("button", { name: "关闭", exact: true }).click();
-    await direct.click();
-    await menu.getByRole("menuitem", { name: "Codex CLI", exact: true }).click();
-    const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
     assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 7);
     await launch.getByRole("button", { name: "启动", exact: true }).click();
     await page.locator(".main-terminal-host:not([hidden]) .pane.pane-maximized").waitFor();

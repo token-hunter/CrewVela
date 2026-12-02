@@ -71,11 +71,14 @@ body {
 
 /* 「新建会话」：Claude 的 New task 行，陶土圆点 + 文字 */
 .sidebar-new-session-row {
-  padding: 4px 8px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sidebar-action-gap, 4px);
+  padding: 4px 8px var(--sidebar-action-gap, 4px);
 }
 
 .sidebar-new-session-button {
-  min-height: 36px;
+  min-height: 34px;
   padding: 6px 8px;
   gap: 10px;
   border: 0;
@@ -111,8 +114,8 @@ body {
 
 /* 快捷入口导航 */
 .unified-sidebar-nav {
-  padding: 6px 8px 8px;
-  gap: 1px;
+  padding: 0 var(--sidebar-action-inset, 8px) var(--sidebar-action-gap, 4px);
+  gap: var(--sidebar-action-gap, 4px);
   border-bottom: 0;
 }
 
@@ -123,7 +126,7 @@ body {
 }
 
 .unified-sidebar .unified-sidebar-nav > button {
-  min-height: 32px;
+  min-height: 34px;
   padding: 0 8px;
   grid-template-columns: 22px minmax(0, 1fr) auto;
   column-gap: 10px;

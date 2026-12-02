@@ -22,13 +22,11 @@ try {
 
   await picker.click();
   assert.equal((await firstPickerAgent.innerText()).trim(), "Claude Code");
-  await page.keyboard.press("Escape");
-
-  await sidebarNew.click();
-  await sidebarMenu.getByRole("menuitem", { name: "管理 Agent", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择 Agent", exact: true }).getByRole("button", { name: "管理 Agent", exact: true }).click();
   await managed.getByRole("button", { name: "上移 Codex", exact: true }).click();
   assert.match(await managed.locator(".runtime-management-row").first().innerText(), /^Codex\b/);
   await managed.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.keyboard.press("Escape");
 
   await picker.click();
   assert.equal((await firstPickerAgent.innerText()).trim(), "Codex");

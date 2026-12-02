@@ -4,7 +4,6 @@ import { IS_MAC, terminalShells, shellLabel } from "../platform";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
 import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
-import { RuntimeManagementDialog } from "./RuntimeManagementDialog";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ComponentProps, ReactNode } from "react";
@@ -129,7 +128,6 @@ export function AppSidebar(props: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled } = useRuntimeAvailability();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [managingAgents, setManagingAgents] = useState(false);
   const runtimeOrder = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<AppHelpSection | null>(null);
@@ -317,7 +315,6 @@ export function AppSidebar(props: Props) {
         </div>
       </header>
       {toolsMenuOpen && <AppToolsMenu trigger={toolsButtonRef} reserveSidebarSpace onClose={closeToolsMenus} onHelp={setHelpSection} view={props.viewMenu} />}
-      {props.onOpenRoundtable && <button type="button" className="roundtable-home-button" onClick={props.onOpenRoundtable}><ChatCircleDotsIcon size={17} />{t("圆桌对话")}</button>}
       <div className="sidebar-new-session-row">
         <button
           ref={newSessionButtonRef}
@@ -415,10 +412,12 @@ export function AppSidebar(props: Props) {
                     <span><strong>{runtime === "codex" ? "Codex CLI" : runtime === "pi" ? "Pi Agent" : RUNTIME_LABELS[runtime]}</strong></span>
                   </button>
                 ))}
-                <button type="button" role="menuitem" onClick={() => runNewAction(() => setManagingAgents(true))}>
-                  <GearSixIcon size={20} />
-                  <span><strong>{t("管理 Agent")}</strong></span>
-                </button>
+                {props.onOpenRoundtable && (
+                  <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenRoundtable!)}>
+                    <ChatCircleDotsIcon size={20} />
+                    <span><strong>{t("聊天")}</strong></span>
+                  </button>
+                )}
                 {terminalShells().map(shell => <button key={shell} type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewTerminal(shell))}>
                   <TerminalWindowIcon size={20} />
                   <span><strong>{shellLabel(shell)}</strong></span>
@@ -500,9 +499,6 @@ export function AppSidebar(props: Props) {
           </Modal>, document.body
       )}
       {helpSection && <AppHelpDialog key={helpSection} section={helpSection} onClose={() => setHelpSection(null)} />}
-      {managingAgents && createPortal(
-        <RuntimeManagementDialog order={runtimeOrder.order} orderError={runtimeOrder.error}
-          onReorder={runtimeOrder.reorder} onClose={() => setManagingAgents(false)} />, document.body)}
 
       {searchModal}
     </aside>

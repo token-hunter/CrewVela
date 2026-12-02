@@ -29,9 +29,9 @@
 
 .session-desk-shell .unified-sidebar-header-actions { width: auto; }
 .session-desk-shell .unified-sidebar-view-switch { display: inline-flex; }
-.session-desk-shell .sidebar-new-session-row { padding: 16px var(--sidebar-action-inset) 8px; }
+.session-desk-shell .sidebar-new-session-row { padding: 16px var(--sidebar-action-inset) var(--sidebar-action-gap, 4px); }
 .session-desk-shell .sidebar-new-session-button {
-  min-height: 36px;
+  min-height: 34px;
   padding-inline: 12px;
   border-radius: 8px;
   color: var(--text);
@@ -88,11 +88,6 @@
   color: var(--text-dim);
 }
 .desk-session-heading :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-empty-heading {
-  margin: 0 0 12px;
-  font: 650 22px/1.4 var(--display-font);
-  color: var(--text);
-}
 .appearance-settings-panel .desk-theme-toggle {
   align-self: start;
   justify-self: start;
@@ -126,7 +121,6 @@
 .roundtable-rail button { display:grid; place-items:center; width:40px; height:38px; padding:0; border:0; border-radius:9px; background:transparent; color:var(--text-dim); }
 .roundtable-rail button:hover,.roundtable-rail button[aria-current=page] { color:var(--text); background:var(--bg-active); }
 .roundtable-rail button:last-child { margin-top:auto; }
-.roundtable-home-button { margin:10px 12px 0; padding:8px 10px; display:flex; gap:9px; align-items:center; border:1px solid var(--border); border-radius:7px; background:var(--bg-elev); color:var(--text); }
 .roundtable-shell .terminal-wrap { display:flex; flex-direction:column; }
 @media(max-width:680px) {
   .app-shell.session-desk-shell.roundtable-shell { grid-template-columns:42px minmax(0,1fr); }
