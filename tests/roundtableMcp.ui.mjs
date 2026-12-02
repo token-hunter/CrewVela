@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1471";
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1488, height: 1058 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(8_000);
+  await page.goto(new URL("/tests/fixtures/crewvela-settings-frame-ui.html?section=roundtableMcp&mock=roundtableMcp&accent=clay", base).href);
+  const open = page.getByRole("button", { name: "打开设置回归" });
+  await open.click();
+  await open.evaluate(button => { button.style.visibility = "hidden"; });
+  await page.getByRole("heading", { name: "MCP", exact: true }).waitFor();
+  const navigation = page.locator(".settings-nav-item");
+  const ordered = (await navigation.allTextContents()).map(text => text.trim());
+  const browserControl = ordered.indexOf("浏览器控制");
+  assert.deepEqual(ordered.slice(browserControl, browserControl + 3), ["浏览器控制", "MCP", "Skills"]);
+  const docs = page.getByRole("row").filter({ hasText: "团队文档" });
+  assert.equal(await docs.getByText("已加载 · 4 个工具", { exact: true }).count(), 2);
+  await docs.getByRole("button", { name: /团队文档/ }).click();
+  const screenshot = process.env.CREWVELA_MCP_SCREENSHOT;
+  if (screenshot) await page.screenshot({ path: screenshot });
+  await docs.getByRole("button", { name: "测试连接" }).click();
+  await page.getByRole("status").filter({ hasText: "服务连接正常" }).waitFor();
+  await page.getByRole("button", { name: "添加服务" }).click();
+  const editor = page.locator(".mcp-editor");
+  await editor.getByLabel("服务名称").fill("验收服务");
+  await editor.getByLabel("服务标识").fill("acceptance-mcp");
+  await editor.getByLabel("服务地址").fill("https://example.test/mcp");
+  await editor.getByLabel(/Bearer/).fill("MCP_TEST_TOKEN");
+  await editor.getByRole("checkbox", { name: "Claude Code", exact: true }).check();
+  await editor.getByRole("checkbox", { name: "Codex", exact: true }).check();
+  await editor.getByRole("button", { name: "保存", exact: true }).click();
+  const created = page.getByRole("row").filter({ hasText: "验收服务" });
+  await created.waitFor();
+  assert.equal(await created.getByText("待验证", { exact: true }).count(), 2);
+  const save = await page.evaluate(() => window.fixtureMcp.calls.find(call => call.command === "roundtable_mcp_save"));
+  assert.deepEqual(save.args.config.agents, ["claude_code", "codex"]);
+  assert.equal(save.args.config.bearerTokenEnv, "MCP_TEST_TOKEN");
+  await created.locator("summary").click();
+  await created.getByRole("button", { name: "停用", exact: true }).click();
+  await created.getByText("已停用").first().waitFor();
+  await created.locator("summary").click();
+  await created.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("button", { name: "确认删除", exact: true }).click();
+  await created.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  console.log("PASS: MCP settings navigation, per-agent status, connection test, add, disable and delete.");
+} finally {
+  await browser.close();
+}

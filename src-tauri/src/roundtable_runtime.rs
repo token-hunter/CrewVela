@@ -20,6 +20,7 @@ mod rpc;
 mod codex_server;
 mod antigravity_acp;
 pub(crate) mod deepseek_acp;
+pub(crate) mod embedded_chat;
 pub(crate) mod goal;
 pub(crate) mod permission;
 use progress::TurnProgress;
@@ -209,6 +210,7 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
         matches!(
             kind,
             AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity | AgentRuntimeKind::DeepSeekHarness
+                | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi
         ),
         "该运行时不支持圆桌聊天"
     );
@@ -221,6 +223,9 @@ pub(crate) fn availability(kind: AgentRuntimeKind) -> Result<()> {
         return deepseek_acp::command().map(|_| ());
     }
     crate::runtime_preferences::ensure_available(kind)?;
+    if embedded_chat::supports(kind) {
+        return embedded_chat::availability(kind);
+    }
     resolve_command(kind).map(|_| ())
 }
 
@@ -362,6 +367,9 @@ pub(crate) fn run_turn_with_options(
         return deepseek_acp::run(cwd, prompt, prior_session, mode, cancelled, selection, &live);
     }
     let _lease = before_native_turn(crate::runtime_preferences::acquire(kind))?;
+    if embedded_chat::supports(kind) {
+        return embedded_chat::run(kind, cwd, prompt, prior_session, mode, cancelled, selection, &live);
+    }
     let directory = cwd.to_path_buf();
     let settings = selection.clone();
     let (command, sdk) = wait_preflight(cancelled, move || {
@@ -386,6 +394,10 @@ pub(crate) fn run_turn_with_options(
         return claude_sdk::run_turn(
             sdk, cwd, prompt, prior_session, mode, cancelled, TURN_TIMEOUT, selection, live,
         );
+    }
+    if kind == AgentRuntimeKind::ClaudeCode {
+        let agent = crate::roundtable_mcp::Agent::ClaudeCode;
+        crate::roundtable_mcp::Snapshot::load(agent).unavailable(agent);
     }
     before_native_turn((|| {
         if let Some(id) = prior_session { ensure!(Uuid::parse_str(id).is_ok(), "原生会话 ID 无效"); }

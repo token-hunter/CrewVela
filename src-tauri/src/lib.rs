@@ -57,6 +57,7 @@ mod roundtable;
 mod project_memory;
 mod roundtable_runtime;
 mod roundtable_skills;
+mod roundtable_mcp;
 mod runtime_preferences;
 mod runtime_launch;
 mod runtime_dependencies;
@@ -841,9 +842,36 @@ async fn roundtable_status() -> Result<Vec<roundtable::Availability>, String> {
 }
 
 #[tauri::command]
+async fn roundtable_mcp_list() -> Result<Vec<roundtable_mcp::Row>, String> {
+    blocking_command(|| roundtable_mcp::list().map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_mcp_save(id: Option<uuid::Uuid>, revision: Option<uuid::Uuid>, config: roundtable_mcp::Draft) -> Result<(), String> {
+    blocking_command(move || roundtable_mcp::save(id, revision, config).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_mcp_delete(id: uuid::Uuid, revision: uuid::Uuid) -> Result<(), String> {
+    blocking_command(move || roundtable_mcp::delete(id, revision).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_mcp_probe(id: uuid::Uuid, revision: uuid::Uuid) -> Result<roundtable_mcp::Probe, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    roundtable_mcp::probe(id, revision).await.map_err(to_err)
+}
+
+#[tauri::command]
 async fn roundtable_deepseek_model_options(model: Option<String>) -> Result<runtime::models::RuntimeModelOptions, String> {
     if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
     blocking_command(move || roundtable_runtime::deepseek_acp::catalog(model.as_deref()).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_embedded_model_options(agent: roundtable::Agent, model: Option<String>) -> Result<runtime::models::RuntimeModelOptions, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    blocking_command(move || roundtable_runtime::embedded_chat::catalog(agent.kind(), model).map_err(to_err)).await
 }
 
 #[derive(Serialize)]
@@ -3288,7 +3316,12 @@ pub fn run() {
             workspace_quick_open,
             roundtable_status,
             roundtable_skills,
+            roundtable_mcp_list,
+            roundtable_mcp_save,
+            roundtable_mcp_delete,
+            roundtable_mcp_probe,
             roundtable_deepseek_model_options,
+            roundtable_embedded_model_options,
             roundtable_list,
             agent_diagnostic_incidents,
             agent_diagnostic_cli_status,

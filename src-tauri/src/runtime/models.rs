@@ -18,7 +18,7 @@ impl Selection {
     pub(crate) fn is_custom(&self) -> bool { self.model.is_some() || self.reasoning.is_some() }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RuntimeModelOptions {
     supported: bool,
@@ -28,7 +28,7 @@ pub(crate) struct RuntimeModelOptions {
     reasoning: Vec<Choice>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct Choice {
     value: String,
     label: String,

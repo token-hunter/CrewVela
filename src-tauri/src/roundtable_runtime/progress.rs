@@ -54,6 +54,8 @@ impl TurnProgress {
 
     pub(super) fn answer_delta(&mut self, text: &str) { append(&mut self.preview, text, MAX_PREVIEW); }
 
+    pub(super) fn replace_answer(&mut self, text: &str) { set(&mut self.preview, text, MAX_PREVIEW); }
+
     pub(super) fn thought_delta(&mut self, text: &str) { append(&mut self.thinking, text, MAX_SUMMARY); }
 
     pub(super) fn tool(&mut self, id: Option<&str>, name: Option<&str>, status: ToolStatus) {

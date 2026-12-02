@@ -39,6 +39,43 @@ function deny(message = "CrewVela permission was denied, cancelled, or expired."
   return { behavior: "deny", message };
 }
 
+function withDeadline(task, ms = 7000) {
+  let timer;
+  return Promise.race([task, new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("MCP setup timed out")), ms);
+  })]).finally(() => clearTimeout(timer));
+}
+
+async function configureMcp(stream, configs) {
+  const known = new Map();
+  const report = (name, state, tools = null) => send({ type: "crewvela_mcp_status", name, status: { state, tools } });
+  try {
+    for (const server of await withDeadline(stream.mcpServerStatus())) {
+      known.set(server.name.toLowerCase(), server);
+    }
+    const selected = {};
+    for (const [name, server] of Object.entries(configs)) {
+      if (known.has(name.toLowerCase())) await report(name, "conflict");
+      else Object.defineProperty(selected, name, { value: server, enumerable: true });
+    }
+    const names = Object.keys(selected);
+    if (!names.length) return;
+    await withDeadline(stream.setMcpServers(selected));
+    const servers = new Map((await withDeadline(stream.mcpServerStatus())).map(server => [server.name, server]));
+    for (const name of names) {
+      const item = servers.get(name);
+      if (item?.status === "connected" && Array.isArray(item.tools)) {
+        await report(name, item.tools.length ? "loaded" : "no_tools", item.tools.length);
+      } else {
+        await report(name, item?.status === "needs-auth" ? "needs_auth" :
+          item?.status === "failed" ? "failed" : item?.status === "disabled" ? "unavailable" : "pending");
+      }
+    }
+  } catch {
+    for (const name of Object.keys(configs)) if (!known.has(name.toLowerCase())) await report(name, "unavailable");
+  }
+}
+
 async function main() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -55,8 +92,10 @@ async function main() {
 
   // A streamed prompt keeps the SDK control channel available for permission
   // callbacks while still submitting exactly one message.
+  const mcpConfigured = Object.keys(config.mcpServers ?? {}).length > 0;
+  const waitForSetup = config.explicitPermission || mcpConfigured;
   let releasePrompt;
-  const permissionReady = config.explicitPermission ? new Promise(resolve => { releasePrompt = resolve; }) : true;
+  const permissionReady = waitForSetup ? new Promise(resolve => { releasePrompt = resolve; }) : true;
   async function* prompt() {
     if (!await permissionReady) return;
     yield {
@@ -102,13 +141,14 @@ async function main() {
     if (config.explicitPermission) {
       try {
         await stream.setPermissionMode(config.permissionMode);
-        releasePrompt(true);
       } catch {
         releasePrompt(false);
         await send({ type: "crewvela_permission_unavailable" });
         return;
       }
     }
+    if (mcpConfigured) await configureMcp(stream, config.mcpServers);
+    if (waitForSetup) releasePrompt(true);
     for await (const message of stream) {
       if (config.explicitPermission && message.type === "system" && typeof message.permissionMode === "string"
           && message.permissionMode !== config.permissionMode) {

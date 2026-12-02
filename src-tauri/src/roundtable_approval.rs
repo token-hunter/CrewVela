@@ -92,7 +92,7 @@ impl ApprovalInbox {
             .context("这项工具请求已处理或已过期")?;
         let questions = &pending.request.questions;
         if allow && !questions.is_empty() {
-            let answers = answers.as_ref().context("请回答 Claude 提出的所有问题")?;
+            let answers = answers.as_ref().context("请回答 Agent 提出的所有问题")?;
             ensure!(answers.len() == questions.len() && questions.iter().all(|item| {
                 answers.get(&item.question).is_some_and(|value| !value.trim().is_empty() && value.len() <= 2048)
             }), "问题回答不完整或超出长度上限");
@@ -100,7 +100,7 @@ impl ApprovalInbox {
             ensure!(answers.is_none(), "当前工具请求不接受回答");
         }
         state.pending.take().unwrap().answer.try_send(ApprovalDecision { approved: allow, answers })
-            .context("Claude Code 已结束等待")?;
+            .context("Agent 已结束等待")?;
         Ok(())
     }
 
@@ -156,7 +156,7 @@ impl ApprovalInbox {
 }
 
 fn parse_questions(json: &Value) -> Result<Vec<AgentQuestion>> {
-    let questions: Vec<AgentQuestion> = serde_json::from_value(json.clone()).context("Claude 提问格式无效")?;
+    let questions: Vec<AgentQuestion> = serde_json::from_value(json.clone()).context("Agent 提问格式无效")?;
     let mut known = HashSet::new();
     ensure!(!questions.is_empty() && questions.len() <= 8 && questions.iter().all(|item| {
         !item.question.trim().is_empty() && item.question.len() <= 2048 && known.insert(&item.question)
@@ -167,7 +167,7 @@ fn parse_questions(json: &Value) -> Result<Vec<AgentQuestion>> {
                         && option.description.len() <= 2048 && labels.insert(&option.label)
                 })
             }
-    }), "Claude 提问内容无效或超过显示上限");
+    }), "Agent 提问内容无效或超过显示上限");
     Ok(questions)
 }
 
@@ -240,6 +240,9 @@ fn write_frame(stream: &mut TcpStream, value: &Value) -> Result<()> {
 }
 
 fn accept_request(stream: &mut TcpStream, token: &str, inbox: &ApprovalInbox, closed: &AtomicBool, sdk: bool) -> Result<()> {
+    // On Windows a stream accepted from a nonblocking listener can inherit
+    // that mode. Read the bounded request before switching to nonblocking peek.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let request = read_frame(stream)?;

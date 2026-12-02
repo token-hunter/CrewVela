@@ -2,9 +2,12 @@ import type { ChatTurnChanges } from "./types";
 import type { ChatPermission } from "./roundtablePermissions";
 import type { ProjectMemoryRecall, ProjectMemoryReference, ProjectMemorySelection, ProjectMemorySnapshot } from "./projectMemory";
 
-export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness"] as const;
+export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness", "opencode", "pi"] as const;
 export const PROJECT_MEMORY_LIMIT = 3;
 export type RoundtableAgent = typeof ROUNDTABLE_AGENTS[number];
+export function supportsRoundtableSkills(agent: RoundtableAgent): boolean {
+  return agent === "codex" || agent === "claude_code" || agent === "antigravity";
+}
 export type RoundtableRelatedKind = "side_chat" | "subtask";
 export interface RoundtableOrigin {
   threadId: string;
@@ -263,6 +266,8 @@ export const ROUNDTABLE_LABELS: Record<RoundtableAgent, string> = {
   claude_code: "Claude Code",
   antigravity: "Google Antigravity",
   deepseek_harness: "DeepSeek Harness",
+  opencode: "OpenCode",
+  pi: "Pi",
 };
 
 export function roundtableModelLabel(agent: RoundtableAgent, model: string) {
@@ -280,6 +285,8 @@ const aliases: Record<RoundtableAgent, readonly string[]> = {
   claude_code: ["claude code", "claude-code", "claude"],
   antigravity: ["google antigravity", "antigravity", "agy", "谷歌反重力"],
   deepseek_harness: ["deepseek harness", "deepseek", "dsh", "深度求索"],
+  opencode: ["opencode", "open code"],
+  pi: ["pi"],
 };
 
 function isAgent(value: unknown): value is RoundtableAgent {

@@ -585,7 +585,7 @@ fn rpc_error_message(value: &Value) -> Option<String> {
 }
 
 /// stdio：spawn 进程，newline-delimited JSON-RPC 走 initialize + tools/list。
-fn probe_stdio(server: &McpServerConfig) -> McpProbeReport {
+pub(crate) fn probe_stdio(server: &McpServerConfig) -> McpProbeReport {
     let command = server.command.clone().unwrap_or_default();
     let mut command_builder = Command::new(&command);
     command_builder
@@ -600,8 +600,8 @@ fn probe_stdio(server: &McpServerConfig) -> McpProbeReport {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command_builder.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = match command_builder.spawn() {
-        Ok(child) => child,
+    let (mut child, _identity) = match crate::acp::spawn_owned_command(&mut command_builder) {
+        Ok(pair) => pair,
         Err(error) => {
             return probe_report(
                 &server.id,
@@ -675,9 +675,10 @@ fn probe_stdio(server: &McpServerConfig) -> McpProbeReport {
         }
     }
 
-    let _ = child.kill();
-    let _ = child.wait();
     drop(stdin);
+    if crate::acp::stop_child_checked(&mut child).is_err() {
+        failure = Some("无法确认 MCP 测试进程已退出".into());
+    }
     if failure.is_none() && initialize_ok && tools.is_some() {
         probe_report(&server.id, true, tools.unwrap_or_default(), None)
     } else {

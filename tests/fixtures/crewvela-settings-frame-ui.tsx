@@ -16,6 +16,35 @@ document.documentElement.dataset.theme = theme;
 const accent = (params.get("accent") ?? DEFAULT_APPEARANCE.accent) as AppAppearance["accent"];
 document.documentElement.dataset.appearanceAccent = accent;
 if (params.get("mock") === "skills") installSkillRuntimeFixture(params);
+if (params.get("mock") === "roundtableMcp") {
+  const defaults = { transport: "http", command: null, args: [], bearerTokenEnv: null, envRefs: {}, enabled: true, agents: ["claude_code", "codex"] };
+  let rows: any[] = params.has("empty") ? [] : [
+    { id: "docs", revision: "1", config: { ...defaults, name: "团队文档", key: "team-docs", url: "https://docs.example.com/mcp" },
+      statuses: { claude_code: { state: "loaded", tools: 4 }, codex: { state: "loaded", tools: 4 } } },
+    { id: "files", revision: "2", config: { ...defaults, name: "本地知识库", key: "local-kb", transport: "stdio", command: "node", url: null, agents: ["claude_code"] },
+      statuses: { claude_code: { state: "needs_auth", tools: null } } },
+    { id: "example", revision: "3", config: { ...defaults, name: "示例服务", key: "example", url: "https://example.com/mcp", agents: ["claude_code"], enabled: false },
+      statuses: {} },
+  ];
+  const calls: Array<{ command: string; args: any }> = [];
+  Object.assign(window, { fixtureMcp: { calls } });
+  (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
+    calls.push({ command, args });
+    if (command === "roundtable_mcp_list") return structuredClone(rows);
+    if (command === "roundtable_mcp_save") {
+      if (args.id && !rows.some(row => row.id === args.id && row.revision === args.revision)) throw Error("配置已变更");
+      const replacement = { id: args.id ?? crypto.randomUUID(), revision: crypto.randomUUID(), config: structuredClone(args.config), statuses: {} };
+      rows = args.id ? rows.map(row => row.id === args.id ? replacement : row) : [...rows, replacement];
+      return;
+    }
+    if (command === "roundtable_mcp_delete") { rows = rows.filter(row => row.id !== args.id); return; }
+    if (command === "roundtable_mcp_probe") return { ok: true, tools: 4, state: null };
+    if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
+    if (command === "plugin:event|listen") return 1;
+    if (command === "plugin:event|unlisten") return;
+    throw Error(`MCP fixture has no handler for ${command}`);
+  } };
+}
 if (params.get("mock") === "diagnostics") {
   const state = { roundtableUnavailable: false, failInventory: false, failCopy: false, copied: "", readCount: 0 };
   Object.assign(window, { fixtureDiagnostics: state });
@@ -171,7 +200,7 @@ function Fixture() {
       onEdit={() => {}} onNew={() => {}} onDelete={() => {}} onSetHidden={() => {}}
       onRestoreDefault={() => {}} onReorder={async () => {}} onRestoreArchivedSession={() => {}}
       onDeleteArchivedSession={() => {}} onViewArchivedTranscript={() => {}} onClose={() => setOpen(false)}
-      initialSection={params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "runtimes" ? ("runtimes" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
+      initialSection={params.get("section") === "roundtableMcp" ? "roundtableMcp" : params.get("section") === "privacy" ? "privacy" : params.get("section") === "mcp" ? ("mcp" as any) : params.get("section") === "runtimes" ? ("runtimes" as any) : params.get("section") === "automation" ? "automation" : params.get("section") === "browserControl" ? "browserControl" : params.get("section") === "skills" ? "skills" : "generalSettings"} />}
   </>;
 }
 

@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { RUNTIME_LOGOS } from "../runtimeLogos";
 import {
-  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor,
+  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor, supportsRoundtableSkills,
   roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableAttachment, type RoundtableClient, type RoundtableDraft, type RoundtableSkill,
   type RoundtableRelatedKind,
@@ -113,7 +113,7 @@ export function RoundtableComposer({
   const unavailable = participants.find(agent => available[agent]?.available === false);
   const mention = !inputFocused || cursor === null ? null : mentionAtCursor(draft.text, cursor);
   const goalCommand = onGoal ? draft.text.match(/^\s*\/goal(?:\s+([\s\S]*))?\s*$/) : null;
-  const slash = !goalCommand && active && inputFocused && cursor !== null && configAgent !== "deepseek_harness" && available[configAgent]?.available !== false
+  const slash = !goalCommand && active && inputFocused && cursor !== null && supportsRoundtableSkills(configAgent) && available[configAgent]?.available !== false
     ? slashAtCursor(draft.text, cursor) : null;
   const showingSkills = !!slash;
   const skillKey = JSON.stringify([directory ?? null, configAgent]);
@@ -461,7 +461,7 @@ export function RoundtableComposer({
       onSelect={event => setCursor(event.currentTarget.selectionStart)}
       onChange={event => {
         const { value, selectionStart } = event.currentTarget;
-        const completed = configAgent === "deepseek_harness" || available[configAgent]?.available === false
+        const completed = !supportsRoundtableSkills(configAgent) || available[configAgent]?.available === false
           ? null : completedSlashQuery(draft.text, value, selectionStart);
         if (completed) {
           const fromOpenMenu = slash?.start === completed.start && slash.query === completed.query;

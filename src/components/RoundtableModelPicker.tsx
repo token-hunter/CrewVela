@@ -122,6 +122,8 @@ export function RoundtableModelPicker({
   );
   const maxStepIndex = Math.max(sliderSteps.length - 1, 1);
   const sliderRatio = sliderSteps.length > 1 ? activeStepIndex / maxStepIndex : 0;
+  const highestReasoning = levels[levels.length - 1]?.value;
+  const showReasoningFlow = !disabled && !!highestReasoning && reasoning === highestReasoning;
 
   function selectStep(index: number) {
     if (disabled || !sliderSteps.length) return;
@@ -265,6 +267,7 @@ export function RoundtableModelPicker({
             <div
               ref={trackRef}
               className="roundtable-effort-slider"
+              data-reasoning-flow={showReasoningFlow || undefined}
               role="slider"
               tabIndex={disabled ? -1 : 0}
               aria-label={t("推理等级")}

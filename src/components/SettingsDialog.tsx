@@ -55,6 +55,8 @@ import { WorktreeSettingsPanel } from "./WorktreeSettingsPanel";
 import { ProjectManagementPanel } from "./ProjectManagementPanel";
 import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
+import { RoundtableMcpPanel } from "./RoundtableMcpPanel";
+import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
 import { AgentDiagnosticsPanel } from "./AgentDiagnosticsPanel";
@@ -103,6 +105,7 @@ export type SettingsSection =
   | "git"
   | "worktrees"
   | "browserControl"
+  | "roundtableMcp"
   | "skills"
   | "appearance"
   | "notifications"
@@ -275,6 +278,7 @@ export function SettingsDialog({
           keywords: "浏览器 browser 控制 网页 自动化 playwright chrome edge 截图 snapshot",
           icon: <GlobeIcon size={16} weight="regular" />,
         },
+        { id: "roundtableMcp" as const, label: "MCP", keywords: "服务 工具 Agent stdio Streamable HTTP", icon: <PlugIcon size={16} /> },
         {
           id: "skills" as const,
           label: "Skills",
@@ -354,6 +358,7 @@ export function SettingsDialog({
       description: "统一纳管 Skill，并安全分发给多个 Runtime、项目和 Agent。",
       note: "",
     },
+    roundtableMcp: { eyebrow: "MCP", title: "MCP", description: "", note: "" },
     archivedSessions: {
       eyebrow: "ARCHIVED SESSIONS",
       title: "归档会话",
@@ -476,7 +481,7 @@ export function SettingsDialog({
             className="settings-content-inner"
             data-settings-section={activeSection}
           >
-            {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "agentDiagnostics" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
+            {activeSection !== "skills" && activeSection !== "roundtableMcp" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "agentDiagnostics" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
                 <div>
                   <h2 id="settings-title">{t(activeSection === "automation" && automationEditing ? automationEditing === "edit" ? "编辑定时任务" : "创建自动化" : sectionCopy.title)}</h2>
                   {sectionCopy.description && !(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
@@ -686,6 +691,8 @@ export function SettingsDialog({
               <BrowserControlSettingsPanel
                 viewStyle={resolveBrowserControlSettingsStyle(appearance)}
               />
+            ) : activeSection === "roundtableMcp" ? (
+              <RoundtableMcpPanel />
             ) : activeSection === "skills" ? (
               <SkillCenterPanel projects={projects} />
             ) : activeSection === "notifications" ? (

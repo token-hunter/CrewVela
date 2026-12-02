@@ -99,7 +99,26 @@ macOS 专项构建和验收见 [Mac 隔离测试步骤](macos-isolated-test.md)�
 5. 点历史入口只读已有记录。中断或失败后可检查原因、显式重连重试。重启应用不会自动重复派发。可从左侧「独立会话与终端」打开 CLI 终端。
 6. 全局搜索快捷键为 Windows 的 Ctrl+K 或 macOS 的 Cmd+K。可输入 `src/export.ts:42:7` 打开第 42 行第 7 列，或输入「字号」直接定位设置控件。文件、Git 面板的开合、顺序、选中文件及右栏宽度按工作区记忆。
 
-三种圆桌 CLI 都需要本机可用安装和有效登录。可在「选择 Agent → 管理 Agent」检查本机入口。若某 CLI 报本地沙箱或工具权限错误，先在对应 CLI 的官方界面处理，再在圆桌重试。
+圆桌 Agent 需要本机可用的运行时和有效的模型配置。可在「选择 Agent → 管理 Agent」检查本机入口。OpenCode 圆桌使用独立的 2.x Server API，Pi 圆桌使用官方 SDK，两者需要 Node.js 22.19 或更新版本。
+
+**准备 Windows 上的 OpenCode 圆桌。** 在 PowerShell 将官方客户端和 2.x 服务端安装到 CrewVela 的专用目录。以下命令适用于 x64，ARM64 将包名中的 `windows-x64-baseline` 改为 `windows-arm64`。
+
+```powershell
+$roundtableRuntime = Join-Path $env:APPDATA 'CrewVela/runtime-installations/chat-dependencies/roundtable'
+npm install --prefix $roundtableRuntime --no-save @opencode/client@2.4.3 @opencode/cli-windows-x64-baseline@2.4.3
+$openCodeProfile = Join-Path $roundtableRuntime 'opencode-profile'
+New-Item -ItemType Directory -Force $openCodeProfile | Out-Null
+$env:OPENCODE_DB = Join-Path $openCodeProfile 'opencode.db'
+$env:XDG_CONFIG_HOME = Join-Path $openCodeProfile 'config'
+$env:XDG_DATA_HOME = Join-Path $openCodeProfile 'data'
+$env:XDG_STATE_HOME = Join-Path $openCodeProfile 'state'
+$env:XDG_CACHE_HOME = Join-Path $openCodeProfile 'cache'
+& (Join-Path $roundtableRuntime 'node_modules/@opencode/cli-windows-x64-baseline/bin/opencode.exe') auth login --standalone
+```
+
+在该 PowerShell 窗口登录后，回到圆桌选择 OpenCode 即可。自定义 Provider 配置放在此配置目录的 `opencode/opencode.json`。圆桌 2.x 和独立终端的已有 OpenCode 使用各自的配置与数据库。
+
+**准备 Pi 圆桌。** 已通过 npm 安装 Pi 时，圆桌会读取本机官方 SDK 和 Pi 现有的模型配置、登录。只安装了独立 Pi 二进制时，可在 CrewVela 专用目录用 `npm install --prefix $roundtableRuntime --no-save @earendil-works/pi-coding-agent@1.5.0` 补装 SDK。若同时需要两套依赖，把三个包放在同一次 `npm install` 中，避免 npm 删除先前临时加入的依赖。Pi 圆桌聊天保存在 CrewVela 自己的原生会话目录。
 
 **给成员选模型。** 点输入框底部的「模型与推理」。有多位回复成员时，先选「配置成员」，再选模型和该模型提供的推理等级。保留「跟随 Agent」即可使用 CLI 默认值。同一圆桌中，每位成员分别记住自己的选择。
 
@@ -112,6 +131,8 @@ macOS 专项构建和验收见 [Mac 隔离测试步骤](macos-isolated-test.md)�
 **从当前聊天继续追问或派任务。** 划选消息里的文字，点「在侧聊中追问」，也可以点「＋ → 新建侧聊／新建子任务」。侧聊保留独立草稿和记录，默认使用当前 Agent，可以切换到其他 Agent。侧聊会沿用来源工作目录或工作树，并带入一段已保存的聊天历史。同目录有任务在跑时，可以先写草稿，等当前任务结束后再发送。回复旁的「带回主聊」会把选中的文字或回复放入来源聊天的草稿。
 
 **查看 Agent 派出的子智能体。** Codex、Claude Code 的回复会显示运行时报告的子智能体。单击在右侧查看状态和可用输出，按住 Ctrl 单击或中键单击在主视图查看。常规设置里可以更改默认打开位置。
+
+**给圆桌配置 MCP。** 打开「设置 → 集成 → MCP」，添加一个 stdio 或 Streamable HTTP 服务，勾选 Claude Code、Codex 中需要使用的成员。凭据填写环境变量名，变量要对启动 CrewVela 的环境可见。服务配置在下一轮启动 Agent 时读取，已经运行的轮次会用自己的配置继续执行。测试连接只读取服务工具列表。每位 Agent 一列的状态，以其最近一次圆桌运行时发现的工具为准。遇到同名原生配置时，可以编辑 CrewVela 的服务标识避开冲突。
 
 **选择本轮权限。** 打开输入框下方的「权限」，按 Agent 选择模式。选「默认」可恢复原有行为。选择会为当前聊天记住，侧聊有自己的选择。已发送或已排队的消息用提交时的权限，点击重试也会沿用该轮设置。完全访问、Turbo 和 YOLO 需要确认。DeepSeek Harness 更改沙盒范围后会带入已保存的上下文，建立符合新权限的原生会话。自动审查 EXP 目前显示为不可用。
 

@@ -240,6 +240,7 @@ const en = {
   "消息操作": "Message actions",
   "等待回答": "Waiting for your answer",
   "Claude 提问": "Claude is asking",
+  "Agent 提问": "Agent is asking",
   "Codex 提问": "Codex is asking",
   "自定义回答": "Custom answer",
   "提交回答": "Submit answers",

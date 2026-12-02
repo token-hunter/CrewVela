@@ -944,6 +944,22 @@
   background: var(--rt-action);
   transition: width 110ms ease-out;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .roundtable-effort-slider[data-reasoning-flow="true"] .roundtable-effort-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 50% 127%, transparent 49%, rgb(255 255 255 / 25%) 62%, transparent 79%) 0 0 / 96px 100% repeat-x,
+      radial-gradient(ellipse at 50% -33%, transparent 35%, rgb(255 255 255 / 16%) 53%, transparent 72%) 0 0 / 144px 100% repeat-x;
+    animation: roundtable-reasoning-flow 3.6s linear infinite;
+  }
+  @keyframes roundtable-reasoning-flow {
+    to { background-position: 192px 0, -144px 0; }
+  }
+}
 .roundtable-effort-dots {
   position: absolute;
   inset: 0;

@@ -29,6 +29,8 @@ const responseText: Record<RoundtableAgent, string> = {
   claude_code: "列顺序与配置一致。",
   antigravity: "空表和普通导出都已通过。",
   deepseek_harness: "DeepSeek 已回复。",
+  opencode: "OpenCode 已回复。",
+  pi: "Pi 已回复。",
 };
 
 const sample: RoundtableThread = {

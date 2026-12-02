@@ -266,7 +266,7 @@ function ApprovalCard({ request, agent, t, onDecide }: {
     catch { setState("error"); }
   }
   const disabled = state === "sending" || state === "sent";
-  const title = t(isQuestion ? agent === "codex" ? "Codex 提问" : "Claude 提问" : "工具授权请求");
+  const title = t(isQuestion ? agent === "codex" ? "Codex 提问" : agent === "claude_code" ? "Claude 提问" : "Agent 提问" : "工具授权请求");
   return <section className="roundtable-tool-approval" aria-label={title}>
     <div className="roundtable-tool-approval-title"><strong>{title}</strong>{!isQuestion && <code>{request.tool}</code>}</div>
     {isQuestion ? questions.map((item, index) => <fieldset className="roundtable-agent-question" key={item.question} disabled={disabled}>

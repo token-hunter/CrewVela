@@ -1,5 +1,6 @@
 use super::rpc::{self, Rpc};
 use super::*;
+use crate::roundtable_mcp::{Agent as McpAgent, Observation, Snapshot, State as McpState};
 use progress::ToolStatus;
 mod native_goal;
 
@@ -46,6 +47,7 @@ pub(super) fn run(
     }
     command.arg("app-server");
     let Some(mut client) = rpc::begin(command, cwd, false, cancelled)? else {
+        Snapshot::load(McpAgent::Codex).unavailable(McpAgent::Codex);
         return Ok(None);
     };
     let result = turn(
@@ -59,6 +61,51 @@ pub(super) fn run(
         live,
     );
     if live.permission.is_some() { client.finish_explicit(result) } else { client.finish(result) }
+}
+
+fn configure_mcp(client: &mut Rpc, config: &mut Value, cwd: &Path, mcp: &Snapshot, cancelled: &AtomicBool) -> Vec<String> {
+    let servers = mcp.configurations(McpAgent::Codex);
+    if servers.is_empty() { return Vec::new(); }
+    let Ok(result) = client.request("config/read", json!({"cwd":runtime::external_command_path(cwd)}), cancelled) else {
+        mcp.unavailable(McpAgent::Codex);
+        return Vec::new();
+    };
+    let native = result["config"]["mcp_servers"].as_object();
+    let mut names = Vec::new();
+    for (name, entry) in servers {
+        if native.is_some_and(|map| map.keys().any(|key| key.eq_ignore_ascii_case(&name))) {
+            mcp.report(McpAgent::Codex, &name, Observation::new(McpState::Conflict));
+            continue;
+        }
+        config["config"][format!("mcp_servers.{name}")] = entry;
+        names.push(name);
+    }
+    names
+}
+
+fn observe_mcp(client: &mut Rpc, id: &str, mcp: &Snapshot, names: &[String], cancelled: &AtomicBool) {
+    if names.is_empty() { return; }
+    let status = client.request("mcpServerStatus/list", json!({"threadId": id, "limit": 200}), cancelled);
+    for name in names {
+        let observation = match &status {
+            Ok(status) => status["data"].as_array()
+                .and_then(|items| items.iter().find(|item| item["name"].as_str() == Some(name.as_str())))
+                .map_or_else(|| Observation::new(McpState::Unavailable), |item| {
+                    if item["authStatus"] == "notLoggedIn"
+                        || item["toolsError"].as_str().is_some_and(|error| error.contains("401") || error.contains("403")) {
+                        Observation::new(McpState::NeedsAuth)
+                    } else if !item["toolsError"].is_null() {
+                        Observation::new(McpState::Failed)
+                    } else if let Some(tools) = item["tools"].as_object() {
+                        Observation::catalog(tools.len())
+                    } else {
+                        Observation::new(McpState::Pending)
+                    }
+                }),
+            Err(_) => Observation::new(McpState::Unavailable),
+        };
+        mcp.report(McpAgent::Codex, name, observation);
+    }
 }
 
 fn turn(
@@ -96,11 +143,14 @@ fn turn(
     } else {
         "thread/start"
     };
+    let mcp = if read_only { Snapshot::default() } else { Snapshot::load(McpAgent::Codex) };
     let expected = config.clone();
+    let names = configure_mcp(client, &mut config, cwd, &mcp, cancelled);
     let thread = client.request(method, config, cancelled)?;
     confirm_codex_policy(&expected, &thread)?;
     let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
     ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
+    observe_mcp(client, &id, &mcp, &names, cancelled);
     let mut params = json!({
         "threadId":id, "input":[{"type":"text","text":prompt,"text_elements":[]}],
         "approvalPolicy":policy,

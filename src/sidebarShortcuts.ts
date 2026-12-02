@@ -19,6 +19,7 @@ export const SIDEBAR_SHORTCUT_OPTIONS: SidebarShortcutOption[] = [
   { id: "automation", label: "自动化", group: "智能体" },
   { id: "quickCommands", label: "快捷指令", group: "智能体" },
   { id: "browserControl", label: "浏览器控制", group: "集成" },
+  { id: "roundtableMcp", label: "MCP", group: "集成" },
   { id: "skills", label: "Skills", group: "集成" },
   { id: "archivedSessions", label: "归档会话", group: "数据" },
   { id: "privacy", label: "隐私", group: "数据" },

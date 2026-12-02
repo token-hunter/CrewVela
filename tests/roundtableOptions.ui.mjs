@@ -4,10 +4,11 @@ import { chromium } from "playwright";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1420";
 try {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, reducedMotion: "no-preference" });
   const picker = page.locator(".roundtable-model-picker");
   const model = picker.getByRole("combobox", { name: "模型", exact: true });
   const reasoning = picker.getByRole("slider", { name: "推理等级", exact: true });
+  const flow = slider => slider.locator(".roundtable-effort-fill").evaluate(fill => getComputedStyle(fill, "::after").animationName);
   const message = page.getByRole("textbox", { name: "消息", exact: true });
   const chip = page.locator(".roundtable-selected-skills button");
   const lastRequest = command => page.evaluate(command => window.roundtableFixture.calls.findLast(call => call.command === command)?.payload.request, command);
@@ -17,8 +18,16 @@ try {
   await picker.locator("summary").click();
   await model.selectOption("gpt-demo");
   await reasoning.focus();
+  assert.equal(await flow(reasoning), "none", "automatic reasoning keeps the static track");
   await page.keyboard.press("End");
   assert.equal(await reasoning.getAttribute("aria-valuetext"), "高");
+  assert.equal(await flow(reasoning), "roundtable-reasoning-flow");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await flow(reasoning), "none", "reduced motion disables the loop at the highest level");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await flow(reasoning), "none", "lowering reasoning stops the loop");
+  await page.keyboard.press("End");
   await picker.locator("summary").getByText("高", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
@@ -55,6 +64,10 @@ try {
   await reasoning.focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(await reasoning.getAttribute("aria-valuetext"), "低");
+  assert.equal(await flow(reasoning), "none");
+  await page.keyboard.press("End");
+  assert.equal(await flow(reasoning), "roundtable-reasoning-flow", "each agent uses its own highest level");
+  await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Escape");
   await message.fill("@Codex @Claude Code @Google Antigravity 查阅项目 /claude");
   const claudeSkills = page.getByRole("listbox", { name: "选择技能 · Claude Code" });

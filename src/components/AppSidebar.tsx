@@ -24,6 +24,7 @@ import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
 import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
@@ -71,6 +72,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   automation: () => <AutomationIcon size={17} />,
   quickCommands: () => <TerminalIcon size={17} aria-hidden="true" />,
   browserControl: () => <GlobeIcon size={17} />,
+  roundtableMcp: () => <PlugIcon size={17} />,
   skills: () => <ScrollIcon size={17} weight="regular" />,
   archivedSessions: () => <ArchiveIcon size={17} />,
   privacy: () => <LockIcon size={17} />,

@@ -152,6 +152,9 @@ fn run_with_module(
         crate::runtime_launch::validate_models(kind.as_str(), selection)
     })())?;
     let bridge = before_native_turn(ApprovalBridge::start_sdk(live.approvals.clone()))?;
+    let agent = crate::roundtable_mcp::Agent::ClaudeCode;
+    let mcp = if mode == TurnMode::Development { crate::roundtable_mcp::Snapshot::load(agent) }
+        else { crate::roundtable_mcp::Snapshot::default() };
     let input = before_native_turn(serde_json::to_vec(&json!({
         "modulePath": runtime::external_command_path(module),
         "claudePath": launch.claude,
@@ -163,6 +166,7 @@ fn run_with_module(
         "model": selection.model,
         "effort": selection.reasoning,
         "approval": bridge.sdk_connection(),
+        "mcpServers": mcp.configurations(agent),
     })).context("无法准备 Claude SDK 输入"))?;
     check_before_native_turn(cancelled)?;
     let mut command = Command::new(launch.node);
@@ -174,6 +178,9 @@ fn run_with_module(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
+    let mut observe = progress::stdout_observer(
+        kind, live.progress.clone(), prior_session.map(str::to_owned),
+    );
     let output = crate::title_summary::run_cli_with_stdout(
         command,
         Some(input),
@@ -181,11 +188,17 @@ fn run_with_module(
         MAX_OUTPUT,
         "Claude SDK 本轮回复",
         Some(cancelled),
-        Some(progress::stdout_observer(
-            kind,
-            live.progress.clone(),
-            prior_session.map(str::to_owned),
-        )),
+        Some(Box::new(move |line| {
+            observe(line);
+            if !mcp.active() { return; }
+            if let Ok(frame) = serde_json::from_slice::<Value>(line) {
+                if frame["type"] == "crewvela_mcp_status" {
+                    if let (Some(key), Ok(status)) = (frame["name"].as_str(), serde_json::from_value(frame["status"].clone())) {
+                        mcp.report(agent, key, status);
+                    }
+                }
+            }
+        })),
     )?;
     ensure!(!cancelled.load(Ordering::Acquire), "本次回复已取消");
     if frames(&output.stdout).any(|frame| frame["type"] == "crewvela_sdk_unavailable") {

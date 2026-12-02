@@ -95,6 +95,8 @@ pub(super) fn run(
     }
 
     let expected = config.clone();
+    let mcp = Snapshot::load(McpAgent::Codex);
+    let names = configure_mcp(client, &mut config, cwd, &mcp, cancelled);
     let thread = client.request(
         if prior.is_some() {
             "thread/resume"
@@ -110,6 +112,7 @@ pub(super) fn run(
         prior.as_ref().is_none_or(|prior| *prior == id),
         "Codex 未接回目标原会话"
     );
+    observe_mcp(client, &id, &mcp, &names, cancelled);
     goal.native_thread_id = Some(id.clone());
     goal.status = GoalStatus::Starting;
     (control.publish)(&goal)?;

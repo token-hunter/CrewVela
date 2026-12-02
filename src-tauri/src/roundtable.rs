@@ -44,11 +44,16 @@ pub(crate) enum Agent {
     Antigravity,
     #[serde(rename = "deepseek_harness", alias = "deep_seek_harness")]
     DeepSeekHarness,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Pi,
 }
 
 impl Agent {
     const COLLABORATION: [Self; 3] = [Self::Codex, Self::ClaudeCode, Self::Antigravity];
-    const ALL: [Self; 4] = [Self::Codex, Self::ClaudeCode, Self::Antigravity, Self::DeepSeekHarness];
+    const ALL: [Self; 6] = [
+        Self::Codex, Self::ClaudeCode, Self::Antigravity, Self::DeepSeekHarness, Self::OpenCode, Self::Pi,
+    ];
 
     pub(crate) fn kind(self) -> AgentRuntimeKind {
         match self {
@@ -56,6 +61,8 @@ impl Agent {
             Self::ClaudeCode => AgentRuntimeKind::ClaudeCode,
             Self::Antigravity => AgentRuntimeKind::Antigravity,
             Self::DeepSeekHarness => AgentRuntimeKind::DeepSeekHarness,
+            Self::OpenCode => AgentRuntimeKind::OpenCode,
+            Self::Pi => AgentRuntimeKind::Pi,
         }
     }
 
@@ -65,6 +72,8 @@ impl Agent {
             Self::ClaudeCode => "Claude Code",
             Self::Antigravity => "Google Antigravity",
             Self::DeepSeekHarness => "DeepSeek Harness",
+            Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
         }
     }
 }
@@ -534,7 +543,7 @@ impl SendRequest {
     fn normalize_agent_options(&mut self) -> Result<()> {
         ensure!(
             self.recipients.len() <= Agent::ALL.len(),
-            "最多可选择 4 个回复成员"
+            "最多可选择 {} 个回复成员", Agent::ALL.len()
         );
         ensure!(self.mode != Mode::Collaborate || (self.primary != Agent::DeepSeekHarness
             && !self.recipients.contains(&Agent::DeepSeekHarness)), "DeepSeek Harness 当前仅支持独立回复");
@@ -553,6 +562,11 @@ impl SendRequest {
             if agent == Agent::DeepSeekHarness {
                 ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供圆桌技能选择");
                 roundtable_runtime::deepseek_acp::validate_selection(&options.model_selection())?;
+                continue;
+            }
+            if matches!(agent, Agent::OpenCode | Agent::Pi) {
+                ensure!(options.skills.is_empty(), "此 Agent 使用运行时自己的技能");
+                roundtable_runtime::embedded_chat::validate_selection(agent.kind(), &options.model_selection())?;
                 continue;
             }
             crate::runtime_launch::validate_models(
@@ -1274,7 +1288,7 @@ impl RoundtableManager {
                     });
                 }
             }
-            Agent::DeepSeekHarness => {}
+            Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi => {}
         }
 
         let quota = match agent {
@@ -3091,11 +3105,14 @@ fn agent_quota_telemetry(agent: Agent, force_refresh: bool) -> RoundtableQuotaTe
                 unavailable_reason: Some("非交互模式暂不下发额度，可在 agy 终端运行 /usage 查看".into()),
             }
         }),
-        Agent::DeepSeekHarness => RoundtableQuotaTelemetry {
+        Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi => RoundtableQuotaTelemetry {
             provider_label: agent.name().into(),
             plan: None,
             windows: Vec::new(),
-            unavailable_reason: Some("DeepSeek Harness ACP 未提供订阅额度".into()),
+            unavailable_reason: Some(match agent {
+                Agent::DeepSeekHarness => "DeepSeek Harness ACP 未提供订阅额度",
+                _ => "当前运行时未提供订阅额度",
+            }.into()),
         },
     }
 }
