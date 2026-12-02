@@ -1611,7 +1611,7 @@ impl SessionManager {
     ) -> Result<()> {
         if crate::worktree_runtime::configure(command, record, self)? { return Ok(()); }
         if let Some(kind @ ("codex" | "kimi_code" | "opencode" | "claude_code")) = record.agent_runtime_kind.as_deref() {
-            if let Some(locator) = self.runtime_history_locator(record)? {
+            if let Some(locator) = self.runtime_history_locator(record)?.or_else(|| (kind == "claude_code" && uuid::Uuid::parse_str(&record.claude_session_id).is_ok()).then(|| record.claude_session_id.clone())) {
                 anyhow::ensure!(!locator.is_empty() && locator.len() <= 256 && locator.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')), "原生会话 ID 无效");
                 match kind {
                     "codex" => { command.arg("resume").arg(locator); }

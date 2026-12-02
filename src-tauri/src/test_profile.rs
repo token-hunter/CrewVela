@@ -209,7 +209,7 @@ pub(crate) fn allowed_command(command: &str) -> bool {
         "list_sessions" | "list_archived_sessions" | "session_snapshot" | "session_usages" | "session_telemetry" | "list_approval_cards" |
         "list_projects" | "create_project" | "update_project" | "delete_project" | "list_launch_presets" |
         "general_settings_get" | "general_settings_save" | "list_automations" |
-        "roundtable_status" | "roundtable_list" | "roundtable_thread" | "roundtable_diff" | "roundtable_stop" |
+        "terminal_handoff_list" | "roundtable_status" | "roundtable_list" | "roundtable_thread" | "roundtable_diff" | "roundtable_stop" |
         "notification_history_list" | "notification_history_append" | "notification_history_mark_all_read" | "notification_history_clear"
     )
 }

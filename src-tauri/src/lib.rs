@@ -20,6 +20,7 @@ mod codex_title_summary;
 mod brand;
 pub mod test_profile;
 mod session_input;
+mod terminal_handoff;
 mod messaging;
 mod communication_skill;
 mod session_mcp;
@@ -1998,6 +1999,7 @@ async fn resume_session(
     tauri::async_runtime::spawn_blocking(move || {
         let lifecycle = session_state.lifecycle_lock(&session_id);
         let _lifecycle = lifecycle.lock().unwrap();
+        terminal_handoff::ensure_resume_allowed(session_state.registry_directory(), &session_id).map_err(to_err)?;
         session_state.ingest_events().map_err(to_err)?;
         let record = session_state
             .get(&session_id)
@@ -3092,6 +3094,9 @@ pub fn run() {
             session_usages,
             session_telemetry,
             session_transcript,
+            terminal_handoff::terminal_handoff_list,
+            terminal_handoff::terminal_handoff_preview,
+            terminal_handoff::terminal_handoff_action,
             resume_session,
             rename_session,
             stop_session,

@@ -1042,7 +1042,7 @@ body {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
-.pane-maximize {
+:is(.pane-maximize, .pane-handoff) {
   width: 22px;
   height: 22px;
   padding: 0;
@@ -1054,7 +1054,7 @@ body {
   color: var(--text);
   cursor: pointer;
 }
-.pane-maximize svg {
+:is(.pane-maximize, .pane-handoff) svg {
   width: 13px;
   height: 13px;
   fill: none;
@@ -1063,7 +1063,7 @@ body {
   stroke-linejoin: round;
   stroke-width: 1.4;
 }
-.pane-maximize:hover {
+:is(.pane-maximize, .pane-handoff):hover {
   border-color: var(--border);
   background: var(--bg-hover);
 }

@@ -1129,7 +1129,7 @@
   gap: 3px;
 }
 
-.pane-maximize,
+:is(.pane-maximize, .pane-handoff),
 .pane-close {
   display: grid;
   place-items: center;

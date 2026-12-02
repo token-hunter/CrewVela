@@ -193,7 +193,15 @@ impl SessionActionQueue {
     pub fn flush_ready(&self, sessions: &SessionManager, ptys: &PtyManager) -> Vec<String> {
         self.flush_ready_with_writer_at(sessions, Instant::now(), |id, bytes| ptys.write(id, bytes))
     }
-    fn confirm_peer_submit(&self, id: &str) {
+    fn confirm_terminal_submit(&self, id: &str, cursor: Option<u64>) {
+        if let (Some(id), Some(root)) = (
+            id.strip_prefix("handoff-"),
+            self.path.as_deref().and_then(Path::parent),
+        ) {
+            if let Err(e) = crate::terminal_handoff::submitted(root, id, cursor) {
+                eprintln!("保存工作交接回执失败：{e:#}");
+            }
+        }
         if id.starts_with("peer-") {
             if let Some(path) = &self.path {
                 if let Err(error) =
@@ -257,7 +265,7 @@ impl SessionActionQueue {
             let Some(prompt) = prompt else { continue };
             if session.agent_runtime_kind.as_deref() == Some("pi") {
                 if sessions.runtime_message_accepted(&session.id, &prompt.id) {
-                    self.confirm_peer_submit(&prompt.id);
+                    self.confirm_terminal_submit(&prompt.id, None);
                     self.finish(&mut state, &session.id, &prompt.id);
                 } else if let Err(error) =
                     sessions.queue_runtime_delivery(&session.id, &prompt.id, &prompt.body)
@@ -296,14 +304,18 @@ impl SessionActionQueue {
         sent
     }
     pub fn flush_pending_submits(&self, sessions: &SessionManager, ptys: &PtyManager) {
-        self.flush_pending_submits_with_writer_at(sessions, Instant::now(), |id, bytes| {
-            ptys.write(id, bytes)
-        });
+        self.flush_pending_submits_with_writer_at(
+            sessions,
+            Instant::now(),
+            Some(ptys),
+            |id, bytes| ptys.write(id, bytes),
+        );
     }
     fn flush_pending_submits_with_writer_at(
         &self,
         sessions: &SessionManager,
         now: Instant,
+        ptys: Option<&PtyManager>,
         mut write: impl FnMut(u32, &[u8]) -> Result<()>,
     ) {
         let mut state = self.state.lock().unwrap();
@@ -337,7 +349,12 @@ impl SessionActionQueue {
                     continue;
                 }
                 pending.submitted = true;
-                self.confirm_peer_submit(&pending.id);
+                let cursor = if pending.id.starts_with("handoff-") {
+                    ptys.and_then(|p| p.transcript_cursor(pending.pty).ok())
+                } else {
+                    None
+                };
+                self.confirm_terminal_submit(&pending.id, cursor);
             }
             if self.finish(&mut state, &id, &pending.id) {
                 sessions.mark_prompt_dispatched(&id);
@@ -449,6 +466,7 @@ mod tests {
         queue.flush_pending_submits_with_writer_at(
             &sessions,
             now + Duration::from_secs(2),
+            None,
             |pty, buf| {
                 assert_eq!(pty, 2);
                 assert_eq!(buf, b"\r");
@@ -511,16 +529,26 @@ mod tests {
             Ok(())
         });
         queue.hold_pending_submit_for_blocker(&record.id);
-        queue.flush_pending_submits_with_writer_at(&manager, now + SUBMIT_DELAY, |_, bytes| {
-            writes.push(bytes.to_vec());
-            Ok(())
-        });
+        queue.flush_pending_submits_with_writer_at(
+            &manager,
+            now + SUBMIT_DELAY,
+            None,
+            |_, bytes| {
+                writes.push(bytes.to_vec());
+                Ok(())
+            },
+        );
         assert_eq!(writes.len(), 1);
         manager.mark_runtime_prompt_ready(&record.id);
-        queue.flush_pending_submits_with_writer_at(&manager, now + SUBMIT_DELAY, |_, bytes| {
-            writes.push(bytes.to_vec());
-            Ok(())
-        });
+        queue.flush_pending_submits_with_writer_at(
+            &manager,
+            now + SUBMIT_DELAY,
+            None,
+            |_, bytes| {
+                writes.push(bytes.to_vec());
+                Ok(())
+            },
+        );
         assert_eq!(writes.last().unwrap(), b"\r");
         assert!(!queue.has_pending_work(&record.id));
         drop(manager);

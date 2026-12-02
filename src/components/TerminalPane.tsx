@@ -9,6 +9,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { CornersInIcon } from "@phosphor-icons/react/dist/csr/CornersIn";
 import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
+import { ArrowsLeftRightIcon } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { SessionPet } from "./SessionPet";
 import { CliSessionPet, isCliPetRuntimeKind } from "./CliSessionPet";
@@ -53,6 +54,7 @@ interface Props {
   preview?: boolean;
   hidden: boolean;
   maximized?: boolean;
+  onHandoff?: () => void;
   onClose: () => void;
   onOpenFile?: (cwd: string, path: string) => void;
   onToggleMaximize?: () => void;
@@ -177,6 +179,7 @@ export function TerminalPane({
   preview = false,
   hidden,
   maximized = false,
+  onHandoff,
   onClose,
   onOpenFile,
   onToggleMaximize,
@@ -436,6 +439,7 @@ export function TerminalPane({
           {cliPetKind && (
             <CliSessionPet runtimeKind={cliPetKind} working={preview ? status === "running" : cliWorking} hidden={hidden} />
           )}
+          {onHandoff && <button type="button" className="pane-handoff" title="把当前工作交接给其它 Agent" aria-label="工作交接" onClick={onHandoff}><ArrowsLeftRightIcon size={16}/></button>}
           {onToggleMaximize && (
             <button
               className="pane-maximize"

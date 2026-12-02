@@ -62,6 +62,8 @@ import { AppSidebar } from "./components/AppSidebar";
 import { usePtyPolling } from "./ptyPolling";
 import { keepIfUnchanged } from "./stablePollState";
 import { MultiTerminal } from "./components/MultiTerminal";
+import { TerminalHandoffDialog, handoffList } from "./components/TerminalHandoffDialog";
+import { holdsSource, type Transfer } from "./terminalHandoff";
 import { RUNTIME_LABELS } from "./runtimeLogos";
 import { CountPrompt } from "./components/CountPrompt";
 import { hasOpenModal } from "./components/ui/Modal";
@@ -318,6 +320,9 @@ export default function App() {
     void invoke<{dataDir:string} | null>("test_profile_info").then(value => { if (!disposed) setTestProfile(value); }).catch(error => console.error("读取测试模式信息失败",error));
     return () => { disposed=true; };
   }, []);
+  const [handoff,setHandoff] = useState<{session:SessionRecord; tab:string}>();
+  const [transfers,setTransfers] = useState<Transfer[]>([]);
+  useEffect(() => { if(!UI_PREVIEW) handoffList().then(setTransfers).catch(e=>console.error("读取工作交接失败",e)); },[]);
   const { isRuntimeEnabled } = useRuntimeAvailability();
   const [providers, setProviders] = useState<ProviderConfig[]>(
     UI_PREVIEW ? PREVIEW_PROVIDERS : [],
@@ -1022,7 +1027,7 @@ export default function App() {
     }
     const session = sessions.find((item) => item.id === id);
     if (!session) return;
-    if (isReadOnlySession(session)) { setSelectedSessionId(id); return; }
+    if (isReadOnlySession(session) || holdsSource(transfers,id)) { setSelectedSessionId(id); return; }
     if (sidebarTerminalIds.includes(id)) {
       try {
         if (!isSessionActive(session)) {
@@ -1065,7 +1070,7 @@ export default function App() {
       pendingSessionResumes.current.delete(id);
       setLoadingSessionId(current => current === id ? null : current);
     }
-  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError]);
+  }, [isRuntimeEnabled, refreshSessions, sessions, sidebarTerminalIds, showError, transfers]);
 
   const restoredDesk = useRef(false);
   useEffect(() => {
@@ -1997,6 +2002,14 @@ export default function App() {
           <div className="main">
             <div className="main-workspace" style={rightSidebarStyle}>
               <div className="terminal-wrap">
+                {handoff && <TerminalHandoffDialog key={handoff.session.id} session={handoff.session} onClose={()=>setHandoff(undefined)} onRecords={setTransfers}
+                  onTarget={async id=>{
+                    const all=await invoke<SessionRecord[]>("list_sessions");
+                    const target=all.find(s=>s.id===id);
+                    if(!target) throw new Error("找不到交接会话");
+                    setSessions(all);
+                    showLaunchedTerminal(target,handoff.tab);
+                  }} />}
                 {roundtableHome && <Roundtable project={roundtableDirectory} workspaceId={workspace.activeTabId}
                   onProjectChange={chooseRoundtableDirectory} onOpenFile={openTerminalFile} active={!settingsOpen} />}
                 {!roundtableHome && selectedSession && <header className="desk-session-heading">
@@ -2016,6 +2029,7 @@ export default function App() {
                       }
                       preview={UI_PREVIEW}
                       hiddenSessionIds={hiddenSessionIds}
+                      onHandoff={s=>setHandoff({session:s,tab:workspace.activeTabId})}
                       onClose={closeSessionById}
                       onToggleMaximize={toggleMaximizeSession}
                       onSessionsChange={handleSessionSnapshot}
@@ -2029,8 +2043,9 @@ export default function App() {
                     <h2>{selectedSession.title}</h2>
                     <p>{isReadOnlySession(selectedSession)
                       ? "该运行时已移除，历史记录已保留。请使用其他 Agent 新建会话。"
-                      : "该会话当前未运行。"}</p>
-                    {!isReadOnlySession(selectedSession) && <button
+                      : holdsSource(transfers, selectedSession.id) ? "工作已交接，来源历史保留为只读。" : "该会话当前未运行。"}</p>
+                    {transfers.some(r=>r.sourceId===selectedSession.id||r.targetId===selectedSession.id) && <button className="btn" onClick={()=>setHandoff({session:selectedSession,tab:workspace.activeTabId})}>工作交接详情</button>}
+                    {!holdsSource(transfers,selectedSession.id) && !isReadOnlySession(selectedSession) && <button
                       className="btn primary"
                       onClick={() => selectSession(selectedSession.id)}
                     >

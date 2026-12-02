@@ -11,5 +11,4 @@ pub(crate) use terminal::{external_command_path, interactive_runtime_prompt_read
 #[cfg(windows)]
 pub(crate) use terminal::git_bash_executable;
 
-#[cfg(test)]
 pub(crate) use terminal::strip_terminal_control_sequences;

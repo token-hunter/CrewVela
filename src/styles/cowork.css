@@ -513,7 +513,7 @@ body {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow-card);
 }
 
-.pane-maximize,
+:is(.pane-maximize, .pane-handoff),
 .pane-close {
   border-radius: 7px;
 }

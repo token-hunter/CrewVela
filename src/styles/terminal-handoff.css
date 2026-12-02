@@ -1,0 +1,7 @@
+.terminal-handoff { width:min(660px,92vw); max-height:85vh; overflow:auto; display:grid; gap:12px; }
+.terminal-handoff h2,.terminal-handoff p { margin:0; }
+.terminal-handoff label { display:grid; gap:6px; }
+.terminal-handoff textarea { min-height:60px; }
+.terminal-handoff pre { max-height:38vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; background:var(--bg); font-size:13px; }
+.terminal-handoff footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
+.terminal-handoff [role=alert] { color:var(--danger,#e48775); }

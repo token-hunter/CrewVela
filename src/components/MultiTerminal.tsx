@@ -15,6 +15,7 @@ interface Props {
   preview?: boolean;
   /** 非当前页签的会话：保持挂载（保住 xterm 缓冲与轮询），仅视觉上隐藏 */
   hiddenSessionIds?: ReadonlySet<string>;
+  onHandoff?: (session: SessionRecord) => void;
   onClose: (id: string) => void;
   onToggleMaximize: (id: string) => void;
   onSessionsChange: (sessions: SessionRecord[]) => void;
@@ -34,6 +35,7 @@ export function MultiTerminal({
   terminalTransparent = false,
   preview = false,
   hiddenSessionIds,
+  onHandoff,
   onClose,
   onToggleMaximize,
   onSessionsChange,
@@ -119,6 +121,7 @@ export function MultiTerminal({
             preview={preview}
             hidden={hidden}
             maximized={selectedSessionId === session.id}
+            onHandoff={interactiveCli && onHandoff ? () => onHandoff(session) : undefined}
             onClose={() => onClose(session.id)}
             onOpenFile={interactiveCli ? onOpenFile : undefined}
             onToggleMaximize={() => onToggleMaximize(session.id)}
