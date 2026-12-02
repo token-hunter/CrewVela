@@ -28,7 +28,6 @@ try {
       localStorage.setItem("crewvela-appearance", JSON.stringify({ theme, accent: "blue", background: "solid" }));
     }, size.theme);
     await page.goto(`${base}/?ui-preview=1`);
-    await page.getByRole("button", { name: "独立会话与终端", exact: true }).click();
     const direct = page.getByRole("button", { name: "新建", exact: true });
     await direct.waitFor();
     const session = page.locator(".session-item").filter({ hasText: "需求拆解" });
@@ -90,6 +89,23 @@ try {
     await direct.click();
     await page.locator(".menu-backdrop").click({ position: { x: size.width - 5, y: size.height - 5 } });
     assert.equal(await menu.count(), 0);
+
+    // 点「新建 → 聊天」保留完整左侧主侧栏与顶栏，仅中间区切换为纯净聊天主体。
+    await direct.click();
+    await menu.getByRole("menuitem", { name: "聊天", exact: true }).click();
+    await page.locator('.roundtable[data-embedded="true"]').waitFor();
+    assert.equal(await page.locator(".roundtable-rail").count(), 0, `${size.name}: no narrow roundtable rail`);
+    assert.equal(await page.locator(".roundtable-wordmark").count(), 0, `${size.name}: no top roundtable wordmark`);
+    assert.equal(await page.locator(".roundtable-header").count(), 0, `${size.name}: no redundant roundtable header`);
+    assert.equal(await page.locator(".sidebar.unified-sidebar").isVisible(), true, `${size.name}: full sidebar stays visible in chat`);
+    assert.equal(await page.locator(".roundtable-participants").count(), 0, `${size.name}: redundant participants bar removed`);
+    assert.equal(await page.locator(".roundtable-composer").isVisible(), true, `${size.name}: chat composer shown`);
+    if (size.name === "1440-dark") await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-embedded-chat.png` });
+    if (canSelectSession) {
+      await session.click({ position: { x: 35, y: 12 } });
+      await page.locator(".session-item.active").waitFor();
+      assert.equal(await page.locator('.roundtable[data-embedded="true"]').count(), 0, `${size.name}: clicking sidebar session returns to terminal`);
+    }
 
     // 更多工具 keeps View and Help; workspace bulk actions live with session filters.
     // nothing in this menu opens the runtime list.

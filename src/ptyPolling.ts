@@ -82,6 +82,9 @@ export function subscribePtyPolling(onSessions: (sessions: SessionRecord[]) => v
       const revision = sessionSnapshotRevision();
       try {
         const result = await invoke<PollResult>("pty_poll_all");
+        if (result.communicationDeliveries?.length) {
+          window.dispatchEvent(new CustomEvent("pty:communication-delivery", { detail: result.communicationDeliveries }));
+        }
         // Polling may see a fresh process before React mounts its terminal.
         // Keep this independent of the session snapshot's freshness.
         rememberRecentOutput(result.chunks);

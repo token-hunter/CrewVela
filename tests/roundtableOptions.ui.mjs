@@ -7,7 +7,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   const picker = page.locator(".roundtable-model-picker");
   const model = picker.getByRole("combobox", { name: "模型", exact: true });
-  const reasoning = picker.getByRole("combobox", { name: "推理等级", exact: true });
+  const reasoning = picker.getByRole("slider", { name: "推理等级", exact: true });
   const message = page.getByRole("textbox", { name: "消息", exact: true });
   const chip = page.locator(".roundtable-selected-skills button");
   const lastRequest = command => page.evaluate(command => window.roundtableFixture.calls.findLast(call => call.command === command)?.payload.request, command);
@@ -16,7 +16,10 @@ try {
   await page.evaluate(() => { window.roundtableFixture.holdRuns = true; });
   await picker.locator("summary").click();
   await model.selectOption("gpt-demo");
-  await reasoning.selectOption("high");
+  await reasoning.focus();
+  await page.keyboard.press("End");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "高");
+  await picker.locator("summary").getByText("高", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
   await message.fill("/review");
@@ -46,10 +49,12 @@ try {
   await participants.selectOption("antigravity");
   await model.selectOption("orchestrator");
   await picker.getByText("当前模型没有可选的推理等级。", { exact: true }).waitFor();
-  assert.equal(await reasoning.isDisabled(), true);
+  assert.equal(await reasoning.count(), 0);
   await participants.selectOption("claude_code");
   await model.selectOption("sonnet");
-  await reasoning.selectOption("low");
+  await reasoning.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await reasoning.getAttribute("aria-valuetext"), "低");
   await page.keyboard.press("Escape");
   await message.fill("@Codex @Claude Code @Google Antigravity 查阅项目 /claude");
   const claudeSkills = page.getByRole("listbox", { name: "选择技能 · Claude Code" });
@@ -116,10 +121,13 @@ try {
   const firstModelPicker = unbound.locator(".roundtable-model-picker");
   await firstModelPicker.locator("summary").click();
   await firstModelPicker.getByRole("combobox", { name: "模型", exact: true }).selectOption("gpt-fast");
-  await firstModelPicker.getByRole("combobox", { name: "推理等级", exact: true }).selectOption("high");
+  const unboundSlider = firstModelPicker.getByRole("slider", { name: "推理等级", exact: true });
+  await unboundSlider.focus();
+  await unbound.keyboard.press("End");
   await unbound.keyboard.press("Escape");
   await unbound.getByRole("button", { name: "选择目录", exact: true }).click();
-  await firstModelPicker.getByText(/gpt-fast.*High/i).waitFor();
+  await firstModelPicker.locator("summary").getByText("gpt-fast", { exact: true }).waitFor();
+  await firstModelPicker.locator("summary").getByText("高", { exact: true }).waitFor();
   await unbound.getByRole("textbox", { name: "消息", exact: true }).fill("使用刚才选择的模型");
   await unbound.getByRole("button", { name: "发送", exact: true }).click();
   const unboundRequest = await unbound.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_send")?.payload.request);

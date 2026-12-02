@@ -40,6 +40,7 @@ struct InputState {
     held: HashSet<String>,
     pending: HashMap<String, Pending>,
     next_peer_poll: Option<Instant>,
+    communication_deliveries: VecDeque<crate::messaging::CommunicationDelivery>,
 }
 pub struct SessionActionQueue {
     path: Option<PathBuf>,
@@ -193,7 +194,18 @@ impl SessionActionQueue {
     pub fn flush_ready(&self, sessions: &SessionManager, ptys: &PtyManager) -> Vec<String> {
         self.flush_ready_with_writer_at(sessions, Instant::now(), |id, bytes| ptys.write(id, bytes))
     }
-    fn confirm_terminal_submit(&self, id: &str, cursor: Option<u64>) {
+    pub(crate) fn take_communication_deliveries(
+        &self,
+    ) -> Vec<crate::messaging::CommunicationDelivery> {
+        self.state
+            .lock()
+            .unwrap()
+            .communication_deliveries
+            .drain(..)
+            .collect()
+    }
+
+    fn confirm_terminal_submit(&self, state: &mut InputState, id: &str, cursor: Option<u64>) {
         if let (Some(id), Some(root)) = (
             id.strip_prefix("handoff-"),
             self.path.as_deref().and_then(Path::parent),
@@ -204,10 +216,18 @@ impl SessionActionQueue {
         }
         if id.starts_with("peer-") {
             if let Some(path) = &self.path {
-                if let Err(error) =
-                    crate::messaging::submitted(&path.with_file_name(crate::messaging::MAILBOX), id)
-                {
-                    eprintln!("[crewvela] 保存会话通信回执失败：{error:#}");
+                match crate::messaging::submitted(
+                    &path.with_file_name(crate::messaging::MAILBOX),
+                    id,
+                ) {
+                    Ok(Some(delivery)) => {
+                        if state.communication_deliveries.len() >= 64 {
+                            state.communication_deliveries.pop_front();
+                        }
+                        state.communication_deliveries.push_back(delivery);
+                    }
+                    Ok(None) => {}
+                    Err(error) => eprintln!("[crewvela] 保存会话通信回执失败：{error:#}"),
                 }
             }
         }
@@ -265,7 +285,7 @@ impl SessionActionQueue {
             let Some(prompt) = prompt else { continue };
             if session.agent_runtime_kind.as_deref() == Some("pi") {
                 if sessions.runtime_message_accepted(&session.id, &prompt.id) {
-                    self.confirm_terminal_submit(&prompt.id, None);
+                    self.confirm_terminal_submit(&mut state, &prompt.id, None);
                     self.finish(&mut state, &session.id, &prompt.id);
                 } else if let Err(error) =
                     sessions.queue_runtime_delivery(&session.id, &prompt.id, &prompt.body)
@@ -354,7 +374,7 @@ impl SessionActionQueue {
                 } else {
                     None
                 };
-                self.confirm_terminal_submit(&pending.id, cursor);
+                self.confirm_terminal_submit(&mut state, &pending.id, cursor);
             }
             if self.finish(&mut state, &id, &pending.id) {
                 sessions.mark_prompt_dispatched(&id);
@@ -463,6 +483,7 @@ mod tests {
         assert_eq!(writes.len(), 1);
         assert!(writes[0].contains(&sender) && writes[0].contains("hello"));
         assert_eq!(stage(), "attempting");
+        assert!(queue.take_communication_deliveries().is_empty());
         queue.flush_pending_submits_with_writer_at(
             &sessions,
             now + Duration::from_secs(2),
@@ -474,6 +495,12 @@ mod tests {
             },
         );
         assert_eq!(stage(), "submitted");
+        let deliveries = queue.take_communication_deliveries();
+        assert_eq!(deliveries.len(), 1);
+        assert_eq!(deliveries[0].id, id);
+        assert_eq!(deliveries[0].from_session_id, sender);
+        assert_eq!(deliveries[0].to_session_id, target);
+        assert!(queue.take_communication_deliveries().is_empty());
         let reply = crate::messaging::send_at(
             &registry,
             &mailbox,

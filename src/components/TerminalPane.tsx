@@ -54,6 +54,7 @@ interface Props {
   preview?: boolean;
   hidden: boolean;
   maximized?: boolean;
+  communicationSessionId?: string;
   onHandoff?: () => void;
   onClose: () => void;
   onOpenFile?: (cwd: string, path: string) => void;
@@ -179,6 +180,7 @@ export function TerminalPane({
   preview = false,
   hidden,
   maximized = false,
+  communicationSessionId,
   onHandoff,
   onClose,
   onOpenFile,
@@ -332,6 +334,7 @@ export function TerminalPane({
 
   return (
     <div
+      data-communication-session={communicationSessionId}
       className={
         "pane" +
         (kind === "terminal" && header.runtimeKind && isCliPetRuntimeKind(header.runtimeKind) ? " pane-has-cli-pet" : "") +

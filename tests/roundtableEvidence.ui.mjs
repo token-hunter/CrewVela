@@ -71,14 +71,75 @@ try {
   const integrationErrors = [];
   integrated.on("pageerror", error => integrationErrors.push(error.message));
   await integrated.goto(new URL("/tests/fixtures/roundtable.html?sample&app", base).href);
-  await integrated.getByRole("heading", { name: "修复 CSV 导出表头" }).waitFor();
-  const appRail = integrated.getByRole("navigation", { name: "工作台导航" });
-  await appRail.getByRole("button", { name: "圆桌对话", exact: true }).click();
-  await integrated.locator(".roundtable-history-popup").getByRole("button", { name: /修复 CSV 导出表头/ }).click();
-  await integrated.getByRole("textbox", { name: "消息" }).fill("@Claude Code @Google Antigravity 再检查一下空字段。");
+  await integrated.locator('.roundtable[data-embedded="true"]').waitFor();
+  assert.equal(await integrated.locator(".roundtable-rail").count(), 0);
+  assert.equal(await integrated.locator(".roundtable-header").count(), 0);
+  const sidebarChat = integrated.locator(".sidebar.unified-sidebar .session-chat-item").filter({ hasText: "修复 CSV 导出表头" });
+  await sidebarChat.waitFor();
+  await sidebarChat.click();
+  await integrated.getByText("已在 export.ts 补上表头。").waitFor();
+  const userBubble = integrated.locator(".roundtable-user-bubble").first();
+  const replyContent = integrated.locator(".roundtable-reply-content").first();
+  const [userBox, replyBox] = await Promise.all([userBubble.boundingBox(), replyContent.boundingBox()]);
+  assert.ok(userBox && replyBox && userBox.x > replyBox.x + 80, `user message should align right (user.x=${userBox?.x}, reply.x=${replyBox?.x})`);
+  const firstUserMsg = integrated.locator(".roundtable-user-message").first();
+  const userActionsBox = await firstUserMsg.locator(".roundtable-message-actions").boundingBox();
+  assert.ok(userActionsBox && userBox && userActionsBox.y >= userBox.y + userBox.height - 2, `user copy/edit actions should sit below bubble (actions.y=${userActionsBox?.y}, bubble.bottom=${userBox ? userBox.y + userBox.height : 0})`);
+  await firstUserMsg.getByRole("button", { name: "复制", exact: true }).click();
+  await firstUserMsg.getByRole("button", { name: "已复制", exact: true }).waitFor();
+  await firstUserMsg.getByRole("button", { name: "编辑", exact: true }).click();
+  const integratedInput = integrated.getByRole("textbox", { name: "消息" });
+  assert.equal(await integratedInput.inputValue(), "修复导出表头后，请一起确认列顺序。");
+  assert.equal(await integratedInput.evaluate(el => el === document.activeElement), true);
+  const firstReply = integrated.locator(".roundtable-reply").first();
+  await firstReply.getByRole("button", { name: "复制", exact: true }).click();
+  await firstReply.getByRole("button", { name: "已复制", exact: true }).waitFor();
+
+  // 左下角「+」→「上传或添加文件」弹窗、选择文件回显与 Ctrl+U 快捷键。
+  await integrated.locator(".roundtable-attach-trigger").click();
+  await integrated.getByRole("menuitem", { name: /上传或添加文件/ }).click();
+  const uploadDialog = integrated.getByRole("dialog", { name: "上传或添加文件" });
+  await uploadDialog.waitFor();
+  await uploadDialog.getByText("将文件或照片拖到此处").waitFor();
+  await uploadDialog.getByText("文档、图片、电子表格和代码文件").waitFor();
+  await integrated.screenshot({ path: `${captures}/roundtable-upload-dialog.png` });
+  await uploadDialog.locator('input[type="file"]').setInputFiles({
+    name: "report.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("a,b\n1,2\n"),
+  });
+  await uploadDialog.waitFor({ state: "detached" });
+  const chip = integrated.locator(".roundtable-attachment-chip").filter({ hasText: "report.csv" });
+  await chip.waitFor();
+  await chip.getByRole("button", { name: "移除文件 · report.csv" }).click();
+  assert.equal(await integrated.locator(".roundtable-attachment-chip").count(), 0);
+  await integrated.keyboard.press("Control+u");
+  await uploadDialog.waitFor();
+  await integrated.keyboard.press("Escape");
+  await uploadDialog.waitFor({ state: "detached" });
+
+  await integratedInput.fill("@Claude Code @Google Antigravity 再检查一下空字段。");
+  // 验证 720px 中栏居中宽度、极简两行推杆浮卡与形态 B 上下文/额度浮卡。
+  const composerBox = await integrated.locator(".roundtable-composer-area").boundingBox();
+  assert.ok(composerBox && composerBox.width <= 724, `composer width should be <= 720px (got ${composerBox?.width})`);
+  await integrated.locator(".roundtable-telemetry-trigger").click();
+  const telemetryCard = integrated.locator(".roundtable-telemetry-card");
+  await telemetryCard.getByText("上下文容量", { exact: true }).waitFor();
+  await telemetryCard.getByText("剩余额度", { exact: true }).waitFor();
+  await telemetryCard.getByText("18.4万 / 100万 (18.4%)", { exact: true }).waitFor();
+  await integrated.screenshot({ path: `${captures}/roundtable-app-telemetry-light.png` });
+  await integrated.keyboard.press("Escape");
+  await integrated.locator(".roundtable-model-picker summary").click();
+  await integrated.locator(".roundtable-effort-slider").waitFor();
+  await integrated.screenshot({ path: `${captures}/roundtable-app-slider-light.png` });
+  await integrated.keyboard.press("Escape");
   await integrated.screenshot({ path: `${captures}/roundtable-app-light.png` });
   await integrated.setViewportSize({ width: 1568, height: 1003 });
   await integrated.goto(new URL("/tests/fixtures/roundtable.html?sample&app&theme=dark", base).href);
+  await integrated.locator(".roundtable-model-picker summary").click();
+  await integrated.locator(".roundtable-effort-slider").waitFor();
+  await integrated.screenshot({ path: `${captures}/roundtable-app-dark-slider.png` });
+  await integrated.keyboard.press("Escape");
   await integrated.getByRole("button", { name: "查看本轮改动", exact: true }).click();
   await integrated.getByRole("complementary", { name: "本轮改动" }).getByText("轮次 1").waitFor();
   await integrated.screenshot({ path: `${captures}/roundtable-app-dark-diff.png` });

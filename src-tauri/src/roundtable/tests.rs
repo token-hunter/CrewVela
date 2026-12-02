@@ -104,6 +104,7 @@ fn output(text: &str, native_id: &str) -> TurnOutput {
         native_session_id: Some(native_id.to_owned()),
         checks: Vec::new(),
         permissions_limited: false,
+        usage: None,
     }
 }
 

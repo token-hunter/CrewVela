@@ -154,6 +154,7 @@ export interface AppAppearance {
   background: AppearanceBackground;
   accent: AppearanceAccent;
   followSystem: boolean;
+  communicationMotion?: boolean;
   terminalTransparent?: boolean;
   terminalOpacity?: number;
   rightSidebarStartStyle?: RightSidebarStartStyle;
@@ -371,7 +372,14 @@ export interface GitBranchOption {
   remote: boolean;
 }
 
+export interface CommunicationDelivery {
+  id: string;
+  fromSessionId: string;
+  toSessionId: string;
+}
+
 export interface PollResult {
+  communicationDeliveries?: CommunicationDelivery[];
   workingCliPtyIds?: number[];
   chunks: Record<string, PtyChunk>;
   sessions: SessionRecord[];

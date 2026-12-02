@@ -18,7 +18,6 @@ try {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${base}${process.env.CREWVELA_UI_ENTRY || "/"}?ui-preview=1&sessions=empty`);
-  await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
     const empty = page.locator(".empty-state");
     await empty.waitFor();
     const card = empty.getByRole("region", { name: "新建会话" });

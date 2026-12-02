@@ -1,8 +1,10 @@
 import { Roundtable } from "./components/Roundtable";
+import { nativeRoundtableClient } from "./roundtableClient";
+import { directoryKey, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableSummary } from "./roundtableModel";
+import { readRoundtableView, saveRoundtableView } from "./roundtableStorage";
 import { loadPanelLayout, savePanelLayout, type PanelLayout } from "./workspacePanelLayout";
 import type { SettingControl } from "./settingsSearch";
 import { rememberProjectFile } from "./projectQuickOpen";
-import { ChatCircleDotsIcon, SidebarSimpleIcon, MagnifyingGlassIcon, GearSixIcon, PlusIcon } from "@phosphor-icons/react";
 import "./styles/session-desk.css";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { canReadSessionTranscript, sessionDisplayTitle } from "./sessionCapabilities";
@@ -121,6 +123,36 @@ const UI_PREVIEW =
   (window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1") &&
   new URLSearchParams(window.location.search).get("ui-preview") === "1";
+
+const PREVIEW_ROUNDTABLE_CLIENT: RoundtableClient = {
+  list: async () => [],
+  thread: async () => { throw new Error("preview"); },
+  requestThread: async () => null,
+  send: async () => { throw new Error("preview"); },
+  queueMessage: async () => { throw new Error("preview"); },
+  removeQueued: async () => { throw new Error("preview"); },
+  resumeQueue: async () => { throw new Error("preview"); },
+  stop: async () => { throw new Error("preview"); },
+  retry: async () => { throw new Error("preview"); },
+  diff: async () => null,
+  status: async () => [
+    { agent: "codex", available: true },
+    { agent: "claude_code", available: true },
+    { agent: "antigravity", available: true },
+  ],
+  modelOptions: async () => ({ model: [], reasoning: [] }),
+  skills: async () => [],
+  telemetry: async (_threadId, agent) => ({
+    agent,
+    context: null,
+    quota: {
+      providerLabel: agent === "codex" ? "Codex 订阅" : agent === "claude_code" ? "Claude Code" : "Google Antigravity",
+      windows: [],
+      unavailableReason: "预览模式未连接本机运行时",
+    },
+  }),
+  pickDirectory: async () => null,
+};
 const RIGHT_SIDEBAR_TAB_STORAGE_KEY = "crewvela-right-sidebar-tab";
 const RIGHT_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-right-sidebar-width";
 const FILE_SIDEBAR_WIDTH_STORAGE_KEY = "crewvela-file-sidebar-width";
@@ -340,7 +372,9 @@ export default function App() {
   const [workspace, setWorkspace] =
     useState<WorkspaceTabState>(loadWorkspaceTabs);
   const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
-  const roundtableHome = workspaceTab?.surface !== "sessions";
+  const chatActive = workspaceTab?.surface === "roundtable";
+  const [chatThreads, setChatThreads] = useState<RoundtableSummary[]>([]);
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 680);
   const [sessionTypeFilter, setSessionTypeFilter] =
     useState<SessionTypeFilter>("all");
@@ -1074,14 +1108,32 @@ export default function App() {
 
   const restoredDesk = useRef(false);
   useEffect(() => {
-    if (restoredDesk.current || !sessionsReady || roundtableHome) return;
+    if (restoredDesk.current || !sessionsReady || chatActive) return;
     restoredDesk.current = true;
     if (selectedSessionId) return;
     const recent = rememberedWorkspaceSession(workspace.activeTabId);
     if (recent) {
       setSelectedSessionId(recent.id);
     }
-  }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, roundtableHome]);
+  }, [sessionsReady, rememberedWorkspaceSession, selectedSessionId, workspace.activeTabId, chatActive]);
+
+  useEffect(() => {
+    if (UI_PREVIEW || !isTauri()) return;
+    let live = true;
+    nativeRoundtableClient.list().then(list => {
+      if (live) setChatThreads(list);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  const mergeChatThreads = useCallback((scoped: RoundtableSummary[]) => {
+    if (scoped.length === 0) return;
+    setChatThreads(current => {
+      const byId = new Map(current.map(item => [item.id, item]));
+      for (const item of scoped) byId.set(item.id, item);
+      return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+  }, []);
 
   useEffect(() => {
     if (UI_PREVIEW) return;
@@ -1650,13 +1702,13 @@ export default function App() {
       ? null
       : (sessions.find((session) => session.id === selectedSessionId) ?? null);
   const selectedRuntime = canonicalRuntimeKind(selectedSession?.agentRuntimeKind);
-  const roundtableDirectory = workspaceTab?.directory ?? workspaceProject ?? selectedEmptyDirectory ?? null;
-  const activeWorkspaceRoot = roundtableHome ? roundtableDirectory?.path ?? null :
+  const roundtableDirectory = workspaceTab?.directory ?? workspaceProject ?? null;
+  const activeWorkspaceRoot = chatActive ? roundtableDirectory?.path ?? null :
     selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
       ? selectedSession.cwd
       : (selectedEmptyDirectory || workspaceProject ? emptyDirectory?.path : tabSessions[0]?.cwd) ?? emptyDirectory?.path ?? null;
   workspaceRootRef.current = activeWorkspaceRoot;
-  const activeProjectId = roundtableHome ? roundtableDirectory?.id ?? null : selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
+  const activeProjectId = chatActive ? roundtableDirectory?.id ?? null : selectedSession && tabOf(selectedSession.id) === workspace.activeTabId
     ? selectedSession.projectId ?? workspaceProjectId : workspaceProjectId;
   const projectResumeSessions = useMemo(() => {
     const latest = new Map<string, SessionRecord>();
@@ -1792,16 +1844,53 @@ export default function App() {
     [handleDeletePreset],
   );
   const focusFirstLiveSession = useCallback(
-    () =>
+    () => {
+      setSurface("sessions");
       setSelectedSessionId(
         (current) => current ?? liveSessions[0]?.id ?? null,
-      ),
-    [liveSessions],
+      );
+    },
+    [liveSessions, setSurface],
   );
   const clearSelectedSession = useCallback(
-    () => setSelectedSessionId(null),
-    [],
+    () => {
+      setSurface("sessions");
+      setSelectedSessionId(null);
+    },
+    [setSurface],
   );
+  const openNewChat = useCallback(() => {
+    const targetDir = selectedEmptyDirectory ?? workspaceProject ?? activeProjects[0] ?? roundtableDirectory ?? null;
+    const scope = roundtableProjectKey(workspace.activeTabId, targetDir?.path);
+    const saved = readRoundtableView(scope);
+    if (saved.selected !== null) saveRoundtableView(scope, { ...saved, selected: null });
+    setSelectedSessionId(null);
+    setActiveChatThreadId(null);
+    setWorkspace(current => ({
+      ...current,
+      tabs: current.tabs.map(tab => tab.id === current.activeTabId
+        ? { ...tab, surface: "roundtable", ...(targetDir ? { directory: targetDir } : {}) }
+        : tab),
+    }));
+    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")));
+  }, [activeProjects, roundtableDirectory, selectedEmptyDirectory, workspace.activeTabId, workspaceProject]);
+
+  const openChatThread = useCallback((thread: RoundtableSummary) => {
+    const matchedProject = activeProjects.find(project => directoryKey(project.path) === directoryKey(thread.directory));
+    const targetDir: SessionDirectory = matchedProject ?? { name: roundtableTitle(thread.directory), path: thread.directory };
+    const scope = roundtableProjectKey(workspace.activeTabId, targetDir.path);
+    const saved = readRoundtableView(scope);
+    if (saved.selected !== thread.id) saveRoundtableView(scope, { ...saved, selected: thread.id });
+    setSelectedSessionId(null);
+    setActiveChatThreadId(thread.id);
+    setWorkspace(current => ({
+      ...current,
+      tabs: current.tabs.map(tab => tab.id === current.activeTabId
+        ? { ...tab, surface: "roundtable", directory: targetDir }
+        : tab),
+    }));
+    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-select", { detail: { threadId: thread.id } })));
+  }, [activeProjects, workspace.activeTabId]);
   const stopAllSessions = useCallback(() => void stopAll(), [stopAll]);
   const deleteAllTabSessions = useCallback(
     () => void deleteAllSessions(),
@@ -1868,31 +1957,27 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell session-desk-shell${roundtableHome ? " roundtable-shell" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
+      className={`app-shell session-desk-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
       style={appShellStyle}
     >
-      {roundtableHome && <nav className="roundtable-rail" aria-label={t("工作台导航")}>
-        <img src={new URL("../src-tauri/icons/32x32.png", import.meta.url).href} alt="CrewVela" />
-        <button type="button" aria-label={t("新对话")} title={t("新对话")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new"))}><PlusIcon size={21} /></button>
-        <button type="button" aria-current="page" aria-label={t("圆桌对话")} title={t("圆桌对话")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-history"))}><ChatCircleDotsIcon size={21} /></button>
-        <button type="button" aria-label={t("独立会话与终端")} title={t("独立会话与终端")} onClick={() => { setSurface("sessions"); setSidebarCollapsed(false); }}><SidebarSimpleIcon size={21} /></button>
-        <button type="button" aria-label={t("搜索项目文件或设置")} title={t("搜索项目文件或设置")} onClick={() => window.dispatchEvent(new CustomEvent("crewvela-open-search"))}><MagnifyingGlassIcon size={21} /></button>
-        <button type="button" aria-label={t("设置")} title={t("设置")} onClick={openGeneralSettings}><GearSixIcon size={21} /></button>
-      </nav>}
       <MemoAppSidebar
         workspaceId={workspace.activeTabId}
         workspaceName={workspace.tabs.find(tab => tab.id === workspace.activeTabId)?.title ?? "当前工作区"}
         sessions={tabSessions}
         projects={activeProjects}
         usages={usages}
-        selectedSessionId={selectedSessionId}
+        selectedSessionId={chatActive ? null : selectedSessionId}
         loadingSessionId={loadingSessionId}
-        collapsed={sidebarCollapsed || roundtableHome}
+        collapsed={sidebarCollapsed}
         workspaceRoot={activeWorkspaceRoot}
         onOpenFileLocation={openTerminalFile}
         onOpenSettingControl={control => openSettingsSection(control.section, control)}
-        onOpenRoundtable={() => setSurface("roundtable")}
-        onStartRoundtable={roundtableHome ? () => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")) : undefined}
+        onOpenRoundtable={openNewChat}
+        onStartRoundtable={chatActive ? openNewChat : undefined}
+        chatThreads={chatThreads}
+        activeChatThreadId={activeChatThreadId}
+        chatActive={chatActive}
+        onSelectChatThread={openChatThread}
         onCollapse={collapseSidebar}
         rightSidebarMenuOpen={sidebarMenuOpen}
         onRightSidebarMenuChange={setSidebarMenuOpen}
@@ -1911,12 +1996,7 @@ export default function App() {
         presets={presets}
         onLaunchPreset={launchPreset}
         onDeletePreset={deletePreset}
-        onNewSessionInProject={project => {
-          if (roundtableHome) {
-            chooseRoundtableDirectory(project);
-            requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")));
-          } else handleNewSessionInProject(project);
-        }}
+        onNewSessionInProject={handleNewSessionInProject}
         onOpenProject={project => void openProjectWorkspace(project).catch(reason => showError(String(reason)))}
         onManageProjects={() => openSettingsSection("projectManagement")}
         projectResumeIds={new Set(projectResumeSessions.keys())}
@@ -1940,7 +2020,7 @@ export default function App() {
         onRenameProject={handleRenameProject}
         onDeleteProject={handleDeleteProject}
         onArchiveProjectSessions={archiveProjectSessions}
-        viewFocused={selectedSessionId !== null}
+        viewFocused={!chatActive && selectedSessionId !== null}
         viewSwitchDisabled={liveSessions.length === 0}
         onFocusView={focusFirstLiveSession}
         onOverviewView={clearSelectedSession}
@@ -1953,7 +2033,7 @@ export default function App() {
         onOpenAttentionSession={openAttentionSession}
         viewMenu={viewMenu}
       />
-      {!roundtableHome && !sidebarCollapsed && (
+      {!sidebarCollapsed && (
         <div
           className="left-sidebar-resizer"
           role="separator"
@@ -1976,7 +2056,6 @@ export default function App() {
           <strong>新用户隔离测试</strong><span>仅使用测试数据；真实 Agent、账号与全局集成操作已停用。</span><code title={testProfile.dataDir}>{testProfile.dataDir}</code>
         </aside>}
         <MemoWorkspaceTabs
-          roundtable={roundtableHome}
           canClose={sessionsReady}
           tabs={workspace.tabs}
           activeTabId={workspace.activeTabId}
@@ -1984,7 +2063,7 @@ export default function App() {
           onAdd={addTab}
           onClose={closeTab}
           onRename={renameTab}
-          sidebarCollapsed={!roundtableHome && sidebarCollapsed}
+          sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           rightSidebarOpen={rightSidebarOpen}
           onToggleRightSidebar={toggleRightSidebar}
@@ -2010,17 +2089,27 @@ export default function App() {
                     setSessions(all);
                     showLaunchedTerminal(target,handoff.tab);
                   }} />}
-                {roundtableHome && <Roundtable project={roundtableDirectory} workspaceId={workspace.activeTabId}
-                  onProjectChange={chooseRoundtableDirectory} onOpenFile={openTerminalFile} active={!settingsOpen} />}
-                {!roundtableHome && selectedSession && <header className="desk-session-heading">
+                {chatActive && <Roundtable
+                  embedded
+                  project={roundtableDirectory}
+                  workspaceId={workspace.activeTabId}
+                  onProjectChange={chooseRoundtableDirectory}
+                  onOpenFile={openTerminalFile}
+                  onThreadsChange={mergeChatThreads}
+                  onSelectedThreadChange={setActiveChatThreadId}
+                  active={!settingsOpen}
+                  client={UI_PREVIEW && !isTauri() ? PREVIEW_ROUNDTABLE_CLIENT : nativeRoundtableClient}
+                />}
+                {!chatActive && selectedSession && <header className="desk-session-heading">
                   <ClockCounterClockwiseIcon size={24} aria-hidden="true" />
                   <div><h1>{sessionDisplayTitle(selectedSession)}</h1>
                     <p title={selectedSession.cwd}>{activeProjects.find(project => project.id === selectedSession.projectId)?.name ?? selectedSession.cwd} · {(selectedRuntime && RUNTIME_LABELS[selectedRuntime]) || selectedSession.providerName}</p>
                   </div>
                 </header>}
                 {anyLivePtySessions && (
-                  <div className="main-terminal-host" hidden={roundtableHome || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
+                  <div className="main-terminal-host" hidden={chatActive || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
                     <MemoMultiTerminal
+                      communicationMotion={!chatActive && !settingsOpen && appearance.communicationMotion === true}
                       sessions={sessions.filter(item => !sidebarTerminalIds.includes(item.id))}
                       selectedSessionId={selectedSessionId}
                       theme={theme}
@@ -2037,7 +2126,7 @@ export default function App() {
                     />
                   </div>
                 )}
-                {!roundtableHome && selectedSession &&
+                {!chatActive && selectedSession &&
                 (isReadOnlySession(selectedSession) || selectedSession.ptyId === null) ? (
                   <div className="session-placeholder">
                     <h2>{selectedSession.title}</h2>
@@ -2059,7 +2148,7 @@ export default function App() {
                       </pre>
                     )}
                   </div>
-                ) : !roundtableHome && !selectedSession &&
+                ) : !chatActive && !selectedSession &&
                   !tabHasWorkspaceTerminal ? (
                   <EmptyWorkspaceLauncher
                     key={workspace.activeTabId}

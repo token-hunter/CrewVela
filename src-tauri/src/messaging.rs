@@ -190,12 +190,26 @@ pub(crate) fn claim(mailbox: &Path, target: &str) -> Result<Option<QueuedMessage
     }))
 }
 
-pub(crate) fn submitted(mailbox: &Path, id: &str) -> Result<()> {
-    open(mailbox)?.execute(
-        "UPDATE messages SET stage='submitted' WHERE id=?1 AND stage='attempting'",
-        [id],
-    )?;
-    Ok(())
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommunicationDelivery {
+    pub(crate) id: String,
+    pub(crate) from_session_id: String,
+    pub(crate) to_session_id: String,
+}
+
+pub(crate) fn submitted(mailbox: &Path, id: &str) -> Result<Option<CommunicationDelivery>> {
+    Ok(open(mailbox)?
+        .query_row(
+            "UPDATE messages SET stage='submitted' WHERE id=?1 AND stage='attempting' RETURNING sender,target",
+            [id],
+            |row| Ok(CommunicationDelivery {
+                id: id.to_owned(),
+                from_session_id: row.get(0)?,
+                to_session_id: row.get(1)?,
+            }),
+        )
+        .optional()?)
 }
 pub(crate) fn status(mailbox: &Path, sender: &str, id: &str) -> Result<Value> {
     ensure!(mailbox.try_exists()?, "找不到这条消息的回执");

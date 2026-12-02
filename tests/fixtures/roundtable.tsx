@@ -153,6 +153,45 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
     case "roundtable_status": return ROUNDTABLE_AGENTS.map(agent => ({ agent, available: fixture.available.includes(agent) }));
     case "plugin:dialog|open": return fixture.directoryToPick;
     case "roundtable_diff": return openDiff;
+    case "roundtable_telemetry": {
+      const agent = String(payload.agent) as RoundtableAgent;
+      const threadId = payload.threadId ? String(payload.threadId) : null;
+      const hasRounds = !!threadId && threads.some(item => item.id === threadId && item.rounds.length > 0);
+      return {
+        agent,
+        context: hasRounds
+          ? {
+              usedTokens: 184_000,
+              maxTokens: 1_000_000,
+              usedPercent: 18.4,
+              cacheReadTokens: 152_000,
+              inputTokens: 19_000,
+              cacheWriteTokens: 8_000,
+              outputTokens: 5_000,
+              cacheHitPercent: 84.9,
+              model: agent === "codex" ? "gpt-5.4" : agent === "claude_code" ? "claude-sonnet-4-6" : "gemini-2.5-pro",
+            }
+          : null,
+        quota: agent === "codex"
+          ? {
+              providerLabel: "Codex 订阅",
+              plan: "Pro",
+              windows: [
+                { label: "5 小时", usedPercent: 0, remainingPercent: 100, resetsAt: "4小时后重置" },
+                { label: "每周", usedPercent: 10, remainingPercent: 90, resetsAt: "12月8日" },
+              ],
+              unavailableReason: null,
+            }
+          : {
+              providerLabel: agent === "claude_code" ? "Claude Code" : "Google Antigravity",
+              plan: null,
+              windows: [],
+              unavailableReason: agent === "claude_code"
+                ? "当前使用 Claude CLI 模式，暂无本地订阅额度接口"
+                : "Google Antigravity 暂未提供本地订阅额度接口",
+            },
+      };
+    }
     case "roundtable_send": {
       const request = payload.request as RoundtableRequest;
       const prior = threads.find(thread => thread.rounds.some(round => round.requestId === request.requestId));
@@ -284,8 +323,8 @@ if (params.has("app")) {
     theme: params.get("theme") === "dark" ? "dark" : "light", accent: "purple", background: "solid",
   }));
   if (!localStorage.getItem("crewvela-workspace-tabs")) {
-    const tabs = [{ id: "app-a", title: "销售报表工作区", directory: { name: "销售报表", path: exampleDirectory } }];
-    if (params.has("scope-race")) tabs.push({ id: "app-b", title: "新建项目工作区" } as typeof tabs[number]);
+    const tabs = [{ id: "app-a", title: "销售报表工作区", surface: "roundtable", directory: { name: "销售报表", path: exampleDirectory } }];
+    if (params.has("scope-race")) tabs.push({ id: "app-b", title: "新建项目工作区", surface: "roundtable" } as typeof tabs[number]);
     localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({ tabs, activeTabId: "app-a", assignments: {} }));
   }
   void import("../../src/main");

@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import App from "../../src/App";
-import type { SessionRecord } from "../../src/types";
+import type { CommunicationDelivery, SessionRecord } from "../../src/types";
 import { GENERAL_SETTINGS_PREVIEW } from "../../src/generalSettings";
 import "../../src/styles.css";
 import "../../src/styles/cowork.css";
@@ -118,6 +118,7 @@ const api = {
   calls, pending, rejectProviderDelete: true,
   runtimeStarts: [] as Array<{ command: string; sessionId: string }>,
   nativeLanguageUpdates: [] as unknown[],
+  communicationDeliveries: [] as CommunicationDelivery[],
   usages: {} as Record<string, unknown>,
   registerCallback(fn: (event: unknown) => void) { const id = ++nextCallbackId; callbacks.set(id, fn); return id; },
   unregisterCallback(id: number) { callbacks.delete(id); },
@@ -301,7 +302,7 @@ const api = {
     }
     if (command === "resume_session") { calls.push(String(args?.sessionId)); return new Promise<SessionRecord>((resolve, reject) => pending.push({ id: String(args?.sessionId), resolve, reject })); }
     if (["list_sessions", "session_snapshot"].includes(command)) return sessions;
-    if (command === "pty_poll_all") return { sessions, chunks: [] };
+    if (command === "pty_poll_all") return { sessions, chunks: [], communicationDeliveries: api.communicationDeliveries.splice(0) };
     if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
     if (command === "session_usages") return shuffledKeys(structuredClone(api.usages));
     if (command === "plugin:event|listen") {

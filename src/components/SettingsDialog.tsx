@@ -302,7 +302,7 @@ export function SettingsDialog({
     appearance: {
       eyebrow: "APPEARANCE",
       title: "外观",
-      description: "管理界面主题、背景、强调色与透明度。",
+      description: "",
       note: "",
     },
     notifications: {
@@ -462,41 +462,41 @@ export function SettingsDialog({
             {activeSection !== "skills" && activeSection !== "git" && activeSection !== "companionship" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
                 <div>
                   <h2 id="settings-title">{t(activeSection === "automation" && automationEditing ? automationEditing === "edit" ? "编辑定时任务" : "创建自动化" : sectionCopy.title)}</h2>
-                  {!(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
+                  {sectionCopy.description && !(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
                 </div>
               <div className="settings-heading-actions">
+                {(activeSection === "generalSettings" || activeSection === "appearance") && (
+                  <label className="general-interface-language" title={t("界面语言")}>
+                    <GlobeIcon size={14} className="general-interface-language-icon" aria-hidden="true" />
+                    <select
+                      aria-label={t("界面语言")}
+                      value={interfaceLanguage}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        if (value === "zh-CN" || value === "en") {
+                          setLanguageSaveFailed(!setInterfaceLanguage(value));
+                        }
+                      }}
+                    >
+                      <option value="zh-CN">{t("简体中文")}</option>
+                      <option value="en">English</option>
+                    </select>
+                    <CaretDownIcon size={12} className="general-interface-language-caret" aria-hidden="true" />
+                  </label>
+                )}
                 {activeSection === "generalSettings" && (
-                  <>
-                    <label className="general-interface-language" title={t("界面语言")}>
-                      <GlobeIcon size={14} className="general-interface-language-icon" aria-hidden="true" />
-                      <select
-                        aria-label={t("界面语言")}
-                        value={interfaceLanguage}
-                        onChange={(event) => {
-                          const value = event.currentTarget.value;
-                          if (value === "zh-CN" || value === "en") {
-                            setLanguageSaveFailed(!setInterfaceLanguage(value));
-                          }
-                        }}
-                      >
-                        <option value="zh-CN">{t("简体中文")}</option>
-                        <option value="en">English</option>
-                      </select>
-                      <CaretDownIcon size={12} className="general-interface-language-caret" aria-hidden="true" />
-                    </label>
-                    <SettingsStyleMenu
-                      label={t("常规页面模式")}
-                      value={resolveGeneralSettingsStyle(appearance)}
-                      options={[
-                        { id: "classic", label: "经典布局" },
-                        { id: "coffee", label: "防休眠咖啡桌" },
-                      ]}
-                      onChange={(style) =>
-                        onAppearanceChange((current) => ({ ...current, generalSettingsStyle: style }))
-                      }
-                      onOpenAppearanceSettings={() => setActiveSection("appearance")}
-                    />
-                  </>
+                  <SettingsStyleMenu
+                    label={t("常规页面模式")}
+                    value={resolveGeneralSettingsStyle(appearance)}
+                    options={[
+                      { id: "classic", label: "经典布局" },
+                      { id: "coffee", label: "防休眠咖啡桌" },
+                    ]}
+                    onChange={(style) =>
+                      onAppearanceChange((current) => ({ ...current, generalSettingsStyle: style }))
+                    }
+                    onOpenAppearanceSettings={() => setActiveSection("appearance")}
+                  />
                 )}
                 {activeSection === "worktrees" && (
                   <SettingsStyleMenu
@@ -598,7 +598,7 @@ export function SettingsDialog({
                   )}
               </div>
             </div>}
-            {activeSection === "generalSettings" && languageSaveFailed && (
+            {(activeSection === "generalSettings" || activeSection === "appearance") && languageSaveFailed && (
               <p className="general-interface-language-error" role="alert">
                 {t("无法保存界面语言，请检查本地存储。")}
               </p>

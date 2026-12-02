@@ -957,6 +957,22 @@ async fn roundtable_diff(
 }
 
 #[tauri::command]
+async fn roundtable_telemetry(
+    thread_id: Option<String>,
+    agent: roundtable::Agent,
+    force_refresh: Option<bool>,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::RoundtableTelemetry, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || {
+        manager
+            .telemetry(thread_id.as_deref(), agent, force_refresh.unwrap_or(false))
+            .map_err(to_err)
+    })
+    .await
+}
+
+#[tauri::command]
 fn workspace_media_path(
     app: AppHandle,
     root: String,
@@ -2643,6 +2659,7 @@ struct PollResult {
     chunks: std::collections::HashMap<u32, pty::PtyChunk>,
     sessions: Vec<SessionRecord>,
     working_cli_pty_ids: Vec<u32>,
+    communication_deliveries: Vec<messaging::CommunicationDelivery>,
 }
 
 fn mark_interactive_runtime_prompts(
@@ -2721,7 +2738,8 @@ fn pty_poll_all(
     action_queue.flush_pending_submits(&session_state, &pty_state);
     let sessions = session_state.list();
     let working_cli_pty_ids = session_state.working_cli_pty_ids(&sessions);
-    Ok(PollResult { chunks, sessions, working_cli_pty_ids })
+    let communication_deliveries = action_queue.take_communication_deliveries();
+    Ok(PollResult { chunks, sessions, working_cli_pty_ids, communication_deliveries })
 }
 
 #[tauri::command]
@@ -3018,6 +3036,7 @@ pub fn run() {
             roundtable_retry,
             roundtable_stop,
             roundtable_diff,
+            roundtable_telemetry,
             workspace_media_path,
             workspace_open_path,
             workspace_write_text,

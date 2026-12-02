@@ -100,6 +100,38 @@ export interface RoundtableDiff extends ChatTurnChanges {
   checks: (ChatTurnChanges["checks"][number] & { source?: "crewvela" })[];
 }
 
+export interface RoundtableQuotaWindow {
+  label: string;
+  usedPercent?: number | null;
+  remainingPercent?: number | null;
+  resetsAt?: string | null;
+}
+
+export interface RoundtableContextTelemetry {
+  usedTokens?: number | null;
+  maxTokens?: number | null;
+  usedPercent?: number | null;
+  cacheReadTokens: number;
+  inputTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  cacheHitPercent?: number | null;
+  model?: string | null;
+}
+
+export interface RoundtableQuotaTelemetry {
+  providerLabel: string;
+  plan?: string | null;
+  windows: RoundtableQuotaWindow[];
+  unavailableReason?: string | null;
+}
+
+export interface RoundtableTelemetry {
+  agent: RoundtableAgent;
+  context?: RoundtableContextTelemetry | null;
+  quota: RoundtableQuotaTelemetry;
+}
+
 export interface RoundtableClient {
   list(directory?: string): Promise<RoundtableSummary[]>;
   thread(threadId: string): Promise<RoundtableThread>;
@@ -115,6 +147,12 @@ export interface RoundtableClient {
   pickDirectory(defaultPath?: string): Promise<string | null>;
   modelOptions(agent: RoundtableAgent, model?: string): Promise<RoundtableModelOptions>;
   skills(agent: RoundtableAgent, directory?: string): Promise<RoundtableSkill[]>;
+  telemetry?(threadId: string | undefined, agent: RoundtableAgent, forceRefresh?: boolean): Promise<RoundtableTelemetry>;
+}
+
+export interface RoundtableAttachment {
+  path: string;
+  name: string;
 }
 
 export interface RoundtableDraft {
@@ -122,6 +160,7 @@ export interface RoundtableDraft {
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
   mode: RoundtableMode;
+  attachments?: RoundtableAttachment[];
   perAgent?: Partial<Record<RoundtableAgent, RoundtableAgentDraft>>;
   attempt?: { id: string; signature: string; draftSignature?: string };
 }
@@ -214,21 +253,28 @@ export function roundtableMessage(draft: RoundtableDraft, agents: readonly Round
       ...(config.skills?.length && { skills: config.skills.map(skill => skill.id) }),
     };
   }
+  const attachmentLines = draft.attachments?.length
+    ? draft.attachments.map(file => `- ${file.path}`).join("\n")
+    : "";
+  const text = attachmentLines
+    ? (draft.text.trim() ? `${draft.text.trimEnd()}\n\n附件文件：\n${attachmentLines}` : `请查看以下附件文件：\n${attachmentLines}`)
+    : draft.text;
   return {
-    text: draft.text,
+    text,
     ...(Object.keys(perAgent).length > 0 && { perAgent }),
   };
 }
 
 export function hasRoundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]): boolean {
-  return !!draft.text.trim() || (draft.mode === "collaborate" ? agents.slice(0, 1) : agents)
+  return !!draft.text.trim() || !!draft.attachments?.length || (draft.mode === "collaborate" ? agents.slice(0, 1) : agents)
     .every(agent => !!draft.perAgent?.[agent]?.skills?.length);
 }
 
 export function clearRoundtableSkills(draft: RoundtableDraft): RoundtableDraft {
-  if (!draft.perAgent) return draft;
-  const perAgent = Object.fromEntries(Object.entries(draft.perAgent).map(([agent, { skills, ...config }]) => [agent, config]));
-  return { ...draft, perAgent };
+  const withoutAttachments = draft.attachments ? { ...draft, attachments: undefined } : draft;
+  if (!withoutAttachments.perAgent) return withoutAttachments;
+  const perAgent = Object.fromEntries(Object.entries(withoutAttachments.perAgent).map(([agent, { skills, ...config }]) => [agent, config]));
+  return { ...withoutAttachments, perAgent };
 }
 
 export function roundtableTestMember(draft: RoundtableDraft, primary: RoundtableAgent): RoundtableAgent | undefined {
@@ -268,11 +314,16 @@ export function draftFromStored(value: unknown): RoundtableDraft {
       ...(skills.length && { skills: [{ id: skills[0].id, name: skills[0].name }] }),
     };
   }
+  const attachments = Array.isArray(draft.attachments)
+    ? draft.attachments.filter((item): item is RoundtableAttachment =>
+      typeof item?.path === "string" && !!item.path && typeof item?.name === "string" && !!item.name)
+    : [];
   return {
     text: typeof draft.text === "string" ? draft.text : "",
     primary: isAgent(draft.primary) ? draft.primary : null,
     members: Array.isArray(draft.members) ? [...new Set(draft.members.filter(isAgent))] : [],
     mode: draft.mode === "collaborate" ? "collaborate" : "reply",
+    ...(attachments.length > 0 && { attachments }),
     ...(Object.keys(perAgent).length > 0 && { perAgent }),
     ...(attempt && typeof attempt.id === "string" && typeof attempt.signature === "string" ? { attempt } : {}),
   };

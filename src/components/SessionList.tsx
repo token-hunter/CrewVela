@@ -8,6 +8,7 @@ import { CaretDoubleLeftIcon } from "@phosphor-icons/react/dist/csr/CaretDoubleL
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { CircleIcon } from "@phosphor-icons/react/dist/csr/Circle";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
@@ -34,6 +35,7 @@ import type {
 import { formatTokens } from "../format";
 import { AgentAvatar } from "./AgentAvatar";
 import { RUNTIME_LABELS } from "../runtimeLogos";
+import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSummary } from "../roundtableModel";
 import { loadSidebarPins, pinnedFirst, toggleSidebarPin, PINNED_PROJECTS_STORAGE_KEY, PINNED_SESSIONS_STORAGE_KEY } from "../sidebarPins";
 
 const FAVORITES_STORAGE_KEY = "crewvela-favorite-sessions";
@@ -83,6 +85,10 @@ interface Props {
   onDeleteProject?: (project: Project) => void;
   onArchiveProjectSessions?: (project: Project) => void;
   onCollapse?: () => void;
+  chatThreads?: RoundtableSummary[];
+  activeChatThreadId?: string | null;
+  chatActive?: boolean;
+  onSelectChatThread?: (thread: RoundtableSummary) => void;
 }
 
 function shortPath(path: string): string {
@@ -144,6 +150,10 @@ export function SessionList({
   onDeleteProject,
   onArchiveProjectSessions,
   onCollapse,
+  chatThreads = [],
+  activeChatThreadId = null,
+  chatActive = false,
+  onSelectChatThread,
 }: Props) {
   const t = useTranslation();
   const [filter, setFilter] = useState<SessionFilter>("running");
@@ -411,9 +421,18 @@ export function SessionList({
 
   // 仅 AI 会话视图按项目分组；终端视图没有项目归属，平铺即可。
   const groupByProject = projects.length > 0 && typeFilter !== "terminal";
+  const visibleChatThreads = useMemo(() => {
+    if (typeFilter === "terminal" || filter === "stopped" || filter === "favorites") return [];
+    return [...chatThreads].sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [chatThreads, filter, typeFilter]);
   const projectGroups = useMemo(() => {
     if (!groupByProject) return null;
     const knownProjectIds = new Set(projects.map((project) => project.id));
+    const projectIdByDir = new Map<string, string>();
+    for (const project of projects) {
+      const key = directoryKey(project.path);
+      if (key && !projectIdByDir.has(key)) projectIdByDir.set(key, project.id);
+    }
     const byProject = new Map<string, SessionRecord[]>();
     const ungrouped: SessionRecord[] = [];
     for (const session of visibleSessions) {
@@ -426,8 +445,20 @@ export function SessionList({
         ungrouped.push(session);
       }
     }
-    return { byProject, ungrouped };
-  }, [groupByProject, projects, visibleSessions]);
+    const chatsByProject = new Map<string, RoundtableSummary[]>();
+    const ungroupedChats: RoundtableSummary[] = [];
+    for (const thread of visibleChatThreads) {
+      const projectId = projectIdByDir.get(directoryKey(thread.directory));
+      if (projectId) {
+        const bucket = chatsByProject.get(projectId);
+        if (bucket) bucket.push(thread);
+        else chatsByProject.set(projectId, [thread]);
+      } else {
+        ungroupedChats.push(thread);
+      }
+    }
+    return { byProject, ungrouped, chatsByProject, ungroupedChats };
+  }, [groupByProject, projects, visibleSessions, visibleChatThreads]);
 
   const selectFilter = (nextFilter: SessionFilter) => {
     setFilter(nextFilter);
@@ -575,9 +606,35 @@ export function SessionList({
     );
   };
 
-  const renderProjectGroup = (project: Project, groupSessions: SessionRecord[]) => {
+  const renderChatItem = (thread: RoundtableSummary) => {
+    const active = chatActive && activeChatThreadId === thread.id;
+    return (
+      <div
+        key={`chat-${thread.id}`}
+        className={`session-item session-chat-item${active ? " active" : ""}`}
+        onClick={() => onSelectChatThread?.(thread)}
+      >
+        <div className="session-title-row">
+          <span className="session-kind-icon chat" aria-hidden="true">
+            <ChatCircleDotsIcon size={15} />
+          </span>
+          <span className="session-title">{thread.title}</span>
+        </div>
+        <div className="session-meta">
+          <span>{t("聊天")}</span>
+          <span>·</span>
+          <span>{ROUNDTABLE_LABELS[thread.primary]}</span>
+          <span>·</span>
+          <span title={thread.directory}>{shortPath(thread.directory)}</span>
+        </div>
+      </div>
+    );
+  };
+
+  const renderProjectGroup = (project: Project, groupSessions: SessionRecord[], groupChats: RoundtableSummary[]) => {
     const collapsed = collapsedProjects.has(project.id);
     const service = projectServiceAction?.(project);
+    const totalCount = groupSessions.length + groupChats.length;
     return (
       <div className="session-project-group" key={project.id}>
         <div className="session-project-head">
@@ -607,7 +664,7 @@ export function SessionList({
             onClick={() => onOpenProject(project)}>{project.name}</button> :
             <span className="session-project-name" title={project.path}>{project.name}</span>}
           {pinnedProjects.has(project.id) && <PushPinIcon className="session-pin-mark" size={12} weight="fill" aria-label={t("已置顶项目")} />}
-          <span className="section-count">{groupSessions.length}</span>
+          <span className="section-count">{totalCount}</span>
           <button type="button" className="desk-project-tools"
             aria-label={`${t("项目操作")} · ${project.name}`} aria-expanded={projectActionsId === project.id}
             onClick={() => setProjectActionsId(current => current === project.id ? null : project.id)}>
@@ -676,8 +733,9 @@ export function SessionList({
             )}
           </div>
         )}
+        {!collapsed && groupChats.map(renderChatItem)}
         {!collapsed && groupSessions.map(renderSessionItem)}
-        {!collapsed && groupSessions.length === 0 && (
+        {!collapsed && totalCount === 0 && (
           <div className="session-project-empty">{t("暂无会话，点 + 在项目下新建")}</div>
         )}
       </div>
@@ -903,7 +961,7 @@ export function SessionList({
 
       <div className="session-list">
         {pinSaveError && <p className="session-pin-error" role="alert">{pinSaveError}</p>}
-        {visibleSessions.length === 0 && projects.length === 0 && (
+        {visibleSessions.length === 0 && visibleChatThreads.length === 0 && projects.length === 0 && (
           <div className="session-empty">
             {filter === "favorites" ? "暂无收藏会话" : "暂无会话"}
           </div>
@@ -912,20 +970,25 @@ export function SessionList({
           <>
             {orderedProjects.map((project) => {
               const groupSessions = projectGroups.byProject.get(project.id) ?? [];
-              return renderProjectGroup(project, groupSessions);
+              const groupChats = projectGroups.chatsByProject.get(project.id) ?? [];
+              return renderProjectGroup(project, groupSessions, groupChats);
             })}
-            {projectGroups.ungrouped.length > 0 && (
+            {(projectGroups.ungrouped.length > 0 || projectGroups.ungroupedChats.length > 0) && (
               <div className="session-project-group">
                 <div className="session-project-head session-project-head-plain">
                   <span className="session-project-name">{t("未分组")}</span>
-                  <span className="section-count">{projectGroups.ungrouped.length}</span>
+                  <span className="section-count">{projectGroups.ungrouped.length + projectGroups.ungroupedChats.length}</span>
                 </div>
+                {projectGroups.ungroupedChats.map(renderChatItem)}
                 {projectGroups.ungrouped.map(renderSessionItem)}
               </div>
             )}
           </>
         ) : (
-          visibleSessions.map(renderSessionItem)
+          <>
+            {visibleChatThreads.map(renderChatItem)}
+            {visibleSessions.map(renderSessionItem)}
+          </>
         )}
       </div>
     </section>

@@ -16,6 +16,9 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "设置分类" });
   await nav.getByRole("button", { name: "外观", exact: true }).click();
+  assert.equal(await page.locator(".appearance-theme-grid button").count(), 6);
+  assert.equal(await page.getByText("管理界面主题、背景、强调色与透明度。", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /更多主题|收起其他主题/ }).count(), 0);
   const palettes = {};
   for (const [id, label] of [["light", "浅色"], ["sand", "暖沙"], ["dark", "深色"], ["ocean", "暖夜黑"], ["purple", "石墨黑"], ["aurora", "暖瓷白"]]) {
     const option = page.getByRole("button", { name: label, exact: true });
@@ -76,6 +79,16 @@ try {
   assert.equal(await page.locator(".settings-native").evaluate(el => getComputedStyle(el).backgroundColor), palettes.sand.canvas);
   assert.deepEqual(errors, []);
   writeFileSync(`${output}/palettes.json`, JSON.stringify(palettes, null, 2));
+  await nav.getByRole("button", { name: "外观", exact: true }).click();
+  await page.getByRole("combobox", { name: "界面语言" }).selectOption("en");
+  await page.getByRole("heading", { name: "Appearance", exact: true }).waitFor();
+  await page.getByText("Session communication animations", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings categories" }).getByRole("button", { name: "Appearance", exact: true }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Interface language" }).inputValue(), "en");
+  await page.getByRole("combobox", { name: "Interface language" }).selectOption("zh-CN");
+  await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
   console.log("PASS: six actual App theme choices, canvas/navigation/inputs, fixed geometry, menu switching and reload persistence");
   await context.close();
 } finally { await browser.close(); }

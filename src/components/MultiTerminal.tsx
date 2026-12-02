@@ -1,6 +1,7 @@
 import { sessionDisplayTitle, sessionDisplayProvider } from "../sessionCapabilities";
 import { useEffect, useState } from "react";
 import { usePtyPolling } from "../ptyPolling";
+import { TerminalCommunicationMotion } from "./TerminalCommunicationMotion";
 import { TerminalPane } from "./TerminalPane";
 import type { AppTheme, SessionRecord } from "../types";
 import { isPtySession } from "../sessionCapabilities";
@@ -12,6 +13,7 @@ interface Props {
   selectedSessionId: string | null;
   theme: AppTheme;
   terminalTransparent?: boolean;
+  communicationMotion?: boolean;
   preview?: boolean;
   /** 非当前页签的会话：保持挂载（保住 xterm 缓冲与轮询），仅视觉上隐藏 */
   hiddenSessionIds?: ReadonlySet<string>;
@@ -33,6 +35,7 @@ export function MultiTerminal({
   selectedSessionId,
   theme,
   terminalTransparent = false,
+  communicationMotion = false,
   preview = false,
   hiddenSessionIds,
   onHandoff,
@@ -91,8 +94,13 @@ export function MultiTerminal({
     : slotIds.length;
   const cols = selectedSessionId === null ? gridCols(visibleCount) : 1;
 
+  const showMotion = communicationMotion && selectedSessionId === null && visibleCount > 1 && !draggedId;
+  const motionLayout = showMotion ? JSON.stringify(slotIds.map(id => [
+    id, hiddenSessionIds?.has(id), sessions.find(session => session.id === id)?.ptyId,
+  ])) : undefined;
+
   return (
-    <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+    <div className={`grid${showMotion ? " terminal-communication-grid" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
       {slotIds.map((id) => {
         const session = sessions.find((item) => item.id === id);
         const hidden =
@@ -108,6 +116,7 @@ export function MultiTerminal({
           <TerminalPane
             key={`${session.id}:${session.ptyId}`}
             sessionId={session.ptyId}
+            communicationSessionId={showMotion && interactiveCli && !hidden ? session.id : undefined}
             title={sessionDisplayTitle(session)}
             providerName={sessionDisplayProvider(session)}
             kind={session.kind}
@@ -145,6 +154,7 @@ export function MultiTerminal({
           />
         );
       })}
+      {showMotion && <TerminalCommunicationMotion key={motionLayout} />}
     </div>
   );
 }

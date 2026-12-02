@@ -74,7 +74,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   privacy: () => <LockIcon size={17} />,
 };
 
-interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject" | "onManageProjects" | "projectResumeIds" | "onContinueProject" | "projectServiceAction"> {
+interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject" | "onManageProjects" | "projectResumeIds" | "onContinueProject" | "projectServiceAction" | "chatThreads" | "activeChatThreadId" | "chatActive" | "onSelectChatThread"> {
   workspaceId: string;
   workspaceName: string;
   sessions: SessionRecord[];
@@ -397,6 +397,10 @@ export function AppSidebar(props: Props) {
           onDeleteProject={props.onDeleteProject}
           onArchiveProjectSessions={props.onArchiveProjectSessions}
           onAddProject={props.onAddProject}
+          chatThreads={props.chatThreads}
+          activeChatThreadId={props.activeChatThreadId}
+          chatActive={props.chatActive}
+          onSelectChatThread={props.onSelectChatThread}
         />
       </div>
 

@@ -88,14 +88,6 @@
   color: var(--text-dim);
 }
 .desk-session-heading :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.appearance-settings-panel .desk-theme-toggle {
-  align-self: start;
-  justify-self: start;
-  color: var(--text-dim);
-  padding: 4px 10px;
-  background: transparent;
-  font: inherit;
-}
 .appearance-settings-panel .desk-font-row {
   display: flex;
   align-items: center;

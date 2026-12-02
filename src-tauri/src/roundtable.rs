@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chat_turn_changes::{TurnChanges, TurnCheck, WorktreeSnapshot};
-use crate::roundtable_runtime::{self, NativeTurnNotStarted, TestCommand, TurnMode, TurnOutput};
+use crate::roundtable_runtime::{
+    self, NativeTurnNotStarted, TestCommand, TurnMode, TurnOutput, TurnUsage,
+};
 use crate::runtime::models::Selection;
 use crate::runtime::{external_command_path, AgentRuntimeKind};
 use crate::runtime_admission::RuntimeAdmission;
@@ -120,6 +122,8 @@ struct Step {
     project_test: Option<TurnCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handoff_context: Option<HandoffContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    usage: Option<TurnUsage>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_turn_not_started: bool,
 }
@@ -137,6 +141,7 @@ impl Step {
             changes_note: None,
             project_test: None,
             handoff_context: None,
+            usage: None,
             native_turn_not_started: false,
         }
     }
@@ -215,6 +220,46 @@ pub(crate) struct RoundEvidence {
     changes: TurnChanges,
     #[serde(default)]
     root: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoundtableQuotaWindow {
+    pub label: String,
+    pub used_percent: Option<f64>,
+    pub remaining_percent: Option<f64>,
+    pub resets_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoundtableContextTelemetry {
+    pub used_tokens: Option<u64>,
+    pub max_tokens: Option<u64>,
+    pub used_percent: Option<f64>,
+    pub cache_read_tokens: u64,
+    pub input_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_hit_percent: Option<f64>,
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoundtableQuotaTelemetry {
+    pub provider_label: String,
+    pub plan: Option<String>,
+    pub windows: Vec<RoundtableQuotaWindow>,
+    pub unavailable_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoundtableTelemetry {
+    pub agent: Agent,
+    pub context: Option<RoundtableContextTelemetry>,
+    pub quota: RoundtableQuotaTelemetry,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -865,6 +910,29 @@ impl RoundtableManager {
         read_step_evidence(&inner.connection, thread_id, round, step)
     }
 
+    pub(crate) fn telemetry(
+        &self,
+        thread_id: Option<&str>,
+        agent: Agent,
+        force_refresh: bool,
+    ) -> Result<RoundtableTelemetry> {
+        let context = if let Some(id) = thread_id {
+            let inner = self.lock()?;
+            match read_thread(&inner.connection, id) {
+                Ok(stored) => latest_context_telemetry(&stored.data, agent),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let quota = agent_quota_telemetry(agent, force_refresh);
+        Ok(RoundtableTelemetry {
+            agent,
+            context,
+            quota,
+        })
+    }
+
     fn existing_request(
         &self,
         connection: &Connection,
@@ -1416,6 +1484,7 @@ impl RoundtableManager {
             Ok(output) => {
                 step.status = Status::Completed;
                 step.text = Some(output.text);
+                step.usage = output.usage;
                 native = output.native_session_id.map(|id| {
                     (
                         step.agent,
@@ -1607,6 +1676,149 @@ fn finish_evidence(
     };
     let show = !changes.files.is_empty() || !changes.checks.is_empty() || changes.limited;
     (show.then_some(changes), note)
+}
+
+fn round_one_decimal(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+fn latest_context_telemetry(thread: &Thread, agent: Agent) -> Option<RoundtableContextTelemetry> {
+    let (round, usage) = thread.rounds.iter().rev().find_map(|round| {
+        round
+            .steps
+            .iter()
+            .rev()
+            .find(|step| step.agent == agent && step.usage.is_some())
+            .and_then(|step| step.usage.as_ref().map(|usage| (round, usage)))
+    })?;
+    let used_tokens = usage.context_tokens();
+    let model = usage
+        .model
+        .clone()
+        .or_else(|| round.per_agent.get(&agent).and_then(|opt| opt.model.clone()));
+    let max_tokens = usage
+        .context_window
+        .or_else(|| model.as_deref().and_then(roundtable_runtime::known_context_window));
+    let used_percent = max_tokens
+        .filter(|&max| max > 0)
+        .map(|max| round_one_decimal((used_tokens as f64 / max as f64 * 100.0).clamp(0.0, 100.0)));
+    let cache_hit_percent = (used_tokens > 0)
+        .then(|| round_one_decimal((usage.cache_read_tokens as f64 / used_tokens as f64 * 100.0).clamp(0.0, 100.0)));
+    Some(RoundtableContextTelemetry {
+        used_tokens: Some(used_tokens),
+        max_tokens,
+        used_percent,
+        cache_read_tokens: usage.cache_read_tokens,
+        input_tokens: usage.input_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
+        output_tokens: usage.output_tokens,
+        cache_hit_percent,
+        model,
+    })
+}
+
+fn cached_codex_quota(force_refresh: bool) -> RoundtableQuotaTelemetry {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Mutex<Option<(Instant, RoundtableQuotaTelemetry)>>> = OnceLock::new();
+    const TTL: Duration = Duration::from_secs(60);
+
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if !force_refresh {
+        if let Ok(guard) = lock.lock() {
+            if let Some((fetched_at, snapshot)) = guard.as_ref() {
+                if fetched_at.elapsed() < TTL {
+                    return snapshot.clone();
+                }
+            }
+        }
+    }
+
+    let snapshot = match crate::codex_accounts::list() {
+        Ok(data) if !data.installed => RoundtableQuotaTelemetry {
+            provider_label: "Codex 订阅".into(),
+            plan: None,
+            windows: Vec::new(),
+            unavailable_reason: Some("未安装 cid（codex-id），暂无法读取 Codex 订阅额度".into()),
+        },
+        Ok(data) => {
+            let active = data
+                .accounts
+                .iter()
+                .find(|item| item.current)
+                .or_else(|| data.accounts.first());
+            let Some(account) = active else {
+                return RoundtableQuotaTelemetry {
+                    provider_label: "Codex 订阅".into(),
+                    plan: None,
+                    windows: Vec::new(),
+                    unavailable_reason: Some("未检测到已登录的 Codex 订阅账号".into()),
+                };
+            };
+            let mut windows = Vec::new();
+            if let Some(used) = account.next_used_percent {
+                let clamped = round_one_decimal(used.clamp(0.0, 100.0));
+                windows.push(RoundtableQuotaWindow {
+                    label: "5 小时".into(),
+                    used_percent: Some(clamped),
+                    remaining_percent: Some(round_one_decimal((100.0 - clamped).clamp(0.0, 100.0))),
+                    resets_at: account.next_reset.clone(),
+                });
+            }
+            if let Some(used) = account.total_used_percent {
+                let clamped = round_one_decimal(used.clamp(0.0, 100.0));
+                windows.push(RoundtableQuotaWindow {
+                    label: "每周".into(),
+                    used_percent: Some(clamped),
+                    remaining_percent: Some(round_one_decimal((100.0 - clamped).clamp(0.0, 100.0))),
+                    resets_at: account.total_reset.clone(),
+                });
+            }
+            let unavailable_reason = if windows.is_empty() {
+                account
+                    .refresh_error
+                    .clone()
+                    .or_else(|| account.local_status.clone())
+                    .or_else(|| Some("当前 Codex 账号未返回订阅额度窗口".into()))
+            } else {
+                None
+            };
+            RoundtableQuotaTelemetry {
+                provider_label: "Codex 订阅".into(),
+                plan: account.plan.clone(),
+                windows,
+                unavailable_reason,
+            }
+        }
+        Err(error) => RoundtableQuotaTelemetry {
+            provider_label: "Codex 订阅".into(),
+            plan: None,
+            windows: Vec::new(),
+            unavailable_reason: Some(format!("读取 Codex 额度失败：{error}")),
+        },
+    };
+
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), snapshot.clone()));
+    }
+    snapshot
+}
+
+fn agent_quota_telemetry(agent: Agent, force_refresh: bool) -> RoundtableQuotaTelemetry {
+    match agent {
+        Agent::Codex => cached_codex_quota(force_refresh),
+        Agent::ClaudeCode => RoundtableQuotaTelemetry {
+            provider_label: "Claude Code".into(),
+            plan: None,
+            windows: Vec::new(),
+            unavailable_reason: Some("当前使用 Claude CLI 模式，暂无本地订阅额度接口".into()),
+        },
+        Agent::Antigravity => RoundtableQuotaTelemetry {
+            provider_label: "Google Antigravity".into(),
+            plan: None,
+            windows: Vec::new(),
+            unavailable_reason: Some("Google Antigravity 暂未提供本地订阅额度接口".into()),
+        },
+    }
 }
 
 #[cfg(test)]

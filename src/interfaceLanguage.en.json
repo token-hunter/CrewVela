@@ -1,4 +1,6 @@
 {
+  "两个 Agent 终端同屏通信时，用强调色连线显示消息方向。": "Show the direction of messages between agents with an accent-colored line.",
+  "会话通信动效": "Session communication animations",
   "、": ", ",
   "正在停止": "Stopping",
   "审批请求": "Approval request",

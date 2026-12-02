@@ -149,11 +149,40 @@ impl TestCommand {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TurnUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl TurnUsage {
+    pub(crate) fn context_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
+    }
+
+    fn is_non_empty(&self) -> bool {
+        self.input_tokens > 0
+            || self.output_tokens > 0
+            || self.cache_read_tokens > 0
+            || self.cache_write_tokens > 0
+    }
+}
+
 pub(crate) struct TurnOutput {
     pub text: String,
     pub native_session_id: Option<String>,
     pub checks: Vec<TurnCheck>,
     pub permissions_limited: bool,
+    pub usage: Option<TurnUsage>,
 }
 
 fn supported(kind: AgentRuntimeKind) -> Result<()> {
@@ -632,6 +661,9 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
     let mut permissions_limited = false;
     let mut codex_sandbox_error = None;
     let mut codex_file_write_failed = false;
+    let mut usage: Option<TurnUsage> = None;
+    let mut reported_model: Option<String> = None;
+    let mut reported_context_window: Option<u64> = None;
     for event in frames(&output.stdout) {
         match kind {
             AgentRuntimeKind::ClaudeCode if event["type"] == "result" => {
@@ -644,8 +676,29 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                     .is_some_and(|denials| !denials.is_empty());
                 native_id = session_id(&event["session_id"]);
                 result = event["result"].as_str().map(str::to_owned);
+                if let Some((model, window)) = claude_model_window(&event["modelUsage"]) {
+                    if reported_model.is_none() {
+                        reported_model = model;
+                    }
+                    if window.is_some() {
+                        reported_context_window = window;
+                    }
+                }
+                if usage.is_none() {
+                    if let Some(parsed) = parse_claude_usage(&event["usage"]) {
+                        usage = Some(parsed);
+                    }
+                }
             }
             AgentRuntimeKind::ClaudeCode if event["type"] == "assistant" => {
+                if let Some(model) = event["message"]["model"].as_str() {
+                    if !model.trim().is_empty() {
+                        reported_model = Some(model.trim().to_owned());
+                    }
+                }
+                if let Some(parsed) = parse_claude_usage(&event["message"]["usage"]) {
+                    usage = Some(parsed);
+                }
                 if let Some(blocks) = event["message"]["content"].as_array() {
                     for tool in blocks.iter().filter(|tool| {
                         tool["type"] == "tool_use"
@@ -682,7 +735,14 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                 }
             }
             AgentRuntimeKind::Codex => match event["type"].as_str() {
-                Some("thread.started") => native_id = session_id(&event["thread_id"]),
+                Some("thread.started") => {
+                    native_id = session_id(&event["thread_id"]);
+                    if let Some(model) = event["model"].as_str() {
+                        if !model.trim().is_empty() {
+                            reported_model = Some(model.trim().to_owned());
+                        }
+                    }
+                }
                 Some("item.completed") if event["item"]["type"] == "agent_message" => {
                     result = event["item"]["text"].as_str().map(str::to_owned);
                 }
@@ -708,7 +768,23 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                 Some("item.completed") if event["item"]["type"] == "file_change" => {
                     codex_file_write_failed = event["item"]["status"] == "failed";
                 }
-                Some("turn.completed") => finished = true,
+                Some("turn.completed") => {
+                    finished = true;
+                    if let Some(parsed) = parse_codex_usage(&event["usage"]) {
+                        usage = Some(parsed);
+                    }
+                    if let Some(window) = event["context_window"]
+                        .as_u64()
+                        .or_else(|| event["usage"]["context_window"].as_u64())
+                    {
+                        reported_context_window = Some(window);
+                    }
+                    if let Some(model) = event["model"].as_str() {
+                        if !model.trim().is_empty() {
+                            reported_model = Some(model.trim().to_owned());
+                        }
+                    }
+                }
                 Some("turn.failed") => failed = true,
                 _ => {}
             },
@@ -722,6 +798,16 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                     .is_some_and(|denials| !denials.is_empty());
                 native_id = session_id(&frame["conversation_id"]);
                 result = frame["response"].as_str().map(str::to_owned);
+                if let Some(model) = frame["model"].as_str() {
+                    if !model.trim().is_empty() {
+                        reported_model = Some(model.trim().to_owned());
+                    }
+                }
+                if let Some(parsed) = parse_generic_usage(&frame["usage"])
+                    .or_else(|| parse_generic_usage(&event["usage"]))
+                {
+                    usage = Some(parsed);
+                }
             }
             AgentRuntimeKind::Antigravity if event["event"] == "step_update" => {
                 let update = &event["step_update"];
@@ -782,12 +868,88 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
         .filter(|text| !text.is_empty())
         .context("运行时完成后未返回可显示的答复")?;
     ensure!(native_id.is_some(), "运行时未返回可用于继续对话的会话 ID");
+    let usage = usage.map(|mut parsed| {
+        if parsed.model.is_none() {
+            parsed.model = reported_model.clone();
+        }
+        if parsed.context_window.is_none() {
+            parsed.context_window = reported_context_window
+                .or_else(|| parsed.model.as_deref().and_then(known_context_window));
+        }
+        parsed
+    });
     Ok(TurnOutput {
         text,
         native_session_id: native_id,
         checks: test_checks(checks.into_iter()),
         permissions_limited,
+        usage,
     })
+}
+
+fn parse_claude_usage(usage: &Value) -> Option<TurnUsage> {
+    if !usage.is_object() {
+        return None;
+    }
+    let parsed = TurnUsage {
+        input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+        cache_read_tokens: usage["cache_read_input_tokens"].as_u64().unwrap_or(0),
+        cache_write_tokens: usage["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        context_window: usage["context_window"].as_u64(),
+        model: None,
+    };
+    parsed.is_non_empty().then_some(parsed)
+}
+
+fn claude_model_window(model_usage: &Value) -> Option<(Option<String>, Option<u64>)> {
+    let entries = model_usage.as_object()?;
+    let (model, info) = entries.iter().next()?;
+    let window = info["contextWindow"]
+        .as_u64()
+        .or_else(|| info["context_window"].as_u64());
+    Some((Some(model.clone()), window))
+}
+
+fn parse_codex_usage(usage: &Value) -> Option<TurnUsage> {
+    if !usage.is_object() {
+        return None;
+    }
+    let total_input = usage["input_tokens"].as_u64().unwrap_or(0);
+    let cached = usage["cached_input_tokens"]
+        .as_u64()
+        .or_else(|| usage["cache_read_input_tokens"].as_u64())
+        .unwrap_or(0);
+    let parsed = TurnUsage {
+        input_tokens: total_input.saturating_sub(cached),
+        output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+        cache_read_tokens: cached,
+        cache_write_tokens: usage["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        context_window: usage["context_window"].as_u64(),
+        model: None,
+    };
+    parsed.is_non_empty().then_some(parsed)
+}
+
+fn parse_generic_usage(usage: &Value) -> Option<TurnUsage> {
+    parse_claude_usage(usage).or_else(|| parse_codex_usage(usage))
+}
+
+pub(crate) fn known_context_window(model: &str) -> Option<u64> {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("gpt-5") || lower.contains("gemini-2.5") || lower.contains("gemini-3") {
+        Some(1_000_000)
+    } else if lower.contains("claude-") {
+        if lower.contains("1m") {
+            Some(1_000_000)
+        } else {
+            Some(200_000)
+        }
+    } else if lower.contains("o3") || lower.contains("o4") || lower.contains("codex") {
+        Some(200_000)
+    } else {
+        None
+    }
 }
 
 fn session_id(value: &Value) -> Option<String> {

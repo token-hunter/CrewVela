@@ -1,5 +1,5 @@
 import { useTranslation } from "../useInterfaceLanguage";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { type Dispatch, type SetStateAction } from "react";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { Switch } from "./ui/Switch";
 import { SettingsSection } from "./ui/SettingsSection";
@@ -428,11 +428,6 @@ function StartStylePreview({ style }: { style: RightSidebarStartStyle }) {
 }
 
 export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFont }: Props) {
-  const [moreThemes, setMoreThemes] = useState(false);
-  const primaryThemes: AppearanceTheme[] = ["light", "aurora", "dark"];
-  const choices = moreThemes || !primaryThemes.includes(appearance.theme)
-    ? THEME_OPTIONS
-    : primaryThemes.map(id => THEME_OPTIONS.find(option => option.id === id)!);
   const t = useTranslation();
   const selectTheme = (theme: AppearanceTheme) => {
     onChange((current) => ({ ...current, theme, followSystem: false }));
@@ -585,7 +580,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
     <div className="appearance-settings-panel">
       <SettingsSection className="appearance-settings-section appearance-theme-section" title={t("主题")} description={t("选择深色或浅色界面调色板，切换后立即应用至全局工作区。")}>
         <div className="appearance-theme-grid">
-          {choices.map((option) => {
+          {THEME_OPTIONS.map((option) => {
             const selected =
               !appearance.followSystem && appearance.theme === option.id;
             return (
@@ -625,10 +620,6 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
         </div>
       </SettingsSection>
 
-      {primaryThemes.includes(appearance.theme) && <button type="button" className="desk-theme-toggle"
-        aria-expanded={moreThemes} onClick={() => setMoreThemes(current => !current)}>
-        {t(moreThemes ? "收起其他主题" : "更多主题")}
-      </button>}
       {onOpenTerminalFont && <button type="button" className="desk-font-row" onClick={onOpenTerminalFont}>
         <strong>{t("终端字体")}</strong><span>{t("调整字体和字号")} →</span>
       </button>}
@@ -698,6 +689,20 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
         </SettingsSection>
       </div>
 
+
+      <section className="appearance-settings-section">
+        <Switch
+          className="appearance-terminal-toggle appearance-communication-motion"
+          checked={appearance.communicationMotion === true}
+          onChange={(checked) => onChange((current) => ({ ...current, communicationMotion: checked }))}
+          childrenPosition="before"
+        >
+          <span>
+            <strong>{t("会话通信动效")}</strong>
+            <small>{t("两个 Agent 终端同屏通信时，用强调色连线显示消息方向。")}</small>
+          </span>
+        </Switch>
+      </section>
 
       <section className="appearance-settings-section appearance-terminal-section">
         <Switch

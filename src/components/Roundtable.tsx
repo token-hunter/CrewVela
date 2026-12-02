@@ -27,6 +27,9 @@ export interface RoundtableProps {
   onProjectChange?: (project: SessionDirectory) => void;
   onOpenFile?: RoundtableOpenFile;
   onHistory?: () => void;
+  embedded?: boolean;
+  onThreadsChange?: (threads: RoundtableSummary[]) => void;
+  onSelectedThreadChange?: (threadId: string | null) => void;
   active?: boolean;
   client?: RoundtableClient;
 }
@@ -41,7 +44,8 @@ function editableDraftSignature(draft: RoundtableDraft) {
       ? [[agent, selected.model, selected.reasoning, selected.skills?.map(skill => skill.id) ?? []]]
       : [];
   });
-  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(config.length ? [config] : [])]);
+  const files = draft.attachments?.map(file => file.path) ?? [];
+  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(files.length ? [files] : []), ...(config.length ? [config] : [])]);
 }
 
 function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
@@ -49,7 +53,7 @@ function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
 }
 
 function hasDraftContent(draft: RoundtableDraft | undefined) {
-  return !!draft?.text.trim() || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
+  return !!draft?.text.trim() || !!draft?.attachments?.length || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
 }
 
 function retryingDraft(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">) {
@@ -133,7 +137,8 @@ type WorkspaceProps = RoundtableProps & {
 };
 
 function RoundtableWorkspace({
-  scope, project, directoryNotice, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory, active = true,
+  scope, project, directoryNotice, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
+  embedded = false, onThreadsChange, onSelectedThreadChange, active = true,
   client = nativeRoundtableClient,
 }: WorkspaceProps) {
   const t = useRoundtableText();
@@ -142,6 +147,10 @@ function RoundtableWorkspace({
   const liveRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const onThreadsChangeRef = useRef(onThreadsChange);
+  onThreadsChangeRef.current = onThreadsChange;
+  const onSelectedThreadChangeRef = useRef(onSelectedThreadChange);
+  onSelectedThreadChangeRef.current = onSelectedThreadChange;
   useEffect(() => {
     liveRef.current = true;
     return () => { liveRef.current = false; };
@@ -205,14 +214,26 @@ function RoundtableWorkspace({
       if (workspaceStore.snapshot().busy) return;
       selectThread(null);
     };
+    const selectConversation = (event: Event) => {
+      if (workspaceStore.snapshot().busy) return;
+      const detail = (event as CustomEvent<{ threadId?: string | null }>).detail;
+      selectThread(detail?.threadId ?? null);
+    };
     window.addEventListener("crewvela-roundtable-history", showHistory);
     window.addEventListener("crewvela-roundtable-new", newConversation);
+    window.addEventListener("crewvela-roundtable-select", selectConversation);
     return () => {
       window.removeEventListener("crewvela-roundtable-history", showHistory);
       window.removeEventListener("crewvela-roundtable-new", newConversation);
+      window.removeEventListener("crewvela-roundtable-select", selectConversation);
       window.cancelAnimationFrame(focusRequest.current ?? 0);
     };
   }, [active, workspaceStore]);
+
+  useEffect(() => {
+    if (!active) return;
+    onSelectedThreadChangeRef.current?.(selected ?? null);
+  }, [active, selected]);
 
   useEffect(() => {
     if (!active) return;
@@ -232,6 +253,7 @@ function RoundtableWorkspace({
     client.list(project?.path).then(list => {
       if (!live || requestedVersion !== workspaceStore.snapshot().version) return;
       setThreads(list);
+      onThreadsChangeRef.current?.(list);
       const lastView = workspaceStore.snapshot().view;
       if (project?.path && list.length > 0 && lastView.selected === undefined && !hasDraftContent(lastView.drafts[newDraftKey])) {
         setSavedView(value => ({ ...value, selected: list[0].id }));
@@ -418,8 +440,8 @@ function RoundtableWorkspace({
   const title = current?.title ?? threads?.find(item => item.id === selected)?.title ?? t("圆桌对话");
   const projectName = project?.name ?? (directory ? roundtableTitle(directory) : null);
   const showEmpty = !selected && !loadError;
-  return <section className="roundtable" aria-label={t("圆桌对话")} data-evidence={!!evidence} hidden={!active}>
-    <header className="roundtable-header">
+  return <section className="roundtable" aria-label={t("圆桌对话")} data-embedded={embedded ? "true" : undefined} data-evidence={!!evidence} hidden={!active}>
+    {!embedded && <header className="roundtable-header">
       <div className="roundtable-navigation">
         <button type="button" className="roundtable-icon-button roundtable-new-button" title={t("新对话")} aria-label={t("新对话")}
           disabled={busy} onClick={() => selectThread(null)}><Plus size={19} /></button>
@@ -449,10 +471,10 @@ function RoundtableWorkspace({
       </div>
       {onHistory && <button type="button" className="roundtable-icon-button roundtable-terminal-button"
         title={t("查看旧会话")} aria-label={t("查看旧会话")} onClick={onHistory}><TerminalWindow size={20} /></button>}
-    </header>
+    </header>}
     <div className="roundtable-main">
       <div className="roundtable-conversation">
-        <div className="roundtable-participants" aria-label={t("参与成员")}>
+        {!embedded && <div className="roundtable-participants" aria-label={t("参与成员")}>
           {[...participants].map(agent => <span key={agent} data-unavailable={agentStatus[agent]?.available === false || undefined}
             title={agentStatus[agent]?.detail ?? undefined}>
             <RoundtableAgentMark agent={agent} />{ROUNDTABLE_LABELS[agent]}
@@ -462,7 +484,7 @@ function RoundtableWorkspace({
           </button>
           {agentStatusError && <button type="button" className="roundtable-icon-button" title={t("运行时状态暂时无法读取")}
             aria-label={t("刷新运行时状态")} onClick={() => setProbe(value => value + 1)}><ArrowsClockwise size={17} /></button>}
-        </div>
+        </div>}
         <div ref={viewport} className="roundtable-transcript" onScroll={event => {
           const node = event.currentTarget;
           followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 65;
@@ -474,17 +496,31 @@ function RoundtableWorkspace({
             </div>}
             {selected && !current && !loadError && <p className="roundtable-message-muted" role="status">{t("加载中…")}</p>}
             {showEmpty && <div className="roundtable-empty">
-              <ChatCircleText size={38} weight="duotone" />
+              <ChatCircleText size={28} weight="duotone" />
               <h2>{t("说说你想做什么")}</h2>
               <p>{t("从一位 Agent 开始，随时邀请其他成员。")}</p>
             </div>}
             {current && <RoundtableTimeline t={t} thread={current} evidence={evidence} busy={busy}
               onDiff={selection => setSavedView(value => ({ ...value, evidence: selection }))}
               onStop={roundId => handleRoundAction(roundId, "stop")}
-              onRetry={(roundId, command) => handleRoundAction(roundId, "retry", command)} />}
+              onRetry={(roundId, command) => handleRoundAction(roundId, "retry", command)}
+              onEdit={text => {
+                updateDraft({ ...draft, text });
+                inputRef.current?.focus();
+                requestAnimationFrame(() => {
+                  const input = inputRef.current;
+                  if (!input) return;
+                  const end = input.value.length;
+                  input.setSelectionRange(end, end);
+                });
+              }} />}
           </div>
         </div>
         <div className="roundtable-composer-area">
+          {embedded && !directory && <button type="button" className="roundtable-directory-button"
+            onClick={() => void pickDirectory()} disabled={pickingDirectory || busy} aria-label={t("选择目录")}>
+            <FolderSimple size={15} /><span>{t("选择目录")}</span>
+          </button>}
           {directoryNotice && <p role="status" className="roundtable-message-muted">{t(directoryNotice)}</p>}
           {directoryError && <p role="alert" className="roundtable-error">{directoryError}</p>}
           {actionError && <p role="alert" className="roundtable-error">{actionError}</p>}
@@ -493,6 +529,7 @@ function RoundtableWorkspace({
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
             available={agentStatus} sending={busy} blocked={!!selected && !current} queued={queued} directory={directory}
+            threadId={current?.id} telemetryRevision={current?.rounds.length ?? 0}
             inputRef={inputRef} membersRequest={membersRequest} testCommand={testCommand}
             onTestCommandChange={command => {
               setTestGrant(command && tester ? { draftKey, agent: tester, command } : undefined);

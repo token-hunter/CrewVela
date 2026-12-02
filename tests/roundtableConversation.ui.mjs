@@ -45,8 +45,11 @@ try {
   await composer.press("Enter");
   assert.equal(await composer.inputValue(), "这条请 @Claude Code ");
   assert.equal(await page.getByRole("article").count(), 1);
-  const primary = page.getByRole("combobox", { name: "主 Agent" });
+  const primaryPicker = page.locator(".roundtable-model-picker");
+  await primaryPicker.locator("summary").click();
+  const primary = primaryPicker.getByRole("combobox", { name: "主 Agent" });
   await primary.selectOption("claude_code");
+  await page.keyboard.press("Escape");
   await composer.fill("请检查空表。");
   await send.click();
   await page.getByText("Codex → Claude Code", { exact: true }).waitFor();
@@ -97,7 +100,9 @@ try {
   await page.reload();
   await page.getByRole("heading", { name: input }).waitFor();
   await page.getByText("继续执行未完成步骤", { exact: true }).waitFor();
-  assert.equal(await primary.inputValue(), "claude_code");
+  await primaryPicker.locator("summary").click();
+  assert.equal(await primaryPicker.getByRole("combobox", { name: "配置成员" }).inputValue(), "claude_code");
+  await page.keyboard.press("Escape");
 
   await page.evaluate(() => window.dispatchEvent(new Event("crewvela-roundtable-new")));
   await page.getByText("说说你想做什么").waitFor();
@@ -109,7 +114,9 @@ try {
   const limited = await browser.newPage();
   await limited.goto(new URL("/tests/fixtures/roundtable.html?without-antigravity", base).href);
   const limitedInput = limited.getByRole("textbox", { name: "消息" });
+  await limited.locator(".roundtable-model-picker summary").click();
   await limited.getByRole("option", { name: /Google Antigravity · 运行时不可用/ }).waitFor({ state: "attached" });
+  await limited.keyboard.press("Escape");
   await limitedInput.fill("请 @Google Antigravity 核对。");
   assert.equal(await limited.getByRole("button", { name: "发送", exact: true }).isEnabled(), false);
   await limitedInput.fill("请 @Claude Code @Codex 核对。");
@@ -182,15 +189,15 @@ try {
   await app.getByRole("button", { name: "选择目录" }).getByText("选择目录", { exact: true }).waitFor();
   await appDraft.fill("B 无目录的独立草稿");
   assert.equal(await appSend.isEnabled(), false);
-  assert.equal(await app.getByRole("heading", { name: "A 已提交的第一句" }).count(), 0);
+  assert.equal(await app.locator(".roundtable-user-bubble").filter({ hasText: "A 已提交的第一句" }).count(), 0);
   await app.getByRole("button", { name: "销售报表工作区", exact: true }).click();
   await appDraft.fill("A 还未发送的续句");
   assert.equal(await appSend.isEnabled(), false);
   await app.evaluate(() => window.roundtableFixture.releaseSend());
-  await app.getByRole("heading", { name: "A 已提交的第一句" }).waitFor();
+  await app.locator(".roundtable-user-bubble").filter({ hasText: "A 已提交的第一句" }).waitFor();
   assert.equal(await appDraft.inputValue(), "A 还未发送的续句");
   await app.reload();
-  await app.getByRole("heading", { name: "A 已提交的第一句" }).waitFor();
+  await app.locator(".roundtable-user-bubble").filter({ hasText: "A 已提交的第一句" }).waitFor();
   assert.equal(await appDraft.inputValue(), "A 还未发送的续句");
   assert.equal(await app.getByRole("article").count(), 1);
 

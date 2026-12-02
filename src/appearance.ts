@@ -82,6 +82,7 @@ export const DEFAULT_APPEARANCE: AppAppearance = {
   background: "solid",
   accent: "purple",
   followSystem: false,
+  communicationMotion: false,
   terminalTransparent: false,
   terminalOpacity: 0.65,
 };
@@ -134,6 +135,7 @@ export function loadAppearance(): AppAppearance {
           ? accent
           : DEFAULT_APPEARANCE.accent,
         followSystem: stored.followSystem === true,
+        ...(stored.communicationMotion === true ? { communicationMotion: true } : {}),
         terminalTransparent: stored.terminalTransparent === true,
         terminalOpacity:
           typeof stored.terminalOpacity === "number" &&
