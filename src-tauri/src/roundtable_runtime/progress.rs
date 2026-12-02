@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+mod subagents;
+use subagents::NativeChild;
+
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_PREVIEW: usize = 48 * 1024;
 const MAX_SUMMARY: usize = 12 * 1024;
@@ -22,6 +25,8 @@ pub(crate) struct TurnProgress {
     pub(crate) thinking_unavailable: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tools: Vec<ToolActivity>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    children: Vec<NativeChild>,
 }
 
 impl TurnProgress {
@@ -30,6 +35,7 @@ impl TurnProgress {
             && self.thinking.is_empty()
             && !self.thinking_unavailable
             && self.tools.is_empty()
+            && self.children.is_empty()
     }
 
     pub(crate) fn finish(&mut self, has_final_reply: bool) {
@@ -41,9 +47,16 @@ impl TurnProgress {
                 tool.status = ToolStatus::Unconfirmed;
             }
         }
+        for child in &mut self.children {
+            child.finish();
+        }
     }
 
-    fn tool(&mut self, id: Option<&str>, name: Option<&str>, status: ToolStatus) {
+    pub(super) fn answer_delta(&mut self, text: &str) { append(&mut self.preview, text, MAX_PREVIEW); }
+
+    pub(super) fn thought_delta(&mut self, text: &str) { append(&mut self.thinking, text, MAX_SUMMARY); }
+
+    pub(super) fn tool(&mut self, id: Option<&str>, name: Option<&str>, status: ToolStatus) {
         let name = name.filter(|value| {
             !value.is_empty()
                 && value.len() <= 96
@@ -164,7 +177,7 @@ pub(super) fn stdout_observer(
         };
         if let Some(expected) = &expected_id {
             let id = match kind {
-                AgentRuntimeKind::ClaudeCode => event["session_id"].as_str(),
+                AgentRuntimeKind::ClaudeCode if event["parent_tool_use_id"].is_null() => event["session_id"].as_str(),
                 AgentRuntimeKind::Codex if event["type"] == "thread.started" => {
                     event["thread_id"].as_str()
                 }
@@ -250,6 +263,7 @@ fn update_block(
 
 impl ClaudeStream {
     fn observe(&mut self, event: &Value, progress: &mut TurnProgress) {
+        progress.observe_claude_children(event);
         if !event["parent_tool_use_id"].is_null() {
             return;
         }

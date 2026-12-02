@@ -1,4 +1,5 @@
 import type {
+  AgentDiagnosticsSettingsStyle,
   AppAppearance,
   AppearanceAccent,
   AppearanceBackground,
@@ -74,6 +75,12 @@ export const ARCHIVED_SESSIONS_SETTINGS_STYLES: ArchivedSessionsSettingsStyle[] 
 
 export const DEFAULT_PRIVACY_SETTINGS_STYLE: PrivacySettingsStyle = "classic";
 export const PRIVACY_SETTINGS_STYLES: PrivacySettingsStyle[] = ["classic", "vault"];
+
+export const DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE: AgentDiagnosticsSettingsStyle = "classic";
+export const AGENT_DIAGNOSTICS_SETTINGS_STYLES: AgentDiagnosticsSettingsStyle[] = [
+  "classic",
+  "sonar",
+];
 
 export type ProjectGalleryDensity = "large" | "medium" | "compact";
 
@@ -171,6 +178,9 @@ export function loadAppearance(): AppAppearance {
           : {}),
         ...(includesValue(PRIVACY_SETTINGS_STYLES, stored.privacySettingsStyle)
           ? { privacySettingsStyle: stored.privacySettingsStyle }
+          : {}),
+        ...(includesValue(AGENT_DIAGNOSTICS_SETTINGS_STYLES, stored.agentDiagnosticsSettingsStyle)
+          ? { agentDiagnosticsSettingsStyle: stored.agentDiagnosticsSettingsStyle }
           : {}),
       };
     }
@@ -311,6 +321,17 @@ export function resolvePrivacySettingsStyle(
   return includesValue(PRIVACY_SETTINGS_STYLES, appearance.privacySettingsStyle)
     ? appearance.privacySettingsStyle
     : DEFAULT_PRIVACY_SETTINGS_STYLE;
+}
+
+export function resolveAgentDiagnosticsSettingsStyle(
+  appearance: AppAppearance,
+): AgentDiagnosticsSettingsStyle {
+  return includesValue(
+    AGENT_DIAGNOSTICS_SETTINGS_STYLES,
+    appearance.agentDiagnosticsSettingsStyle,
+  )
+    ? appearance.agentDiagnosticsSettingsStyle
+    : DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE;
 }
 
 export function loadProjectGalleryDensity(): ProjectGalleryDensity {

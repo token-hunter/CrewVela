@@ -28,6 +28,7 @@ import type { PetSettings } from "../petSettings";
 import type { NotificationSettings } from "../notificationSettings";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import {
+  resolveAgentDiagnosticsSettingsStyle,
   resolveArchivedSessionsSettingsStyle,
   resolveAutomationSettingsStyle,
   resolveBaseTheme,
@@ -246,7 +247,7 @@ export function SettingsDialog({
       items: [
         {
           id: "agentDiagnostics" as const,
-          label: "Agent 诊断",
+          label: "Agent诊断",
           keywords: "智能体 CLI 诊断 diagnostics 故障 启动 审批 权限 投递 脱敏报告",
           icon: <PulseIcon size={16} />,
         },
@@ -306,7 +307,7 @@ export function SettingsDialog({
         "配置网络代理、窗口与电源、终端字体和渲染选项。",
       note: "",
     },
-    agentDiagnostics: { eyebrow: "", title: "Agent 诊断", description: "", note: "" },
+    agentDiagnostics: { eyebrow: "", title: "Agent诊断", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
     quickCommands: { eyebrow: "设置 / 智能体", title: "快捷指令", description: "常用操作，选定目标后执行。", note: "" },
     automation: {
@@ -627,7 +628,16 @@ export function SettingsDialog({
                 onNavigate={destination => { privacyNavigationTarget.current = destination; setNavQuery(""); setActiveSection(destination); }}
               />
             ) : activeSection === "agentDiagnostics" ? (
-              <AgentDiagnosticsPanel />
+              <AgentDiagnosticsPanel
+                viewStyle={resolveAgentDiagnosticsSettingsStyle(appearance)}
+                onViewStyleChange={(style) =>
+                  onAppearanceChange((current) => ({
+                    ...current,
+                    agentDiagnosticsSettingsStyle: style,
+                  }))
+                }
+                onOpenAppearanceSettings={() => setActiveSection("appearance")}
+              />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}

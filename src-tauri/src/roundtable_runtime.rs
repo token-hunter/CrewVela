@@ -15,6 +15,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 pub(crate) mod progress;
+mod claude_sdk;
+mod rpc;
+mod codex_server;
+mod antigravity_acp;
+pub(crate) mod deepseek_acp;
+pub(crate) mod goal;
 use progress::TurnProgress;
 use std::sync::{Arc, Mutex};
 use crate::roundtable_approval::{ApprovalBridge, ApprovalInbox};
@@ -23,6 +29,7 @@ use crate::roundtable_approval::{ApprovalBridge, ApprovalInbox};
 pub(crate) struct LiveTurn {
     pub(crate) progress: Arc<Mutex<TurnProgress>>,
     pub(crate) approvals: Arc<ApprovalInbox>,
+    pub(crate) goal: Option<goal::LiveGoal>,
 }
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -199,15 +206,18 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
     ensure!(
         matches!(
             kind,
-            AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity
+            AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity | AgentRuntimeKind::DeepSeekHarness
         ),
-        "当前聊天支持 Claude Code、Codex 和 Google Antigravity"
+        "该运行时不支持圆桌聊天"
     );
     Ok(())
 }
 
 pub(crate) fn availability(kind: AgentRuntimeKind) -> Result<()> {
     supported(kind)?;
+    if kind == AgentRuntimeKind::DeepSeekHarness {
+        return deepseek_acp::command().map(|_| ());
+    }
     crate::runtime_preferences::ensure_available(kind)?;
     resolve_command(kind).map(|_| ())
 }
@@ -344,10 +354,13 @@ pub(crate) fn run_turn_with_options(
         Ok(())
     })())?;
     check_before_native_turn(cancelled)?;
+    if kind == AgentRuntimeKind::DeepSeekHarness {
+        return deepseek_acp::run(cwd, prompt, prior_session, mode, cancelled, selection, &live);
+    }
     let _lease = before_native_turn(crate::runtime_preferences::acquire(kind))?;
     let directory = cwd.to_path_buf();
     let settings = selection.clone();
-    let command = wait_preflight(cancelled, move || {
+    let (command, sdk) = wait_preflight(cancelled, move || {
         ensure!(
             directory.is_absolute() && directory.is_dir(),
             "工作区目录不存在或无法访问"
@@ -357,8 +370,34 @@ pub(crate) fn run_turn_with_options(
             runtime::models::cli_options(kind, &settings)
                 .context("无法使用本轮选择的模型或推理级别，请重新选择")?;
         }
-        resolve_command(kind)
+        let command = resolve_command(kind)?;
+        let sdk = if kind == AgentRuntimeKind::ClaudeCode {
+            claude_sdk::Launch::resolve(&command, &directory)?
+        } else {
+            None
+        };
+        Ok((command, sdk))
     })?;
+    if let Some(sdk) = sdk {
+        return claude_sdk::run_turn(
+            sdk, cwd, prompt, prior_session, mode, cancelled, TURN_TIMEOUT, selection, live,
+        );
+    }
+    before_native_turn((|| {
+        if let Some(id) = prior_session { ensure!(Uuid::parse_str(id).is_ok(), "原生会话 ID 无效"); }
+        Ok(())
+    })())?;
+    let native = match kind {
+        AgentRuntimeKind::Codex => codex_server::run(
+            rpc::copy_command(&command), cwd, prompt, prior_session, mode, cancelled, selection, &live,
+        )?,
+        AgentRuntimeKind::Antigravity => antigravity_acp::run(
+            rpc::copy_command(&command), cwd, prompt, prior_session, mode, cancelled, selection, &live,
+        )?,
+        _ => None,
+    };
+    if let Some(output) = native { return Ok(output); }
+    ensure!(live.goal.is_none(), "本机 Codex App Server 未能启动目标");
     run_command_with_progress(
         command,
         kind,
@@ -707,7 +746,7 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
     let mut reported_context_window: Option<u64> = None;
     for event in frames(&output.stdout) {
         match kind {
-            AgentRuntimeKind::ClaudeCode if event["type"] == "result" => {
+            AgentRuntimeKind::ClaudeCode if event["type"] == "result" && event["parent_tool_use_id"].is_null() => {
                 finished = event["subtype"] == "success"
                     && event["is_error"] == false
                     && event["num_turns"].as_u64().is_some_and(|count| count > 0);
@@ -732,13 +771,15 @@ fn parse_output(kind: AgentRuntimeKind, output: &Output) -> Result<TurnOutput> {
                 }
             }
             AgentRuntimeKind::ClaudeCode if event["type"] == "assistant" => {
-                if let Some(model) = event["message"]["model"].as_str() {
-                    if !model.trim().is_empty() {
-                        reported_model = Some(model.trim().to_owned());
+                if event["parent_tool_use_id"].is_null() {
+                    if let Some(model) = event["message"]["model"].as_str() {
+                        if !model.trim().is_empty() {
+                            reported_model = Some(model.trim().to_owned());
+                        }
                     }
-                }
-                if let Some(parsed) = parse_claude_usage(&event["message"]["usage"]) {
-                    usage = Some(parsed);
+                    if let Some(parsed) = parse_claude_usage(&event["message"]["usage"]) {
+                        usage = Some(parsed);
+                    }
                 }
                 if let Some(blocks) = event["message"]["content"].as_array() {
                     for tool in blocks.iter().filter(|tool| {

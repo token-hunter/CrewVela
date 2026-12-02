@@ -8,6 +8,7 @@ import { isTerminalShell, terminalShells, shellLabel } from "../platform";
 import type { RightSidebarStartStyle, TerminalShell } from "../types";
 import { useEffect, useRef } from "react";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { ChatCircleTextIcon } from "@phosphor-icons/react/dist/csr/ChatCircleText";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
@@ -18,7 +19,7 @@ import {
   RightSidebarStartStyleCorner,
 } from "./RightSidebarStartCreative";
 
-export type RightSidebarTab = "changes" | "files" | "git" | "browser" | "start" | `terminal:${string}` | `${"files" | "git" | "browser"}:${string}`;
+export type RightSidebarTab = "changes" | "files" | "git" | "browser" | "start" | `${"terminal" | "files" | "git" | "browser" | "sidechat" | "subagent"}:${string}`;
 export type SidebarTool = "changes" | "files" | "browser" | "git" | TerminalShell;
 export interface SidebarResourceTab { id: RightSidebarTab; label: string }
 interface Props {
@@ -41,6 +42,7 @@ function ResourceIcon({ id }: { id: string }) {
   if (id === "browser") return <GlobeIcon size={16} />;
   if (id === "git") return <GitBranchIcon size={16} weight="regular" />;
   if (id === "terminal") return <TerminalIcon size={16} aria-hidden="true" />;
+  if (id === "sidechat" || id === "subagent") return <ChatCircleTextIcon size={16} />;
   return <HouseIcon size={16} />;
 }
 export function RightSidebarActivityBar(props: Props) {

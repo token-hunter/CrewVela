@@ -20,9 +20,9 @@ test("restores validated draft recipients and compares canonical project directo
   assert.equal(directoryKey("F:\\Projects\\CrewVela\\") , directoryKey("//?/f:/projects/crewvela"));
   assert.equal(directoryKey("\\\\?\\UNC\\Server\\Share\\Repo"), directoryKey("//server/share/repo"));
   assert.notEqual(directoryKey("/home/me/Project"), directoryKey("/home/me/project"));
-  assert.deepEqual(draftFromStored({ text: "@Claude", primary: "codex", mode: true,
+  assert.deepEqual(draftFromStored({ text: "@Claude", primary: "codex", mode: "collaborate",
     members: ["claude_code", "codex", "claude_code", false] }),
-    { text: "@Claude", primary: "codex", members: ["claude_code", "codex"], mode: "reply" });
+    { text: "@Claude", primary: "codex", members: ["claude_code", "codex"] });
 });
 
 test("matches slash queries without interpreting paths or URLs as skills", () => {
@@ -56,7 +56,7 @@ test("attaches chosen skills only to their actual responders and keeps IDs out o
     text: "", perAgent: { claude_code: { model: "model-b", skills: ["sku-claude"] } },
   });
   assert.equal(hasRoundtableMessage({ ...draft, perAgent: { codex: draft.perAgent.codex } }, agents), false);
-  assert.equal(hasRoundtableMessage({ ...draft, mode: "collaborate", perAgent: { codex: draft.perAgent.codex } }, ["codex", ...agents]), true);
+  assert.equal(hasRoundtableMessage({ ...draft, perAgent: { codex: draft.perAgent.codex } }, ["codex", ...agents]), false);
 });
 
 test("unified diffs preserve old and new positions and skip the diff headers", () => {

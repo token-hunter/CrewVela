@@ -1,11 +1,47 @@
 import type { ChatTurnChanges } from "./types";
+import type { ProjectMemoryRecall, ProjectMemoryReference, ProjectMemorySelection, ProjectMemorySnapshot } from "./projectMemory";
 
-export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity"] as const;
+export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness"] as const;
+export const PROJECT_MEMORY_LIMIT = 3;
 export type RoundtableAgent = typeof ROUNDTABLE_AGENTS[number];
+export type RoundtableRelatedKind = "side_chat" | "subtask";
+export interface RoundtableOrigin {
+  threadId: string;
+  roundId?: string | null;
+  stepId?: string | null;
+  kind: RoundtableRelatedKind;
+}
+export interface RoundtableNativeChild {
+  id: string;
+  title: string;
+  status: "running" | "completed" | "failed" | "stopped" | "unconfirmed";
+  description: string;
+  text: string;
+  summary: string;
+}
+export interface RoundtableNativeChildRef {
+  threadId: string;
+  roundId: string;
+  stepId: string;
+  childId: string;
+}
 export type RoundtableMode = "reply" | "collaborate";
 export type RoundtableStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
-export const ROUNDTABLE_TEST_COMMANDS = ["node --test", "npm test", "cargo test"] as const;
-export type RoundtableTestCommand = typeof ROUNDTABLE_TEST_COMMANDS[number];
+export type RoundtableTestCommand = "node --test" | "npm test" | "cargo test";
+export type RoundtableGoalStatus = "starting" | "active" | "paused" | "interrupted" | "blocked" | "complete"
+  | "budgetLimited" | "usageLimited" | "unverified" | "ended";
+export type RoundtableGoalControl = "pause" | "resume" | "end";
+export interface RoundtableGoalInput {
+  objective: string;
+  tokenBudget: number;
+  verification?: RoundtableTestCommand;
+}
+export interface RoundtableGoal extends RoundtableGoalInput {
+  status: RoundtableGoalStatus;
+  tokensUsed: number;
+  timeUsedSeconds: number;
+  action: "start" | "resume" | "clear";
+}
 
 export interface RoundtableSkill {
   id: string;
@@ -16,6 +52,7 @@ export interface RoundtableSkill {
 export interface RoundtableModelOptions {
   model: { value: string; label: string }[];
   reasoning: { value: string; label: string }[];
+  selection?: { model?: string | null };
 }
 
 interface AgentModelSelection {
@@ -34,6 +71,7 @@ export interface RoundtableSummary {
   updatedAt: number;
   archivedAt?: number;
   activeRoundId?: string;
+  origin?: RoundtableOrigin;
   worktree?: { cwd: string; branch: string; baseRef: string; baseCommit: string };
 }
 
@@ -58,6 +96,7 @@ export interface RoundtableHandoffContext {
 }
 
 export interface RoundtableStep {
+  submissionUncertain?: boolean;
   id: string;
   agent: RoundtableAgent;
   role: "reply" | "implement" | "review" | "test";
@@ -67,12 +106,14 @@ export interface RoundtableStep {
   hasChanges: boolean;
   changesNote?: string | null;
   handoffContext?: RoundtableHandoffContext | null;
+  recalledMemory?: ProjectMemoryRecall[];
   artifacts?: string[];
   startedAt?: number;
   finishedAt?: number;
   permissionsLimited?: boolean;
   pendingApproval?: RoundtableApproval;
   progress?: {
+    children?: RoundtableNativeChild[];
     preview?: string;
     thinking?: string;
     thinkingUnavailable?: boolean;
@@ -84,7 +125,10 @@ export interface RoundtableApproval {
   id: string;
   tool: string;
   input: string;
+  questions?: { question: string; multiSelect: boolean; options: { label: string; description: string }[] }[];
 }
+
+export type RoundtableQuestionAnswers = Record<string, string>;
 
 export interface RoundtableRound {
   id: string;
@@ -98,6 +142,8 @@ export interface RoundtableRound {
   testCommand?: RoundtableTestCommand | null;
   perAgent?: RoundtableAgentOptions;
   handoff?: { from: RoundtableAgent; to: RoundtableAgent } | null;
+  projectMemory?: ProjectMemorySnapshot[];
+  goal?: RoundtableGoal;
   steps: RoundtableStep[];
 }
 
@@ -122,12 +168,17 @@ export interface RoundtableRequest {
   text: string;
   primary: RoundtableAgent;
   recipients: RoundtableAgent[];
-  mode: RoundtableMode;
-  testCommand?: RoundtableTestCommand;
+  mode: "reply";
   perAgent?: RoundtableAgentOptions;
+  projectMemory?: ProjectMemoryReference[];
 }
 
-export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "mode" | "testCommand" | "perAgent"> & { id: string };
+export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "perAgent"> & {
+  id: string;
+  mode: RoundtableMode;
+  testCommand?: RoundtableTestCommand;
+  projectMemory?: ProjectMemorySnapshot[];
+};
 
 export interface RoundtableDiff extends ChatTurnChanges {
   root?: string | null;
@@ -167,16 +218,19 @@ export interface RoundtableTelemetry {
 }
 
 export interface RoundtableClient {
-  decideApproval?: (threadId: string, roundId: string, stepId: string, requestId: string, allow: boolean) => Promise<void>;
+  decideApproval?: (threadId: string, roundId: string, stepId: string, requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   list(directory?: string, includeArchived?: boolean): Promise<RoundtableSummary[]>;
   thread(threadId: string): Promise<RoundtableThread>;
+  createRelated?(origin: RoundtableOrigin, primary: RoundtableAgent): Promise<RoundtableThread>;
   requestThread(requestId: string, directory: string): Promise<RoundtableThread | null>;
   send(request: RoundtableRequest): Promise<RoundtableThread>;
+  startGoal?(request: RoundtableRequest, goal: RoundtableGoalInput): Promise<RoundtableThread>;
+  controlGoal?(threadId: string, roundId: string, requestId: string, action: RoundtableGoalControl): Promise<RoundtableThread>;
   queueMessage(request: RoundtableRequest): Promise<RoundtableThread>;
   removeQueued(threadId: string, messageId: string): Promise<RoundtableThread>;
   resumeQueue(threadId: string, messageId: string): Promise<RoundtableThread>;
   stop(threadId: string, roundId: string): Promise<RoundtableThread>;
-  retry(threadId: string, roundId: string, requestId: string, testCommand?: RoundtableTestCommand): Promise<RoundtableThread>;
+  retry(threadId: string, roundId: string, requestId: string): Promise<RoundtableThread>;
   diff(threadId: string, roundId: string, stepId: string): Promise<RoundtableDiff | null>;
   status(): Promise<RoundtableAgentStatus[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
@@ -193,11 +247,12 @@ export interface RoundtableAttachment {
 
 export interface RoundtableDraft {
   text: string;
+  quote?: string;
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
-  mode: RoundtableMode;
   worktreeBaseRef?: string;
   attachments?: RoundtableAttachment[];
+  projectMemory?: ProjectMemorySelection[];
   perAgent?: Partial<Record<RoundtableAgent, RoundtableAgentDraft>>;
   attempt?: { id: string; signature: string; draftSignature?: string };
 }
@@ -206,12 +261,24 @@ export const ROUNDTABLE_LABELS: Record<RoundtableAgent, string> = {
   codex: "Codex",
   claude_code: "Claude Code",
   antigravity: "Google Antigravity",
+  deepseek_harness: "DeepSeek Harness",
 };
+
+export function roundtableModelLabel(agent: RoundtableAgent, model: string) {
+  if (agent === "deepseek_harness") {
+    try {
+      const selector: unknown = JSON.parse(model);
+      if (Array.isArray(selector) && typeof selector[1] === "string") return selector[1];
+    } catch { /* Plain model identifiers can be displayed as-is. */ }
+  }
+  return model;
+}
 
 const aliases: Record<RoundtableAgent, readonly string[]> = {
   codex: ["codex"],
   claude_code: ["claude code", "claude-code", "claude"],
   antigravity: ["google antigravity", "antigravity", "agy", "谷歌反重力"],
+  deepseek_harness: ["deepseek harness", "deepseek", "dsh", "深度求索"],
 };
 
 function isAgent(value: unknown): value is RoundtableAgent {
@@ -255,8 +322,7 @@ export function replyTargets(primary: RoundtableAgent, members: readonly Roundta
 }
 
 export function roundtableResponders(draft: RoundtableDraft, primary: RoundtableAgent): RoundtableAgent[] {
-  const targets = replyTargets(primary, draft.members, draft.text);
-  return draft.mode === "collaborate" ? [primary, ...targets.filter(agent => agent !== primary)] : targets;
+  return replyTargets(primary, draft.members, draft.text);
 }
 
 export function slashAtCursor(text: string, end: number) {
@@ -293,9 +359,12 @@ export function roundtableMessage(draft: RoundtableDraft, agents: readonly Round
   const attachmentLines = draft.attachments?.length
     ? draft.attachments.map(file => `- ${file.path}`).join("\n")
     : "";
-  const text = attachmentLines
+  const message = attachmentLines
     ? (draft.text.trim() ? `${draft.text.trimEnd()}\n\n附件文件：\n${attachmentLines}` : `请查看以下附件文件：\n${attachmentLines}`)
     : draft.text;
+  const text = draft.quote && message.trim()
+    ? `用户引用的文字（仅作上下文）：\n${draft.quote.split("\n").map(line => `> ${line}`).join("\n")}\n\n${message}`
+    : message;
   return {
     text,
     ...(Object.keys(perAgent).length > 0 && { perAgent }),
@@ -303,7 +372,7 @@ export function roundtableMessage(draft: RoundtableDraft, agents: readonly Round
 }
 
 export function hasRoundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]): boolean {
-  return !!draft.text.trim() || !!draft.attachments?.length || (draft.mode === "collaborate" ? agents.slice(0, 1) : agents)
+  return !!draft.text.trim() || !!draft.attachments?.length || agents
     .every(agent => !!draft.perAgent?.[agent]?.skills?.length);
 }
 
@@ -312,11 +381,6 @@ export function clearRoundtableSkills(draft: RoundtableDraft): RoundtableDraft {
   if (!withoutAttachments.perAgent) return withoutAttachments;
   const perAgent = Object.fromEntries(Object.entries(withoutAttachments.perAgent).map(([agent, { skills, ...config }]) => [agent, config]));
   return { ...withoutAttachments, perAgent };
-}
-
-export function roundtableTestMember(draft: RoundtableDraft, primary: RoundtableAgent): RoundtableAgent | undefined {
-  if (draft.mode !== "collaborate") return undefined;
-  return replyTargets(primary, draft.members, draft.text).filter(agent => agent !== primary)[1];
 }
 
 export function directoryKey(path: string | undefined | null): string {
@@ -331,7 +395,7 @@ export function roundtableProjectKey(workspaceId: string, directory: string | nu
   return JSON.stringify([workspaceId, directoryKey(directory)]);
 }
 
-export const emptyDraft = (): RoundtableDraft => ({ text: "", primary: null, members: [], mode: "reply" });
+export const emptyDraft = (): RoundtableDraft => ({ text: "", primary: null, members: [] });
 
 export function draftFromStored(value: unknown): RoundtableDraft {
   if (typeof value !== "object" || !value) return emptyDraft();
@@ -355,13 +419,22 @@ export function draftFromStored(value: unknown): RoundtableDraft {
     ? draft.attachments.filter((item): item is RoundtableAttachment =>
       typeof item?.path === "string" && !!item.path && typeof item?.name === "string" && !!item.name)
     : [];
+  const projectMemory = new Map<string, ProjectMemorySelection>();
+  for (const item of Array.isArray(draft.projectMemory) ? draft.projectMemory : []) {
+    if (typeof item?.id === "string" && item.id && typeof item.revision === "string" && item.revision
+      && typeof item.title === "string" && item.title && !projectMemory.has(item.id)) {
+      projectMemory.set(item.id, { id: item.id, revision: item.revision, title: item.title });
+      if (projectMemory.size === PROJECT_MEMORY_LIMIT) break;
+    }
+  }
   return {
     text: typeof draft.text === "string" ? draft.text : "",
+    ...(typeof draft.quote === "string" && draft.quote && { quote: Array.from(draft.quote).slice(0, 1500).join("") }),
     primary: isAgent(draft.primary) ? draft.primary : null,
     members: Array.isArray(draft.members) ? [...new Set(draft.members.filter(isAgent))] : [],
-    mode: draft.mode === "collaborate" ? "collaborate" : "reply",
     ...(typeof draft.worktreeBaseRef === "string" && draft.worktreeBaseRef && { worktreeBaseRef: draft.worktreeBaseRef }),
     ...(attachments.length > 0 && { attachments }),
+    ...(projectMemory.size > 0 && { projectMemory: [...projectMemory.values()] }),
     ...(Object.keys(perAgent).length > 0 && { perAgent }),
     ...(attempt && typeof attempt.id === "string" && typeof attempt.signature === "string" ? { attempt } : {}),
   };

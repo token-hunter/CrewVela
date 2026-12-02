@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowCounterClockwise,
   ArrowSquareOut,
+  BookmarkSimple,
   Check,
   DotsThree,
   FileText,
@@ -34,7 +35,7 @@ import type {
 import { Modal } from "./ui/Modal";
 import "../styles/project-management-creative.css";
 
-export type ProjectEditKind = "rename" | "directory" | "archive";
+export type ProjectEditKind = "rename" | "directory" | "archive" | "memory";
 
 export const PROJECT_STYLE_MENU: ReadonlyArray<{ id: ProjectManagementStyle; label: string }> = [
   { id: "classic", label: "经典列表" },
@@ -242,8 +243,9 @@ function ProjectActionMenu({
         {([
           ["rename", PencilSimple, t("改名")],
           ["directory", FolderSimple, t("修改目录")],
+          ["memory", BookmarkSimple, t("记忆")],
           ["archive", Archive, archived ? t("恢复项目") : t("归档")],
-        ] as const).map(([kind, Icon, label]) => (
+        ] as const).filter(([kind]) => !archived || kind !== "memory").map(([kind, Icon, label]) => (
           <button
             type="button"
             key={kind}
@@ -526,6 +528,10 @@ export function ProjectManagementCreativeViews(props: CreativeViewProps) {
 
                 <footer className="pm-sheet-footer">
                   <div className="pm-sheet-footer-left">
+                    <button type="button" className="btn secondary" onClick={() => {
+                      setSheetId(null);
+                      onOpenDialog(sheetProject, "memory");
+                    }}><BookmarkSimple size={14} />{t("记忆")}</button>
                     <button
                       type="button"
                       className="btn secondary"

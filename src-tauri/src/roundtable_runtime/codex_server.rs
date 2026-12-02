@@ -1,0 +1,463 @@
+use super::rpc::{self, Rpc};
+use super::*;
+use progress::ToolStatus;
+mod native_goal;
+
+pub(super) fn run(
+    mut command: Command,
+    cwd: &Path,
+    prompt: &str,
+    prior: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+    selection: &Selection,
+    live: &LiveTurn,
+) -> Result<Option<TurnOutput>> {
+    if let Some(goal) = live.goal.as_ref() {
+        command.args(["--enable", "goals", "app-server"]);
+        let mut client = before_native_turn(Rpc::spawn(command, cwd, false))?;
+        let result = native_goal::run(&mut client, cwd, prompt, cancelled, selection, live, goal);
+        client.reap()?;
+        return result.map(Some);
+    }
+    command.arg("app-server");
+    let Some(mut client) = rpc::begin(command, cwd, false, cancelled)? else {
+        return Ok(None);
+    };
+    let result = turn(
+        &mut client,
+        cwd,
+        prompt,
+        prior,
+        mode,
+        cancelled,
+        selection,
+        live,
+    );
+    client.finish(result)
+}
+
+fn turn(
+    client: &mut Rpc,
+    cwd: &Path,
+    prompt: &str,
+    prior: Option<&str>,
+    mode: TurnMode,
+    cancelled: &AtomicBool,
+    selection: &Selection,
+    live: &LiveTurn,
+) -> Result<TurnOutput> {
+    client.request(
+        "initialize",
+        json!({
+            "clientInfo":{"name":"crewvela","title":"CrewVela","version":env!("CARGO_PKG_VERSION")}
+        }),
+        cancelled,
+    )?;
+    client.notify("initialized", json!({}))?;
+    let read_only = matches!(mode, TurnMode::Review | TurnMode::Test(Some(_)));
+    let policy = if read_only { "never" } else { "on-request" };
+    let mut config = json!({
+        "cwd": runtime::external_command_path(cwd), "approvalPolicy": policy,
+        "sandbox": if read_only { "read-only" } else { "workspace-write" }
+    });
+    if let Some(model) = &selection.model {
+        config["model"] = json!(model);
+    }
+    let method = if let Some(id) = prior {
+        config["threadId"] = json!(id);
+        config["excludeTurns"] = json!(true);
+        "thread/resume"
+    } else {
+        "thread/start"
+    };
+    let thread = client.request(method, config, cancelled)?;
+    let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
+    ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
+    let mut params = json!({
+        "threadId":id, "input":[{"type":"text","text":prompt,"text_elements":[]}],
+        "approvalPolicy":policy,
+        "sandboxPolicy": {"type":if read_only { "readOnly" } else { "workspaceWrite" }},
+    });
+    if let Some(effort) = &selection.reasoning {
+        params["effort"] = json!(effort);
+    }
+    let request_id = client.dispatch("turn/start", params, cancelled)?;
+    let mut state = CodexTurn {
+        model: thread["model"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| selection.model.clone()),
+        ..Default::default()
+    };
+    let deadline = Instant::now() + TURN_TIMEOUT;
+    let mut stop_by = None;
+    let mut interrupt_sent = false;
+    let mut children = ChildReads::default();
+    loop {
+        let stopping = cancelled.load(Ordering::Acquire);
+        if stopping {
+            let grace = stop_by.get_or_insert_with(|| Instant::now() + rpc::STOP_GRACE);
+            if Instant::now() >= *grace {
+                bail!("本次回复已取消");
+            }
+            if !interrupt_sent {
+                if let Some(turn) = &state.id {
+                    let _ = client.send("turn/interrupt", json!({"threadId":id,"turnId":turn}));
+                    interrupt_sent = true;
+                }
+            }
+        } else if Instant::now() >= deadline {
+            bail!("Codex 本轮回复超时");
+        }
+        let Some(frame) = client.poll()? else {
+            continue;
+        };
+        if frame.get("method").is_none() {
+            children.receive(&frame, live);
+            if frame["id"] == request_id {
+                let result = rpc::response(&frame, "turn/start")?;
+                state.identify(&result["turn"])?;
+            }
+            continue;
+        }
+        let method = frame["method"].as_str().unwrap_or_default();
+        let params = &frame["params"];
+        let same_thread = params["threadId"].as_str() == Some(id.as_str());
+        if frame.get("id").is_some() {
+            if same_thread
+                && state
+                    .id
+                    .as_ref()
+                    .is_some_and(|turn| params["turnId"] == *turn)
+                && !read_only
+            {
+                state.approve(client, method, &frame, live, cancelled)?;
+            } else {
+                deny(client, method, &frame["id"])?;
+            }
+            continue;
+        }
+        if !same_thread {
+            children.observe_other_thread(method, params, live);
+            continue;
+        }
+        match method {
+            "turn/started" => state.identify(&params["turn"])?,
+            "turn/completed"
+                if state
+                    .id
+                    .as_ref()
+                    .is_some_and(|turn| params["turn"]["id"] == *turn) =>
+            {
+                ensure!(!stopping, "本次回复已取消");
+                return state.finish(id, &params["turn"]);
+            }
+            _ if state
+                .id
+                .as_ref()
+                .is_some_and(|turn| params["turnId"] == *turn) =>
+            {
+                children.observe(client, method, params, live);
+                state.observe(method, params, live)
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
+struct ChildReads {
+    pending: HashMap<u64, String>,
+}
+
+impl ChildReads {
+    fn observe(&mut self, client: &mut Rpc, method: &str, params: &Value, live: &LiveTurn) {
+        if !matches!(method, "item/started" | "item/completed") { return; }
+        let item = &params["item"];
+        if !matches!(item["type"].as_str(), Some("subAgentActivity" | "collabAgentToolCall")) { return; }
+        let ids = live.progress.lock().map(|mut progress| progress.observe_codex_children(item)).unwrap_or_default();
+        for id in ids {
+            if self.pending.len() >= 8 || self.pending.values().any(|pending| pending == &id) { continue; }
+            if let Ok(request) = client.send("thread/read", json!({"threadId":id,"includeTurns":true})) {
+                self.pending.insert(request, id);
+            }
+        }
+    }
+
+    fn receive(&mut self, frame: &Value, live: &LiveTurn) {
+        let Some(id) = frame["id"].as_u64().and_then(|request| self.pending.remove(&request)) else { return; };
+        if let Ok(mut progress) = live.progress.lock() {
+            progress.observe_codex_child_history(&id, &frame["result"]["thread"]);
+        }
+    }
+
+    fn observe_other_thread(&self, method: &str, params: &Value, live: &LiveTurn) {
+        if !matches!(method, "item/agentMessage/delta" | "item/completed") { return; }
+        if let Some(id) = params["threadId"].as_str() {
+            if let Ok(mut progress) = live.progress.lock() {
+                progress.observe_codex_child_message(id, method, params);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct CodexTurn {
+    id: Option<String>,
+    answer: String,
+    model: Option<String>,
+    usage: Option<TurnUsage>,
+    checks: Vec<Value>,
+    approvals: HashMap<String, Value>,
+    denied: bool,
+    write_failed: bool,
+    sandbox_error: Option<&'static str>,
+}
+
+impl CodexTurn {
+    fn identify(&mut self, turn: &Value) -> Result<()> {
+        let id = turn["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .context("Codex 未返回轮次 ID")?;
+        ensure!(
+            self.id.as_deref().is_none_or(|current| current == id),
+            "Codex 返回了不一致的轮次"
+        );
+        self.id = Some(id.into());
+        Ok(())
+    }
+
+    fn observe(&mut self, method: &str, params: &Value, live: &LiveTurn) {
+        match method {
+            "item/agentMessage/delta" => {
+                if let Some(text) = params["delta"].as_str() {
+                    if let Ok(mut progress) = live.progress.lock() {
+                        progress.answer_delta(text);
+                    }
+                }
+            }
+            "item/reasoning/summaryTextDelta" => {
+                if let Some(text) = params["delta"].as_str() {
+                    if let Ok(mut progress) = live.progress.lock() {
+                        progress.thought_delta(text);
+                    }
+                }
+            }
+            "item/started" | "item/completed" => {
+                let item = &params["item"];
+                let complete = method == "item/completed";
+                let kind = item["type"].as_str().unwrap_or_default();
+                let id = item["id"].as_str();
+                if let Some(id) = id.filter(|_| !complete && self.approvals.len() < 64) {
+                    let display = match kind {
+                        "commandExecution" => {
+                            Some(json!({"command":item["command"],"cwd":item["cwd"]}))
+                        }
+                        "fileChange" => Some(json!({"changes":item["changes"]})),
+                        _ => None,
+                    };
+                    if let Some(display) = display {
+                        self.approvals.insert(id.into(), display);
+                    }
+                }
+                if complete {
+                    if let Some(id) = id {
+                        self.approvals.remove(id);
+                    }
+                    if kind == "fileChange" && item["status"] == "failed" {
+                        self.write_failed = true;
+                    }
+                    if let Some(text) = item["text"].as_str().filter(|_| kind == "agentMessage") {
+                        self.answer = text.into();
+                    }
+                    if let Some(command) = item["command"]
+                        .as_str()
+                        .filter(|_| kind == "commandExecution")
+                    {
+                        if let Some(code) = item["exitCode"].as_i64() {
+                            if let Some(check) =
+                                tool_exit(command, Some(code)).filter(|_| self.checks.len() < 64)
+                            {
+                                self.checks.push(check);
+                            }
+                        }
+                        if item["status"] == "failed" || item["exitCode"] == -1 {
+                            if let Some(output) = item["aggregatedOutput"].as_str().filter(|text| {
+                                text.contains("app runtime provisioning service is unavailable")
+                                    || text.contains("sandbox runner could not start")
+                            }) {
+                                self.sandbox_error = failure_description(output);
+                            }
+                        }
+                    }
+                }
+                if let Some(tool) = match kind {
+                    "commandExecution" => Some("Bash"),
+                    "fileChange" => Some("Edit"),
+                    "mcpToolCall" => Some("MCP"),
+                    "webSearch" => Some("WebSearch"),
+                    _ => None,
+                } {
+                    let status = if !complete {
+                        ToolStatus::Running
+                    } else {
+                        match item["status"].as_str() {
+                            Some("declined") => ToolStatus::Denied,
+                            Some("failed") => ToolStatus::Failed,
+                            _ => ToolStatus::Completed,
+                        }
+                    };
+                    self.denied |= status == ToolStatus::Denied;
+                    if let Ok(mut progress) = live.progress.lock() {
+                        progress.tool(id, Some(tool), status);
+                    }
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                let usage = &params["tokenUsage"];
+                let last = &usage["last"];
+                let cached = last["cachedInputTokens"].as_u64().unwrap_or_default();
+                let snapshot = TurnUsage {
+                    input_tokens: last["inputTokens"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        .saturating_sub(cached),
+                    output_tokens: last["outputTokens"].as_u64().unwrap_or_default(),
+                    cache_read_tokens: cached,
+                    cache_write_tokens: last["cacheWriteInputTokens"].as_u64().unwrap_or_default(),
+                    context_window: usage["modelContextWindow"].as_u64(),
+                    model: self.model.clone(),
+                };
+                if snapshot.is_non_empty() {
+                    self.usage = Some(snapshot);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn approve(
+        &mut self,
+        client: &mut Rpc,
+        method: &str,
+        frame: &Value,
+        live: &LiveTurn,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
+        let id = &frame["id"];
+        let p = &frame["params"];
+        let key = format!("codex-{}", id);
+        if cancelled.load(Ordering::Acquire) {
+            return deny(client, method, id);
+        }
+        if method == "item/tool/requestUserInput" {
+            let Some(questions) = p["questions"].as_array() else {
+                return deny(client, method, id);
+            };
+            let input = json!({"questions":questions.iter().map(|q| json!({
+                "question":q["question"],"options":q["options"].as_array().cloned().unwrap_or_default(),"multiSelect":false
+            })).collect::<Vec<_>>()});
+            let result = client.approval(live, cancelled, "AskUserQuestion", &input, Some(&key));
+            let mut answers = serde_json::Map::new();
+            if let Some(result) = result
+                .answers
+                .filter(|_| result.approved && !cancelled.load(Ordering::Acquire))
+            {
+                for question in questions {
+                    if let (Some(qid), Some(text)) =
+                        (question["id"].as_str(), question["question"].as_str())
+                    {
+                        if let Some(answer) = result.get(text) {
+                            answers.insert(qid.into(), json!({"answers":[answer]}));
+                        }
+                    }
+                }
+            }
+            return client.answer(id, json!({"answers":answers}));
+        }
+        let (tool, command) = match method {
+            "item/commandExecution/requestApproval" => ("Bash", true),
+            "item/fileChange/requestApproval" => ("Edit", false),
+            _ => return deny(client, method, id),
+        };
+        if !p["networkApprovalContext"].is_null()
+            || !p["additionalPermissions"].is_null()
+            || !p["grantRoot"].is_null()
+        {
+            return deny(client, method, id);
+        }
+        let previous = p["itemId"].as_str().and_then(|id| self.approvals.get(id));
+        let display = if command && p["command"].as_str().is_some() {
+            Some(json!({"command":p["command"],"cwd":p["cwd"],"reason":p["reason"]}))
+        } else {
+            previous.cloned()
+        };
+        let Some(display) = display.filter(|value| {
+            if command {
+                value["command"].as_str().is_some_and(|s| !s.is_empty())
+            } else {
+                value["changes"]
+                    .as_array()
+                    .is_some_and(|changes| !changes.is_empty())
+            }
+        }) else {
+            return deny(client, method, id);
+        };
+        let allow_possible = p["availableDecisions"]
+            .as_array()
+            .is_none_or(|items| items.iter().any(|v| v == "accept"));
+        let decision = allow_possible
+            && client
+                .approval(live, cancelled, tool, &display, Some(&key))
+                .approved
+            && !cancelled.load(Ordering::Acquire);
+        if decision {
+            client.answer(id, json!({"decision":"accept"}))
+        } else {
+            self.denied = true;
+            deny(client, method, id)
+        }
+    }
+
+    fn finish(self, id: String, turn: &Value) -> Result<TurnOutput> {
+        if let Some(error) = self.sandbox_error {
+            bail!("{error}");
+        }
+        ensure!(
+            !self.write_failed,
+            "Codex 未能写入本轮文件改动，请核对工作区权限和本机 CLI 配置"
+        );
+        let error = turn["error"].to_string();
+        ensure!(
+            turn["status"] == "completed",
+            "{}",
+            failure_description(&error).unwrap_or("Codex 未完成本轮")
+        );
+        ensure!(!self.answer.trim().is_empty(), "Codex 未返回可显示的答复");
+        Ok(TurnOutput {
+            text: self.answer.trim().into(),
+            native_session_id: Some(id),
+            checks: test_checks(self.checks.into_iter()),
+            permissions_limited: self.denied,
+            usage: self.usage,
+        })
+    }
+}
+
+fn deny(client: &Rpc, method: &str, id: &Value) -> Result<()> {
+    match method {
+        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+            client.answer(id, json!({"decision":"decline"}))
+        }
+        "item/permissions/requestApproval" => {
+            client.answer(id, json!({"permissions":{},"scope":"turn"}))
+        }
+        "item/tool/requestUserInput" => client.answer(id, json!({"answers":{}})),
+        "mcpServer/elicitation/request" => {
+            client.answer(id, json!({"action":"decline","content":null}))
+        }
+        _ => client.unsupported(id),
+    }
+}

@@ -49,21 +49,17 @@ try {
   await page.getByRole("button", { name: "邀请", exact: true }).click();
   await page.getByRole("checkbox", { name: "Claude Code", exact: true }).check();
   await page.getByRole("checkbox", { name: "Google Antigravity", exact: true }).check();
-  await page.getByRole("radio", { name: "分工协作" }).check();
-  const testCommand = page.getByRole("combobox", { name: "本轮测试命令" });
-  await testCommand.selectOption("node --test");
   await composer.fill("第三条待发，修改后验证");
   await enqueue.click();
   await queue.getByText(/3 条待发送/).waitFor();
-  assert.equal(await testCommand.inputValue(), "");
   const queued = await byCommand("roundtable_queue_message");
   assert.equal(new Set(queued.map(entry => entry.request.requestId)).size, 3);
   assert.equal(queued[0].request.threadId, "csv");
   assert.deepEqual(queued[0].request.recipients, ["claude_code"]);
   assert.deepEqual(queued[1].request.recipients, ["antigravity"]);
-  assert.equal(queued[2].request.mode, "collaborate");
+  assert.equal(queued[2].request.mode, "reply");
   assert.deepEqual(queued[2].request.recipients, ["claude_code", "antigravity"]);
-  assert.equal(queued[2].request.testCommand, "node --test");
+  assert.equal(queued[2].request.testCommand, undefined);
   const secondItem = queue.getByRole("listitem").filter({ hasText: /第二条待发/ });
   const fullText = secondItem.locator(".roundtable-queued-text");
   assert.equal(await fullText.isVisible(), false);
@@ -91,8 +87,6 @@ try {
   await page.reload();
   await queue.getByText("队列已暂停", { exact: true }).waitFor();
   const resume = queue.getByRole("button", { name: "继续队列" });
-  const commandHintId = await resume.getAttribute("aria-describedby");
-  assert.match(await page.locator(`[id="${commandHintId}"]`).textContent(), /CrewVela.*node --test/);
   assert.equal(await page.getByRole("article").count(), 4);
   if (process.env.CREWVELA_QUEUE_CAPTURE) {
     await page.locator(".roundtable").screenshot({ path: join(tmpdir(), "crewvela-roundtable-paused-queue.png") });

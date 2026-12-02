@@ -232,6 +232,8 @@ fn late_queue_acceptance_persists_and_does_not_start_automatically() {
     request.mode = Mode::Collaborate;
     request.recipients = vec![Agent::Codex, Agent::Antigravity];
     request.test_command = Some(TestCommand::Node);
+    assert!(request.ensure_reply().is_err());
+    // Seed the queue through the old path to verify upgrades from this stored format.
     let before = held.manager.queue_message(request.clone()).unwrap();
     assert!(before.queue_paused);
     assert!(before
@@ -252,6 +254,10 @@ fn late_queue_acceptance_persists_and_does_not_start_automatically() {
     assert!(restored.queue_paused);
     assert_eq!(restored.pending_messages.len(), 1);
     assert_eq!(restored.pending_messages[0].id, "late");
+    let blocked = reopened.resume_queue(&held.thread, "late", held.sessions.clone()).unwrap_err();
+    assert!(blocked.to_string().contains("分工协作已停用"));
+    assert_eq!(reopened.thread(&held.thread).unwrap().pending_messages.len(), 1);
+    assert!(reopened.remove_queued(&held.thread, "late").unwrap().pending_messages.is_empty());
 }
 
 #[test]

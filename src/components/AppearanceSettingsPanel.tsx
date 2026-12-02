@@ -5,6 +5,7 @@ import { Switch } from "./ui/Switch";
 import { SettingsSection } from "./ui/SettingsSection";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import type {
+  AgentDiagnosticsSettingsStyle,
   AppAppearance,
   AppearanceAccent,
   AppearanceBackground,
@@ -22,6 +23,7 @@ import type {
 } from "../types";
 import {
   DEFAULT_APPEARANCE,
+  resolveAgentDiagnosticsSettingsStyle,
   resolveArchivedSessionsSettingsStyle,
   resolveAutomationSettingsStyle,
   resolveBrowserControlSettingsStyle,
@@ -238,7 +240,8 @@ type ExtraStyleModuleId =
   | "automation"
   | "browserControl"
   | "archivedSessions"
-  | "privacy";
+  | "privacy"
+  | "agentDiagnostics";
 
 function ExtraStylePreview({ module, mode }: { module: ExtraStyleModuleId; mode: string }) {
   if (mode === "classic") {
@@ -350,6 +353,22 @@ function ExtraStylePreview({ module, mode }: { module: ExtraStyleModuleId; mode:
       </span>
     );
   }
+  if (module === "agentDiagnostics") {
+    return (
+      <span className="appearance-more-preview is-sonar" aria-hidden="true">
+        <svg viewBox="0 0 52 52" width="44" height="44">
+          <circle cx="26" cy="26" r="20" fill="#091a1f" stroke="var(--border-strong)" strokeWidth="1.6" />
+          <circle cx="26" cy="26" r="14" fill="none" stroke="#2dd4bf" strokeOpacity="0.45" strokeWidth="1.1" />
+          <circle cx="26" cy="26" r="7.5" fill="none" stroke="#2dd4bf" strokeOpacity="0.32" strokeWidth="0.9" strokeDasharray="2 2" />
+          <path d="M26 26 L26 11 A15 15 0 0 1 39 19 Z" fill="#2dd4bf" fillOpacity="0.24" />
+          <line x1="26" y1="26" x2="38.5" y2="18.8" stroke="#5eead4" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="20" cy="19" r="2.1" fill="#5eead4" />
+          <circle cx="33" cy="31" r="2.1" fill="#2dd4bf" />
+          <circle cx="26" cy="26" r="2" fill="#5eead4" />
+        </svg>
+      </span>
+    );
+  }
   return (
     <span className="appearance-more-preview is-vault" aria-hidden="true">
       <svg viewBox="0 0 52 52" width="44" height="44">
@@ -443,6 +462,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
   const activeBrowserControlStyle = resolveBrowserControlSettingsStyle(appearance);
   const activeArchivedSessionsStyle = resolveArchivedSessionsSettingsStyle(appearance);
   const activePrivacyStyle = resolvePrivacySettingsStyle(appearance);
+  const activeAgentDiagnosticsStyle = resolveAgentDiagnosticsSettingsStyle(appearance);
 
   const currentStartStyleOption =
     START_STYLE_OPTIONS.find((item) => item.id === activeStartStyle) ?? START_STYLE_OPTIONS[0];
@@ -464,8 +484,9 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
     activeBrowserControlStyle !== "classic",
     activeArchivedSessionsStyle !== "classic",
     activePrivacyStyle !== "classic",
+    activeAgentDiagnosticsStyle !== "classic",
   ].filter(Boolean).length;
-  const totalStyleModules = 10;
+  const totalStyleModules = 11;
 
   const extraStyleModules: Array<{
     id: ExtraStyleModuleId;
@@ -573,6 +594,20 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
       ],
       onSelect: (mode) =>
         onChange((current) => ({ ...current, privacySettingsStyle: mode as PrivacySettingsStyle })),
+    },
+    {
+      id: "agentDiagnostics",
+      title: "Agent诊断",
+      activeMode: activeAgentDiagnosticsStyle,
+      options: [
+        { id: "classic", label: "经典", hint: "现有故障列表与 CLI 状态明细布局" },
+        { id: "sonar", label: "声呐巡检台", hint: "船用罗经声呐雷达、异常回波日志与水密舱室检压表" },
+      ],
+      onSelect: (mode) =>
+        onChange((current) => ({
+          ...current,
+          agentDiagnosticsSettingsStyle: mode as AgentDiagnosticsSettingsStyle,
+        })),
     },
   ];
 
@@ -777,7 +812,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
       <SettingsSection
         className="appearance-settings-section appearance-more-styles-section"
         title={t("更多页面风格")}
-        description={t("为工作区开始页、项目管理、常规、Git、Worktrees、通知、自动化、浏览器控制、归档会话与隐私开启可选创意模式，默认均保持现有设计。")}
+        description={t("为工作区开始页、项目管理、常规、Git、Worktrees、通知、自动化、浏览器控制、归档会话、隐私与 Agent诊断开启可选创意模式，默认均保持现有设计。")}
       >
         <div className="appearance-more-styles-bar">
           <span className="appearance-more-styles-summary">
@@ -807,6 +842,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   browserControlSettingsStyle: "patchbay",
                   archivedSessionsSettingsStyle: "tea",
                   privacySettingsStyle: "vault",
+                  agentDiagnosticsSettingsStyle: "sonar",
                 }))
               }
             >
@@ -829,6 +865,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   browserControlSettingsStyle: "classic",
                   archivedSessionsSettingsStyle: "classic",
                   privacySettingsStyle: "classic",
+                  agentDiagnosticsSettingsStyle: "classic",
                 }))
               }
             >

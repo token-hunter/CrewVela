@@ -10,7 +10,7 @@ export interface PanelLayout {
 }
 
 function isTab(value: unknown): value is RightSidebarTab {
-  return typeof value === "string" && /^(?:start|changes|(?:files|git|browser)(?::[\w.-]+)?|terminal:[\w.-]+)$/.test(value);
+  return typeof value === "string" && /^(?:start|changes|(?:files|git|browser)(?::[\w.-]+)?|(?:terminal|sidechat):[\w.-]+|subagent:(?:[\w.-]+:){3}[\w.-]+)$/.test(value);
 }
 
 export function loadPanelLayout(workspaceId: string): PanelLayout | null {

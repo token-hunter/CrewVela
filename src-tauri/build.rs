@@ -1,4 +1,22 @@
 fn main() {
+    let sdk = std::path::Path::new("../node_modules/@anthropic-ai/claude-agent-sdk");
+    let sdk_module = sdk.join("sdk.mjs");
+    let sdk_license = sdk.join("LICENSE.md");
+    println!("cargo:rerun-if-changed=../package-lock.json");
+    for source in [&sdk_module, &sdk_license] {
+        println!("cargo:rerun-if-changed={}", source.display());
+        let packaged = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
+            .join(if source == &sdk_module { "roundtable-claude-sdk.mjs" } else { "roundtable-claude-sdk-license.md" });
+        match std::fs::read(source) {
+            Ok(bytes) => std::fs::write(packaged, bytes).expect("write Claude SDK build asset"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Cargo-only installations can still use the existing CLI transport.
+                std::fs::write(packaged, []).expect("write empty Claude SDK asset");
+            }
+            Err(error) => panic!("read Claude SDK build asset: {error}"),
+        }
+    }
+
     // A release profile alone does not enable Tauri's embedded asset protocol.
     // Refuse binaries that would still navigate to the Vite dev server.
     if std::env::var("PROFILE").as_deref() == Ok("release") && tauri_build::is_dev() {

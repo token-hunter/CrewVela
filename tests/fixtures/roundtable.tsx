@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Roundtable } from "../../src/components/Roundtable";
+import { ProjectManagementPanel } from "../../src/components/ProjectManagementPanel";
+import { Modal } from "../../src/components/ui/Modal";
+import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
 import {
-  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableRequest, type RoundtableRound, type RoundtableSummary, type RoundtableThread,
+  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableGoalInput, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
 import type { SessionDirectory } from "../../src/types";
 import "../../src/styles.css";
@@ -12,6 +15,11 @@ document.documentElement.dataset.theme = params.get("theme") ?? "light";
 const exampleDirectory = "F:/fixture/销售报表";
 const otherDirectory = "F:/fixture/客户管理";
 const approvalPreview = params.has("approval-preview");
+const memoryTest = params.has("memory-test");
+const automaticMemoryTest = params.has("automatic-memory");
+const memoryScope = { projectId: "sales", root: exampleDirectory.toLowerCase() };
+let memoryEnabled = automaticMemoryTest;
+let memoryNotes: ProjectMemoryNote[] = [];
 const book = approvalPreview ? "crewvela-test-roundtable-approval"
   : params.has("activity-preview") ? "crewvela-test-roundtable-activity" : "crewvela-test-roundtable";
 const fixtureError = "测试夹具：提交结果暂时无法确认";
@@ -20,6 +28,7 @@ const responseText: Record<RoundtableAgent, string> = {
   codex: "已在 export.ts 补上表头。",
   claude_code: "列顺序与配置一致。",
   antigravity: "空表和普通导出都已通过。",
+  deepseek_harness: "DeepSeek 已回复。",
 };
 
 const sample: RoundtableThread = {
@@ -37,7 +46,48 @@ const sample: RoundtableThread = {
       ] },
   ],
 };
+if (params.has("related-proof")) {
+  for (const [index, name] of ["Codex 探索员", "Claude 复核员"].entries()) {
+    const step = sample.rounds[index].steps[0];
+    step.progress = { children: [{ id: `child-${index}`, title: name, description: "仅核对表头", status: "completed",
+      text: `子智能体记录 ${index + 1}`, summary: "" }] };
+  }
+}
+const autoMemorySource: RoundtableThread = {
+  ...sample, title: "报价导出的原始约定",
+  rounds: [{ ...sample.rounds[0], text: "以后报价导出统一用 UTF-8 BOM。" }],
+};
+const autoNote = {
+  id: "auto-note", revision: "original", title: "报价导出编码", body: "报价导出统一用 UTF-8 BOM",
+  source: { threadId: "csv", roundId: "csv-1", threadTitle: autoMemorySource.title, createdAt: stamp },
+};
+const autoMemoryThread: RoundtableThread = {
+  ...sample, id: "csv-auto", title: "核对报价导出", updatedAt: stamp + 1,
+  rounds: [{
+    ...sample.rounds[0], text: "请核对报价导出",
+    steps: [{ ...sample.rounds[0].steps[0], recalledMemory: [autoNote] }],
+  }],
+};
+if (automaticMemoryTest) memoryNotes = [{ ...autoNote, updatedAt: stamp }];
 const secondary = { ...sample, id: "csv-peer", title: "检查 CSV 列顺序", updatedAt: stamp + 1 };
+const legacyThread: RoundtableThread = {
+  ...sample,
+  title: "旧分工聊天",
+  rounds: [{
+    ...sample.rounds[0],
+    mode: "collaborate", status: "failed", text: "旧分工轮次", testCommand: "npm test",
+    steps: [
+      { ...sample.rounds[0].steps[0], role: "implement" },
+      { ...sample.rounds[1].steps[0], role: "review", handoffContext: undefined },
+      { ...sample.rounds[1].steps[1], role: "test", status: "failed", hasChanges: true },
+    ],
+  }],
+  pendingMessages: [
+    { id: "legacy-queue", mode: "collaborate", text: "旧分工待发", primary: "codex", recipients: ["claude_code"], testCommand: "npm test" },
+    { id: "reply-queue", mode: "reply", text: "普通待发", primary: "codex", recipients: ["codex"] },
+  ],
+  queuePaused: true,
+};
 const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
 const previewDirectory = "F:/fixture/worktrees/preview";
 const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm"];
@@ -61,7 +111,8 @@ const activityThread: RoundtableThread = { ...sample, title: "核对 CSV 导出�
       preview: "我先核对项目里现有的导出说明。", tools: [{ name: "Read", status: "completed" }, { name: "WebSearch", status: "running" }] } }],
 }] };
 const seed = approvalPreview || params.has("activity-preview") ? [activityThread] : params.has("file-preview") ? [previewThread]
-  : params.has("session-management") ? [sample, secondary, ungrouped] : params.has("sample") ? [sample] : [];
+  : params.has("legacy-collaboration") ? [legacyThread] : params.has("session-management") ? [sample, secondary, ungrouped]
+    : automaticMemoryTest ? [autoMemoryThread, autoMemorySource] : params.has("sample") ? [sample] : [];
 const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? JSON.stringify(seed));
 const save = (threads: RoundtableThread[]) => localStorage.setItem(book, JSON.stringify(threads));
 const calls: { command: string; payload: unknown }[] = [];
@@ -75,7 +126,10 @@ const fixture = {
   holdRuns: false,
   directoryToPick: exampleDirectory,
   extraSkills: [] as Array<{ id: string; name: string; description: string }>,
-  available: ROUNDTABLE_AGENTS.filter(agent => !params.has("without-antigravity") || agent !== "antigravity"),
+  available: ROUNDTABLE_AGENTS.filter(agent => (agent !== "antigravity" || !params.has("without-antigravity"))
+    && (agent !== "deepseek_harness" || params.has("deepseek-test"))),
+  holdModelOptions: params.has("catalog-latency"),
+  pendingModelOptions: [] as Array<() => void>,
   updateProgress(threadId: string, progress: NonNullable<RoundtableRound["steps"][number]["progress"]>, denied = false) {
     const threads = load();
     const thread = getThread(threads, threadId);
@@ -92,11 +146,11 @@ const fixture = {
     }
     save(threads);
   },
-  requestApproval(threadId: string, id: string, tool: string, input: string) {
+  requestApproval(threadId: string, id: string, tool: string, input: string, questions?: NonNullable<RoundtableThread["rounds"][number]["steps"][number]["pendingApproval"]>["questions"]) {
     const threads = load();
     const thread = getThread(threads, threadId);
     const step = thread.rounds.find(round => round.status === "running")!.steps.find(step => step.status === "running")!;
-    step.pendingApproval = { id, tool, input };
+    step.pendingApproval = { id, tool, input, questions };
     save(threads);
   },
   file: null as { root: string; path: string; line?: number; column?: number } | null,
@@ -121,28 +175,28 @@ const fixture = {
   },
 };
 
-function makeRound(request: RoundtableRequest, thread: RoundtableThread): RoundtableRound {
-  const { primary, recipients, mode, text, requestId } = request;
+function makeRound(request: Pick<RoundtableRequest, "requestId" | "text" | "primary" | "recipients" | "perAgent">, thread: RoundtableThread, projectMemory?: RoundtableRound["projectMemory"]): RoundtableRound {
+  const { primary, recipients, text, requestId } = request;
   const id = String(thread.rounds.length + 1);
-  const agentOrder = mode === "collaborate" ? [primary, ...recipients] : recipients;
   return {
-    id, requestId, primary, mode, text, testCommand: request.testCommand, perAgent: request.perAgent,
+    id, requestId, primary, mode: "reply", text, perAgent: request.perAgent, projectMemory,
     createdAt: stamp + thread.rounds.length * 120_000,
     status: fixture.holdRuns ? "running" : "completed",
     handoff: thread.primary !== primary ? { from: thread.primary, to: primary } : undefined,
-    steps: agentOrder.map((agent, index) => ({
+    steps: recipients.map((agent, index) => ({
       id: `${id}:${index}`, agent, status: fixture.holdRuns ? index === 0 ? "running" : "queued" : "completed",
-      role: mode === "reply" ? "reply" : index === 0 ? "implement" : index === 1 ? "review" : "test",
+      role: "reply",
       text: fixture.holdRuns ? undefined : responseText[agent], hasChanges: !fixture.holdRuns && index === 0,
     })),
   };
 }
 
 function claimQueueHead(thread: RoundtableThread) {
+  if (thread.pendingMessages?.[0]?.mode === "collaborate") throw new Error("分工协作已停用");
   const head = thread.pendingMessages?.shift();
   if (!head) return;
-  const { id, ...request } = head;
-  thread.rounds.push(makeRound({ requestId: id, threadId: thread.id, ...request }, thread));
+  const { id, projectMemory, ...request } = head;
+  thread.rounds.push(makeRound({ requestId: id, ...request }, thread, projectMemory));
   thread.primary = head.primary;
   thread.queuePaused = false;
   delete thread.queuePauseReason;
@@ -176,6 +230,33 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
+    case "project_memory_status":
+      return memoryTest && (payload.directory === exampleDirectory || payload.projectId === "sales")
+        ? { scope: memoryScope, enabled: memoryEnabled } : null;
+    case "project_memory_enable":
+      memoryEnabled = Boolean(payload.enabled);
+      return { scope: memoryScope, enabled: memoryEnabled };
+    case "project_memory_search": {
+      const query = String(payload.query);
+      return memoryNotes.filter(note => note.title.includes(query) || note.body.includes(query));
+    }
+    case "project_memory_save": {
+      const previous = payload.previous as ProjectMemoryReference | null;
+      const existing = memoryNotes.find(note => note.id === previous?.id);
+      const source = payload.source as ProjectMemoryNote["source"];
+      const item: ProjectMemoryNote = {
+        id: existing?.id ?? crypto.randomUUID(), revision: crypto.randomUUID(),
+        title: String(payload.title), body: String(payload.body), updatedAt: stamp,
+        source: source ? { ...source, threadTitle: sample.title, agent: "claude_code", createdAt: stamp } : existing?.source ?? null,
+      };
+      memoryNotes = [item, ...memoryNotes.filter(note => note.id !== item.id)];
+      return null;
+    }
+    case "project_memory_delete": {
+      const item = payload.item as ProjectMemoryReference;
+      memoryNotes = memoryNotes.filter(note => note.id !== item.id);
+      return null;
+    }
     case "workspace_list_directory": return [];
     case "workspace_resolve_terminal_file": {
       const path = String(payload.path);
@@ -192,7 +273,25 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         branch: "main", hasHead: true, hasChanges: true, refs: ["refs/heads/main", "refs/heads/review"],
       };
     case "workspace_quick_open": return { entries: [], truncated: false };
+    case "roundtable_deepseek_model_options": {
+      const flash = '["deepseek-official","deepseek-flash"]';
+      const pro = '["deepseek-official","deepseek-v4-pro"]';
+      const accountPro = '["deepseek-account","deepseek-v4-pro"]';
+      const selected = payload.model === '["deepseek-official","deepseek-v4-flash"]' ? flash : payload.model;
+      return {
+        model: [
+          { value: flash, label: "DeepSeek-V4.1-Flash" },
+          { value: pro, label: "DeepSeek-V4-Pro · DeepSeek API" },
+          { value: accountPro, label: "DeepSeek-V4-Pro · DeepSeek Account" },
+        ],
+        selection: { model: selected ?? flash },
+        reasoning: [{ value: "high", label: "High" }],
+      };
+    }
     case "cli_session_model_options": {
+      if (fixture.holdModelOptions) {
+        await new Promise<void>(resolve => fixture.pendingModelOptions.push(resolve));
+      }
       const runtime = String(payload.runtimeKind);
       const ids = runtime === "codex" ? ["gpt-demo", "gpt-fast"] : runtime === "claude_code" ? ["sonnet", "haiku"] : ["gemini-pro", "orchestrator"];
       return {
@@ -223,6 +322,15 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return null;
     }
     case "roundtable_thread": return getThread(threads, String(payload.threadId));
+    case "roundtable_create_related": {
+      const { origin, primary } = payload.request as { origin: RoundtableOrigin; primary: RoundtableAgent };
+      const parent = getThread(threads, origin.threadId);
+      const label = origin.kind === "side_chat" ? "侧聊" : "子任务";
+      const child: RoundtableThread = { id: crypto.randomUUID(), title: `${label} · ${parent.title}`, directory: parent.directory,
+        primary, rounds: [], origin, worktree: parent.worktree, updatedAt: Date.now() };
+      save([child, ...threads]);
+      return child;
+    }
     case "roundtable_decide_approval": {
       const thread = getThread(threads, String(payload.threadId));
       const round = thread.rounds.find(round => round.id === payload.roundId && round.status === "running");
@@ -277,6 +385,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
             },
       };
     }
+    case "roundtable_start_goal":
     case "roundtable_send": {
       const request = payload.request as RoundtableRequest;
       const prior = threads.find(thread => thread.rounds.some(round => round.requestId === request.requestId));
@@ -288,7 +397,12 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         branch: "crewvela/session-test", baseRef: request.worktree.baseRef, baseCommit: "1234567890",
         cwd: "F:/fixture/worktrees/chat-test",
       };
-      const round = makeRound(request, thread);
+      const round = makeRound(request, thread, memorySnapshots(request.projectMemory));
+      if (command === "roundtable_start_goal") {
+        const goal = payload.goal as RoundtableGoalInput;
+        round.goal = { ...goal, status: "active", action: "start", tokensUsed: 180, timeUsedSeconds: 3 };
+        round.status = round.steps[0].status = "running";
+      }
       thread.rounds.push(round);
       thread.primary = request.primary;
       thread.updatedAt += 200_000;
@@ -300,12 +414,27 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       await maybeDelayAcknowledgement();
       return thread;
     }
+    case "roundtable_control_goal": {
+      const thread = getThread(threads, String(payload.threadId));
+      const round = thread.rounds.find(round => round.id === payload.roundId)!;
+      if (!round.goal) throw new Error("missing goal");
+      if (payload.action === "resume") {
+        round.goal.status = "complete";
+        round.goal.tokensUsed = 420;
+        round.steps[0].hasChanges = true;
+      } else {
+        round.goal.status = payload.action === "pause" ? "paused" : "ended";
+      }
+      round.status = round.steps[0].status = "completed";
+      save(threads);
+      return thread;
+    }
     case "roundtable_queue_message": {
-      const { requestId, threadId, directory: _, ...request } = payload.request as RoundtableRequest;
+      const { requestId, threadId, directory: _, projectMemory, ...request } = payload.request as RoundtableRequest;
       const thread = getThread(threads, threadId!);
       if (thread.pendingMessages?.some(message => message.id === requestId) || thread.rounds.some(round => round.requestId === requestId)) return thread;
       thread.pendingMessages ??= [];
-      thread.pendingMessages.push({ id: requestId, ...request });
+      thread.pendingMessages.push({ id: requestId, ...request, projectMemory: memorySnapshots(projectMemory) });
       if (!thread.rounds.some(round => isRoundActive(round.status))) thread.queuePaused = true;
       save(threads);
       if (fixture.failNextQueue) {
@@ -356,7 +485,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const previous = thread.rounds.find(item => item.id === payload.roundId)!;
       thread.rounds.push({
         ...previous, id: String(thread.rounds.length + 1), requestId: String(payload.requestId), retryOf: previous.id,
-        status: "completed", testCommand: (payload as { testCommand?: RoundtableRound["testCommand"] }).testCommand,
+        status: "completed",
         steps: previous.steps.map(step => ({ ...step, status: "completed", text: responseText[step.agent] })),
       });
       save(threads);
@@ -380,6 +509,14 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
 };
 
 let callback = 0;
+function memorySnapshots(references?: ProjectMemoryReference[]) {
+  return references?.map(reference => {
+    const note = memoryNotes.find(item => item.id === reference.id && item.revision === reference.revision);
+    if (!memoryEnabled || !note) throw new Error("引用已失效");
+    return { ...reference, title: note.title, body: note.body };
+  });
+}
+
 Object.assign(window, {
   isTauri: params.has("app"),
   __TAURI_INTERNALS__: { invoke, metadata: { currentWindow: { label: "main" } }, transformCallback: () => ++callback, convertFileSrc: (path: string) => path },
@@ -394,12 +531,18 @@ function Fixture() {
   const [workspaceId, setWorkspaceId] = useState("example");
   const [active, setActive] = useState(true);
   const [scoped, setScoped] = useState(false);
+  const [settings, setSettings] = useState(false);
   const switchWorkspace = () => {
     setScoped(true);
     setWorkspaceId(workspaceId === "example" ? "other" : "example");
     setProject(workspaceId === "example" ? { name: "客户管理", path: otherDirectory } : { name: "销售报表", path: exampleDirectory });
   };
   return <main style={{ height: "100dvh", display: "flex", minWidth: 0, minHeight: 0, flexDirection: "column" }}>
+    {memoryTest && <button type="button" onClick={() => setSettings(true)}>项目管理</button>}
+    {settings && <Modal ariaLabel="项目管理" className="settings-dialog" onClose={() => setSettings(false)}>
+      <ProjectManagementPanel projects={[{ id: "sales", name: "销售报表", path: exampleDirectory,
+        badgeColor: "#5b8def", createdAt: stamp, updatedAt: stamp }]} />
+    </Modal>}
     {params.has("scope-check") && <div>
       <button type="button" onClick={switchWorkspace}>{scoped ? workspaceId === "example" ? "回到客户管理" : "回到销售报表" : "切换工作区"}</button>
       <button type="button" onClick={() => setActive(!active)}>{active ? "隐藏圆桌" : "显示圆桌"}</button>

@@ -6,6 +6,271 @@ const SESSION: &str = "173c0542-60d0-4d88-aecb-507faef5f042";
 const FIXTURE_REPLY: &str = "正常完成 & 不把提示交给 shell";
 
 #[test]
+fn codex_native_child_history_has_its_own_route() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
+    let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+    command.arg(fixture).arg("subagents");
+    let live = LiveTurn::default();
+    let result = protocol_turn(AgentRuntimeKind::Codex, command, &std::env::temp_dir(), "保持中文\n& literal",
+        Some(SESSION), TurnMode::Development, &AtomicBool::new(false), &live).unwrap().unwrap();
+    assert_eq!(result.text, "本轮完成");
+    let payload = serde_json::to_value(live.progress.lock().unwrap().clone()).unwrap();
+    assert_eq!(payload["children"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["children"][0]["id"], "child-test");
+    assert_eq!(payload["children"][0]["status"], "completed");
+    assert_eq!(payload["children"][0]["text"], "子智能体历史。");
+    assert!(!payload.to_string().contains("不得混入的内容"));
+}
+
+fn installed_native_child(kind: AgentRuntimeKind) {
+    let directory = std::env::temp_dir().join(format!("crewvela-native-child-{}", Uuid::new_v4()));
+    fs::create_dir(&directory).unwrap();
+    let live = Arc::new(LiveTurn::default());
+    let cancel = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| run_turn_with_options(kind, &directory,
+            "This is a minimal UI integration smoke test. Explicitly delegate to one native subagent now. Its entire task is to answer with the literal CHILD_MINT_287, without using tools, inspecting any files, writing, or accessing the network. Wait for the subagent result, then answer with only PARENT_MINT_541.",
+            None, TurnMode::Development, &cancel, &Selection::default(), live.clone()));
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !worker.is_finished() && Instant::now() < deadline {
+            if let Some(request) = live.approvals.pending() {
+                let allowed = kind == AgentRuntimeKind::ClaudeCode && matches!(request.tool.as_str(), "Agent" | "Task")
+                    && request.input.contains("CHILD_MINT_287");
+                live.approvals.decide(&request.id, allowed, None).ok();
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        if !worker.is_finished() { cancel.store(true, Ordering::Release); }
+        worker.join().unwrap()
+    });
+    let _ = fs::remove_dir(&directory);
+    let result = result.unwrap();
+    assert!(result.text.contains("PARENT_MINT_541"), "{kind:?}: unexpected main answer");
+    let progress = serde_json::to_value(live.progress.lock().unwrap().clone()).unwrap();
+    let children = progress["children"].as_array().expect("runtime must emit native child events");
+    assert!(children.iter().any(|child| child["status"] == "completed"
+        && ["text", "summary"].iter().any(|key| child[key].as_str().is_some_and(|text| text.contains("CHILD_MINT_287")))),
+        "{kind:?}: native output absent in {} recorded children", children.len());
+}
+
+#[test]
+#[ignore = "uses the installed Codex account with an isolated directory"]
+fn installed_codex_native_child() { installed_native_child(AgentRuntimeKind::Codex); }
+
+#[test]
+#[ignore = "uses the installed Claude account with an isolated directory"]
+fn installed_claude_native_child() { installed_native_child(AgentRuntimeKind::ClaudeCode); }
+
+#[test]
+fn roundtable_native_goal_tracks_all_turns_and_controls() {
+    use goal::{Goal, GoalAction, GoalStatus, LiveGoal};
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/goal_fixture.mjs");
+    for (scenario, expected, action) in [
+        ("normal", GoalStatus::Complete, GoalAction::Start),
+        ("unverified", GoalStatus::Unverified, GoalAction::Start),
+        ("sandbox", GoalStatus::Blocked, GoalAction::Start),
+        ("pause", GoalStatus::Paused, GoalAction::Start),
+        ("end", GoalStatus::Ended, GoalAction::Start),
+        ("resume", GoalStatus::Complete, GoalAction::Resume),
+        ("clear", GoalStatus::Ended, GoalAction::Clear),
+    ] {
+        let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+        command.arg(&fixture).arg(scenario);
+        let cancelled = AtomicBool::new(false);
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let published = history.clone();
+        let live = LiveTurn {
+            goal: Some(LiveGoal {
+                end: Arc::new(AtomicBool::new(false)),
+                initial: Goal {
+                    objective: "修复导出测试".into(), token_budget: 20000, verification: Some(TestCommand::Npm),
+                    status: GoalStatus::Starting, action, tokens_used: 0, time_used_seconds: 0,
+                    native_thread_id: (action != GoalAction::Start).then(|| SESSION.into()),
+                },
+                publish: Box::new(move |goal| { published.lock().unwrap().push(goal.clone()); Ok(()) }),
+            }),
+            ..LiveTurn::default()
+        };
+        let output = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| protocol_turn(AgentRuntimeKind::Codex, command, &std::env::temp_dir(),
+                "目标上下文", None, TurnMode::Development, &cancelled, &live));
+            if matches!(scenario, "pause" | "end") {
+                let deadline = Instant::now() + Duration::from_secs(6);
+                while live.approvals.pending().is_none() {
+                    assert!(!worker.is_finished() && Instant::now() < deadline, "目标缺少审批请求");
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                live.goal.as_ref().unwrap().end.store(scenario == "end", Ordering::Release);
+                cancelled.store(true, Ordering::Release);
+            }
+            worker.join().unwrap()
+        }).unwrap_or_else(|error| panic!("{scenario}: {error:#}")).unwrap();
+        let changes = history.lock().unwrap();
+        let last = changes.last().unwrap();
+        assert_eq!(last.native_thread_id.as_deref(), Some(SESSION));
+        assert_eq!(last.status, expected, "{scenario}");
+        if scenario == "sandbox" {
+            assert!(output.checks.is_empty());
+            assert!(output.text.contains("沙箱服务"), "{}", output.text);
+        }
+        if matches!(scenario, "normal" | "resume") {
+            assert_eq!(last.tokens_used, 430);
+            assert_eq!(output.text, "第二轮结束");
+            assert_eq!(output.checks.iter().map(|check| check.exit_code).collect::<Vec<_>>(), [Some(1), Some(0)]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "uses the installed Codex account and an isolated synthetic npm test"]
+fn installed_codex_goal_verifies_a_real_npm_test() {
+    use goal::{Goal, GoalAction, GoalStatus, LiveGoal};
+    let cwd = isolated_repository();
+    crate::git_source_control::run_git_bytes(&cwd, &["switch", "-c", "test/goal-export"]).unwrap();
+    fs::write(cwd.join("package.json"), r#"{"type":"module","scripts":{"test":"node --test"}}"#).unwrap();
+    fs::write(cwd.join("export.mjs"), "export const csvHeader = 'wrong';\n").unwrap();
+    fs::write(cwd.join("export.test.mjs"), "import { strictEqual } from 'node:assert';\nimport { csvHeader } from './export.mjs';\nstrictEqual(csvHeader, 'name,total');\n").unwrap();
+    let objective = "In this temporary fixture, run exactly npm test with no arguments in the current working directory to observe the initial failing export test. Then fix only export.mjs and run exactly npm test again as a separate command in the same directory. Do not use the network or install packages. Complete only after npm test exits 0.";
+    let command = resolve_command(AgentRuntimeKind::Codex).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let snapshots = Arc::new(Mutex::new(Vec::new()));
+    let saved = snapshots.clone();
+    let live = LiveTurn {
+        goal: Some(LiveGoal {
+            initial: Goal { objective: objective.into(), token_budget: 120_000, verification: Some(TestCommand::Npm),
+                status: GoalStatus::Starting, action: GoalAction::Start, tokens_used: 0, time_used_seconds: 0, native_thread_id: None },
+            end: Arc::new(AtomicBool::new(false)),
+            publish: Box::new(move |goal| { saved.lock().unwrap().push(goal.clone()); Ok(()) }),
+        }),
+        ..LiveTurn::default()
+    };
+    let output = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| protocol_turn(AgentRuntimeKind::Codex, command, &cwd, objective,
+            None, TurnMode::Development, &cancelled, &live));
+        let deadline = Instant::now() + Duration::from_secs(100);
+        while !worker.is_finished() && Instant::now() < deadline {
+            // This smoke test intentionally uses the normal workspace permissions.
+            // Unexpected interactive requests must not be approved by the test.
+            if let Some(request) = live.approvals.pending() {
+                live.approvals.decide(&request.id, false, None).ok();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !worker.is_finished() { cancelled.store(true, Ordering::Release); }
+        worker.join().unwrap()
+    }).unwrap().unwrap();
+    let snapshots = snapshots.lock().unwrap();
+    let last = snapshots.last().unwrap();
+    assert_eq!(last.status, GoalStatus::Complete, "native goal did not verify the fixture; tokens={}, test receipts={}",
+        last.tokens_used, output.checks.len());
+    assert!(last.tokens_used > 0);
+    assert!(output.checks.iter().any(|check| check.command == "npm test" && check.exit_code == Some(1)));
+    assert!(output.checks.iter().any(|check| check.command == "npm test" && check.exit_code == Some(0)));
+}
+
+fn protocol_turn(
+    kind: AgentRuntimeKind, command: Command, cwd: &Path, prompt: &str, prior: Option<&str>,
+    mode: TurnMode, cancelled: &AtomicBool, live: &LiveTurn,
+) -> Result<Option<TurnOutput>> {
+    match kind {
+        AgentRuntimeKind::Codex => codex_server::run(command, cwd, prompt, prior, mode, cancelled, &Selection::default(), live),
+        AgentRuntimeKind::Antigravity => antigravity_acp::run(command, cwd, prompt, prior, mode, cancelled, &Selection::default(), live),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn roundtable_rpc_protocols_resume_approve_cancel_and_do_not_replay_sent_tasks() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
+    for kind in [AgentRuntimeKind::Codex, AgentRuntimeKind::Antigravity] {
+        for scenario in ["allow", "deny", "cancel", "unsupported", "failed-after-dispatch"] {
+            let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+            command.arg(&fixture).arg(scenario);
+            let cancelled = AtomicBool::new(false);
+            let live = LiveTurn::default();
+            let result = std::thread::scope(|scope| {
+                let worker = scope.spawn(|| protocol_turn(kind, command, &std::env::temp_dir(),
+                    "保持中文\n& literal", Some(SESSION), TurnMode::Development, &cancelled, &live));
+                if matches!(scenario, "allow" | "deny" | "cancel") {
+                    let deadline = Instant::now() + Duration::from_secs(8);
+                    let request = loop {
+                        if let Some(request) = live.approvals.pending() { break request; }
+                        assert!(!worker.is_finished() && Instant::now() < deadline, "未收到 {kind:?} 审批");
+                        std::thread::sleep(Duration::from_millis(15));
+                    };
+                    assert_eq!(live.progress.lock().unwrap().preview, "流式正文。");
+                    assert!(request.input.contains("echo fixture"));
+                    if scenario == "cancel" { cancelled.store(true, Ordering::Release); }
+                    else { live.approvals.decide(&request.id, scenario == "allow", None).unwrap(); }
+                    if kind == AgentRuntimeKind::Codex && scenario == "allow" {
+                        let question = loop {
+                            if let Some(question) = live.approvals.pending() { break question; }
+                            assert!(!worker.is_finished() && Instant::now() < deadline, "未收到 Codex 提问");
+                            std::thread::sleep(Duration::from_millis(15));
+                        };
+                        assert_eq!(question.tool, "AskUserQuestion");
+                        let answers = std::collections::BTreeMap::from([("选哪个？".into(), "甲".into())]);
+                        live.approvals.decide(&question.id, true, Some(answers)).unwrap();
+                    }
+                }
+                worker.join().unwrap()
+            });
+            match scenario {
+                "cancel" | "failed-after-dispatch" => assert!(result.is_err(), "{kind:?}: {scenario}"),
+                "unsupported" => assert!(result.unwrap().is_none()),
+                _ => {
+                    let output = result.unwrap().unwrap();
+                    assert_eq!(output.native_session_id.as_deref(), Some(SESSION));
+                    assert_eq!(output.text, if kind == AgentRuntimeKind::Codex { "本轮完成" } else { "流式正文。本轮完成" });
+                    assert_eq!(output.permissions_limited, scenario == "deny");
+                    if kind == AgentRuntimeKind::Antigravity {
+                        let usage = output.usage.unwrap();
+                        assert_eq!((usage.input_tokens, usage.output_tokens, usage.cache_read_tokens), (30, 10, 80));
+                        assert_eq!(usage.context_window, Some(512_000));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "uses installed Codex and Antigravity accounts to verify new chats and migration from native CLI history"]
+fn live_roundtable_rpc_resumes_legacy_native_sessions() {
+    for kind in [AgentRuntimeKind::Codex, AgentRuntimeKind::Antigravity] {
+        let root = std::env::temp_dir().join(format!("crewvela-rpc-live-{}", Uuid::new_v4()));
+        let source = root.join("source");
+        let cwd = root.join("中文 worktree");
+        fs::create_dir_all(&source).unwrap();
+        let git = |args: &[&str]| crate::git_source_control::run_git_bytes(&source, args).unwrap();
+        git(&["init", "-q"]);
+        git(&["-c", "user.name=CrewVela Test", "-c", "user.email=crewvela@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "fixture"]);
+        git(&["worktree", "add", "-q", "--detach", cwd.to_str().unwrap()]);
+        let cancel = AtomicBool::new(false);
+        let new = protocol_turn(kind, resolve_command(kind).unwrap(), &cwd,
+            "For a connectivity check reply only RPC-NEW-73652. Do not use tools.", None,
+            TurnMode::Development, &cancel, &LiveTurn::default())
+            .unwrap_or_else(|error| panic!("{kind:?} new: {error:#}")).expect("new transport fell back");
+        assert!(new.text.contains("RPC-NEW-73652"));
+        let legacy = run_command(resolve_command(kind).unwrap(), kind, &cwd,
+            "Remember this exact marker for the next turn: RPC-RESUME-83751. Reply only READY. Do not use tools.",
+            None, TurnMode::Development, &cancel, Duration::from_secs(60), &Selection::default())
+            .unwrap_or_else(|error| panic!("{kind:?} legacy: {error:#}"));
+        let old = legacy.native_session_id.as_deref().unwrap();
+        let resumed = protocol_turn(kind, resolve_command(kind).unwrap(), &cwd,
+            "Reply only with the exact marker in my previous message. Do not use tools.", Some(old),
+            TurnMode::Development, &cancel, &LiveTurn::default())
+            .unwrap_or_else(|error| panic!("{kind:?} resume: {error:#}")).expect("resume fell back");
+        assert_eq!(resumed.native_session_id.as_deref(), Some(old));
+        assert!(!resumed.text.contains("READY") && resumed.text.contains("RPC-RESUME-83751"));
+        git(&["worktree", "remove", cwd.to_str().unwrap()]);
+        let _ = fs::remove_dir_all(root);
+        eprintln!("{kind:?}: new and legacy resume passed");
+    }
+}
+
+#[test]
 #[ignore = "runs the installed Claude Code and a harmless synthetic command in a temporary directory"]
 fn installed_claude_requests_permission_and_honors_both_answers() {
     let command_text = "node -e \"require('fs').writeFileSync('cv-approval-marker.txt','fixture')\"";
@@ -28,7 +293,7 @@ fn installed_claude_requests_permission_and_honors_both_answers() {
                     let exact = request.tool == "Bash" && serde_json::from_str::<Value>(&request.input)
                         .is_ok_and(|value| value["command"].as_str() == Some(command_text));
                     received |= exact;
-                    inbox.decide(&request.id, allow && exact).unwrap();
+                    inbox.decide(&request.id, allow && exact, None).unwrap();
                     if !exact { cancel.store(true, Ordering::Release); }
                 }
                 std::thread::sleep(Duration::from_millis(25));

@@ -13,12 +13,12 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${base}/tests/fixtures/crewvela-settings-frame-ui.html?mock=diagnostics&open=1&theme=${theme}`);
     const nav = page.locator(".settings-nav");
-    const diagnostics = nav.getByRole("button", { name: "Agent 诊断", exact: true });
+    const diagnostics = nav.getByRole("button", { name: "Agent诊断", exact: true });
     assert.equal(await diagnostics.evaluate(node =>
       node.closest(".settings-nav-row").nextElementSibling.querySelector(".settings-nav-item").textContent.trim()), "项目管理");
     assert.equal(await page.evaluate(() => window.fixtureDiagnostics.readCount), 0);
     await diagnostics.click();
-    await page.getByRole("heading", { name: "Agent 诊断", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Agent诊断", exact: true }).waitFor();
     await page.getByText("版本自检通过").first().waitFor();
     await page.getByText("等待你确认", { exact: true }).waitFor();
     await page.getByText("原因未确认", { exact: true }).waitFor();
@@ -60,6 +60,30 @@ try {
     assert.match(await report.textContent(), /CLI 异常退出/);
     assert.doesNotMatch(await report.textContent(), /secret|C:\/private/);
     assert.equal(await copy.isEnabled(), true);
+
+    // 切换到「声呐巡检台」创意模式并验证原有全部功能 100% 保留且无横向溢出
+    await page.evaluate(() => {
+      window.fixtureDiagnostics.roundtableUnavailable = false;
+      window.fixtureDiagnostics.failInventory = false;
+      window.fixtureDiagnostics.failCopy = false;
+    });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.getByText("版本自检通过").first().waitFor();
+    await page.getByRole("button", { name: /Agent诊断页面模式/ }).click();
+    await page.getByRole("menuitemradio", { name: /声呐巡检台/ }).click();
+    await page.locator(".agent-diagnostics.is-sonar-bench .agent-sonar-radar-svg").waitFor();
+    assert.equal(await page.locator(".settings-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    const sonarExit = page.getByRole("button", { name: /Codex.*独立终端.*CLI 异常退出/ });
+    await sonarExit.click();
+    assert.equal(await sonarExit.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.locator("dl:visible dd").last().textContent(), "7");
+    await page.locator(".agent-sonar-chip").first().click();
+    await copy.click();
+    await page.getByText("已复制脱敏报告。").waitFor();
+    if (process.env.CREWVELA_DIAGNOSTICS_SCREENSHOTS) {
+      await page.locator(".settings-content").evaluate(el => { el.scrollTop = 0; });
+      await page.screenshot({ path: `${process.env.CREWVELA_DIAGNOSTICS_SCREENSHOTS}/agent-diagnostics-sonar-${theme}.png` });
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }

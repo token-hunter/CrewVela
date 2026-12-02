@@ -2,7 +2,7 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Archive, ArrowSquareOut, CaretDown, CaretRight, DotsThree, FileText, FolderSimple, MagnifyingGlass, PencilSimple, Play, Plus, Stop, X } from "@phosphor-icons/react";
+import { Archive, ArrowSquareOut, BookmarkSimple, CaretDown, CaretRight, DotsThree, FileText, FolderSimple, MagnifyingGlass, PencilSimple, Play, Plus, Stop, X } from "@phosphor-icons/react";
 import { projectServiceActive, type LocalProjectServices } from "../hooks/useLocalProjectServices";
 import type { Project, LocalProjectServiceStatus, ProjectManagementStyle } from "../types";
 import {
@@ -10,6 +10,7 @@ import {
   ProjectManagementStyleSwitcher,
 } from "./ProjectManagementCreativeViews";
 import { Modal } from "./ui/Modal";
+import { ProjectMemoryDialog } from "./ProjectMemoryDialog";
 import "../styles/project-management.css";
 
 interface Props {
@@ -138,6 +139,7 @@ export function ProjectManagementPanel({
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ project: Project; kind: EditKind } | null>(null);
+  const [memoryProject, setMemoryProject] = useState<string>();
   const [logs, setLogs] = useState<Project | null>(null);
   const [error, setError] = useState("");
   const [opening, setOpening] = useState<string | null>(null);
@@ -147,6 +149,10 @@ export function ProjectManagementPanel({
     .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0) || right.createdAt - left.createdAt);
   const active = matches.filter(project => project.archivedAt == null);
   const archived = matches.filter(project => project.archivedAt != null);
+  const showProjectDialog = (project: Project, kind: EditKind | "memory") => {
+    if (kind === "memory") setMemoryProject(project.id);
+    else setDialog({ project, kind });
+  };
 
   const openProject = async (project: Project) => {
     if (!onOpen || opening) return;
@@ -180,12 +186,13 @@ export function ProjectManagementPanel({
             {([
               ["rename", PencilSimple, "改名"],
               ["directory", FolderSimple, "修改目录"],
+              ["memory", BookmarkSimple, t("记忆")],
               ["archive", Archive, archived ? "恢复项目" : "归档"],
-            ] as const).map(([kind, Icon, label]) => (
+            ] as const).filter(([kind]) => !archived || kind !== "memory").map(([kind, Icon, label]) => (
               <button type="button" key={kind} disabled={(kind === "directory" || kind === "archive") && (running || working)} onClick={event => {
                 const menu = event.currentTarget.closest("details");
                 if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
-                setDialog({ project, kind });
+                showProjectDialog(project, kind);
               }}><Icon size={16} />{label}</button>
             ))}
           </div>
@@ -256,12 +263,13 @@ export function ProjectManagementPanel({
         onChangeService={(id, action) => void changeService(id, action)}
         onBrowse={onBrowse}
         onOpenLogs={project => setLogs(project)}
-        onOpenDialog={(project, kind) => setDialog({ project, kind })}
+        onOpenDialog={showProjectDialog}
       />
     )}
     {dialog && <ProjectEditDialog project={dialog.project} kind={dialog.kind} onClose={() => setDialog(null)} onSaved={project => {
       onChanged?.(project); void services?.refresh(); setDialog(null);
     }} />}
     {logs && <ServiceLog project={logs} onClose={() => setLogs(null)} />}
+    {memoryProject && <ProjectMemoryDialog target={{ projectId: memoryProject }} onClose={() => setMemoryProject(undefined)} />}
   </div>;
 }

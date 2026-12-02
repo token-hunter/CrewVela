@@ -6,8 +6,8 @@
 | --- | --- | --- |
 | 打开工作区，先写首句，再选项目目录 | 草稿在刷新、切换工作区和投递失败后可恢复。首次请求确认后才显示新对话。 | [圆桌交互](../tests/roundtableConversation.ui.mjs) |
 | 同一对话中更换主 Agent，再点名两位成员 | 会话 ID 连续，回复按成员归属。需要接力时，审查者获得之前的交付与相关上下文。 | [圆桌交互](../tests/roundtableConversation.ui.mjs) · [会话存储与调度](../src-tauri/src/roundtable/tests.rs) |
-| 运行中加入两条跟进消息，再撤回其中一条 | 每条记录保留原成员与测试选择。成功后依序领取，失败或重启会暂停。恢复只作用于用户看到的队首。 | [队列与停止竞态](../src-tauri/src/roundtable/queue_tests.rs) · [浏览器操作](../tests/roundtableQueue.ui.mjs) |
-| 带测试命令的消息发送后丢失回执，重开窗口再发送 | 查到账时打开原记录。未落库时沿用原标识，命令取自当前显式选择。 | [丢回执浏览器回归](../tests/roundtableLostAck.ui.mjs) |
+| 运行中加入两条跟进消息，再撤回其中一条 | 每条记录保留原成员。成功后依序领取，失败或重启会暂停。恢复只作用于用户看到的队首。旧分工消息可撤回。 | [队列与停止竞态](../src-tauri/src/roundtable/queue_tests.rs) · [浏览器操作](../tests/roundtableQueue.ui.mjs) |
+| 发送后丢失回执，重开窗口再发送 | 查到回执时打开原记录。普通请求未落库时沿用原标识，旧分工请求未落库时以普通回复发送。 | [丢回执浏览器回归](../tests/roundtableLostAck.ui.mjs) |
 | 用第二个 CLI 接手一段较长的对话 | 接手人的步骤显示实际带入的历史条数、另行隐藏的条数及截断原因。重开历史仍可查看。 | [交接预算、隐私与续接](../src-tauri/src/roundtable/handoff_receipt/tests.rs) · [发行版显示验收](../tests/roundtableQueueDesktopSmoke.ps1) |
 | 中断、关闭应用并重新打开 | 查看历史不重放旧任务。显式重新连接从未完成步骤续跑，保留旧轮次和已完成的工作。 | [恢复与幂等](../src-tauri/src/roundtable/tests.rs) |
 | 点击某轮的「查看本轮改动」，切换文件与代码行 | 面板按需取得该轮冻结的证据。后续编辑不改变旧轮差异；可引用差异，或跳到当前项目文件。 | [差异面板](../tests/roundtableEvidence.ui.mjs) |

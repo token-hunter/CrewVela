@@ -1,5 +1,4 @@
 import { ListBullets, PauseCircle, Play, X } from "@phosphor-icons/react";
-import { useId } from "react";
 import { ROUNDTABLE_LABELS, type RoundtablePendingMessage } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
 
@@ -13,25 +12,24 @@ export function RoundtableQueue({ t, messages, paused, pauseReason, working, bus
   onRemove: (messageId: string) => void;
   onResume: (messageId: string) => void;
 }) {
-  const commandId = useId();
   const head = messages[0];
   if (!head) return null;
+  const retired = head.mode === "collaborate";
   return <section className="roundtable-queue" aria-label={t("待发送队列")}>
     <header className="roundtable-queue-header">
       <div role="status">
         {paused ? <PauseCircle size={17} /> : <ListBullets size={17} />}
         <strong>{messages.length} {t("条待发送")}</strong>
-        {paused && <span>{t("队列已暂停")}</span>}
+        {(paused || retired) && <span>{t("队列已暂停")}</span>}
       </div>
-      {paused && <button type="button" disabled={working || busy} onClick={() => onResume(head.id)}
-        aria-describedby={head.testCommand ? commandId : undefined}>
+      {paused && !retired && <button type="button" disabled={working || busy} onClick={() => onResume(head.id)}>
         <Play size={15} />{t("继续队列")}
       </button>}
     </header>
-    {paused && head.testCommand && <p id={commandId} className="roundtable-queue-note">
-      {t("继续后，这条消息的测试步骤将由 CrewVela 在当前项目目录运行")} <code>{head.testCommand}</code>
+    {retired && <p className="roundtable-queue-note">
+      {t("分工协作已停用。请撤回这条消息，再选择回复成员重新发送。")}
     </p>}
-    {!paused && <p className="roundtable-queue-note">{t("本轮完成后按顺序发送。")}</p>}
+    {!paused && !retired && <p className="roundtable-queue-note">{t("本轮完成后按顺序发送。")}</p>}
     <ol className="roundtable-queue-list">
       {messages.map(message => {
         const agents = message.mode === "collaborate" || !message.recipients.length
@@ -58,6 +56,6 @@ export function RoundtableQueue({ t, messages, paused, pauseReason, working, bus
         </li>;
       })}
     </ol>
-    {paused && pauseReason && <p className="roundtable-queue-note">{pauseReason}</p>}
+    {paused && !retired && pauseReason && <p className="roundtable-queue-note">{pauseReason}</p>}
   </section>;
 }

@@ -1,10 +1,10 @@
 //! A single Claude turn owns this approval channel. The MCP child can ask;
 //! only the desktop's matching live step can supply a one-shot decision.
 use anyhow::{bail, ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
@@ -28,13 +28,41 @@ pub(crate) struct ApprovalRequest {
     pub(crate) id: String,
     pub(crate) tool: String,
     pub(crate) input: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<AgentQuestion>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentQuestion {
+    question: String,
+    #[serde(default)]
+    multi_select: bool,
+    #[serde(default)]
+    options: Vec<QuestionOption>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct QuestionOption {
+    label: String,
+    #[serde(default)]
+    description: String,
+}
+
+pub(crate) type QuestionAnswers = BTreeMap<String, String>;
+
+#[derive(Default, Serialize)]
+pub(crate) struct ApprovalDecision {
+    pub(crate) approved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) answers: Option<QuestionAnswers>,
 }
 
 struct Pending {
     request: ApprovalRequest,
     requested_at: i64,
     expires: Instant,
-    answer: mpsc::SyncSender<bool>,
+    answer: mpsc::SyncSender<ApprovalDecision>,
 }
 
 #[derive(Default)]
@@ -57,25 +85,36 @@ impl ApprovalInbox {
         state.pending.as_ref().filter(|item| item.expires > Instant::now()).map(|item| item.requested_at)
     }
 
-    pub(crate) fn decide(&self, id: &str, allow: bool) -> Result<()> {
+    pub(crate) fn decide(&self, id: &str, allow: bool, answers: Option<QuestionAnswers>) -> Result<()> {
         let mut state = self.0.lock().map_err(|_| anyhow::anyhow!("工具审批不可用"))?;
-        ensure!(
-            state.pending.as_ref().is_some_and(|item| item.request.id == id && item.expires > Instant::now()),
-            "这项工具请求已处理或已过期"
-        );
-        state.pending.take().unwrap().answer.try_send(allow).context("Claude Code 已结束等待")?;
+        let pending = state.pending.as_ref()
+            .filter(|item| item.request.id == id && item.expires > Instant::now())
+            .context("这项工具请求已处理或已过期")?;
+        let questions = &pending.request.questions;
+        if allow && !questions.is_empty() {
+            let answers = answers.as_ref().context("请回答 Claude 提出的所有问题")?;
+            ensure!(answers.len() == questions.len() && questions.iter().all(|item| {
+                answers.get(&item.question).is_some_and(|value| !value.trim().is_empty() && value.len() <= 2048)
+            }), "问题回答不完整或超出长度上限");
+        } else {
+            ensure!(answers.is_none(), "当前工具请求不接受回答");
+        }
+        state.pending.take().unwrap().answer.try_send(ApprovalDecision { approved: allow, answers })
+            .context("Claude Code 已结束等待")?;
         Ok(())
     }
 
-    fn request(&self, payload: &Value, closed: &AtomicBool) -> Result<bool> {
+    pub(crate) fn request(&self, payload: &Value, mut abandoned: impl FnMut() -> bool, sdk: bool) -> Result<ApprovalDecision> {
         let tool = payload["tool_name"].as_str().filter(|name| !name.is_empty() && name.len() <= 128
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b)))
             .context("工具名称无效")?;
         // These requests need forms, a mode transition, or another independent
         // channel. A generic permission card cannot supply their interaction.
-        ensure!(!matches!(tool, "AskUserQuestion" | "ExitPlanMode" | "EnterPlanMode" | "Monitor")
+        ensure!((tool != "AskUserQuestion" || sdk)
+            && !matches!(tool, "ExitPlanMode" | "EnterPlanMode" | "Monitor")
             && tool != format!("mcp__{SERVER}__{TOOL}"), "该工具需要原生交互");
         let input = payload.get("input").filter(|value| value.is_object()).context("工具参数无效")?;
+        let questions = if tool == "AskUserQuestion" { parse_questions(&input["questions"])? } else { Vec::new() };
         let input = serde_json::to_string_pretty(input)?;
         ensure!(input.len() <= MAX_INPUT, "工具参数过长，无法完整展示审批内容");
         let input = input.chars().fold(String::new(), |mut visible, ch| {
@@ -89,21 +128,22 @@ impl ApprovalInbox {
         let (answer, receiver) = mpsc::sync_channel(1);
         {
             let mut state = self.0.lock().map_err(|_| anyhow::anyhow!("工具审批不可用"))?;
-            ensure!(!closed.load(Ordering::Acquire) && state.pending.is_none(), "当前工具请求无法审批");
+            ensure!(!abandoned() && state.pending.is_none(), "当前工具请求无法审批");
             if let Some(id) = payload["tool_use_id"].as_str().filter(|id| !id.is_empty() && id.len() <= 200) {
                 ensure!(state.seen_tool_uses.len() < 128 && state.seen_tool_uses.insert(id.into()),
                     "这个工具调用已申请过权限，或本轮已达到审批上限");
             }
             state.pending = Some(Pending {
-                request: ApprovalRequest { id: id.clone(), tool: tool.into(), input },
+                request: ApprovalRequest { id: id.clone(), tool: tool.into(), input, questions },
                 requested_at: chrono::Utc::now().timestamp_millis(),
                 expires,
                 answer,
             });
         }
-        while !closed.load(Ordering::Acquire) && Instant::now() < expires {
+        while !abandoned() && Instant::now() < expires {
             match receiver.recv_timeout(Duration::from_millis(80)) {
-                Ok(allow) => return Ok(allow && !closed.load(Ordering::Acquire)),
+                Ok(decision) if !abandoned() => return Ok(decision),
+                Ok(_) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -111,8 +151,24 @@ impl ApprovalInbox {
         if let Ok(mut state) = self.0.lock() {
             if state.pending.as_ref().is_some_and(|item| item.request.id == id) { state.pending.take(); }
         }
-        Ok(false)
+        Ok(ApprovalDecision::default())
     }
+}
+
+fn parse_questions(json: &Value) -> Result<Vec<AgentQuestion>> {
+    let questions: Vec<AgentQuestion> = serde_json::from_value(json.clone()).context("Claude 提问格式无效")?;
+    let mut known = HashSet::new();
+    ensure!(!questions.is_empty() && questions.len() <= 8 && questions.iter().all(|item| {
+        !item.question.trim().is_empty() && item.question.len() <= 2048 && known.insert(&item.question)
+            && item.options.len() <= 8 && {
+                let mut labels = HashSet::new();
+                item.options.iter().all(|option| {
+                    !option.label.trim().is_empty() && option.label.len() <= 256
+                        && option.description.len() <= 2048 && labels.insert(&option.label)
+                })
+            }
+    }), "Claude 提问内容无效或超过显示上限");
+    Ok(questions)
 }
 
 pub(crate) struct ApprovalBridge {
@@ -123,6 +179,14 @@ pub(crate) struct ApprovalBridge {
 
 impl ApprovalBridge {
     pub(crate) fn start(inbox: Arc<ApprovalInbox>) -> Result<Self> {
+        Self::start_with_questions(inbox, false)
+    }
+
+    pub(crate) fn start_sdk(inbox: Arc<ApprovalInbox>) -> Result<Self> {
+        Self::start_with_questions(inbox, true)
+    }
+
+    fn start_with_questions(inbox: Arc<ApprovalInbox>, sdk: bool) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("无法启动本轮工具审批")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
@@ -133,7 +197,7 @@ impl ApprovalBridge {
             while !worker_closed.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        if let Err(error) = accept_request(&mut stream, &worker_token, &inbox, &worker_closed) {
+                        if let Err(error) = accept_request(&mut stream, &worker_token, &inbox, &worker_closed, sdk) {
                             tracing::debug!("本轮工具审批请求已终止：{error}");
                         }
                     }
@@ -150,6 +214,11 @@ impl ApprovalBridge {
             "env":{ (CAPABILITY):self.token, (ADDRESS):self.address.to_string() }});
         command.arg("--mcp-config").arg(json!({"mcpServers":{(SERVER):server}}).to_string())
             .arg("--permission-prompt-tool").arg(format!("mcp__{SERVER}__{TOOL}"));
+    }
+
+    pub(crate) fn sdk_connection(&self) -> Value {
+        // Passed through stdin to the SDK helper. It is never inherited by Claude or its tools.
+        json!({"port": self.address.port(), "token": self.token, "timeoutMs": WAIT.as_millis() + 3_000})
     }
 }
 
@@ -170,13 +239,19 @@ fn write_frame(stream: &mut TcpStream, value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn accept_request(stream: &mut TcpStream, token: &str, inbox: &ApprovalInbox, closed: &AtomicBool) -> Result<()> {
+fn accept_request(stream: &mut TcpStream, token: &str, inbox: &ApprovalInbox, closed: &AtomicBool, sdk: bool) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let request = read_frame(stream)?;
     ensure!(request["token"].as_str() == Some(token), "工具审批连接无效");
-    let approved = inbox.request(&request["request"], closed).unwrap_or(false);
-    write_frame(stream, &json!({"approved":approved}))
+    stream.set_nonblocking(true)?;
+    let abandoned = || closed.load(Ordering::Acquire) || !matches!(
+        stream.peek(&mut [0]),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    );
+    let decision = inbox.request(&request["request"], abandoned, sdk).unwrap_or_default();
+    stream.set_nonblocking(false)?;
+    write_frame(stream, &serde_json::to_value(decision)?)
 }
 
 fn ask(address: SocketAddr, token: &str, arguments: &Value) -> Result<bool> {
@@ -234,11 +309,11 @@ mod tests {
             let pending = wait_for_request(&inbox);
             assert!(inbox.pending_since().is_some_and(|timestamp| timestamp > 0));
             assert!(pending.input.contains("node -p 42"));
-            assert!(inbox.decide("wrong-id", true).is_err());
-            inbox.decide(&pending.id, true).unwrap();
+            assert!(inbox.decide("wrong-id", true, None).is_err());
+            inbox.decide(&pending.id, true, None).unwrap();
             assert!(waiter.join().unwrap());
             assert_eq!(inbox.pending_since(), None);
-            assert!(inbox.decide(&pending.id, true).is_err());
+            assert!(inbox.decide(&pending.id, true, None).is_err());
             assert!(!ask(bridge.address, &bridge.token, &command).unwrap());
         });
     }
@@ -254,14 +329,14 @@ mod tests {
             let first_token = token.clone();
             let waiter = scope.spawn(move || ask(address, &first_token, &command).unwrap());
             let pending = wait_for_request(&inbox);
-            inbox.decide(&pending.id, false).unwrap();
+            inbox.decide(&pending.id, false, None).unwrap();
             assert!(!waiter.join().unwrap());
             let next = json!({"tool_name":"WebSearch","input":{"query":"synthetic request"},"tool_use_id":"call-2"});
             let waiter = scope.spawn(move || ask(address, &token, &next).unwrap_or(false));
             let pending = wait_for_request(&inbox);
             drop(bridge);
             assert!(!waiter.join().unwrap());
-            assert!(inbox.decide(&pending.id, true).is_err());
+            assert!(inbox.decide(&pending.id, true, None).is_err());
         });
     }
 }

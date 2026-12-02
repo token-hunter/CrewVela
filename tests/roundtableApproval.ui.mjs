@@ -31,12 +31,31 @@ try {
     { threadId: thread, roundId: "1", stepId: "1:0", requestId: "permission-1", allow: true },
     { threadId: thread, roundId: "1", stepId: "1:0", requestId: "permission-2", allow: false },
   ]);
+  await page.evaluate(threadId => window.roundtableFixture.requestApproval(threadId, "question-1", "AskUserQuestion", "{}", [
+    { question: "选哪个部署环境？", multiSelect: true, options: [{ label: "开发" }, { label: "预发" }] },
+    { question: "测试范围？", multiSelect: false, options: [{ label: "全部" }] },
+  ]), thread);
+  const question = page.getByRole("region", { name: /^(Claude|Codex) 提问$/ });
+  await question.waitFor();
+  const submit = question.getByRole("button", { name: "提交回答" });
+  assert.equal(await submit.isEnabled(), false);
+  await question.getByRole("checkbox", { name: "开发" }).check();
+  await question.getByRole("checkbox", { name: "预发" }).check();
+  await question.getByRole("textbox", { name: "自定义回答" }).nth(1).fill("只测登陆");
+  await submit.click();
+  await question.waitFor({ state: "detached" });
+  const answers = await page.evaluate(() => window.roundtableFixture.calls.filter(call =>
+    call.command === "roundtable_decide_approval" && call.payload.requestId === "question-1").map(call => call.payload));
+  assert.deepEqual(answers, [{
+    threadId: thread, roundId: "1", stepId: "1:0", requestId: "question-1", allow: true,
+    answers: { "选哪个部署环境？": "开发, 预发", "测试范围？": "只测登陆" },
+  }]);
   await request("permission-3", "WebSearch", "{}");
   await card.waitFor();
   await page.getByRole("button", { name: "停止本轮" }).click();
   await card.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "重新连接并重试" }).waitFor();
-  console.log("PASS: single-call permission card, bound approve/deny, parameters, cancellation and retry");
+  console.log("PASS: bound tool decisions, question selections/custom answers, cancellation and retry");
 } finally {
   await browser.close();
 }

@@ -1,0 +1,25 @@
+.project-memory-dialog {
+  width: min(620px, calc(100vw - 32px));
+  display: grid;
+  gap: 12px;
+}
+.project-memory-header,
+.project-memory-toolbar,
+.project-memory-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-memory-enable { display: flex; align-items: center; gap: 8px; }
+.project-memory-toolbar input { flex: 1; min-width: 0; }
+.project-memory-dialog textarea { resize: vertical; }
+.project-memory-notes { overflow-y: auto; max-height: min(48vh, 440px); }
+.project-memory-note { padding: 9px 2px; border-bottom: 1px solid var(--border); }
+.project-memory-note summary { cursor: pointer; overflow-wrap: anywhere; }
+.project-memory-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-memory-note :is(.project-memory-body, .project-memory-source) { margin: 8px 0; }
+.project-memory-source { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+.project-memory-actions { flex-wrap: wrap; padding-bottom: 4px; }
+.roundtable-memory-reference { margin: 5px 0; color: var(--rt-muted); }
+.roundtable-memory-reference summary { cursor: pointer; }
+.roundtable-memory-reference p { white-space: pre-wrap; overflow-wrap: anywhere; }

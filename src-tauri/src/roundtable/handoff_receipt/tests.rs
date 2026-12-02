@@ -5,6 +5,7 @@ use crate::roundtable::{new_id, Handoff};
 
 fn round(text: &str, primary: Agent, mode: Mode, steps: Vec<Step>) -> Round {
     Round {
+        goal: None,
         id: new_id(),
         request_id: new_id(),
         text: text.into(),
@@ -17,6 +18,7 @@ fn round(text: &str, primary: Agent, mode: Mode, steps: Vec<Step>) -> Round {
         retry_of: None,
         steps,
         per_agent: Default::default(),
+        project_memory: Vec::new(),
     }
 }
 
@@ -47,11 +49,12 @@ fn prepare(
         )
         .unwrap();
     let current = stored.data.rounds.last().unwrap();
+    let mut step = current.steps[step_index].clone();
     build_prompt(
         &connection,
         stored,
         &current.id,
-        &current.steps[step_index],
+        &mut step,
         previous,
     )
     .unwrap()

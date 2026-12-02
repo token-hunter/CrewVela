@@ -9,8 +9,16 @@
   margin-bottom: 0;
 }
 
-.agent-diagnostics .settings-heading > button {
+.agent-diagnostics .settings-heading > button,
+.agent-diagnostic-head-actions {
   align-self: start;
+}
+
+.agent-diagnostic-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .agent-diagnostics h3 {
@@ -154,4 +162,393 @@
   .agent-diagnostic-toggle { gap: 8px; padding: 10px; }
   .agent-diagnostic-incident dl { padding-inline: 10px; }
   .agent-diagnostic-incident dl > div { grid-template-columns: minmax(100px, 1fr) minmax(0, 1.2fr); }
+}
+
+/* ---------------- 创意模式：声呐巡检台（精工船用罗经声呐） ---------------- */
+.agent-diagnostics.is-sonar-bench {
+  --sonar-teal: #2dd4bf;
+  --sonar-teal-bright: #5eead4;
+  --sonar-ok: #38c97a;
+  --sonar-warn: #f0ad4e;
+  --sonar-err: #f87171;
+}
+
+:root[data-theme="light"] .agent-diagnostics.is-sonar-bench {
+  --sonar-teal: #0d9488;
+  --sonar-teal-bright: #0f766e;
+  --sonar-ok: #169c56;
+  --sonar-warn: #c77d16;
+  --sonar-err: #d63d3d;
+}
+
+.agent-diagnostic-sonar-hero {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--sonar-teal) 28%, var(--border));
+  background:
+    radial-gradient(circle at 18% 50%, color-mix(in srgb, var(--sonar-teal) 12%, transparent), transparent 54%),
+    linear-gradient(180deg, color-mix(in srgb, var(--sonar-teal) 4%, #0c1417), #091013);
+  padding: 16px 18px;
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  color: #e4f8f5;
+  min-width: 0;
+}
+
+:root[data-theme="light"] .agent-diagnostic-sonar-hero {
+  background:
+    radial-gradient(circle at 18% 50%, color-mix(in srgb, var(--sonar-teal) 10%, transparent), transparent 54%),
+    linear-gradient(180deg, #f0fbf9, #e6f4f1);
+  color: #0e2a28;
+}
+
+.agent-sonar-radar-slot {
+  width: 172px;
+  height: 172px;
+  margin: 0 auto;
+  flex: none;
+}
+
+.agent-sonar-radar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  user-select: none;
+}
+
+.agent-sonar-blip {
+  cursor: pointer;
+  outline: none;
+}
+
+.agent-sonar-blip:focus-visible .agent-sonar-blip-core {
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+
+.agent-sonar-blip-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 140ms ease;
+}
+
+.agent-sonar-blip:hover .agent-sonar-blip-core {
+  transform: scale(1.24);
+}
+
+@keyframes agentSonarPingWave {
+  0% { r: 4; opacity: 0.9; stroke-width: 1.5; }
+  100% { r: 15.5; opacity: 0; stroke-width: 0.4; }
+}
+
+.agent-sonar-ping-wave {
+  animation: agentSonarPingWave 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-sonar-ping-wave { animation: none; opacity: 0.45; }
+}
+
+.agent-sonar-readout {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agent-sonar-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agent-sonar-kpi {
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 4%);
+  padding: 8px 11px;
+  min-width: 0;
+}
+
+:root[data-theme="light"] .agent-sonar-kpi {
+  border-color: rgb(15 23 42 / 9%);
+  background: rgb(255 255 255 / 78%);
+}
+
+.agent-sonar-kpi small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.74;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-sonar-kpi strong {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono-font);
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.agent-sonar-kpi strong.is-compact {
+  font-family: var(--display-font);
+  font-size: 13px;
+}
+
+.agent-sonar-kpi strong[data-tone="ok"] { color: var(--sonar-teal); }
+.agent-sonar-kpi strong[data-tone="warn"] { color: var(--sonar-warn); }
+.agent-sonar-kpi strong[data-tone="error"] { color: var(--sonar-err); }
+
+.agent-sonar-lock-bar {
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--sonar-teal) 26%, transparent);
+  background: rgb(0 0 0 / 26%);
+  padding: 7px 11px;
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+:root[data-theme="light"] .agent-sonar-lock-bar {
+  background: rgb(255 255 255 / 76%);
+}
+
+.agent-sonar-lock-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.agent-sonar-lock-main strong {
+  color: var(--sonar-teal-bright);
+  font-weight: 600;
+}
+
+.agent-sonar-lock-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sonar-teal) 18%, transparent);
+  color: var(--sonar-teal-bright);
+}
+
+.agent-sonar-lock-sep { opacity: 0.55; }
+
+.agent-sonar-lock-meta {
+  opacity: 0.78;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.agent-sonar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-sonar-chip {
+  border: 1px solid rgb(255 255 255 / 11%);
+  background: rgb(255 255 255 / 4%);
+  color: inherit;
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 130ms ease, background-color 130ms ease;
+}
+
+:root[data-theme="light"] .agent-sonar-chip {
+  border-color: rgb(15 23 42 / 12%);
+  background: rgb(255 255 255 / 72%);
+}
+
+.agent-sonar-chip:hover,
+.agent-sonar-chip.is-active {
+  border-color: var(--sonar-teal);
+  background: color-mix(in srgb, var(--sonar-teal) 16%, transparent);
+}
+
+.agent-sonar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: var(--sonar-ok);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--sonar-ok) 65%, transparent);
+}
+
+.agent-sonar-dot[data-health="warn"] {
+  background: var(--sonar-warn);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--sonar-warn) 65%, transparent);
+}
+
+.agent-sonar-dot[data-health="err"] {
+  background: var(--sonar-err);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--sonar-err) 65%, transparent);
+}
+
+/* 声呐模式：异常回波故障卡 */
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident {
+  border-left: 3px solid var(--sonar-teal);
+  background: color-mix(in srgb, var(--sonar-teal) 2.5%, var(--bg-hover));
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident[data-tone="error"] {
+  border-left-color: var(--sonar-err);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident[data-tone="waiting"] {
+  border-left-color: var(--sonar-warn);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident[data-open="true"] {
+  border-color: color-mix(in srgb, var(--sonar-teal) 52%, var(--border));
+  border-left-color: var(--sonar-teal);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident[data-open="true"][data-tone="error"] {
+  border-left-color: var(--sonar-err);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident[data-open="true"][data-tone="waiting"] {
+  border-left-color: var(--sonar-warn);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident dl:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 14px;
+  border-top-style: dashed;
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident dl > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 2px 9px;
+  border-left: 2px solid color-mix(in srgb, var(--sonar-teal) 42%, transparent);
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident dt {
+  font-size: 11px;
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-incident dd {
+  font-family: var(--mono-font);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* 声呐模式：水密舱室 CLI 检压表 */
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-cli-list {
+  display: grid;
+  gap: 7px;
+  border-top: 0;
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-cli-list li {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) minmax(0, 0.85fr) minmax(0, 1.15fr);
+  align-items: center;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-hover);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-cli-list li:hover {
+  border-color: color-mix(in srgb, var(--sonar-teal) 40%, var(--border));
+}
+
+.agent-diagnostics.is-sonar-bench .agent-diagnostic-cli-list li[data-locked="true"] {
+  border-color: color-mix(in srgb, var(--sonar-teal) 65%, var(--border));
+  background: color-mix(in srgb, var(--sonar-teal) 8%, var(--bg-hover));
+}
+
+.agent-diagnostic-cli-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-diagnostic-cli-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-diagnostic-cli-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-sonar-gauge {
+  width: 56px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+
+.agent-sonar-gauge > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--sonar-teal);
+}
+
+.agent-sonar-gauge > i[data-health="warn"] {
+  width: 56%;
+  background: var(--sonar-warn);
+}
+
+.agent-sonar-gauge > i[data-health="err"] {
+  width: 18%;
+  background: var(--sonar-err);
+}
+
+@container (max-width: 640px) {
+  .agent-diagnostic-sonar-hero {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 14px;
+  }
+  .agent-sonar-radar-slot {
+    width: 158px;
+    height: 158px;
+  }
+  .agent-sonar-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agent-diagnostics.is-sonar-bench .agent-diagnostic-cli-list li {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+  .agent-sonar-gauge {
+    display: none;
+  }
 }

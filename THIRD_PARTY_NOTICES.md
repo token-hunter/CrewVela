@@ -8,6 +8,10 @@ Copyright (c) 2020 Phosphor Icons
 
 采用 MIT 许可证，完整原文见 [phosphor-icons-LICENSE](THIRD_PARTY_NOTICES/phosphor-icons-LICENSE)。
 
+## Claude Agent SDK
+
+圆桌 Claude 辅助进程使用 Anthropic 发布的 `@anthropic-ai/claude-agent-sdk`。© Anthropic PBC. All rights reserved. 适用条款见 [Claude Code 法律与合规说明](https://code.claude.com/docs/en/legal-and-compliance)。
+
 ## 其他随附许可
 
 - Markdown 显示使用 [react-markdown](https://github.com/remarkjs/react-markdown) 与 [remark-gfm](https://github.com/remarkjs/remark-gfm)，及其解析依赖；原始许可与声明见 [markdown-LICENSES.txt](THIRD_PARTY_NOTICES/markdown-LICENSES.txt)。

@@ -54,6 +54,7 @@ mod providers;
 mod pty;
 mod retired_integrations;
 mod roundtable;
+mod project_memory;
 mod roundtable_runtime;
 mod roundtable_skills;
 mod runtime_preferences;
@@ -839,6 +840,12 @@ async fn roundtable_status() -> Result<Vec<roundtable::Availability>, String> {
     blocking_command(|| Ok(roundtable::availability())).await
 }
 
+#[tauri::command]
+async fn roundtable_deepseek_model_options(model: Option<String>) -> Result<runtime::models::RuntimeModelOptions, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    blocking_command(move || roundtable_runtime::deepseek_acp::catalog(model.as_deref()).map_err(to_err)).await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentDiagnosticIncidents {
@@ -868,6 +875,44 @@ async fn agent_diagnostic_cli_status() -> Result<Vec<agent_diagnostics::CliStatu
 #[tauri::command]
 async fn roundtable_worktree_options(directory: String) -> Result<Option<worktree::ChatWorktreeOptions>, String> {
     blocking_command(move || worktree::chat_options(std::path::Path::new(&directory)).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn project_memory_status(project_id: Option<String>, directory: Option<String>, state: State<'_, roundtable::RoundtableState>) -> Result<Option<project_memory::Status>, String> {
+    let memory = state.manager()?.memory.clone();
+    blocking_command(move || (|| -> anyhow::Result<_> {
+        let scope = if let Some(id) = project_id { Some(memory.for_project(&id)?) }
+        else if let Some(directory) = directory { memory.for_directory(std::path::Path::new(&directory))? }
+        else { None };
+        scope.map(|scope| memory.status(scope)).transpose()
+    })().map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn project_memory_enable(scope: project_memory::Scope, enabled: bool, state: State<'_, roundtable::RoundtableState>) -> Result<project_memory::Status, String> {
+    let memory = state.manager()?.memory.clone();
+    blocking_command(move || memory.set_enabled(scope, enabled).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn project_memory_search(scope: project_memory::Scope, query: String, state: State<'_, roundtable::RoundtableState>) -> Result<Vec<project_memory::Note>, String> {
+    let memory = state.manager()?.memory.clone();
+    blocking_command(move || memory.search(&scope, &query).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn project_memory_save(scope: project_memory::Scope, previous: Option<project_memory::Reference>, title: String, body: String, source: Option<project_memory::SourceRef>, state: State<'_, roundtable::RoundtableState>) -> Result<(), String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || (|| -> anyhow::Result<()> {
+        let source = source.map(|source| manager.project_memory_source(&scope, source)).transpose()?;
+        manager.memory.save(&scope, previous.as_ref(), &title, &body, source)
+    })().map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn project_memory_delete(scope: project_memory::Scope, item: project_memory::Reference, state: State<'_, roundtable::RoundtableState>) -> Result<(), String> {
+    let memory = state.manager()?.memory.clone();
+    blocking_command(move || memory.delete(&scope, &item).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -914,12 +959,22 @@ async fn roundtable_request_thread(
 }
 
 #[tauri::command]
+async fn roundtable_create_related(
+    request: roundtable::CreateRelated,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.create_related(request).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn roundtable_send(
     request: roundtable::SendRequest,
     state: State<'_, roundtable::RoundtableState>,
     sessions: State<'_, SessionManager>,
     admission: State<'_, runtime_admission::RuntimeAdmission>,
 ) -> Result<roundtable::Thread, String> {
+    request.ensure_reply().map_err(to_err)?;
     let manager = state.manager()?.clone();
     let sessions = sessions.inner().clone();
     let admission = admission.inner().clone();
@@ -930,11 +985,42 @@ async fn roundtable_send(
 }
 
 #[tauri::command]
+async fn roundtable_start_goal(
+    request: roundtable::SendRequest, goal: roundtable::GoalInput,
+    state: State<'_, roundtable::RoundtableState>, sessions: State<'_, SessionManager>,
+    admission: State<'_, runtime_admission::RuntimeAdmission>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let sessions = sessions.inner().clone();
+    let admission = admission.inner().clone();
+    blocking_command(move || {
+        let _start = admission.admit().map_err(to_err)?;
+        manager.start_goal(request, goal, sessions).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
+async fn roundtable_control_goal(
+    thread_id: String, round_id: String, request_id: String, action: roundtable::GoalControl,
+    state: State<'_, roundtable::RoundtableState>, sessions: State<'_, SessionManager>,
+    admission: State<'_, runtime_admission::RuntimeAdmission>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    let sessions = sessions.inner().clone();
+    let admission = admission.inner().clone();
+    blocking_command(move || {
+        let _start = admission.admit().map_err(to_err)?;
+        manager.control_goal(&thread_id, &round_id, &request_id, action, sessions).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
 async fn roundtable_queue_message(
     request: roundtable::SendRequest,
     state: State<'_, roundtable::RoundtableState>,
     admission: State<'_, runtime_admission::RuntimeAdmission>,
 ) -> Result<roundtable::Thread, String> {
+    request.ensure_reply().map_err(to_err)?;
     let manager = state.manager()?.clone();
     let admission = admission.inner().clone();
     blocking_command(move || {
@@ -970,7 +1056,6 @@ async fn roundtable_retry(
     thread_id: String,
     round_id: String,
     request_id: String,
-    test_command: Option<roundtable_runtime::TestCommand>,
     state: State<'_, roundtable::RoundtableState>,
     sessions: State<'_, SessionManager>,
     admission: State<'_, runtime_admission::RuntimeAdmission>,
@@ -980,7 +1065,8 @@ async fn roundtable_retry(
     let admission = admission.inner().clone();
     blocking_command(move || {
         let _start = admission.admit().map_err(to_err)?;
-        manager.retry(&thread_id, &round_id, &request_id, test_command, sessions).map_err(to_err)
+        manager.ensure_reply_round(&thread_id, &round_id).map_err(to_err)?;
+        manager.retry(&thread_id, &round_id, &request_id, None, sessions).map_err(to_err)
     }).await
 }
 
@@ -1002,11 +1088,12 @@ async fn roundtable_decide_approval(
     step_id: String,
     request_id: String,
     allow: bool,
+    answers: Option<roundtable_approval::QuestionAnswers>,
     state: State<'_, roundtable::RoundtableState>,
 ) -> Result<(), String> {
     if window.label() != "main" { return Err("只能从圆桌工作区处理工具审批".into()); }
     let manager = state.manager()?.clone();
-    blocking_command(move || manager.decide_approval(&thread_id, &round_id, &step_id, &request_id, allow).map_err(to_err)).await
+    blocking_command(move || manager.decide_approval(&thread_id, &round_id, &step_id, &request_id, allow, answers).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -3201,6 +3288,7 @@ pub fn run() {
             workspace_quick_open,
             roundtable_status,
             roundtable_skills,
+            roundtable_deepseek_model_options,
             roundtable_list,
             agent_diagnostic_incidents,
             agent_diagnostic_cli_status,
@@ -3208,7 +3296,15 @@ pub fn run() {
             roundtable_manage_thread,
             roundtable_thread,
             roundtable_request_thread,
+            roundtable_create_related,
             roundtable_send,
+            roundtable_start_goal,
+            roundtable_control_goal,
+            project_memory_status,
+            project_memory_enable,
+            project_memory_search,
+            project_memory_save,
+            project_memory_delete,
             roundtable_queue_message,
             roundtable_remove_queued,
             roundtable_resume_queue,

@@ -2,6 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 const MAX_PENDING: usize = 32;
+const RETIRED_COLLABORATION: &str = "分工协作已停用。请撤回这条消息，再选择回复成员重新发送。";
 
 pub(super) fn request_digest(request: &str) -> String {
     format!("sha256:{:x}", Sha256::digest(request.as_bytes()))
@@ -48,6 +49,8 @@ pub(super) struct PendingMessage {
     test_command: Option<TestCommand>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     per_agent: BTreeMap<Agent, AgentOptions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) project_memory: Vec<MemorySnapshot>,
 }
 
 impl PendingMessage {
@@ -83,6 +86,7 @@ impl PendingMessage {
             mode: request.mode,
             test_command: request.test_command,
             per_agent: request.per_agent.clone(),
+            project_memory: Vec::new(),
         })
     }
 
@@ -100,6 +104,8 @@ impl PendingMessage {
             retry_of: None,
             steps: make_steps(self.mode, self.primary, &self.recipients),
             per_agent: self.per_agent,
+            project_memory: self.project_memory,
+            goal: None,
         }
     }
 }
@@ -117,7 +123,8 @@ impl StoredThread {
             );
         }
         if let Some(tree) = &self.worktree {
-            return crate::worktree::verified_worktree_cwd(tree, &self.data.summary.id)
+            let owner = self.worktree_owner.as_deref().unwrap_or(&self.data.summary.id);
+            return crate::worktree::verified_worktree_cwd(tree, owner)
                 .context("无法使用此对话绑定的工作树");
         }
         ensure!(self.data.summary.worktree.is_none(), "对话缺少工作树登记，无法续聊");
@@ -158,7 +165,8 @@ impl RoundtableManager {
             read_thread(&inner.connection, thread_id)?
         };
         before.project_directory(request.directory.as_deref())?;
-        let message = PendingMessage::new(&request)?;
+        let mut message = PendingMessage::new(&request)?;
+        message.project_memory = self.memory.snapshot(Path::new(&before.data.summary.directory), &request.project_memory)?;
         let mut inner = self.lock()?;
         if let Some(thread) =
             self.existing_request(&inner.connection, &request.request_id, &fingerprint)?
@@ -216,6 +224,8 @@ impl RoundtableManager {
             stored.data.pending_messages.remove(index);
             if stored.data.pending_messages.is_empty() {
                 stored.data.clear_queue_pause();
+            } else if index == 0 && stored.data.queue_pause_reason.as_deref() == Some(RETIRED_COLLABORATION) {
+                stored.data.queue_pause_reason = None;
             }
             stored.data.summary.updated_at = now();
             // The original receipt stays registered even after removal.
@@ -329,6 +339,10 @@ impl RoundtableManager {
             thread.rounds.iter().all(|round| !round.status.active()),
             "该对话仍有执行状态需要处理，请重开应用恢复"
         );
+        ensure!(
+            thread.pending_messages[0].mode == Mode::Reply,
+            "{RETIRED_COLLABORATION}"
+        );
 
         let message = stored.data.pending_messages.remove(0);
         stored.data.clear_queue_pause();
@@ -377,6 +391,11 @@ impl RoundtableManager {
             "已停止本轮，待发消息需要手动继续。"
         } else if stored.round(&execution.round_id)?.status != Status::Completed {
             "上一轮未成功完成，待发消息需要手动继续。"
+        } else if stored.round(&execution.round_id)?.goal.as_ref().is_some_and(|goal|
+            !matches!(goal.status, GoalStatus::Complete | GoalStatus::Ended)) {
+            "目标已停止，待发消息需要手动继续。"
+        } else if stored.data.pending_messages[0].mode == Mode::Collaborate {
+            RETIRED_COLLABORATION
         } else {
             return Ok(Some(stored));
         };

@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { RUNTIME_LABELS } from "../runtimeLogos";
-import type { AgentRuntimeKind } from "../types";
+import type { AgentDiagnosticsSettingsStyle, AgentRuntimeKind } from "../types";
 import { useInterfaceLanguage, useTranslation } from "../useInterfaceLanguage";
+import { SettingsStyleMenu } from "./SettingsStyleMenu";
+import { SonarCompassRadar, type SonarRadarTarget, type SonarTargetState } from "./SonarCompassRadar";
 import "../styles/agent-diagnostics.css";
 
 const incidentLabels = {
@@ -53,15 +55,61 @@ interface CliStatus {
 type LoadState<T> = { status: "loading" | "error" } | { status: "ready"; data: T };
 type Field = [label: string, value: string];
 
-export function AgentDiagnosticsPanel() {
+interface AgentDiagnosticsPanelProps {
+  viewStyle?: AgentDiagnosticsSettingsStyle;
+  onViewStyleChange?: (style: AgentDiagnosticsSettingsStyle) => void;
+  onOpenAppearanceSettings?: () => void;
+}
+
+const RUNTIME_SHORT_CODES: Partial<Record<AgentRuntimeKind, string>> = {
+  antigravity: "AGY",
+  zcode_cli: "ZCD",
+  claude_code: "CLD",
+  codex: "CDX",
+  kimi_code: "KMI",
+  pi: "PI",
+  opencode: "OPC",
+};
+
+const RADAR_SLOTS: ReadonlyArray<{ angle: number; dist: number }> = [
+  { angle: 315, dist: 0.62 },
+  { angle: 32, dist: 0.68 },
+  { angle: 12, dist: 0.34 },
+  { angle: 102, dist: 0.66 },
+  { angle: 158, dist: 0.6 },
+  { angle: 224, dist: 0.64 },
+  { angle: 268, dist: 0.56 },
+];
+
+function shortCodeForAgent(agent: AgentRuntimeKind, label: string): string {
+  const known = RUNTIME_SHORT_CODES[agent];
+  if (known) return known;
+  const cleaned = label.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  return cleaned.slice(0, 3) || "CLI";
+}
+
+function cliHealthState(item: CliStatus): SonarTargetState {
+  if (!item.installed) return "err";
+  return item.version ? "ok" : "warn";
+}
+
+export function AgentDiagnosticsPanel({
+  viewStyle = "classic",
+  onViewStyleChange,
+  onOpenAppearanceSettings,
+}: AgentDiagnosticsPanelProps) {
   const t = useTranslation();
   const language = useInterfaceLanguage();
+  const isSonar = viewStyle === "sonar";
   const [revision, setRevision] = useState(0);
   const [recent, setRecent] = useState<LoadState<IncidentSnapshot>>({ status: "loading" });
   const [inventory, setInventory] = useState<LoadState<CliStatus[]>>({ status: "loading" });
   const [expanded, setExpanded] = useState<number | null>(0);
+  const [selectedCliIndex, setSelectedCliIndex] = useState(0);
+  const [sweepBurst, setSweepBurst] = useState(false);
   const [preview, setPreview] = useState(false);
   const reportPreview = useRef<HTMLElement>(null);
+  const burstTimer = useRef<number | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "error">("idle");
 
   useEffect(() => {
@@ -77,11 +125,23 @@ export function AgentDiagnosticsPanel() {
     return () => { current = false; };
   }, [revision]);
 
+  useEffect(() => () => {
+    if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
+  }, []);
+
   function refresh() {
     setRecent({ status: "loading" });
     setInventory({ status: "loading" });
     setExpanded(0);
     setCopyState("idle");
+    if (isSonar) {
+      setSweepBurst(true);
+      if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
+      burstTimer.current = window.setTimeout(() => {
+        setSweepBurst(false);
+        burstTimer.current = null;
+      }, 1200);
+    }
     setRevision(value => value + 1);
   }
 
@@ -109,18 +169,48 @@ export function AgentDiagnosticsPanel() {
     return { agent, context, date, labels, fields };
   });
   const cliRows = cliList.map(item => ({
+    id: item.agent,
     agent: RUNTIME_LABELS[item.agent],
+    short: shortCodeForAgent(item.agent, RUNTIME_LABELS[item.agent]),
+    health: cliHealthState(item),
     status: item.installed ? item.version ? t("版本自检通过") : t("版本未确认") : t("启动入口不可用"),
     version: item.version ?? t("未知"),
     source: item.source ? t(installSources[item.source]) : t("未知"),
   }));
+  const radarTargets = useMemo<SonarRadarTarget[]>(
+    () =>
+      cliRows.map((row, index) => {
+        const slot = RADAR_SLOTS[index] ?? {
+          angle: Math.round(((index * 360) / Math.max(cliRows.length, 1) + 18) % 360),
+          dist: index % 2 === 0 ? 0.64 : 0.44,
+        };
+        return {
+          id: row.id,
+          agent: row.agent,
+          short: row.short,
+          state: row.health,
+          status: row.status,
+          version: row.version,
+          source: row.source,
+          angle: slot.angle,
+          dist: slot.dist,
+        };
+      }),
+    [cliRows],
+  );
+  const safeSelectedCliIndex = radarTargets.length > 0
+    ? Math.min(selectedCliIndex, radarTargets.length - 1)
+    : 0;
+  const lockedTarget = radarTargets[safeSelectedCliIndex] ?? null;
+  const okCliCount = cliRows.filter(row => row.health === "ok").length;
+
   const recentError = t("无法读取故障与待处理状态。");
   const inventoryError = t("无法读取 CLI 状态。");
   const recentPartial = t("暂时无法读取圆桌聊天诊断，已显示独立终端结果。");
   const noIncidents = t("暂无可显示的故障或待处理事项。");
   const noCli = t("暂无 CLI 检测结果。");
   const report = [
-    t("Agent 诊断报告（脱敏）"), "", t("最近故障与待处理"),
+    t("Agent诊断报告（脱敏）"), "", t("最近故障与待处理"),
     ...(recent.status === "error" ? [recentError] : [
       ...(recentUnavailable ? [recentPartial] : []),
       ...incidentRows.flatMap(row => [
@@ -145,16 +235,100 @@ export function AgentDiagnosticsPanel() {
     }
   }
 
-  return <div className="agent-diagnostics">
+  return <div className={`agent-diagnostics${isSonar ? " is-sonar-bench" : ""}`}>
     <div className="dialog-heading settings-heading">
       <div>
-        <h2 id="settings-title">{t("Agent 诊断")}</h2>
+        <h2 id="settings-title">{t("Agent诊断")}</h2>
         <p>{t("查看 CLI 运行状态和最近故障。")}</p>
       </div>
-      <button type="button" className="btn secondary" disabled={loading || copyState === "copying"} onClick={refresh}>
-        <ArrowClockwiseIcon size={15} aria-hidden="true" />{t("刷新")}
-      </button>
+      <div className="agent-diagnostic-head-actions">
+        {onViewStyleChange && (
+          <SettingsStyleMenu
+            label={t("Agent诊断页面模式")}
+            value={viewStyle}
+            options={[
+              { id: "classic", label: "经典布局" },
+              { id: "sonar", label: "声呐巡检台" },
+            ]}
+            onChange={onViewStyleChange}
+            onOpenAppearanceSettings={onOpenAppearanceSettings}
+          />
+        )}
+        <button type="button" className="btn secondary" disabled={loading || copyState === "copying"} onClick={refresh}>
+          <ArrowClockwiseIcon size={15} aria-hidden="true" />{t("刷新")}
+        </button>
+      </div>
     </div>
+
+    {isSonar && (
+      <section className="agent-diagnostic-sonar-hero" aria-label={t("声呐巡检总控台")}>
+        <SonarCompassRadar
+          targets={radarTargets}
+          selectedIndex={safeSelectedCliIndex}
+          onSelect={setSelectedCliIndex}
+          fastSweep={loading || sweepBurst}
+          ariaLabel={t("船用罗经声呐雷达")}
+        />
+        <div className="agent-sonar-readout">
+          <div className="agent-sonar-kpis">
+            <div className="agent-sonar-kpi">
+              <small>{t("水密舱室通过")}</small>
+              <strong data-tone={inventory.status === "error" ? "error" : okCliCount === cliRows.length && cliRows.length > 0 ? "ok" : "warn"}>
+                {inventory.status === "loading" ? "…" : inventory.status === "error" ? "--" : `${okCliCount} / ${cliRows.length}`}
+              </strong>
+            </div>
+            <div className="agent-sonar-kpi">
+              <small>{t("异常回波记录")}</small>
+              <strong data-tone={recent.status === "error" ? "error" : incidentRows.length > 0 ? "warn" : "ok"}>
+                {recent.status === "loading" ? "…" : recent.status === "error" ? "--" : t("{count} 处", { count: incidentRows.length })}
+              </strong>
+            </div>
+            <div className="agent-sonar-kpi">
+              <small>{t("静默脱敏状态")}</small>
+              <strong data-tone="ok" className="is-compact">{t("已隔离敏感源")}</strong>
+            </div>
+          </div>
+
+          <div className="agent-sonar-lock-bar">
+            {lockedTarget ? (
+              <>
+                <span className="agent-sonar-lock-main">
+                  <span className="agent-sonar-lock-tag">LOCK</span>
+                  <strong>{lockedTarget.agent}</strong>
+                  <span className="agent-sonar-lock-sep">·</span>
+                  <span>{lockedTarget.status}</span>
+                </span>
+                <span className="agent-sonar-lock-meta">
+                  {`BRG ${String(Math.round(lockedTarget.angle)).padStart(3, "0")}° · ${t("版本")} ${lockedTarget.version} · ${lockedTarget.source}`}
+                </span>
+              </>
+            ) : (
+              <span className="agent-sonar-lock-main">
+                <span className="agent-sonar-lock-tag">SCAN</span>
+                <span>{inventory.status === "loading" ? t("正在检测 CLI…") : inventory.status === "error" ? inventoryError : noCli}</span>
+              </span>
+            )}
+          </div>
+
+          {radarTargets.length > 0 && (
+            <div className="agent-sonar-chips" role="group" aria-label={t("声呐目标快捷定位")}>
+              {radarTargets.map((target, index) => (
+                <button
+                  key={target.id}
+                  type="button"
+                  className={`agent-sonar-chip${index === safeSelectedCliIndex ? " is-active" : ""}`}
+                  aria-pressed={index === safeSelectedCliIndex}
+                  onClick={() => setSelectedCliIndex(index)}
+                >
+                  <i className="agent-sonar-dot" data-health={target.state} aria-hidden="true" />
+                  <span>{target.short}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    )}
 
     <section aria-labelledby="agent-diagnostic-incidents">
       <h3 id="agent-diagnostic-incidents">{t("最近故障与待处理")}</h3>
@@ -166,7 +340,7 @@ export function AgentDiagnosticsPanel() {
         {incidentRows.map((row, index) => {
           const open = expanded === index;
           const id = `diagnostic-incident-${index}`;
-          return <div className="agent-diagnostic-incident" data-open={open} key={id}>
+          return <div className="agent-diagnostic-incident" data-open={open} data-tone={row.labels.tone} key={id}>
             <button type="button" className="agent-diagnostic-toggle" aria-expanded={open} aria-controls={id}
               onClick={() => setExpanded(open ? null : index)}>
               <WarningIcon className="agent-diagnostic-tone" data-tone={row.labels.tone} size={21} aria-hidden="true" />
@@ -188,9 +362,20 @@ export function AgentDiagnosticsPanel() {
       {inventory.status === "error" && <p role="alert">{inventoryError}</p>}
       {inventory.status === "ready" && !cliRows.length && <p>{noCli}</p>}
       {!!cliRows.length && <ul className="agent-diagnostic-cli-list">
-        {cliRows.map(row => <li key={row.agent}>
-          <strong>{row.agent}</strong>
-          <span>{row.status}</span>
+        {cliRows.map((row, index) => <li
+          key={row.agent}
+          data-health={row.health}
+          data-locked={isSonar && index === safeSelectedCliIndex ? "true" : undefined}
+          onClick={isSonar ? () => setSelectedCliIndex(index) : undefined}
+        >
+          <strong className="agent-diagnostic-cli-name">
+            {isSonar && <i className="agent-sonar-dot" data-health={row.health} aria-hidden="true" />}
+            <span>{row.agent}</span>
+          </strong>
+          <span className="agent-diagnostic-cli-status">
+            {isSonar && <span className="agent-sonar-gauge" aria-hidden="true"><i data-health={row.health} /></span>}
+            <span>{row.status}</span>
+          </span>
           <span>{t("版本")} <code>{row.version}</code></span>
           <span>{t("安装来源")} <b>{row.source}</b></span>
         </li>)}

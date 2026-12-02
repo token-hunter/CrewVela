@@ -2,21 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
-  ArrowRight, ArrowsClockwise, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, Notepad, PencilSimple, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
+  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, Notepad, PencilSimple, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
 } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
 import { WorkspaceMarkdownImage } from "./MarkdownFilePreview";
 import { RoundtableAgentMark, RoundtableMentionText } from "./RoundtableComposer";
 import {
-  ROUNDTABLE_LABELS, formatRoundtableTime, isRoundActive,
-  type RoundtableApproval, type RoundtableRound, type RoundtableStep, type RoundtableTestCommand, type RoundtableThread,
+  ROUNDTABLE_LABELS, formatRoundtableTime, isRoundActive, roundtableModelLabel,
+  type RoundtableApproval, type RoundtableQuestionAnswers, type RoundtableRound, type RoundtableStep, type RoundtableThread,
+  type RoundtableNativeChildRef,
 } from "../roundtableModel";
 import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
 import { roundtableFileReference } from "../roundtableFiles";
+import type { ProjectMemorySource } from "../projectMemory";
 import type { RoundtableOpenFile } from "./RoundtableEvidence";
+import { RelatedOpenButton, nativeChildStatus } from "./RoundtableRelated";
 
 async function copyMessageText(text: string): Promise<boolean> {
   if (isTauri()) {
@@ -102,13 +105,17 @@ interface Props {
   foundRoundId?: string;
   onDiff: (selection: RoundtableEvidenceSelection) => void;
   onStop: (roundId: string) => void;
-  onRetry: (roundId: string, command?: RoundtableTestCommand) => void;
-  onDecideApproval?: (roundId: string, stepId: string, requestId: string, allow: boolean) => Promise<void>;
+  onRetry: (roundId: string) => void;
+  onDecideApproval?: (roundId: string, stepId: string, requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   onEdit?: (text: string) => void;
+  onSaveMemory?: (roundId: string, step: RoundtableStep, excerpt?: string) => void;
+  onOpenMemorySource?: (source: ProjectMemorySource) => Promise<void>;
+  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean) => void;
+  onBringBack?: (text: string) => void;
 }
 
-function ReplyMarkdown({ t, text, directory, onOpenFile }: {
-  t: RoundtableText; text: string; directory?: string; onOpenFile?: RoundtableOpenFile;
+function ReplyMarkdown({ t, text, directory, onOpenFile, bodyRef }: {
+  t: RoundtableText; text: string; directory?: string; onOpenFile?: RoundtableOpenFile; bodyRef: RefObject<HTMLDivElement>;
 }) {
   const [error, setError] = useState("");
   const fileChip = (value: string, children: ReactNode) => {
@@ -139,7 +146,7 @@ function ReplyMarkdown({ t, text, directory, onOpenFile }: {
       </div>;
     },
   };
-  return <div className="roundtable-markdown">
+  return <div className="roundtable-markdown" ref={bodyRef}>
     <MarkdownBody components={components} urlTransform={url => roundtableFileReference(url) ? url : defaultUrlTransform(url)}>{text}</MarkdownBody>
     {error && <p className="roundtable-error" role="alert">{error}</p>}
   </div>;
@@ -215,7 +222,9 @@ function RoundtableProgress({ t, step, createdAt }: { t: RoundtableText; step: R
   const current = recentTools.find(tool => tool.status === "running")
     ?? recentTools.find(tool => tool.status === "denied" || tool.status === "failed")
     ?? tools[tools.length - 1];
-  const label = running ? t(step.pendingApproval ? "等待工具授权" : "执行中") : t("工作过程");
+  const label = running
+    ? t(step.pendingApproval?.questions?.length ? "等待回答" : step.pendingApproval ? "等待工具授权" : "执行中")
+    : t("工作过程");
   const information = current ? <span className="roundtable-progress-current" data-outcome={current.status}>
     <span>{activityToolName(t, current.name)}</span><span>{t(activityStatus[current.status])}</span>
   </span> : thinking ? <span className="roundtable-progress-current">{t("思考摘要")}</span> : null;
@@ -236,30 +245,62 @@ function RoundtableProgress({ t, step, createdAt }: { t: RoundtableText; step: R
   </details>;
 }
 
-function ApprovalCard({ request, t, onDecide }: {
+function ApprovalCard({ request, agent, t, onDecide }: {
   request: RoundtableApproval;
+  agent: RoundtableStep["agent"];
   t: RoundtableText;
-  onDecide: (allow: boolean) => Promise<void>;
+  onDecide: (allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
 }) {
   const [state, setState] = useState<"ready" | "sending" | "sent" | "error">("ready");
+  const [selected, setSelected] = useState<Record<number, string[]>>({});
+  const [custom, setCustom] = useState<Record<number, string>>({});
+  const questions = request.questions ?? [];
+  const isQuestion = questions.length > 0;
+  const answers = Object.fromEntries(questions.map((item, index) => [
+    item.question, custom[index]?.trim() || (selected[index] ?? []).join(", "),
+  ]));
   async function decide(allow: boolean) {
     setState("sending");
-    try { await onDecide(allow); setState("sent"); }
+    try { await onDecide(allow, allow && isQuestion ? answers : undefined); setState("sent"); }
     catch { setState("error"); }
   }
   const disabled = state === "sending" || state === "sent";
-  return <section className="roundtable-tool-approval" aria-label={t("工具授权请求")}>
-    <div className="roundtable-tool-approval-title"><strong>{t("工具授权请求")}</strong><code>{request.tool}</code></div>
-    <pre tabIndex={0}>{request.input}</pre>
+  const title = t(isQuestion ? agent === "codex" ? "Codex 提问" : "Claude 提问" : "工具授权请求");
+  return <section className="roundtable-tool-approval" aria-label={title}>
+    <div className="roundtable-tool-approval-title"><strong>{title}</strong>{!isQuestion && <code>{request.tool}</code>}</div>
+    {isQuestion ? questions.map((item, index) => <fieldset className="roundtable-agent-question" key={item.question} disabled={disabled}>
+      <legend>{item.question}</legend>
+      {item.options.map(option => <label key={option.label}>
+        <input type={item.multiSelect ? "checkbox" : "radio"} name={`${request.id}-${index}`}
+          checked={selected[index]?.includes(option.label) ?? false}
+          onChange={event => {
+            const checked = event.currentTarget.checked;
+            setCustom(current => ({ ...current, [index]: "" }));
+            setSelected(current => {
+              const options = current[index] ?? [];
+              return { ...current, [index]: !item.multiSelect ? [option.label]
+                : checked ? [...options, option.label] : options.filter(label => label !== option.label) };
+            });
+          }} />
+        <span>{option.label}{option.description && <small>{option.description}</small>}</span>
+      </label>)}
+      <input type="text" aria-label={t("自定义回答")} placeholder={t("自定义回答")} maxLength={500} value={custom[index] ?? ""}
+        onChange={event => {
+          const value = event.currentTarget.value;
+          setCustom(current => ({ ...current, [index]: value }));
+          if (value) setSelected(current => ({ ...current, [index]: [] }));
+        }} />
+    </fieldset>) : <pre tabIndex={0}>{request.input}</pre>}
     {state === "error" && <p role="alert">{t("无法提交决定。请求可能已经过期。")}</p>}
-    {state === "sent" ? <p role="status">{t("审批已提交")}</p> : <div className="roundtable-tool-approval-actions">
-      <button type="button" disabled={disabled} onClick={() => void decide(false)}>{t("拒绝这次")}</button>
-      <button type="button" disabled={disabled} className="roundtable-tool-approval-allow" onClick={() => void decide(true)}>{t("批准一次")}</button>
+    {state === "sent" ? <p role="status">{t(isQuestion ? "决定已提交" : "审批已提交")}</p> : <div className="roundtable-tool-approval-actions">
+      <button type="button" disabled={disabled} onClick={() => void decide(false)}>{t(isQuestion ? "跳过提问" : "拒绝这次")}</button>
+      <button type="button" disabled={disabled || Object.values(answers).some(answer => !answer)}
+        className="roundtable-tool-approval-allow" onClick={() => void decide(true)}>{t(isQuestion ? "提交回答" : "批准一次")}</button>
     </div>}
   </section>;
 }
 
-function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide }: {
+function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide, onSaveMemory, onOpenMemorySource, onChild, onBringBack }: {
   t: RoundtableText;
   step: RoundtableStep;
   config?: NonNullable<RoundtableRound["perAgent"]>[RoundtableStep["agent"]];
@@ -269,19 +310,32 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   directory?: string;
   onOpenFile?: RoundtableOpenFile;
   createdAt: number;
-  onDecide?: (requestId: string, allow: boolean) => Promise<void>;
+  onDecide?: (requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
+  onSaveMemory?: (excerpt?: string) => void;
+  onOpenMemorySource?: (source: ProjectMemorySource) => Promise<void>;
+  onChild?: (childId: string, main: boolean) => void;
+  onBringBack?: (text: string) => void;
 }) {
+  const replyBody = useRef<HTMLDivElement>(null);
+  const [memorySourceError, setMemorySourceError] = useState(false);
+  const selectedExcerpt = () => {
+    const selection = window.getSelection();
+    const body = replyBody.current;
+    return body && selection?.anchorNode && selection.focusNode
+      && body.contains(selection.anchorNode) && body.contains(selection.focusNode)
+      ? selection.toString().trim() : undefined;
+  };
   const context = step.handoffContext;
   const request = step.pendingApproval;
   const partialAnswer = Boolean(step.permissionsLimited && step.role === "reply" && step.text);
   const reasons = context?.reasons.filter(reason => Object.prototype.hasOwnProperty.call(handoffReasons, reason)) ?? [];
-  return <div className="roundtable-reply" data-status={step.status} data-selected={selected || undefined}>
+  return <div className="roundtable-reply" data-step-id={step.id} data-status={step.status} data-selected={selected || undefined}>
     <RoundtableAgentMark agent={step.agent} />
     <div className="roundtable-reply-content">
       <div className="roundtable-message-author">
         <strong>{ROUNDTABLE_LABELS[step.agent]}</strong>
         {collaborate && <span>{t(roleText[step.role])}</span>}
-        {config?.model && <code title={`${t("模型")} · ${config.model}`}>{config.model}</code>}
+        {config?.model && <code title={`${t("模型")} · ${roundtableModelLabel(step.agent, config.model)}`}>{roundtableModelLabel(step.agent, config.model)}</code>}
         {config?.reasoning && <code title={`${t("推理等级")} · ${config.reasoning}`}>{config.reasoning}</code>}
         {!!config?.skills?.length && <span>{t("技能调用")}</span>}
         {step.status !== "running" && (step.status !== "completed" || collaborate) && <span className="roundtable-step-state">
@@ -291,6 +345,13 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
         </span>}
         {step.text && <span className="roundtable-message-actions roundtable-reply-actions" role="group" aria-label={t("消息操作")}>
           <CopyActionButton t={t} text={step.text} />
+          {onBringBack && <button type="button" className="roundtable-message-action" aria-label={t("带回主聊")}
+            title={t("带回主聊")} onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
+            onClick={() => onBringBack(selectedExcerpt() || step.text!)}><ArrowUUpLeft size={14} /></button>}
+          {onSaveMemory && <button type="button" className="roundtable-message-action"
+            onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
+            onClick={() => onSaveMemory(selectedExcerpt())}
+            title={t("保存到记忆")} aria-label={t("保存到记忆")}><BookmarkSimple size={14} aria-hidden="true" /></button>}
         </span>}
       </div>
       {context && <p className="roundtable-handoff-context">
@@ -302,15 +363,32 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
           : <span>· {t("历史内容已节选")}</span>)}
       </p>}
       <RoundtableProgress t={t} step={step} createdAt={createdAt} />
+      {onChild && !!step.progress?.children?.length && <div className="roundtable-related-links" aria-label={t("子智能体")}>
+        {step.progress.children.map(child => <RelatedOpenButton key={child.id} open={main => onChild(child.id, main)}
+          title={child.description || child.title || t("子智能体")}><UsersThree size={15} />
+          <span>{child.title || t("子智能体")}</span><small>{t(nativeChildStatus[child.status])}</small>
+        </RelatedOpenButton>)}
+      </div>}
       {step.status === "running" && request && onDecide && <ApprovalCard key={request.id}
-        t={t} request={request} onDecide={allow => onDecide(request.id, allow)} />}
+        t={t} request={request} agent={step.agent} onDecide={(allow, answers) => onDecide(request.id, allow, answers)} />}
       {step.hasChanges && <div className="roundtable-activity">
         <span><CheckCircle size={16} />{t("执行记录")}</span>
         <button type="button" className="roundtable-evidence-button" aria-pressed={selected} onClick={onDiff}>
           <GitDiff size={15} />{t("查看本轮改动")}<ArrowRight size={13} />
         </button>
       </div>}
-      {step.text ? <ReplyMarkdown t={t} text={step.text} directory={directory} onOpenFile={onOpenFile} />
+      {!!step.recalledMemory?.length && <details className="roundtable-memory-reference">
+        <summary>{t("自动召回")} · {step.recalledMemory.length}</summary>
+        {step.recalledMemory.map(note => <div key={note.id}>
+          <strong>{note.title}</strong><p>{note.body}</p>
+          {onOpenMemorySource && <button type="button" className="btn secondary" onClick={() => {
+            setMemorySourceError(false);
+            void onOpenMemorySource(note.source).catch(() => setMemorySourceError(true));
+          }}>{t("查看来源")}</button>}
+        </div>)}
+        {memorySourceError && <p role="alert">{t("记忆来源已不可用。")}</p>}
+      </details>}
+      {step.text ? <ReplyMarkdown t={t} text={step.text} directory={directory} onOpenFile={onOpenFile} bodyRef={replyBody} />
         : step.progress?.preview && <div className="roundtable-live-reply" aria-busy={step.status === "running"}>
           {step.status !== "running" && <small>{t("未完成的回复")}</small>}
           <div>{step.progress.preview}</div>
@@ -322,12 +400,12 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   </div>;
 }
 
-function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, foundRoundId, onDecideApproval }: Props & { round: RoundtableRound }) {
+function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, foundRoundId, onDecideApproval, onSaveMemory, onOpenMemorySource, onOpenNativeChild, onBringBack }: Props & { round: RoundtableRound }) {
   const active = isRoundActive(round.status);
-  const retryable = ["failed", "cancelled", "interrupted"].includes(round.status)
+  const retryable = !round.goal && round.mode === "reply" && ["failed", "cancelled", "interrupted"].includes(round.status)
+    && !round.steps.some(step => step.submissionUncertain)
     && !thread.rounds.some(candidate => candidate.retryOf === round.id);
   const canRetry = retryable && !thread.rounds.some(candidate => isRoundActive(candidate.status));
-  const retryCommand = canRetry && round.steps.some(step => step.role === "test" && step.status !== "completed") ? round.testCommand : null;
   const rawMessage = round.text.trim();
   const message = rawMessage ? round.text : t("技能调用");
   return <article className="roundtable-turn" aria-label={message} data-round-id={round.id} data-search-result={foundRoundId === round.id || undefined}>
@@ -336,7 +414,8 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
       <span>{t("主 Agent 已切换")}</span>
       <span>{ROUNDTABLE_LABELS[round.handoff.from]} → {ROUNDTABLE_LABELS[round.handoff.to]}</span>
     </div>}
-    {round.retryOf ? <div className="roundtable-handoff"><ArrowsClockwise size={14} />{t("继续执行未完成步骤")}</div>
+    {round.retryOf ? <div className="roundtable-handoff"><ArrowsClockwise size={14} />
+      {t(round.goal ? round.goal.action === "clear" ? "结束目标" : "继续目标" : "继续执行未完成步骤")}</div>
       : <div className="roundtable-user-message">
         <div className="roundtable-user-body">
           <p className="roundtable-user-bubble"><RoundtableMentionText text={message} /></p>
@@ -344,7 +423,7 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
             <time>{formatRoundtableTime(round.createdAt)}</time>
             <div className="roundtable-message-actions" role="group" aria-label={t("消息操作")}>
               <CopyActionButton t={t} text={rawMessage ? round.text : message} />
-              {onEdit && (
+              {onEdit && !round.goal && (
                 <button
                   type="button"
                   className="roundtable-message-action"
@@ -360,6 +439,10 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
         </div>
         <UserCircle className="roundtable-user-avatar" size={26} weight="fill" aria-hidden="true" />
       </div>}
+    {!!round.projectMemory?.length && <details className="roundtable-memory-reference">
+      <summary>{t("本轮引用的记忆")} · {round.projectMemory.length}</summary>
+      {round.projectMemory.map(note => <div key={note.id}><strong>{note.title}</strong><p>{note.body}</p></div>)}
+    </details>}
     {round.steps.length > 1 && <div className="roundtable-reply-group-label">
       <UsersThree size={15} />
       {round.mode === "collaborate" ? t("分工协作") : t("回复成员")} <span>{round.steps.length}</span>
@@ -369,21 +452,20 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
     </span>}
     <div className="roundtable-turn-replies" data-grouped={round.steps.length > 1 || undefined}>
       {round.steps.map(step => <RoundtableReply key={step.id} t={t} step={step} config={round.perAgent?.[step.agent]} collaborate={round.mode === "collaborate"}
+        onChild={onOpenNativeChild ? (childId, main) => onOpenNativeChild({ threadId: thread.id, roundId: round.id, stepId: step.id, childId }, main) : undefined}
+        onBringBack={onBringBack}
+        onOpenMemorySource={onOpenMemorySource}
+        onSaveMemory={onSaveMemory ? excerpt => onSaveMemory(round.id, step, excerpt) : undefined}
         createdAt={round.createdAt}
-        onDecide={onDecideApproval ? (requestId, allow) => onDecideApproval(round.id, step.id, requestId, allow) : undefined}
+        onDecide={onDecideApproval ? (requestId, allow, answers) => onDecideApproval(round.id, step.id, requestId, allow, answers) : undefined}
         directory={directory} onOpenFile={onOpenFile}
         selected={evidence?.threadId === thread.id && evidence.roundId === round.id && evidence.stepId === step.id}
         onDiff={() => onDiff({ threadId: thread.id, roundId: round.id, stepId: step.id })} />)}
     </div>
-    {(active || retryable) && <div className="roundtable-turn-actions">
+    {((active && !round.goal) || retryable) && <div className="roundtable-turn-actions">
       {active ? <button type="button" disabled={busy} onClick={() => onStop(round.id)}><StopCircle size={18} />{t("停止本轮")}</button>
-        : <>
-          <button type="button" disabled={!canRetry || busy} title={t("重建 CLI 会话，带入现有上下文，只重试未完成的步骤。")}
-            onClick={() => onRetry(round.id)}><ArrowsClockwise size={18} />{t("重新连接并重试")}</button>
-          {retryCommand && <button type="button" disabled={busy}
-            title={`${t("由 CrewVela 在当前项目目录执行一次，再继续重试。")} ${thread.directory}`}
-            onClick={() => onRetry(round.id, retryCommand)}><Terminal size={17} />{t("本次运行")} <code>{retryCommand}</code> {t("并重试")}</button>}
-        </>}
+        : <button type="button" disabled={!canRetry || busy} title={t("重建 CLI 会话，带入现有上下文，只重试未完成的步骤。")}
+            onClick={() => onRetry(round.id)}><ArrowsClockwise size={18} />{t("重新连接并重试")}</button>}
     </div>}
   </article>;
 }

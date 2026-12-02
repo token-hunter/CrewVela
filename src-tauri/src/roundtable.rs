@@ -22,8 +22,15 @@ use crate::sessions::{SessionManager, SessionStatus};
 
 mod handoff_receipt;
 mod queue;
+mod related;
+pub(crate) use related::CreateRelated;
 mod request_receipt;
 mod diagnostics;
+mod memory;
+use crate::project_memory::{self, Reference as MemoryReference, Snapshot as MemorySnapshot};
+use crate::roundtable_runtime::goal::{Goal, GoalAction, GoalStatus, LiveGoal};
+mod goals;
+pub(crate) use goals::{GoalControl, GoalInput};
 use handoff_receipt::{build_prompt, HandoffContext};
 
 const MAX_MESSAGE: usize = 32_000;
@@ -35,16 +42,20 @@ pub(crate) enum Agent {
     Codex,
     ClaudeCode,
     Antigravity,
+    #[serde(rename = "deepseek_harness", alias = "deep_seek_harness")]
+    DeepSeekHarness,
 }
 
 impl Agent {
-    const ALL: [Self; 3] = [Self::Codex, Self::ClaudeCode, Self::Antigravity];
+    const COLLABORATION: [Self; 3] = [Self::Codex, Self::ClaudeCode, Self::Antigravity];
+    const ALL: [Self; 4] = [Self::Codex, Self::ClaudeCode, Self::Antigravity, Self::DeepSeekHarness];
 
     pub(crate) fn kind(self) -> AgentRuntimeKind {
         match self {
             Self::Codex => AgentRuntimeKind::Codex,
             Self::ClaudeCode => AgentRuntimeKind::ClaudeCode,
             Self::Antigravity => AgentRuntimeKind::Antigravity,
+            Self::DeepSeekHarness => AgentRuntimeKind::DeepSeekHarness,
         }
     }
 
@@ -53,6 +64,7 @@ impl Agent {
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude Code",
             Self::Antigravity => "Google Antigravity",
+            Self::DeepSeekHarness => "DeepSeek Harness",
         }
     }
 }
@@ -139,8 +151,12 @@ struct Step {
     usage: Option<TurnUsage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recalled_memory: Vec<project_memory::Recalled>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_turn_not_started: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    submission_uncertain: bool,
 }
 
 impl Step {
@@ -163,7 +179,9 @@ impl Step {
             handoff_context: None,
             usage: None,
             artifacts: Vec::new(),
+            recalled_memory: Vec::new(),
             native_turn_not_started: false,
+            submission_uncertain: false,
         }
     }
 }
@@ -191,11 +209,18 @@ struct Round {
     steps: Vec<Step>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     per_agent: BTreeMap<Agent, AgentOptions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_memory: Vec<MemorySnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal: Option<Goal>,
 }
 
 impl Round {
     fn stop_remaining(&mut self, status: Status, error: &str) {
         self.status = status;
+        if let Some(goal) = self.goal.as_mut().filter(|goal| goal.status.running()) {
+            goal.status = GoalStatus::Interrupted;
+        }
         let mut first_unfinished = true;
         for step in &mut self.steps {
             if step.status.active() {
@@ -225,6 +250,8 @@ pub(crate) struct ThreadSummary {
     active_round_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<ChatWorktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<related::Origin>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -319,6 +346,10 @@ struct StoredThread {
     native: BTreeMap<Agent, NativeSession>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<crate::worktree::SessionWorktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worktree_owner: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    inherited_context: String,
 }
 
 impl StoredThread {
@@ -344,6 +375,7 @@ impl StoredThread {
                     archived_at: None,
                     active_round_id: None,
                     worktree: None,
+                    origin: None,
                 },
                 rounds: Vec::new(),
                 pending_messages: Vec::new(),
@@ -352,6 +384,8 @@ impl StoredThread {
             },
             native: BTreeMap::new(),
             worktree: None,
+            worktree_owner: None,
+            inherited_context: String::new(),
         }
     }
 
@@ -401,7 +435,7 @@ impl StoredThread {
                     .iter()
                     .find(|step| step.status != Status::Completed)
             })
-            .filter(|step| !step.native_turn_not_started)
+            .filter(|step| round.goal.is_none() && !step.native_turn_not_started)
             .map(|step| step.agent)
         {
             // An incomplete native turn may have advanced its local history
@@ -417,6 +451,8 @@ impl StoredThread {
             git_root: project.git_root,
             test_command: round.test_command,
             cancelled: Arc::new(AtomicBool::new(false)),
+            goal: round.goal.clone(),
+            goal_end: Arc::new(AtomicBool::new(false)),
         };
         self.data.rounds.push(round);
         (execution, project.scope)
@@ -440,6 +476,8 @@ pub(crate) struct SendRequest {
     test_command: Option<TestCommand>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     per_agent: BTreeMap<Agent, AgentOptions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_memory: Vec<MemoryReference>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -473,11 +511,21 @@ impl AgentOptions {
 }
 
 impl SendRequest {
+    pub(crate) fn ensure_reply(&self) -> Result<()> {
+        ensure!(
+            self.mode == Mode::Reply && self.test_command.is_none(),
+            "分工协作已停用，请选择回复成员重新发送"
+        );
+        Ok(())
+    }
+
     fn normalize_agent_options(&mut self) -> Result<()> {
         ensure!(
             self.recipients.len() <= Agent::ALL.len(),
-            "最多可选择 3 个回复成员"
+            "最多可选择 4 个回复成员"
         );
+        ensure!(self.mode != Mode::Collaborate || (self.primary != Agent::DeepSeekHarness
+            && !self.recipients.contains(&Agent::DeepSeekHarness)), "DeepSeek Harness 当前仅支持独立回复");
         if self.per_agent.is_empty() {
             return Ok(());
         }
@@ -486,6 +534,11 @@ impl SendRequest {
             !options.is_empty() && steps.iter().any(|(member, _)| member == agent)
         });
         for (&agent, options) in &self.per_agent {
+            if agent == Agent::DeepSeekHarness {
+                ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供圆桌技能选择");
+                roundtable_runtime::deepseek_acp::validate_selection(&options.model_selection())?;
+                continue;
+            }
             crate::runtime_launch::validate_models(
                 agent.kind().as_str(),
                 &options.model_selection(),
@@ -535,6 +588,7 @@ struct ActiveRound {
     thread_id: String,
     scope: String,
     cancelled: Arc<AtomicBool>,
+    goal_end: Arc<AtomicBool>,
     live: Option<(String, Arc<LiveTurn>)>,
 }
 
@@ -579,6 +633,7 @@ pub(crate) struct RoundtableManager {
     shared: Arc<Shared>,
     run_turn: Arc<ConfiguredRunner>,
     admission: RuntimeAdmission,
+    pub(crate) memory: project_memory::Store,
     #[cfg(test)]
     queue_probe_hook: Option<Arc<queue::ProbeHook>>,
     #[cfg(test)]
@@ -618,6 +673,8 @@ struct Execution {
     git_root: Option<PathBuf>,
     test_command: Option<TestCommand>,
     cancelled: Arc<AtomicBool>,
+    goal: Option<Goal>,
+    goal_end: Arc<AtomicBool>,
 }
 
 struct PreparedStep {
@@ -678,6 +735,7 @@ impl State {
                 thread_id: execution.thread_id.clone(),
                 scope,
                 cancelled: execution.cancelled.clone(),
+                goal_end: execution.goal_end.clone(),
                 live: None,
             },
         );
@@ -761,7 +819,7 @@ fn plan_steps(mode: Mode, primary: Agent, candidates: &[Agent]) -> Vec<(Agent, R
     }
     recipients.retain(|agent| *agent != primary);
     if recipients.is_empty() {
-        recipients.extend(Agent::ALL.into_iter().filter(|agent| *agent != primary));
+        recipients.extend(Agent::COLLABORATION.into_iter().filter(|agent| *agent != primary));
     }
     let mut steps = vec![(primary, Role::Implement)];
     steps.extend(recipients.into_iter().zip([Role::Review, Role::Test]));
@@ -925,6 +983,9 @@ impl RoundtableManager {
                 .iter_mut()
                 .filter(|round| round.status.active())
             {
+                for step in round.steps.iter_mut().filter(|step| step.agent == Agent::DeepSeekHarness && step.status == Status::Running) {
+                    step.submission_uncertain = true;
+                }
                 round.stop_remaining(
                     Status::Interrupted,
                     "应用曾退出，当前步骤没有确认完成。可重新连接后继续。",
@@ -950,6 +1011,7 @@ impl RoundtableManager {
             }),
             run_turn,
             admission,
+            memory: project_memory::Store::for_roundtable(path),
             #[cfg(test)]
             queue_probe_hook: None,
             #[cfg(test)]
@@ -1011,13 +1073,13 @@ impl RoundtableManager {
         Ok(stored.data)
     }
 
-    pub(crate) fn decide_approval(&self, thread_id: &str, round_id: &str, step_id: &str, id: &str, allow: bool) -> Result<()> {
+    pub(crate) fn decide_approval(&self, thread_id: &str, round_id: &str, step_id: &str, id: &str, allow: bool, answers: Option<crate::roundtable_approval::QuestionAnswers>) -> Result<()> {
         let inner = self.lock()?;
         let job = inner.active.get(round_id)
             .filter(|job| job.thread_id == thread_id && !job.cancelled.load(Ordering::Acquire))
             .context("没有正在等待审批的对话轮次")?;
         let (_, live) = job.live.as_ref().filter(|(current, _)| current == step_id).context("工具审批步骤已结束")?;
-        live.approvals.decide(id, allow)
+        live.approvals.decide(id, allow, answers)
     }
 
     pub(crate) fn manage_thread(&self, thread_id: &str, action: ThreadAction) -> Result<()> {
@@ -1196,6 +1258,7 @@ impl RoundtableManager {
                     });
                 }
             }
+            Agent::DeepSeekHarness => {}
         }
 
         let quota = match agent {
@@ -1244,43 +1307,57 @@ impl RoundtableManager {
 
     pub(crate) fn send(
         &self,
-        mut request: SendRequest,
+        request: SendRequest,
         sessions: SessionManager,
+    ) -> Result<Thread> {
+        self.send_with_goal(request, sessions, None)
+    }
+
+    fn send_with_goal(
+        &self, mut request: SendRequest, sessions: SessionManager, goal: Option<Goal>,
     ) -> Result<Thread> {
         validate_request_id(&request.request_id)?;
         request.normalize_agent_options()?;
-        let fingerprint = serde_json::to_string(&request)?;
+        let fingerprint = if let Some(goal) = &goal {
+            serde_json::to_string(&("goal", &request, &goal.objective, goal.token_budget, goal.verification))?
+        } else { serde_json::to_string(&request)? };
         if let Some(thread) =
             self.existing_request(&self.lock()?.connection, &request.request_id, &fingerprint)?
         {
             return Ok(thread);
         }
-        let message = queue::PendingMessage::new(&request)?;
+        let mut message = queue::PendingMessage::new(&request)?;
         ensure!(
             request.thread_id.is_none() || request.worktree.is_none(),
             "只能在新建对话时选择工作树"
         );
-        let directory = match request.thread_id.as_deref() {
+        let (directory, source) = match request.thread_id.as_deref() {
             Some(id) => {
                 let stored = read_thread(&self.lock()?.connection, id)?;
-                stored.project_directory(request.directory.as_deref())?
+                (stored.project_directory(request.directory.as_deref())?, PathBuf::from(&stored.data.summary.directory))
             }
-            None => selected_directory(
+            None => {
+                let directory = selected_directory(
                 request
                     .directory
                     .as_deref()
                     .context("发送前请选择项目目录")?,
-            )?,
+                )?;
+                (directory.clone(), directory)
+            }
         };
+        message.project_memory = self.memory.snapshot(&source, &request.project_memory)?;
+        let mut round = message.into_round();
+        round.goal = goal;
         if let Some(selection) = request.worktree {
             return self.send_with_worktree(
-                directory, message.into_round(), &fingerprint, selection, sessions,
+                directory, round, &fingerprint, selection, sessions,
             );
         }
         self.enqueue(
             request.thread_id.as_deref(),
             directory,
-            message.into_round(),
+            round,
             &fingerprint,
             sessions,
         )
@@ -1340,6 +1417,15 @@ impl RoundtableManager {
         }
     }
 
+    pub(crate) fn ensure_reply_round(&self, thread_id: &str, round_id: &str) -> Result<()> {
+        let stored = read_thread(&self.lock()?.connection, thread_id)?;
+        ensure!(
+            stored.round(round_id)?.mode == Mode::Reply,
+            "分工协作已停用，请选择回复成员重新发送"
+        );
+        Ok(())
+    }
+
     pub(crate) fn retry(
         &self,
         thread_id: &str,
@@ -1361,6 +1447,7 @@ impl RoundtableManager {
         }
         let stored = read_thread(&self.lock()?.connection, thread_id)?;
         let original = stored.round(round_id)?;
+        ensure!(original.goal.is_none(), "请通过目标的继续按钮接回");
         ensure!(
             matches!(
                 original.status,
@@ -1368,6 +1455,8 @@ impl RoundtableManager {
             ),
             "只有失败、取消或中断的轮次可以继续"
         );
+        ensure!(!original.steps.iter().any(|step| step.submission_uncertain),
+            "{}", roundtable_runtime::deepseek_acp::SubmissionUncertain);
         let steps: Vec<_> = original
             .steps
             .iter()
@@ -1400,6 +1489,8 @@ impl RoundtableManager {
                 .map(|(&agent, options)| (agent, options.clone()))
                 .collect(),
             steps,
+            project_memory: original.project_memory.clone(),
+            goal: None,
         };
         let directory = stored.project_directory(None)?;
         self.enqueue(Some(thread_id), directory, round, &fingerprint, sessions)
@@ -1448,6 +1539,13 @@ impl RoundtableManager {
             )
         };
         stored.ensure_open()?;
+        if round.goal.is_some() && round.retry_of.is_none() {
+            ensure!(
+                stored.data.rounds.iter().rev().find_map(|round| round.goal.as_ref())
+                    .is_none_or(|goal| matches!(goal.status, GoalStatus::Complete | GoalStatus::Ended)),
+                "请先处理当前聊天的目标"
+            );
+        }
         ensure!(
             stored
                 .data
@@ -1457,6 +1555,11 @@ impl RoundtableManager {
             "该对话仍有执行状态需要处理，请重开应用恢复"
         );
         if let Some(source) = &round.retry_of {
+            if round.goal.is_some() {
+                ensure!(stored.data.rounds.iter().rev().find(|round| round.goal.is_some()).is_some_and(|previous| {
+                    previous.id == *source && previous.goal.as_ref().is_some_and(|goal| goal.status != GoalStatus::Ended)
+                }), "目标已变更，请刷新后重试");
+            }
             ensure!(
                 stored
                     .data
@@ -1629,6 +1732,11 @@ impl RoundtableManager {
                     step.native_turn_not_started = true;
                 }
             }
+            if error.is::<roundtable_runtime::deepseek_acp::SubmissionUncertain>() {
+                if let Some(step) = round.steps.iter_mut().find(|step| step.status == Status::Running) {
+                    step.submission_uncertain = true;
+                }
+            }
             round.stop_remaining(Status::Interrupted, &format!("{error:#}"));
             stored
                 .data
@@ -1655,17 +1763,29 @@ impl RoundtableManager {
     }
 
     fn execute(&self, execution: &Execution, sessions: &SessionManager) -> Result<()> {
+        let memory = self.automatic_memory(execution);
+        let recalled = memory.as_ref().map_or(&[][..], |(_, notes)| notes.as_slice());
         loop {
             let Some(PreparedStep {
                 step,
                 mut prompt,
                 native_session,
                 options,
-            }) = self.prepare_step(execution)?
+            }) = self.prepare_step(execution, recalled)?
             else {
                 return Ok(());
             };
-            let live = Arc::new(LiveTurn::default());
+            let live = Arc::new(LiveTurn {
+                goal: execution.goal.clone().map(|initial| {
+                    let manager = self.clone();
+                    let thread_id = execution.thread_id.clone();
+                    let round_id = execution.round_id.clone();
+                    LiveGoal { initial, end: execution.goal_end.clone(), publish: Box::new(move |goal| {
+                        manager.publish_goal(&thread_id, &round_id, goal)
+                    }) }
+                }),
+                ..LiveTurn::default()
+            });
             if let Some(active) = self.lock()?.active.get_mut(&execution.round_id) {
                 active.live = Some((step.id.clone(), live.clone()));
             }
@@ -1731,6 +1851,11 @@ impl RoundtableManager {
             }
             let (changes, note) = finish_evidence(execution, sessions, evidence, checks);
             if !self.complete_step(execution, &step.id, result, cancelled, changes, note)? {
+                if !cancelled {
+                    if let Some((scope, _)) = &memory {
+                        self.capture_automatic_memory(execution, scope);
+                    }
+                }
                 return Ok(());
             }
         }
@@ -1778,7 +1903,7 @@ impl RoundtableManager {
         save_thread(&inner.connection, &stored)
     }
 
-    fn prepare_step(&self, execution: &Execution) -> Result<Option<PreparedStep>> {
+    fn prepare_step(&self, execution: &Execution, recalled: &[project_memory::Recalled]) -> Result<Option<PreparedStep>> {
         let inner = self.lock()?;
         let mut stored = read_thread(&inner.connection, &execution.thread_id)?;
         if execution.cancelled.load(Ordering::Acquire) {
@@ -1789,6 +1914,11 @@ impl RoundtableManager {
                 .find(|step| step.status == Status::Queued)
             {
                 step.native_turn_not_started = true;
+            }
+            if let Some(goal) = round.goal.as_mut().filter(|goal| {
+                execution.goal_end.load(Ordering::Acquire) && goal.native_thread_id.is_none()
+            }) {
+                goal.status = GoalStatus::Ended;
             }
             round.stop_remaining(Status::Cancelled, "本次执行已取消");
             save_thread(&inner.connection, &stored)?;
@@ -1810,7 +1940,14 @@ impl RoundtableManager {
             step.started_at = Some(now());
             step.clone()
         };
-        let previous = stored.native.get(&step.agent);
+        if step.agent == Agent::DeepSeekHarness && stored.data.rounds.iter().any(|round|
+            round.steps.iter().any(|step| step.submission_uncertain)) {
+            // Do not re-open a Harness session whose queued prompt might still run.
+            return roundtable_runtime::before_native_turn(
+                Err(anyhow!("{}", roundtable_runtime::deepseek_acp::SubmissionUncertain)));
+        }
+        step.recalled_memory = memory::unseen_memories(&stored, &execution.round_id, &step, recalled);
+        let previous = if execution.goal.is_none() { stored.native.get(&step.agent) } else { None };
         let options = stored
             .round(&execution.round_id)?
             .per_agent
@@ -1821,15 +1958,21 @@ impl RoundtableManager {
             &inner.connection,
             &stored,
             &execution.round_id,
-            &step,
+            &mut step,
             previous,
         )?;
+        let native_session = previous.map(|session| session.id.clone());
+        if !step.recalled_memory.is_empty() {
+            stored.round_mut(&execution.round_id)?.steps.iter_mut()
+                .find(|current| current.id == step.id).context("找不到当前步骤")?
+                .recalled_memory.clone_from(&step.recalled_memory);
+        }
         save_thread(&inner.connection, &stored)?;
         step.handoff_context = context;
         Ok(Some(PreparedStep {
             step,
             prompt,
-            native_session: previous.map(|session| session.id.clone()),
+            native_session,
             options,
         }))
     }
@@ -1885,7 +2028,7 @@ impl RoundtableManager {
                         "{} 拒绝了本轮需要的工具操作。请检查该 CLI 的权限后重试。",
                         step.agent.name()
                     ));
-                } else if changes.as_ref().is_some_and(TurnChanges::has_failed_checks) {
+                } else if round.goal.is_none() && changes.as_ref().is_some_and(TurnChanges::has_failed_checks) {
                     step.status = Status::Failed;
                     step.error = Some("本轮验证有非零退出码，请查看已保存的测试记录。".into());
                 } else if step.role == Role::Test
@@ -1897,6 +2040,7 @@ impl RoundtableManager {
             }
             Err(error) => {
                 step.native_turn_not_started = error.is::<NativeTurnNotStarted>();
+                step.submission_uncertain = error.is::<roundtable_runtime::deepseek_acp::SubmissionUncertain>();
                 step.status = if cancelled {
                     Status::Cancelled
                 } else {
@@ -1934,7 +2078,13 @@ impl RoundtableManager {
             };
         }
         let pending = round.status.active();
-        if let Some((agent, receipt)) = native.filter(|_| !failed && !stopped) {
+        if let Some(goal) = &mut round.goal {
+            if goal.status.running() {
+                goal.status = if execution.goal_end.load(Ordering::Acquire) && goal.native_thread_id.is_none() {
+                    GoalStatus::Ended
+                } else { GoalStatus::Interrupted };
+            }
+        } else if let Some((agent, receipt)) = native.filter(|_| !failed && !stopped) {
             stored.native.insert(agent, receipt);
         } else if !evidence_step.native_turn_not_started {
             stored.native.remove(&evidence_step.agent);
@@ -2918,6 +3068,12 @@ fn agent_quota_telemetry(agent: Agent, force_refresh: bool) -> RoundtableQuotaTe
                 unavailable_reason: Some("非交互模式暂不下发额度，可在 agy 终端运行 /usage 查看".into()),
             }
         }),
+        Agent::DeepSeekHarness => RoundtableQuotaTelemetry {
+            provider_label: agent.name().into(),
+            plan: None,
+            windows: Vec::new(),
+            unavailable_reason: Some("DeepSeek Harness ACP 未提供订阅额度".into()),
+        },
     }
 }
 

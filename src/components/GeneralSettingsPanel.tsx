@@ -10,6 +10,7 @@ import { Switch } from "./ui/Switch";
 import { TerminalFontPicker } from "./TerminalFontPicker";
 import { TerminalFontPreview } from "./TerminalFontPreview";
 import { resolveFontFamily } from "../terminalAppearance";
+import { getRelatedOpenLocation, saveRelatedOpenLocation } from "../roundtableRelated";
 import type { AppTheme, GeneralSettingsStyle } from "../types";
 import "../styles/settings-creative-modes.css";
 
@@ -50,6 +51,7 @@ export function GeneralSettingsPanel({
   viewStyle?: GeneralSettingsStyle;
 }) {
   const t = useTranslation();
+  const [relatedLocation, setRelatedLocation] = useState(getRelatedOpenLocation);
   const [status, setStatus] = useState<GeneralSettingsStatus | null>(
     UI_PREVIEW ? GENERAL_SETTINGS_PREVIEW : null,
   );
@@ -359,6 +361,20 @@ export function GeneralSettingsPanel({
         </div>
       </fieldset>
       )}
+      <SettingsGroup title="侧聊和子智能体的打开位置">
+        <div className="runtime-field">
+          <label htmlFor="roundtable-related-location">{t("按住 Ctrl 单击或中键单击可在主视图打开。")}</label>
+          <select id="roundtable-related-location" aria-label={t("侧聊和子智能体的打开位置")} value={relatedLocation}
+            onChange={event => {
+              const location = event.target.value === "main" ? "main" : "right";
+              setRelatedLocation(location);
+              saveRelatedOpenLocation(location);
+            }}>
+            <option value="right">{t("右侧面板")}</option>
+            <option value="main">{t("主视图")}</option>
+          </select>
+        </div>
+      </SettingsGroup>
       {status && <details className="runtime-details general-runtime-details">
         <summary>{t("查看运行状态")}</summary>
         <dl><div><dt>{t("代理出口")}</dt><dd>{status.proxyEnvActive ? t("已按配置覆盖") : t("沿用系统环境变量")}</dd></div>

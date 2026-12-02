@@ -17,7 +17,7 @@
 
 CrewVela is a desktop workspace for local CLI terminals and Roundtable conversations, built with Tauri 2, React and Rust. Open a project directory, choose an installed runtime and resume a session alongside its files, terminal and Git changes. Each session uses its runtime’s own account and permissions.
 
-This branch opens on Roundtable. Draft a task, choose a directory and a primary agent, and continue the same conversation with Claude Code, Codex or Google Antigravity. Mention specific members for replies or choose collaborative development for implementation, review and testing. Each turn links to its saved changes when available. The left rail also opens standalone CLI sessions and terminals. Published installers correspond to their tagged source.
+This branch opens on Roundtable. Draft a task, choose a directory and a primary agent, and continue the same conversation with Claude Code, Codex or Google Antigravity. Select or mention the agents you want to reply. Each turn links to its saved changes when available. The left rail also opens standalone CLI sessions and terminals. Published installers correspond to their tagged source.
 
 ## Bring the agents you already use
 

@@ -148,6 +148,7 @@ export type AutomationSettingsStyle = "classic" | "sundial";
 export type BrowserControlSettingsStyle = "classic" | "patchbay";
 export type ArchivedSessionsSettingsStyle = "classic" | "tea";
 export type PrivacySettingsStyle = "classic" | "vault";
+export type AgentDiagnosticsSettingsStyle = "classic" | "sonar";
 
 export interface AppAppearance {
   theme: AppearanceTheme;
@@ -167,6 +168,7 @@ export interface AppAppearance {
   browserControlSettingsStyle?: BrowserControlSettingsStyle;
   archivedSessionsSettingsStyle?: ArchivedSessionsSettingsStyle;
   privacySettingsStyle?: PrivacySettingsStyle;
+  agentDiagnosticsSettingsStyle?: AgentDiagnosticsSettingsStyle;
 }
 
 export type SessionStatus =

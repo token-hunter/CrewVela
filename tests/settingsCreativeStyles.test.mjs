@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE,
   DEFAULT_APPEARANCE,
   DEFAULT_ARCHIVED_SESSIONS_SETTINGS_STYLE,
   DEFAULT_AUTOMATION_SETTINGS_STYLE,
@@ -11,6 +12,7 @@ import {
   DEFAULT_PRIVACY_SETTINGS_STYLE,
   DEFAULT_WORKTREE_SETTINGS_STYLE,
   loadAppearance,
+  resolveAgentDiagnosticsSettingsStyle,
   resolveArchivedSessionsSettingsStyle,
   resolveAutomationSettingsStyle,
   resolveBrowserControlSettingsStyle,
@@ -39,7 +41,7 @@ function withMockStorage(fn) {
   }
 }
 
-test("8 项设置页创意风格全部默认为现有经典设计，并支持各自模式持久化", () => {
+test("9 项设置页创意风格全部默认为现有经典设计，并支持各自模式持久化", () => {
   withMockStorage(() => {
     assert.equal(DEFAULT_GENERAL_SETTINGS_STYLE, "classic");
     assert.equal(DEFAULT_GIT_SETTINGS_STYLE, "classic");
@@ -49,6 +51,7 @@ test("8 项设置页创意风格全部默认为现有经典设计，并支持各
     assert.equal(DEFAULT_BROWSER_CONTROL_SETTINGS_STYLE, "classic");
     assert.equal(DEFAULT_ARCHIVED_SESSIONS_SETTINGS_STYLE, "classic");
     assert.equal(DEFAULT_PRIVACY_SETTINGS_STYLE, "classic");
+    assert.equal(DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE, "classic");
 
     assert.equal(resolveGeneralSettingsStyle(DEFAULT_APPEARANCE), "classic");
     assert.equal(resolveGitSettingsStyle(DEFAULT_APPEARANCE), "classic");
@@ -58,6 +61,7 @@ test("8 项设置页创意风格全部默认为现有经典设计，并支持各
     assert.equal(resolveBrowserControlSettingsStyle(DEFAULT_APPEARANCE), "classic");
     assert.equal(resolveArchivedSessionsSettingsStyle(DEFAULT_APPEARANCE), "classic");
     assert.equal(resolvePrivacySettingsStyle(DEFAULT_APPEARANCE), "classic");
+    assert.equal(resolveAgentDiagnosticsSettingsStyle(DEFAULT_APPEARANCE), "classic");
 
     saveAppearance(
       {
@@ -70,6 +74,7 @@ test("8 项设置页创意风格全部默认为现有经典设计，并支持各
         browserControlSettingsStyle: "patchbay",
         archivedSessionsSettingsStyle: "tea",
         privacySettingsStyle: "vault",
+        agentDiagnosticsSettingsStyle: "sonar",
       },
       "dark",
     );
@@ -83,6 +88,7 @@ test("8 项设置页创意风格全部默认为现有经典设计，并支持各
     assert.equal(resolveBrowserControlSettingsStyle(loaded), "patchbay");
     assert.equal(resolveArchivedSessionsSettingsStyle(loaded), "tea");
     assert.equal(resolvePrivacySettingsStyle(loaded), "vault");
+    assert.equal(resolveAgentDiagnosticsSettingsStyle(loaded), "sonar");
   });
 });
 
@@ -100,6 +106,7 @@ test("非法、损坏或已移除的旧页面风格缓存值自动回退到经�
         browserControlSettingsStyle: "invalid_g",
         archivedSessionsSettingsStyle: "invalid_h",
         privacySettingsStyle: "invalid_f",
+        agentDiagnosticsSettingsStyle: "invalid_sonar",
       }),
     );
 
@@ -112,6 +119,7 @@ test("非法、损坏或已移除的旧页面风格缓存值自动回退到经�
     assert.equal(loaded.browserControlSettingsStyle, undefined);
     assert.equal(loaded.archivedSessionsSettingsStyle, undefined);
     assert.equal(loaded.privacySettingsStyle, undefined);
+    assert.equal(loaded.agentDiagnosticsSettingsStyle, undefined);
 
     assert.equal(resolveGeneralSettingsStyle(loaded), "classic");
     assert.equal(resolveGitSettingsStyle(loaded), "classic");
@@ -121,5 +129,6 @@ test("非法、损坏或已移除的旧页面风格缓存值自动回退到经�
     assert.equal(resolveBrowserControlSettingsStyle(loaded), "classic");
     assert.equal(resolveArchivedSessionsSettingsStyle(loaded), "classic");
     assert.equal(resolvePrivacySettingsStyle(loaded), "classic");
+    assert.equal(resolveAgentDiagnosticsSettingsStyle(loaded), "classic");
   });
 });

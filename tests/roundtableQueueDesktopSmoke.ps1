@@ -87,38 +87,25 @@ try {
     $process = Get-Process -Id $record.ProcessId
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    $null = Wait-Control { $_.Current.Name -eq '运行时不可用' } 'the isolated runtime status'
-    $shell = New-Object -ComObject WScript.Shell
-    if (-not $shell.AppActivate($process.Id)) { throw 'Could not activate the isolated test window.' }
-    $nav = Wait-Control {
-        $_.Current.Name -eq '圆桌对话' -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
-    } 'the Roundtable navigation button'
-    $project = Join-Path $sandbox 'demo-project'
-    $directoryButton = { $_.Current.Name -eq '选择目录' -and $_.Current.HelpText -eq $project }
-    $opened = $null
-    # The history popup closes on blur. Refresh the row after WebView2 focus
-    # changes and verify the binding even if the row vanishes during Invoke.
-    for ($attempt = 1; $attempt -le 6 -and -not $opened; $attempt++) {
-        $nav.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $thread = Wait-Control {
-            $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -like '圆桌桌面验收记录*'
-        } 'the seeded history row' 1 -AllowMissing
-        if ($thread) {
-            try { $thread.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
-            catch {
-                # UIA_E_ELEMENTNOTAVAILABLE can also arrive after the click closes the menu.
-                if ($_.Exception.InnerException.HResult -ne -2147220991) { throw }
-            }
-        }
-        $opened = Wait-Control $directoryButton 'the bound project directory' 1 -AllowMissing
-    }
-    if (-not $opened) { throw 'Could not open the seeded history row and bind its project directory.' }
+    $null = Wait-Control { $_.Current.Name -eq '新用户隔离测试' } 'the isolated profile banner'
+    $search = Wait-Control {
+        $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -eq '搜索'
+    } 'the search button'
+    $search.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $thread = Wait-Control {
+        $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
+        $_.Current.Name -like '圆桌桌面验收记录*' -and $_.Current.Name -notlike '*更多操作'
+    } 'the seeded chat in search results'
+    $thread.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-Control { $_.Current.Name -eq '请接手 CSV 导出修复' } 'the saved user message'
     $null = Wait-Control { $_.Current.Name -eq '待发验收：检查空表表头' } 'the queued message'
-    $resume = Wait-Control { $_.Current.Name -eq '继续队列' } 'the resume control'
-    if (-not $resume.Current.IsEnabled) { throw 'The queue resume control is unexpectedly unavailable.' }
+    $null = Wait-Control { $_.Current.Name -eq '撤回待发送消息' } 'the withdraw control'
+    if (Get-Descendants | Where-Object { $_.Current.Name -eq '继续队列' }) {
+        throw 'The retired collaboration should not offer to resume.'
+    }
     $controls = Get-Descendants | ForEach-Object { $_.Current.Name }
     $text = ($controls -join ' ') -replace '\s+', ' '
-    foreach ($label in @('1 条待发送', '队列已暂停', 'node --test', '接力上下文 3 条历史', '另有 1 条因含敏感内容已隐藏',
+    foreach ($label in @('1 条待发送', '队列已暂停', '分工协作已停用', 'node --test', '接力上下文 3 条历史', '另有 1 条因含敏感内容已隐藏',
         '单条内容过长，保留首尾', '超出历史传递长度，省略较早内容')) {
         if (-not $text.Contains($label)) { throw "The packaged window is missing $label." }
     }

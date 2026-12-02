@@ -1,25 +1,34 @@
 import {
-  ArrowsClockwise, CaretDown, CaretUp, ChatCircleText, ClockCounterClockwise, FolderSimple, GitBranch, MagnifyingGlass, Plus, TerminalWindow, X,
+  ArrowsClockwise, ArrowLeft, ArrowSquareOut, CaretDown, CaretUp, ChatCircleText, ClockCounterClockwise, FolderSimple, GitBranch, MagnifyingGlass, Plus, TerminalWindow, X,
 } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  PROJECT_MEMORY_CHANGED, projectMemory, sameProjectMemoryScope,
+  type ProjectMemorySource, type ProjectMemorySourceRef, type ProjectMemoryStatus,
+} from "../projectMemory";
 import { nativeRoundtableClient } from "../roundtableClient";
 import {
-  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
-  roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTestMember, roundtableTitle,
+  PROJECT_MEMORY_LIMIT, ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
+  roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTitle,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableClient, type RoundtableDraft,
-  type RoundtableRequest, type RoundtableSummary, type RoundtableTestCommand, type RoundtableThread,
+  type RoundtableMode, type RoundtableRequest, type RoundtableSummary, type RoundtableThread,
+  type RoundtableGoalInput, type RoundtableGoalControl,
+  type RoundtableNativeChildRef, type RoundtableOrigin, type RoundtableRelatedKind,
   type RoundtableWorktreeOptions,
 } from "../roundtableModel";
 import {
   readRoundtableDirectory, readRoundtableView, roundtableScope, saveRoundtableDirectory, saveRoundtableView,
-  type RoundtableViewState,
+  type RoundtableEvidenceSelection, type RoundtableViewState,
 } from "../roundtableStorage";
 import { useRoundtableText, type RoundtableTextKey } from "../roundtableText";
 import type { SessionDirectory } from "../types";
+import { ProjectMemoryDialog, type MemoryDraft } from "./ProjectMemoryDialog";
 import { RoundtableAgentMark, RoundtableComposer } from "./RoundtableComposer";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableQueue } from "./RoundtableQueue";
+import { RoundtableGoalDialog, RoundtableGoalStatusBar } from "./RoundtableGoal";
 import { RoundtableTimeline } from "./RoundtableTimeline";
+import { RelatedOpenButton } from "./RoundtableRelated";
 import "../styles/roundtable.css";
 
 export interface RoundtableProps {
@@ -34,12 +43,36 @@ export interface RoundtableProps {
   onSelectedThreadChange?: (threadId: string | null, worktreeCwd?: string) => void;
   active?: boolean;
   client?: RoundtableClient;
+  fixedThreadId?: string;
+  onOpenRelated?: (thread: RoundtableSummary, main: boolean) => void;
+  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean) => void;
+  onRelatedCreated?: () => void;
+  onOpenOrigin?: (thread: RoundtableThread, origin: RoundtableOrigin, quote?: string) => void;
 }
 
 const newDraftKey = "new";
 const pollMs = 800;
+type MemoryJump = ProjectMemorySourceRef;
 
-function editableDraftSignature(draft: RoundtableDraft) {
+export function RoundtableSidePanel({ threadId, ...props }: Omit<RoundtableProps, "project" | "fixedThreadId"> & { threadId: string }) {
+  const t = useRoundtableText();
+  const [entry, setEntry] = useState<{ directory?: string; error?: boolean }>();
+  const client = props.client ?? nativeRoundtableClient;
+  useEffect(() => {
+    if (!props.active) return;
+    let live = true;
+    void client.thread(threadId).then(thread => {
+      if (live) setEntry({ directory: thread.directory });
+    }, () => {
+      if (live) setEntry({ error: true });
+    });
+    return () => { live = false; };
+  }, [client, props.active, threadId]);
+  if (!entry?.directory) return <p className="roundtable-message-muted" role="status">{t(entry?.error ? "来源聊天不可用" : "加载中…")}</p>;
+  return <Roundtable {...props} embedded fixedThreadId={threadId} project={{ path: entry.directory, name: roundtableTitle(entry.directory) }} />;
+}
+
+function editableDraftSignature(draft: RoundtableDraft, mode: RoundtableMode = "reply") {
   const config = ROUNDTABLE_AGENTS.flatMap(agent => {
     const selected = draft.perAgent?.[agent];
     return selected && (selected.model || selected.reasoning || selected.skills?.length)
@@ -47,7 +80,10 @@ function editableDraftSignature(draft: RoundtableDraft) {
       : [];
   });
   const files = draft.attachments?.map(file => file.path) ?? [];
-  return JSON.stringify([draft.text, draft.primary, draft.members, draft.mode, ...(files.length ? [files] : []), ...(config.length ? [config] : []),
+  const notes = draft.projectMemory?.map(({ id, revision }) => [id, revision]) ?? [];
+  return JSON.stringify([draft.text, draft.primary, draft.members, mode, ...(files.length ? [files] : []), ...(config.length ? [config] : []),
+    ...(draft.quote ? [{ quote: draft.quote }] : []),
+    ...(notes.length ? [{ notes }] : []),
     ...(draft.worktreeBaseRef ? [{ worktreeBaseRef: draft.worktreeBaseRef }] : [])]);
 }
 
@@ -56,21 +92,26 @@ function sameEditableDraft(left: RoundtableDraft, right: RoundtableDraft) {
 }
 
 function hasDraftContent(draft: RoundtableDraft | undefined) {
-  return !!draft?.text.trim() || !!draft?.attachments?.length || !!draft?.worktreeBaseRef
+  return !!draft?.text.trim() || !!draft?.quote || !!draft?.attachments?.length || !!draft?.projectMemory?.length || !!draft?.worktreeBaseRef
     || !!Object.values(draft?.perAgent ?? {}).some(options => options.skills?.length);
 }
 
-function retryingDraft(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">) {
+function submittedDraftMode(draft: RoundtableDraft, draftSignature: string, request: Omit<RoundtableRequest, "requestId">): RoundtableMode | undefined {
   const attempt = draft.attempt;
-  if (!attempt) return false;
-  if (attempt.draftSignature !== undefined) return attempt.draftSignature === draftSignature;
+  if (!attempt) return;
+  if (attempt.draftSignature !== undefined) {
+    if (attempt.draftSignature === draftSignature) return "reply";
+    if (attempt.draftSignature === editableDraftSignature(draft, "collaborate")) return "collaborate";
+    return;
+  }
   // Earlier drafts stored the submitted wire payload, including the transient test grant.
   try {
     const { testCommand: previousGrant, ...previous } = JSON.parse(attempt.signature);
-    const { testCommand: currentGrant, ...current } = request;
-    return JSON.stringify(previous) === JSON.stringify(current);
+    if (JSON.stringify(previous) === JSON.stringify(request)) return "reply";
+    const legacy = { ...request, recipients: request.recipients.filter(agent => agent !== request.primary), mode: "collaborate" };
+    if (JSON.stringify(previous) === JSON.stringify(legacy)) return "collaborate";
   } catch {
-    return false;
+    return;
   }
 }
 
@@ -78,6 +119,7 @@ export function Roundtable(props: RoundtableProps) {
   const externalScope = roundtableProjectKey(props.workspaceId, props.project?.path);
   const [choice, setChoice] = useState<{ scope: string; project: SessionDirectory }>();
   const [directoryNotice, setDirectoryNotice] = useState<{ scope: string; text: RoundtableTextKey }>();
+  const [sourceJump, setSourceJump] = useState<MemoryJump>();
   const project = !props.onProjectChange && choice?.scope === externalScope ? choice.project
     : props.project ?? readRoundtableDirectory(externalScope);
   const scope = roundtableProjectKey(props.workspaceId, project?.path);
@@ -89,13 +131,15 @@ export function Roundtable(props: RoundtableProps) {
   };
   return <RoundtableWorkspace key={scope} {...props} project={project} scope={scope}
     directoryNotice={directoryNotice?.scope === scope ? directoryNotice.text : undefined}
-    onHistoricalProject={thread => {
+    sourceJump={sourceJump} onSourceJump={setSourceJump}
+    onHistoricalProject={(thread, jump) => {
       const nextScope = roundtableProjectKey(props.workspaceId, thread.directory);
       if (!saveRoundtableView(nextScope, { ...readRoundtableView(nextScope), selected: thread.id })) {
         setDirectoryNotice({ scope, text: "无法恢复历史对话。请重试。" });
         return;
       }
       setDirectoryNotice(undefined);
+      setSourceJump(jump);
       switchProject(thread.directory);
     }}
     onDirectoryPicked={(directory, draft, editingNew) => {
@@ -108,7 +152,7 @@ export function Roundtable(props: RoundtableProps) {
         const destination = readRoundtableView(nextScope);
         const existing = destination.drafts[newDraftKey];
         const conflict = hasDraftContent(existing);
-        const { attempt, perAgent, worktreeBaseRef, ...movingDraft } = draft;
+        const { attempt, perAgent, worktreeBaseRef, projectMemory, ...movingDraft } = draft;
         const scopedSkills = project?.path && Object.values(perAgent ?? {}).some(options => options.skills?.length);
         // Without a directory, any selected skill is from the global catalog.
         const next = { ...movingDraft, perAgent: project?.path ? existing?.perAgent : perAgent ?? existing?.perAgent, worktreeBaseRef: existing?.worktreeBaseRef };
@@ -119,6 +163,8 @@ export function Roundtable(props: RoundtableProps) {
         }
         if (conflict) {
           setDirectoryNotice({ scope: nextScope, text: "目标目录已有草稿。你刚写的草稿仍保存在原目录。" });
+        } else if (projectMemory?.length) {
+          setDirectoryNotice({ scope: nextScope, text: "记忆引用保留在原目录。" });
         } else if (scopedSkills) {
           setDirectoryNotice({ scope: nextScope, text: "技能选择保留在原工作目录。" });
         } else if (!attempt) {
@@ -136,18 +182,20 @@ export function Roundtable(props: RoundtableProps) {
 type WorkspaceProps = RoundtableProps & {
   scope: string;
   directoryNotice?: RoundtableTextKey;
-  onHistoricalProject: (thread: RoundtableSummary) => void;
+  sourceJump?: MemoryJump;
+  onSourceJump: (jump: MemoryJump) => void;
+  onHistoricalProject: (thread: RoundtableSummary, jump?: MemoryJump) => void;
   onDirectoryPicked: (directory: string, draft: RoundtableDraft, editingNew: boolean) => void;
 };
 
 function RoundtableWorkspace({
-  scope, project, directoryNotice, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
+  scope, project, directoryNotice, sourceJump, onSourceJump, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
   embedded = false, onThreadsChange, onSelectedThreadChange, active = true, threadListRevision,
-  client = nativeRoundtableClient,
+  client = nativeRoundtableClient, fixedThreadId, onOpenRelated, onOpenNativeChild, onRelatedCreated, onOpenOrigin,
 }: WorkspaceProps) {
   const t = useRoundtableText();
   const workspaceStore = roundtableScope(scope);
-  const { view, busy, acknowledged, error: actionError } = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.snapshot);
+  const { view, busy, acknowledged, error, actionOwner } = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.snapshot);
   const liveRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -175,7 +223,6 @@ function RoundtableWorkspace({
   const [worktreeError, setWorktreeError] = useState("");
   const [probe, setProbe] = useState(0);
   const [membersRequest, setMembersRequest] = useState(0);
-  const [testGrant, setTestGrant] = useState<{ draftKey: string; agent: RoundtableAgent; command: RoundtableTestCommand }>();
   const [agentStatus, setAgentStatus] = useState<Partial<Record<RoundtableAgent, RoundtableAgentStatus>>>({});
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const directoryPicker = useRef(false);
@@ -186,13 +233,30 @@ function RoundtableWorkspace({
   const followConversation = useRef(true);
   const [search, setSearch] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
-  const selected = project?.path ? view.selected : null;
+  const [memory, setMemory] = useState<{ directory: string; status: ProjectMemoryStatus | null }>();
+  const [memoryDialog, setMemoryDialog] = useState<{ directory: string; draftKey: string; initialDraft?: MemoryDraft }>();
+  const [goalDialog, setGoalDialog] = useState<{ draftKey: string; initial: string }>();
+  const [memorySaved, setMemorySaved] = useState(false);
+  const appliedSourceJump = useRef<MemoryJump>();
+  const [relatedBusy, setRelatedBusy] = useState(false);
+  const [sideEvidence, setSideEvidence] = useState<RoundtableEvidenceSelection>();
+  const [excerpt, setExcerpt] = useState<{ roundId: string; stepId?: string; text: string; x: number; y: number }>();
+  const creatingRelated = useRef(false);
+  const selected = fixedThreadId ?? (project?.path ? view.selected : null);
   const draftKey = selected ?? newDraftKey;
+  const actionError = actionOwner === draftKey ? error : undefined;
   const draft = view.drafts[draftKey] ?? emptyDraft();
   const current = thread?.id === selected ? thread : acknowledged?.id === selected ? acknowledged : undefined;
   const working = current?.rounds.some(round => isRoundActive(round.status)) ?? false;
   const pendingMessages = current?.pendingMessages ?? [];
   const directory = current?.directory ?? project?.path;
+  const memoryEnabled = memory?.directory === directory && memory?.status?.enabled === true;
+  const openMemoryDialog = (initialDraft?: MemoryDraft) => {
+    if (directory && memoryEnabled) {
+      setMemorySaved(false);
+      setMemoryDialog({ directory, draftKey, initialDraft });
+    }
+  };
   const worktree = current?.worktree ?? threads?.find(item => item.id === selected)?.worktree;
   const executionDirectory = worktree?.cwd ?? directory;
   const searchQuery = search.trim().toLocaleLowerCase();
@@ -205,25 +269,54 @@ function RoundtableWorkspace({
   const worktreeReady = !baseRef || availableBases.includes(baseRef);
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
-  const tester = roundtableTestMember(draft, primary);
-  const testCommand = testGrant && testGrant.draftKey === draftKey && testGrant.agent === tester ? testGrant.command : undefined;
   const responders = roundtableResponders(draft, primary);
-  const recipients = draft.mode === "collaborate" ? responders.filter(agent => agent !== primary) : responders;
+  const hasDeepSeek = responders.includes("deepseek_harness");
+  const deepSeekBlocked = hasDeepSeek && !!current?.rounds.some(round => round.steps.some(step => step.submissionUncertain));
   const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
-    ...(current ? { threadId: current.id } : { directory }), ...roundtableMessage(draft, responders), primary, recipients, mode: draft.mode,
+    ...(current ? { threadId: current.id } : { directory }), ...roundtableMessage(draft, responders), primary, recipients: responders, mode: "reply",
     ...(baseRef && { worktree: { baseRef } }),
-    ...(testCommand ? { testCommand } : {}),
+    ...(draft.projectMemory?.length ? { projectMemory: draft.projectMemory.map(({ id, revision }) => ({ id, revision })) } : {}),
   };
   const signature = JSON.stringify(requestWithoutId);
   const draftSignature = editableDraftSignature(draft);
-  const attempt = retryingDraft(draft, draftSignature, requestWithoutId) ? draft.attempt : undefined;
+  const submittedMode = submittedDraftMode(draft, draftSignature, requestWithoutId);
+  const attempt = submittedMode ? draft.attempt : undefined;
   const queued = working || pendingMessages.length > 0;
-  const evidence = view.evidence?.threadId === current?.id ? view.evidence : undefined;
+  const goalRound = current?.rounds.slice().reverse().find(round => round.goal);
+  const goalUnavailable = primary !== "codex" || agentStatus.codex?.available === false ? t("请选择可用的 Codex")
+    : !directory || !worktreeReady || (selected && !current) ? t("请选择可用的工作目录")
+    : queued || (goalRound?.goal && !["complete", "ended"].includes(goalRound.goal.status))
+      ? t("请先处理当前轮次、队列或目标") : undefined;
+  const selectedEvidence = fixedThreadId ? sideEvidence : view.evidence;
+  const evidence = selectedEvidence?.threadId === current?.id ? selectedEvidence : undefined;
+  const updateEvidence = (selection?: RoundtableEvidenceSelection) => {
+    if (fixedThreadId) setSideEvidence(selection);
+    else setSavedView(value => ({ ...value, evidence: selection }));
+  };
   const participants = new Set<RoundtableAgent>([primary, ...draft.members, ...mentionedAgents(draft.text)]);
   for (const step of current?.rounds[current.rounds.length - 1]?.steps ?? []) participants.add(step.agent);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !directory) return;
+    let revision = 0;
+    const refreshMemory = () => {
+      const requested = ++revision;
+      void projectMemory.status({ directory }).then(status => {
+        if (requested === revision) setMemory({ directory, status });
+      }, () => {
+        if (requested === revision) setMemory({ directory, status: null });
+      });
+    };
+    refreshMemory();
+    window.addEventListener(PROJECT_MEMORY_CHANGED, refreshMemory);
+    return () => {
+      revision++;
+      window.removeEventListener(PROJECT_MEMORY_CHANGED, refreshMemory);
+    };
+  }, [active, directory]);
+
+  useEffect(() => {
+    if (!active || fixedThreadId) return;
     const showHistory = () => {
       if (!historyRef.current) return;
       window.cancelAnimationFrame(focusRequest.current ?? 0);
@@ -235,8 +328,9 @@ function RoundtableWorkspace({
       selectThread(null);
     };
     const selectConversation = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string | null; roundId?: string | null; stepId?: string | null }>).detail;
+      if (detail?.threadId && detail.roundId) onSourceJump({ threadId: detail.threadId, roundId: detail.roundId, stepId: detail.stepId ?? undefined });
       if (workspaceStore.snapshot().busy) return;
-      const detail = (event as CustomEvent<{ threadId?: string | null }>).detail;
       selectThread(detail?.threadId ?? null);
     };
     window.addEventListener("crewvela-roundtable-history", showHistory);
@@ -248,12 +342,12 @@ function RoundtableWorkspace({
       window.removeEventListener("crewvela-roundtable-select", selectConversation);
       window.cancelAnimationFrame(focusRequest.current ?? 0);
     };
-  }, [active, workspaceStore]);
+  }, [active, fixedThreadId, workspaceStore, onSourceJump]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || fixedThreadId) return;
     onSelectedThreadChangeRef.current?.(selected ?? null, worktree?.cwd);
-  }, [active, selected, worktree?.cwd]);
+  }, [active, fixedThreadId, selected, worktree?.cwd]);
 
   useEffect(() => {
     if (!active || selected || !directory) return;
@@ -288,10 +382,11 @@ function RoundtableWorkspace({
     client.list(project?.path).then(list => {
       if (!live || requestedVersion !== workspaceStore.snapshot().version) return;
       setThreads(list);
+      if (fixedThreadId) return;
       onThreadsChangeRef.current?.(list);
       const lastView = workspaceStore.snapshot().view;
       if (project?.path && list.length > 0 && lastView.selected === undefined && !hasDraftContent(lastView.drafts[newDraftKey])) {
-        setSavedView(value => ({ ...value, selected: list[0].id }));
+        setSavedView(value => ({ ...value, selected: (list.find(thread => !thread.origin) ?? list[0]).id }));
       } else if (project?.path && lastView.selected && !list.some(item => item.id === lastView.selected)) {
         setLoadError("");
         setSavedView(value => ({ ...value, selected: null, evidence: undefined }));
@@ -300,7 +395,7 @@ function RoundtableWorkspace({
       if (live && requestedVersion === workspaceStore.snapshot().version) setLoadError(String(reason));
     });
     return () => { live = false; };
-  }, [active, acknowledged, client, project?.path, reload, threadListRevision, workspaceStore]);
+  }, [active, acknowledged, client, fixedThreadId, project?.path, reload, threadListRevision, workspaceStore]);
 
   useEffect(() => {
     if (active && acknowledged?.id === selected) setThread(acknowledged);
@@ -332,10 +427,9 @@ function RoundtableWorkspace({
         if (pendingAttempt && (result.pendingMessages?.some(message => message.id === pendingAttempt.id)
           || result.rounds.some(round => round.requestId === pendingAttempt.id))) {
           setSavedView(value => ({
-            ...value, drafts: { ...value.drafts, [result.id]: clearRoundtableSkills({ ...latestDraft, text: "", attempt: undefined }) },
+            ...value, drafts: { ...value.drafts, [result.id]: clearRoundtableSkills({ ...latestDraft, text: "", quote: undefined, attempt: undefined, projectMemory: undefined }) },
           }));
           workspaceStore.clearError(pendingAttempt.id);
-          setTestGrant(value => value?.draftKey === result.id ? undefined : value);
         }
         if (result.rounds.some(round => isRoundActive(round.status)) || (!result.queuePaused && !!result.pendingMessages?.length)) {
           timer = window.setTimeout(refresh, pollMs);
@@ -375,8 +469,18 @@ function RoundtableWorkspace({
     if (viewport.current && followConversation.current && active) viewport.current.scrollTop = viewport.current.scrollHeight;
   }, [active, current]);
 
+  useLayoutEffect(() => {
+    if (!sourceJump || sourceJump === appliedSourceJump.current || current?.id !== sourceJump.threadId) return;
+    const turn = viewport.current?.querySelector<HTMLElement>(`[data-round-id="${CSS.escape(sourceJump.roundId)}"]`);
+    const source = turn?.querySelector<HTMLElement>(sourceJump.stepId
+      ? `[data-step-id="${CSS.escape(sourceJump.stepId)}"]` : ".roundtable-user-message");
+    if (!source) return;
+    appliedSourceJump.current = sourceJump;
+    followConversation.current = false;
+    source.scrollIntoView({ block: "nearest" });
+  }, [current, sourceJump]);
+
   const updateDraft = (value: RoundtableDraft) => {
-    if (testGrant && testGrant.agent !== roundtableTestMember(value, value.primary ?? primary)) setTestGrant(undefined);
     setSavedView(state => {
       const previous = state.drafts[draftKey];
       const submittedDraftEdited = draftKey !== newDraftKey && previous?.attempt && previous.attempt.id === value.attempt?.id
@@ -389,7 +493,6 @@ function RoundtableWorkspace({
     if (workspaceStore.snapshot().view.selected !== id) {
       setLoadError("");
       workspaceStore.clearError();
-      setTestGrant(undefined);
       setSavedView(value => ({ ...value, selected: id }));
     }
     if (id === null && activeRef.current) {
@@ -400,6 +503,7 @@ function RoundtableWorkspace({
     }
   }
   function acceptResponse(result: RoundtableThread, original: string | null | undefined) {
+    if (fixedThreadId) return;
     setSavedView(value => value.selected === original ? { ...value, selected: result.id } : value);
   }
   async function pickDirectory() {
@@ -420,37 +524,46 @@ function RoundtableWorkspace({
       if (liveRef.current) setPickingDirectory(false);
     }
   }
-  async function dispatch(operation: () => Promise<RoundtableThread>, accepted: (result: RoundtableThread) => void, requestId?: string) {
-    if (!activeRef.current || !workspaceStore.begin()) return;
+  async function dispatch(operation: () => Promise<RoundtableThread>, accepted: (result: RoundtableThread) => void, requestId?: () => string) {
+    if (!activeRef.current || !workspaceStore.begin(draftKey)) return;
     try {
       const result = await operation();
       accepted(result);
       workspaceStore.finish(result);
     } catch (reason) {
-      workspaceStore.finish(undefined, String(reason), requestId);
+      workspaceStore.finish(undefined, String(reason), requestId?.());
       if (liveRef.current) setReload(value => value + 1);
     }
   }
   const send = () => {
     if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !hasRoundtableMessage(draft, responders)
-      || (selected && !current) || !worktreeReady) return;
-    if (draft.mode === "collaborate" && recipients.length === 0) return;
+      || (selected && !current) || !worktreeReady || deepSeekBlocked) return;
     if (responders.some(agent => agentStatus[agent]?.available === false)) return;
-    const requestId = attempt?.id ?? crypto.randomUUID();
-    const request = { requestId, ...requestWithoutId };
-    updateDraft({ ...draft, attempt: { signature, draftSignature, id: requestId } });
+    let requestId = attempt?.id ?? crypto.randomUUID();
+    const saveAttempt = () => updateDraft({ ...draft, attempt: { signature, draftSignature, id: requestId } });
+    if (submittedMode !== "collaborate") saveAttempt();
     void dispatch(async () => {
       if (attempt) {
         const accepted = await client.requestThread(requestId, directory);
         if (accepted) return accepted;
       }
+      if (submittedMode === "collaborate") {
+        // A previous version may have submitted a collaboration before losing its receipt.
+        requestId = crypto.randomUUID();
+        setSavedView(value => {
+          const latest = value.drafts[draftKey];
+          if (!latest || latest.attempt?.id !== attempt?.id || !sameEditableDraft(latest, draft)) return value;
+          return { ...value, drafts: { ...value.drafts, [draftKey]: { ...latest, attempt: { signature, draftSignature, id: requestId } } } };
+        });
+      }
+      const request = { requestId, ...requestWithoutId };
       return queued ? client.queueMessage(request) : client.send(request);
     }, result => {
       setSavedView(value => {
         const latest = value.drafts[draftKey];
         if (latest?.attempt?.id !== requestId) return value;
         const { attempt: _, worktreeBaseRef: _base, ...retained } = latest;
-        const nextDraft = sameEditableDraft(latest, draft) ? clearRoundtableSkills({ ...retained, text: "" }) : retained;
+        const nextDraft = sameEditableDraft(latest, draft) ? clearRoundtableSkills({ ...retained, text: "", quote: undefined, projectMemory: undefined }) : retained;
         const drafts = { ...value.drafts };
         if (result.id !== draftKey && hasDraftContent(drafts[result.id])) {
           // History may expose the committed thread before the first send returns.
@@ -463,25 +576,24 @@ function RoundtableWorkspace({
         }
         return { ...value, drafts };
       });
-      if (liveRef.current) setTestGrant(value => value === testGrant ? undefined : value);
       acceptResponse(result, selected);
-    }, requestId);
+    }, () => requestId);
   };
   function handleQueueAction(messageId: string, action: "remove" | "resume") {
     if (!current || workspaceStore.snapshot().busy || !activeRef.current) return;
     void dispatch(() => action === "remove" ? client.removeQueued(current.id, messageId) : client.resumeQueue(current.id, messageId),
       result => acceptResponse(result, selected));
   }
-  function handleRoundAction(roundId: string, action: "stop" | "retry", command?: RoundtableTestCommand) {
+  function handleRoundAction(roundId: string, action: "stop" | "retry") {
     if (!current || workspaceStore.snapshot().busy || !activeRef.current) return;
     if (action === "stop") {
       void dispatch(() => client.stop(current.id, roundId), result => acceptResponse(result, selected));
       return;
     }
-    const retryKey = command ? JSON.stringify([roundId, command]) : roundId;
+    const retryKey = roundId;
     const requestId = workspaceStore.snapshot().view.retryRequests?.[retryKey] ?? crypto.randomUUID();
     setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [retryKey]: requestId } }));
-    void dispatch(() => client.retry(current.id, roundId, requestId, command), result => {
+    void dispatch(() => client.retry(current.id, roundId, requestId), result => {
       setSavedView(value => {
         const retryRequests = { ...value.retryRequests };
         delete retryRequests[retryKey];
@@ -491,10 +603,133 @@ function RoundtableWorkspace({
     });
   }
 
+  function startGoal(goal: RoundtableGoalInput) {
+    const run = client.startGoal;
+    if (!run || goalUnavailable || workspaceStore.snapshot().busy) return;
+    const settings = draft.perAgent?.codex;
+    const { perAgent: _, ...base } = requestWithoutId;
+    const request: Omit<RoundtableRequest, "requestId"> = {
+      ...base, primary: "codex", recipients: ["codex"], text: goal.objective,
+      ...(settings && { perAgent: { codex: { model: settings.model, reasoning: settings.reasoning } } }),
+    };
+    const key = JSON.stringify(["goal-start", request, goal]);
+    const requestId = workspaceStore.snapshot().view.retryRequests?.[key] ?? crypto.randomUUID();
+    setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [key]: requestId } }));
+    void dispatch(() => run({ ...request, requestId }, goal), result => {
+      setSavedView(value => {
+        const retryRequests = { ...value.retryRequests };
+        delete retryRequests[key];
+        const latest = value.drafts[draftKey];
+        if (!latest || latest.text !== draft.text || !/^\s*\/goal(?:\s|$)/.test(latest.text)) return { ...value, retryRequests };
+        return { ...value, retryRequests, drafts: { ...value.drafts, [draftKey]: { ...latest, text: "", attempt: undefined } } };
+      });
+      if (liveRef.current) setGoalDialog(undefined);
+      acceptResponse(result, selected);
+    }, () => requestId);
+  }
+
+  function controlGoal(action: RoundtableGoalControl) {
+    const control = client.controlGoal;
+    if (!current || !goalRound || !control || workspaceStore.snapshot().busy) return;
+    const key = `goal:${goalRound.id}:${action}`;
+    const requestId = workspaceStore.snapshot().view.retryRequests?.[key] ?? crypto.randomUUID();
+    setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [key]: requestId } }));
+    void dispatch(() => control(current.id, goalRound.id, requestId, action), result => {
+      setSavedView(value => {
+        const retryRequests = { ...value.retryRequests };
+        delete retryRequests[key];
+        return { ...value, retryRequests };
+      });
+      acceptResponse(result, selected);
+    });
+  }
+
+  async function openMemorySource(source: ProjectMemorySource) {
+    const thread = await client.thread(source.threadId);
+    const status = await projectMemory.status({ directory: thread.directory });
+    const origin = thread.rounds.find(round => round.id === source.roundId);
+    if (!status || !memory?.status || !sameProjectMemoryScope(status.scope, memory.status.scope)
+      || !origin || (source.stepId ? !origin.steps.some(step => step.id === source.stepId) : !!origin.retryOf)) {
+      throw new Error(t("记忆来源已不可用。"));
+    }
+    if (!liveRef.current || !activeRef.current) return;
+    setMemoryDialog(undefined);
+    const jump = { threadId: source.threadId, roundId: source.roundId, stepId: source.stepId };
+    if (fixedThreadId && onOpenOrigin) {
+      onOpenOrigin(thread, { ...jump, kind: "side_chat" });
+      return;
+    }
+    if (directoryKey(project?.path ?? "") === directoryKey(thread.directory)) {
+      onSourceJump(jump);
+      selectThread(thread.id);
+    } else onHistoricalProject(thread, jump);
+  }
+
+  async function createRelated(kind: RoundtableRelatedKind, main: boolean, roundId?: string, stepId?: string, quote?: string) {
+    if (!current || !onOpenRelated || !client.createRelated || creatingRelated.current) return;
+    creatingRelated.current = true;
+    setRelatedBusy(true);
+    setDirectoryError("");
+    try {
+      const result = await client.createRelated({ kind, threadId: current.id, roundId, stepId }, primary);
+      const options = draft.perAgent?.[primary];
+      if (quote || options?.model || options?.reasoning) {
+        setSavedView(value => ({
+          ...value, drafts: { ...value.drafts, [result.id]: {
+            ...emptyDraft(),
+            ...(quote && { quote: Array.from(quote).slice(0, 1500).join("") }),
+            ...(options && (options.model || options.reasoning) && { perAgent: {
+              [primary]: { model: options.model, reasoning: options.reasoning },
+            } }),
+          } },
+        }));
+      }
+      if (liveRef.current && activeRef.current) {
+        setReload(value => value + 1);
+        onRelatedCreated?.();
+        onOpenRelated(result, main);
+      }
+    } catch (reason) {
+      if (liveRef.current) setDirectoryError(String(reason));
+    } finally {
+      creatingRelated.current = false;
+      if (liveRef.current) setRelatedBusy(false);
+    }
+  }
+
+  async function openOrigin(quote?: string) {
+    if (!current?.origin || !onOpenOrigin) return;
+    const origin = current.origin;
+    try {
+      const parent = await client.thread(origin.threadId);
+      if (liveRef.current && activeRef.current) onOpenOrigin(parent, origin, quote);
+    } catch {
+      if (liveRef.current) setDirectoryError(t("来源聊天不可用"));
+    }
+  }
+
   const title = current?.title ?? threads?.find(item => item.id === selected)?.title ?? t("圆桌对话");
   const projectName = project?.name ?? (directory ? roundtableTitle(directory) : null);
   const showEmpty = !selected && !loadError;
-  return <section className="roundtable" aria-label={t("圆桌对话")} data-embedded={embedded ? "true" : undefined} data-evidence={!!evidence} hidden={!active}>
+  function readSelection() {
+    if (!onOpenRelated || !client.createRelated || !current || relatedBusy) return;
+    const selection = window.getSelection();
+    const start = selection?.anchorNode;
+    const end = selection?.focusNode;
+    const body = start && (start instanceof Element ? start : start.parentElement)
+      ?.closest(".roundtable-markdown, .roundtable-user-bubble, .roundtable-live-reply");
+    const roundId = body?.closest<HTMLElement>("[data-round-id]")?.dataset.roundId;
+    const text = selection?.toString().trim();
+    if (!selection?.rangeCount || !end || !roundId || !text || !body?.contains(end) || !viewport.current?.contains(body)) {
+      setExcerpt(undefined);
+      return;
+    }
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    setExcerpt({ roundId, text, stepId: body.closest<HTMLElement>("[data-step-id]")?.dataset.stepId,
+      x: Math.max(8, Math.min(rect.left, window.innerWidth - 175)), y: Math.max(8, rect.top - 36) });
+  }
+  return <section className="roundtable" aria-label={fixedThreadId ? t("侧聊") : t("圆桌对话")} data-embedded={embedded ? "true" : undefined}
+    data-side-chat={fixedThreadId ? "true" : undefined} data-evidence={!!evidence} hidden={!active}>
     {!embedded && <header className="roundtable-header">
       <div className="roundtable-navigation">
         <button type="button" className="roundtable-icon-button roundtable-new-button" title={t("新对话")} aria-label={t("新对话")}
@@ -530,7 +765,11 @@ function RoundtableWorkspace({
       <div className="roundtable-conversation">
         {current && <div className="roundtable-conversation-bar">
           {embedded && <h2>{title}</h2>}
-          <div className="roundtable-message-search">
+          {current.origin && onOpenOrigin && <button type="button" className="roundtable-icon-button"
+            aria-label={t("返回原聊天")} title={t("返回原聊天")} onClick={() => void openOrigin()}><ArrowLeft size={16} /></button>}
+          {fixedThreadId && onOpenRelated && <button type="button" className="roundtable-icon-button" aria-label={t("在主视图打开")}
+            title={t("在主视图打开")} onClick={() => onOpenRelated(current, true)}><ArrowSquareOut size={16} /></button>}
+          {!fixedThreadId && <div className="roundtable-message-search">
             <MagnifyingGlass size={16} aria-hidden="true" />
             <input type="search" aria-label={t("查找消息")} placeholder={t("查找消息")} value={search}
               onChange={event => { setSearch(event.target.value); setSearchIndex(0); }}
@@ -544,8 +783,13 @@ function RoundtableWorkspace({
               <button type="button" aria-label={t("下一条匹配")} disabled={!searchResults.length} onClick={() => moveSearch(1)}><CaretDown size={14} /></button>
               <button type="button" aria-label={t("清除查找")} onClick={() => setSearch("")}><X size={14} /></button>
             </>}
-          </div>
+          </div>}
         </div>}
+        {!fixedThreadId && selected && onOpenRelated && !!threads?.some(item => item.origin?.threadId === selected) &&
+          <div className="roundtable-related-links" aria-label={t("侧聊")}>
+            {threads.filter(item => item.origin?.threadId === selected).map(item => <RelatedOpenButton key={item.id}
+              open={main => onOpenRelated(item, main)} title={item.title}><ChatCircleText size={14} />{item.title}</RelatedOpenButton>)}
+          </div>}
         {!embedded && <div className="roundtable-participants" aria-label={t("参与成员")}>
           {[...participants].map(agent => <span key={agent} data-unavailable={agentStatus[agent]?.available === false || undefined}
             title={agentStatus[agent]?.detail ?? undefined}>
@@ -557,7 +801,10 @@ function RoundtableWorkspace({
           {agentStatusError && <button type="button" className="roundtable-icon-button" title={t("运行时状态暂时无法读取")}
             aria-label={t("刷新运行时状态")} onClick={() => setProbe(value => value + 1)}><ArrowsClockwise size={17} /></button>}
         </div>}
-        <div ref={viewport} className="roundtable-transcript" onScroll={event => {
+        <div ref={viewport} className="roundtable-transcript" onPointerUp={readSelection} onKeyUp={readSelection}
+          onPointerDown={event => { if (!(event.target as Element).closest(".roundtable-selection-side")) setExcerpt(undefined); }}
+          onScroll={event => {
+          setExcerpt(undefined);
           const node = event.currentTarget;
           followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 65;
         }}>
@@ -567,17 +814,25 @@ function RoundtableWorkspace({
               <button type="button" onClick={() => setReload(value => value + 1)}>{t("重新加载")}</button>
             </div>}
             {selected && !current && !loadError && <p className="roundtable-message-muted" role="status">{t("加载中…")}</p>}
-            {showEmpty && <div className="roundtable-empty">
+            {(showEmpty || (!!current?.origin && !current.rounds.length)) && <div className="roundtable-empty">
               <ChatCircleText size={28} weight="duotone" />
-              <h2>{t("说说你想做什么")}</h2>
-              <p>{t("从一位 Agent 开始，随时邀请其他成员。")}</p>
+              <h2>{t(current?.origin?.kind === "side_chat" ? "写下你想追问的问题" : current?.origin ? "写下要交给 Agent 的任务" : "说说你想做什么")}</h2>
+              {!current?.origin && <p>{t("从一位 Agent 开始，随时邀请其他成员。")}</p>}
             </div>}
             {current && <RoundtableTimeline t={t} thread={current} evidence={evidence} busy={busy}
               directory={executionDirectory} onOpenFile={onOpenFile} foundRoundId={focusedResult}
+              onOpenMemorySource={openMemorySource}
+              onOpenNativeChild={onOpenNativeChild}
+              onBringBack={current.origin && onOpenOrigin ? text => void openOrigin(text) : undefined}
+              onSaveMemory={memoryEnabled ? (roundId, step, excerpt) => {
+                const body = (excerpt || step.text || "").trim();
+                const title = Array.from(body.split("\n")[0]).slice(0, 60).join("");
+                openMemoryDialog({ title, body, source: { threadId: current.id, roundId, stepId: step.id } });
+              } : undefined}
               onDecideApproval={client.decideApproval?.bind(client, current.id)}
-              onDiff={selection => setSavedView(value => ({ ...value, evidence: selection }))}
+              onDiff={updateEvidence}
               onStop={roundId => handleRoundAction(roundId, "stop")}
-              onRetry={(roundId, command) => handleRoundAction(roundId, "retry", command)}
+              onRetry={roundId => handleRoundAction(roundId, "retry")}
               onEdit={text => {
                 updateDraft({ ...draft, text });
                 inputRef.current?.focus();
@@ -589,6 +844,13 @@ function RoundtableWorkspace({
                 });
               }} />}
           </div>
+          {excerpt && current?.rounds.some(round => round.id === excerpt.roundId) && <RelatedOpenButton
+            className="roundtable-selection-side" style={{ left: excerpt.x, top: excerpt.y }} onMouseDown={event => event.preventDefault()}
+            onPointerUp={event => event.stopPropagation()} open={main => {
+              setExcerpt(undefined);
+              window.getSelection()?.removeAllRanges();
+              void createRelated("side_chat", main, excerpt.roundId, excerpt.stepId, excerpt.text);
+            }}><ChatCircleText size={15} />{t("在侧聊中追问")}</RelatedOpenButton>}
         </div>
         <div className="roundtable-composer-area">
           {(!selected || worktree) && <div className="roundtable-worktree-context">
@@ -628,29 +890,53 @@ function RoundtableWorkspace({
           {directoryNotice && <p role="status" className="roundtable-message-muted">{t(directoryNotice)}</p>}
           {directoryError && <p role="alert" className="roundtable-error">{directoryError}</p>}
           {actionError && <p role="alert" className="roundtable-error">{actionError}</p>}
+          {memorySaved && <p role="status" className="roundtable-message-muted">{t("记忆已保存。")}</p>}
+          {deepSeekBlocked && <p role="status" className="roundtable-message-muted">
+            {t("DeepSeek Harness 的上一条消息执行未确认。请核对工作区后新建聊天。")}
+          </p>}
           {busy && <span className="roundtable-message-muted" role="status">{t("正在提交…")}</span>}
           <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
+          {goalRound?.goal && <RoundtableGoalStatusBar t={t} goal={goalRound.goal}
+            working={isRoundActive(goalRound.status)} busy={busy || (working && !isRoundActive(goalRound.status))} onControl={controlGoal} />}
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
-            available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady} queued={queued} directory={executionDirectory}
+            sidePanel={!!fixedThreadId}
+            onCreateRelated={current && onOpenRelated && client.createRelated ? (kind, main) => void createRelated(kind, main) : undefined}
+            relatedBusy={relatedBusy}
+            onGoal={client.startGoal ? objective => {
+              workspaceStore.clearError();
+              setGoalDialog({ draftKey, initial: objective?.trim() ?? "" });
+            } : undefined}
+            onProjectMemory={memoryEnabled ? () => openMemoryDialog() : undefined}
+            available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady || deepSeekBlocked} queued={queued} directory={executionDirectory}
             threadId={current?.id}
             telemetryRevision={`${current?.id ?? ""}:${current?.updatedAt ?? 0}:${current?.rounds.map(r => `${r.id}:${r.status}`).join(",") ?? ""}`}
-            inputRef={inputRef} membersRequest={membersRequest} testCommand={testCommand}
-            onTestCommandChange={command => {
-              setTestGrant(command && tester ? { draftKey, agent: tester, command } : undefined);
-            }} />
+            inputRef={inputRef} membersRequest={membersRequest} />
         </div>
       </div>
       {evidence && executionDirectory && <RoundtableEvidence key={`${evidence.threadId}:${evidence.roundId}:${evidence.stepId}`}
         t={t} client={client} selection={evidence}
         active={active} root={executionDirectory} onOpenFile={onOpenFile}
         roundNumber={(current?.rounds.findIndex(round => round.id === evidence.roundId) ?? -1) + 1}
-        onPositionChange={(file, line) => setSavedView(value => ({ ...value, evidence: { ...evidence, file, line } }))}
-        onClose={() => setSavedView(value => ({ ...value, evidence: undefined }))}
+        onPositionChange={(file, line) => updateEvidence({ ...evidence, file, line })}
+        onClose={() => updateEvidence()}
         onQuote={text => {
           updateDraft({ ...draft, text: [draft.text.trimEnd(), text].filter(Boolean).join("\n\n") });
           inputRef.current?.focus();
         }} />}
     </div>
+    {goalDialog?.draftKey === draftKey && <RoundtableGoalDialog t={t} initial={goalDialog.initial} busy={busy}
+      unavailable={goalUnavailable} error={actionError} onClose={() => setGoalDialog(undefined)} onStart={startGoal} />}
+    {memoryDialog && memoryDialog.directory === directory && memoryDialog.draftKey === draftKey && <ProjectMemoryDialog
+      target={{ directory: memoryDialog.directory }} initialDraft={memoryDialog.initialDraft}
+      onClose={() => setMemoryDialog(undefined)} onSaved={() => setMemorySaved(true)} selected={draft.projectMemory}
+      onSelect={note => {
+        const latest = workspaceStore.snapshot().view.drafts[draftKey] ?? draft;
+        const notes = latest.projectMemory ?? [];
+        if (notes.length >= PROJECT_MEMORY_LIMIT || notes.some(item => item.id === note.id)) return false;
+        updateDraft({ ...latest, projectMemory: [...notes, note] });
+        return true;
+      }}
+      onOpenSource={openMemorySource} />}
   </section>;
 }

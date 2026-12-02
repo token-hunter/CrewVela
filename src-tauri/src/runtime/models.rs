@@ -91,6 +91,52 @@ fn validate_selection(catalog: &[Value], selection: &Selection) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn deepseek_model_values(catalog: &[Value]) -> Vec<String> {
+    choices(option(catalog, true)).into_iter().map(|choice| choice.value).collect()
+}
+
+pub(crate) fn deepseek_flash_replacement(model: &str, offered: &[String]) -> Option<String> {
+    let [provider, id] = serde_json::from_str::<[String; 2]>(model).ok()?;
+    if !matches!(provider.as_str(), "deepseek-official" | "deepseek-account")
+        || !matches!(id.as_str(), "deepseek-v4-flash" | "deepseek-v4-flash-vision-exp")
+    {
+        return None;
+    }
+    let canonical = serde_json::to_string(&[provider.as_str(), "deepseek-flash"]).ok()?;
+    offered.contains(&canonical).then_some(canonical)
+}
+
+pub(crate) fn deepseek_options(catalog: &[Value], selected_model: Option<String>) -> Result<RuntimeModelOptions> {
+    let mut model = choices(option(catalog, true));
+    ensure!(!model.is_empty(), "DeepSeek Harness 未公布可用模型");
+    let offered: Vec<_> = model.iter().map(|choice| choice.value.clone()).collect();
+    model.retain(|choice| deepseek_flash_replacement(&choice.value, &offered).is_none());
+    let mut label_counts = std::collections::HashMap::new();
+    for choice in &model {
+        *label_counts.entry(choice.label.clone()).or_insert(0) += 1;
+    }
+    for choice in &mut model {
+        if label_counts.get(&choice.label).copied().unwrap_or(0) > 1 {
+            if let Ok([provider, _]) = serde_json::from_str::<[String; 2]>(&choice.value) {
+                let provider = match provider.as_str() {
+                    "deepseek-official" => "DeepSeek API",
+                    "deepseek-account" => "DeepSeek Account",
+                    other => other,
+                };
+                choice.label.push_str(&format!(" · {provider}"));
+            }
+        }
+    }
+    let reasoning = if selected_model.is_some() { choices(option(catalog, false)) } else { Vec::new() };
+    Ok(RuntimeModelOptions {
+        supported: true,
+        observed: true,
+        selection: Selection { model: selected_model, reasoning: None },
+        model,
+        reasoning,
+    })
+}
+
 pub(crate) fn cli_options(runtime: AgentRuntimeKind, selection: &Selection) -> Result<RuntimeModelOptions> {
     crate::runtime_launch::validate_models(runtime.as_str(), selection)?;
     let _lease = crate::runtime_preferences::acquire(runtime)?;

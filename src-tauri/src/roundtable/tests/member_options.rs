@@ -272,7 +272,7 @@ fn skill_identifiers_stay_in_the_target_step_and_out_of_shared_handoff_text() {
     );
     save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
 
-    let implementer = manager.prepare_step(&execution).unwrap().unwrap();
+    let implementer = manager.prepare_step(&execution, &[]).unwrap().unwrap();
     assert_eq!(implementer.options.skills, [skill_id]);
     assert!(!implementer.prompt.contains(skill_id));
     assert!(implementer.prompt.ends_with(&request.text));
@@ -286,7 +286,7 @@ fn skill_identifiers_stay_in_the_target_step_and_out_of_shared_handoff_text() {
             None,
         )
         .unwrap());
-    let reviewer = manager.prepare_step(&execution).unwrap().unwrap();
+    let reviewer = manager.prepare_step(&execution, &[]).unwrap().unwrap();
     assert_eq!(reviewer.step.agent, Agent::Codex);
     assert!(reviewer.options.skills.is_empty());
     assert!(!reviewer.prompt.contains(skill_id));

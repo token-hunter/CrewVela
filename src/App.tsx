@@ -1,6 +1,9 @@
-import { Roundtable } from "./components/Roundtable";
+import { Roundtable, RoundtableSidePanel } from "./components/Roundtable";
+import { RoundtableNativeChildPanel } from "./components/RoundtableRelated";
 import { manageRoundtableThread, nativeRoundtableClient } from "./roundtableClient";
-import { directoryKey, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableSidebarAction, type RoundtableSummary, type RoundtableThreadAction } from "./roundtableModel";
+import { directoryKey, emptyDraft, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableNativeChildRef, type RoundtableOrigin, type RoundtableSidebarAction, type RoundtableSummary, type RoundtableThread, type RoundtableThreadAction } from "./roundtableModel";
+import { nativeChildTab, readNativeChildTab } from "./roundtableRelated";
+import { useRoundtableText } from "./roundtableText";
 import { readRoundtableView, saveRoundtableView } from "./roundtableStorage";
 import { loadPanelLayout, savePanelLayout, type PanelLayout } from "./workspacePanelLayout";
 import type { SettingControl } from "./settingsSearch";
@@ -373,6 +376,10 @@ export default function App() {
     useState<WorkspaceTabState>(loadWorkspaceTabs);
   const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
   const chatActive = workspaceTab?.surface === "roundtable";
+  const [mainNativeChild, setMainNativeChild] = useState<{ workspaceId: string; reference: RoundtableNativeChildRef }>();
+  const viewedNativeChild = chatActive && mainNativeChild?.workspaceId === workspace.activeTabId ? mainNativeChild.reference : undefined;
+  const relatedText = useRoundtableText();
+  const chatClient = UI_PREVIEW && !isTauri() ? PREVIEW_ROUNDTABLE_CLIENT : nativeRoundtableClient;
   const [allChatThreads, setAllChatThreads] = useState<RoundtableSummary[]>([]);
   const chatThreads = useMemo(() => allChatThreads.filter(thread => thread.archivedAt == null), [allChatThreads]);
   const archivedChats = useMemo(() => allChatThreads.filter(thread => thread.archivedAt != null), [allChatThreads]);
@@ -1991,6 +1998,7 @@ export default function App() {
     [setSurface],
   );
   const openNewChat = useCallback(() => {
+    setMainNativeChild(undefined);
     const targetDir = selectedEmptyDirectory ?? workspaceProject ?? activeProjects[0] ?? roundtableDirectory ?? null;
     const scope = roundtableProjectKey(workspace.activeTabId, targetDir?.path);
     const saved = readRoundtableView(scope);
@@ -2006,7 +2014,8 @@ export default function App() {
     requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-new")));
   }, [activeProjects, roundtableDirectory, selectedEmptyDirectory, workspace.activeTabId, workspaceProject, selectActiveChat]);
 
-  const openChatThread = useCallback((thread: RoundtableSummary) => {
+  const openChatThread = useCallback((thread: RoundtableSummary, source?: { roundId?: string | null; stepId?: string | null }) => {
+    setMainNativeChild(undefined);
     const matchedProject = activeProjects.find(project => directoryKey(project.path) === directoryKey(thread.directory));
     const targetDir: SessionDirectory = matchedProject ?? { name: roundtableTitle(thread.directory), path: thread.directory };
     const scope = roundtableProjectKey(workspace.activeTabId, targetDir.path);
@@ -2020,8 +2029,44 @@ export default function App() {
         ? { ...tab, surface: "roundtable", directory: targetDir }
         : tab),
     }));
-    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-select", { detail: { threadId: thread.id } })));
+    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("crewvela-roundtable-select", { detail: { ...source, threadId: thread.id } })));
   }, [activeProjects, workspace.activeTabId, selectActiveChat]);
+
+  const openRelatedChat = (thread: RoundtableSummary, main: boolean) => {
+    const tab: RightSidebarTab = `sidechat:${thread.id}`;
+    if (main) {
+      openChatThread(thread);
+      if (openRightSidebarTabsRef.current.includes(tab)) void closeSidebarResource(tab);
+    } else {
+      void selectRightSidebarTab(tab);
+    }
+  };
+
+  const openNativeChild = (reference: RoundtableNativeChildRef, main: boolean) => {
+    const tab = nativeChildTab(reference);
+    if (main) {
+      if (!chatActive) setSurface("roundtable");
+      setMainNativeChild({ workspaceId: workspace.activeTabId, reference });
+      if (openRightSidebarTabsRef.current.includes(tab)) void closeSidebarResource(tab);
+    } else {
+      setMainNativeChild(undefined);
+      void selectRightSidebarTab(tab);
+    }
+  };
+
+  const openRelatedOrigin = (thread: RoundtableThread, origin: RoundtableOrigin, quote?: string) => {
+    if (quote) {
+      const scope = roundtableProjectKey(workspace.activeTabId, thread.directory);
+      const view = readRoundtableView(scope);
+      const draft = view.drafts[thread.id] ?? emptyDraft();
+      const text = Array.from(quote).slice(0, 1500).join("");
+      saveRoundtableView(scope, { ...view, drafts: { ...view.drafts, [thread.id]: { ...draft,
+        text: [draft.text.trimEnd(), text.split("\n").map(line => `> ${line}`).join("\n")].filter(Boolean).join("\n\n"),
+        attempt: undefined,
+      } } });
+    }
+    openChatThread(thread, origin);
+  };
 
   const handleChatAction = useCallback(async (thread: RoundtableSummary, kind: RoundtableSidebarAction) => {
     let action: RoundtableThreadAction | undefined;
@@ -2095,7 +2140,7 @@ export default function App() {
   const viewMenu: AppViewMenuProps = {
     leftSidebarVisible: !sidebarCollapsed,
     rightSidebarVisible: rightSidebarOpen,
-    activePanel: activeRightSidebarTab && sidebarTabKind(activeRightSidebarTab) !== "start" ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
+    activePanel: activeRightSidebarTab && !/^(start$|sidechat:|subagent:)/.test(activeRightSidebarTab) ? sidebarTabKind(activeRightSidebarTab) as ViewPanel : null,
     filesAvailable: Boolean(activeWorkspaceRoot),
     terminalAvailable: Boolean(activeWorkspaceRoot || existingViewPanel("terminal", openRightSidebarTabs, activeRightSidebarTab, lastRightSidebarTab)),
     focused: selectedSessionId !== null,
@@ -2275,9 +2320,18 @@ export default function App() {
                   onThreadsChange={syncChatThreads}
                   threadListRevision={chatListRevision}
                   onSelectedThreadChange={selectActiveChat}
-                  active={!settingsOpen}
-                  client={UI_PREVIEW && !isTauri() ? PREVIEW_ROUNDTABLE_CLIENT : nativeRoundtableClient}
+                  active={!settingsOpen && !viewedNativeChild}
+                  client={chatClient}
+                  onOpenRelated={openRelatedChat}
+                  onOpenNativeChild={openNativeChild}
+                  onRelatedCreated={() => setChatListRevision(value => value + 1)}
+                  onOpenOrigin={openRelatedOrigin}
                 />}
+                {viewedNativeChild && !settingsOpen && <RoundtableNativeChildPanel key={nativeChildTab(viewedNativeChild)}
+                  reference={viewedNativeChild} client={chatClient} active main
+                  onMove={() => openNativeChild(viewedNativeChild, false)}
+                  onSource={thread => openChatThread(thread, viewedNativeChild)}
+                  onClose={() => setMainNativeChild(undefined)} />}
                 {anyLivePtySessions && (
                   <div className="main-terminal-host" hidden={chatActive || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
                     <MemoMultiTerminal
@@ -2372,7 +2426,9 @@ export default function App() {
                   <RightSidebarActivityBar
                     activeTab={activeRightSidebarTab ?? lastRightSidebarTab}
                     onSelect={(tab) => void selectRightSidebarTab(tab)}
-                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "changes" ? t("改动") : sidebarTabKind(id ?? "") === "files" ? t("文件") : sidebarTabKind(id ?? "") === "browser" ? t("浏览器") : sidebarTabKind(id ?? "") === "git" ? "Git" : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
+                    tabs={openRightSidebarTabs.map(id => ({ id, label: id === "start" ? t("开始") : id === "changes" ? t("改动") : sidebarTabKind(id) === "files" ? t("文件") : sidebarTabKind(id) === "browser" ? t("浏览器") : sidebarTabKind(id) === "git" ? "Git"
+                      : id.startsWith("sidechat:") ? relatedText(chatThreads.find(thread => thread.id === id.slice(9))?.origin?.kind === "subtask" ? "子任务" : "侧聊")
+                      : id.startsWith("subagent:") ? relatedText("子智能体") : shellLabel(sessions.find(item => item.id === id.slice(9))?.shell) }))}
                     onCloseTab={tab => void closeSidebarResource(tab)}
                     maximized={sidebarMaximized}
                     onToggleMaximize={toggleSidebarMaximized}
@@ -2431,6 +2487,22 @@ export default function App() {
                           active={activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
+                    {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("sidechat:")).map(tab => (
+                      <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
+                        <RoundtableSidePanel threadId={tab.slice(9)} workspaceId={workspace.activeTabId} client={chatClient}
+                          active={activeRightSidebarTab === tab && !settingsOpen && (!chatActive || activeChatThreadId !== tab.slice(9))}
+                          onOpenFile={openRoundtableFile} onOpenRelated={openRelatedChat} onOpenNativeChild={openNativeChild}
+                          onOpenOrigin={openRelatedOrigin} onRelatedCreated={() => setChatListRevision(value => value + 1)}
+                          threadListRevision={chatListRevision} />
+                      </div>
+                    ))}
+                    {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("subagent:")).map(tab => {
+                      const reference = readNativeChildTab(tab);
+                      return <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
+                        <RoundtableNativeChildPanel reference={reference} client={chatClient} active={activeRightSidebarTab === tab && !settingsOpen}
+                          onMove={() => openNativeChild(reference, true)} onSource={thread => openChatThread(thread, reference)} />
+                      </div>;
+                    })}
                     {mountedRightSidebarTabs.has("changes") && (
                       <div className={`right-sidebar-panel${activeRightSidebarTab === "changes" ? " active" : ""}`}>
                         <div className="workspace-tool-content workspace-tool-changes">

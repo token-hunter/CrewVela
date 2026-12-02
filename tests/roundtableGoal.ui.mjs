@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1462";
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1150, height: 740 } });
+  page.setDefaultTimeout(10_000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(new URL("/tests/fixtures/roundtable.html", base).href);
+  const composer = page.getByRole("textbox", { name: "消息" });
+  const modal = page.getByRole("dialog", { name: "设置目标" });
+  await page.locator(".roundtable-attach-trigger").click();
+  await page.getByRole("menuitem", { name: "目标" }).click();
+  await modal.getByRole("button", { name: "取消" }).click();
+  await composer.fill("/goal 修复导出测试，直到 npm test 退出码为 0");
+  await composer.press("Enter");
+  assert.equal(await modal.getByRole("textbox", { name: "目标和完成条件" }).inputValue(), "修复导出测试，直到 npm test 退出码为 0");
+  await modal.getByRole("combobox", { name: "要求测试回执" }).selectOption("npm test");
+  await modal.getByRole("button", { name: "设置并开始" }).click();
+  const bar = page.getByRole("region", { name: "目标", exact: true });
+  await bar.getByText(/目标执行中.*180/).waitFor();
+  const requests = await page.evaluate(() => window.roundtableFixture.calls.filter(call => ["roundtable_start_goal", "roundtable_send"].includes(call.command)));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].command, "roundtable_start_goal");
+  assert.deepEqual(requests[0].payload.request.recipients, ["codex"]);
+  assert.equal(requests[0].payload.goal.verification, "npm test");
+  await bar.getByRole("button", { name: "暂停目标" }).click();
+  await bar.getByText(/目标已暂停/).waitFor();
+  await page.reload();
+  await bar.getByText(/目标已暂停/).waitFor();
+  assert.equal(await composer.inputValue(), "");
+  await bar.getByRole("button", { name: "继续目标" }).click();
+  await bar.getByText(/目标已完成.*420/).waitFor();
+  await page.getByRole("button", { name: "查看本轮改动" }).click();
+  await page.locator(".roundtable-test-checks").getByText("npm test", { exact: true }).waitFor();
+  await bar.getByRole("button", { name: "结束目标" }).click();
+  await bar.getByText(/目标已结束/).waitFor();
+  assert.deepEqual(errors, []);
+  console.log("PASS: goal menu and slash command, start payload, pause, reload/resume, test receipt and end");
+} finally { await browser.close(); }

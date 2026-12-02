@@ -76,8 +76,10 @@ fn save_to(path: &std::path::Path, file: &ProjectsFile) -> Result<()> {
 }
 
 pub fn list() -> Result<Vec<Project>> {
-    Ok(load_from(&projects_path()?)?.projects)
+    list_at(&projects_path()?)
 }
+
+pub(crate) fn list_at(path: &Path) -> Result<Vec<Project>> { Ok(load_from(path)?.projects) }
 
 pub fn get(id: &str) -> Result<Option<Project>> {
     get_at(&projects_path()?, id)

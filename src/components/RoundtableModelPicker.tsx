@@ -1,14 +1,15 @@
 import { CaretDown } from "@phosphor-icons/react";
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ROUNDTABLE_AGENTS,
   ROUNDTABLE_LABELS,
+  roundtableModelLabel,
   type RoundtableAgent,
   type RoundtableAgentStatus,
   type RoundtableClient,
   type RoundtableDraft,
-  type RoundtableModelOptions,
 } from "../roundtableModel";
+import { roundtableModelCatalog } from "../roundtableModelCatalog";
 import type { RoundtableText } from "../roundtableText";
 import { useInterfaceLanguage } from "../useInterfaceLanguage";
 import { RUNTIME_LOGOS } from "../runtimeLogos";
@@ -23,6 +24,7 @@ interface Props {
   primary: RoundtableAgent;
   available: Partial<Record<RoundtableAgent, RoundtableAgentStatus>>;
   config?: AgentDraft;
+  configured?: RoundtableDraft["perAgent"];
   active: boolean;
   disabled: boolean;
   onPrimaryChange: (agent: RoundtableAgent) => void;
@@ -51,6 +53,7 @@ export function RoundtableModelPicker({
   primary,
   available,
   config,
+  configured,
   active,
   disabled,
   onPrimaryChange,
@@ -60,30 +63,36 @@ export function RoundtableModelPicker({
   const language = useInterfaceLanguage();
   const zh = language !== "en";
   const [open, setOpen] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const multiAgent = agents.length > 1;
   const displayAgent = multiAgent ? agent : primary;
   const model = config?.model;
   const reasoning = config?.reasoning;
-  const key = JSON.stringify([displayAgent, model, attempt]);
-  const [catalog, setCatalog] = useState<{ key: string; options?: RoundtableModelOptions }>();
-  const current = catalog?.key === key ? catalog : undefined;
-  const models = current?.options?.model ?? [];
+  const catalog = roundtableModelCatalog(client);
+  const current = useSyncExternalStore(catalog.subscribe, () => catalog.read(displayAgent, model));
+  const defaults = useSyncExternalStore(catalog.subscribe, () => catalog.read(displayAgent));
+  const models = current?.options?.model ?? defaults?.options?.model ?? [];
   const levels = current?.options?.reasoning ?? [];
+  const selectedModel = displayAgent === "deepseek_harness" && model
+    ? current?.options?.selection?.model ?? model : model;
 
   useEffect(() => {
-    if (!active || !open || disabled || current) return;
-    let live = true;
-    client.modelOptions(displayAgent, model).then(
-      options => { if (live) setCatalog({ key, options }); },
-      () => { if (live) setCatalog({ key }); },
-    );
-    return () => { live = false; };
-  }, [active, client, current, disabled, displayAgent, key, model, open]);
+    if (!active) return;
+    for (const member of ROUNDTABLE_AGENTS) {
+      if (available[member]?.available !== true) continue;
+      void catalog.load(member);
+      const configuredModel = configured?.[member]?.model;
+      if (configuredModel) void catalog.load(member, configuredModel);
+    }
+  }, [active, available, catalog, configured]);
 
-  const modelLabel = models.find(item => item.value === model)?.label ?? model ?? ROUNDTABLE_LABELS[displayAgent];
+  useEffect(() => {
+    if (active && open && !disabled) void catalog.load(displayAgent, model);
+  }, [active, catalog, disabled, displayAgent, model, open]);
+
+  const modelLabel = models.find(item => item.value === selectedModel)?.label
+    ?? (selectedModel ? roundtableModelLabel(displayAgent, selectedModel) : ROUNDTABLE_LABELS[displayAgent]);
   const matchedReasoning = levels.find(item => item.value === reasoning);
   const reasoningConfirmedEmpty = !!(current?.options && levels.length === 0 && !reasoning);
   const reasoningBadge = reasoningConfirmedEmpty
@@ -94,7 +103,7 @@ export function RoundtableModelPicker({
         ? t("自动")
         : "";
 
-  const sliderSteps: { value: string; label: string }[] = levels.length > 0 || reasoning
+  const sliderSteps: { value: string; label: string }[] = current?.options && (levels.length > 0 || reasoning)
     ? [
         { value: "", label: t("自动") },
         ...(reasoning && !levels.some(item => item.value === reasoning)
@@ -234,12 +243,16 @@ export function RoundtableModelPicker({
             <label className="roundtable-slider-select-wrap" title={t("模型")}>
               <select
                 aria-label={t("模型")}
-                value={model ?? ""}
+                value={selectedModel ?? ""}
                 disabled={disabled || (!model && !models.length)}
                 onChange={event => onChange({ ...config, model: event.currentTarget.value || undefined, reasoning: undefined })}
               >
                 <option value="">{t("跟随 Agent")}</option>
-                {model && !models.some(choice => choice.value === model) && <option value={model}>{model}</option>}
+                {selectedModel && !models.some(choice => choice.value === selectedModel) && (
+                  <option value={selectedModel} disabled={displayAgent === "deepseek_harness" && !!current?.options}>
+                    {roundtableModelLabel(displayAgent, selectedModel)}
+                  </option>
+                )}
                 {models.map(choice => (
                   <option key={choice.value} value={choice.value}>{choice.label}</option>
                 ))}
@@ -283,11 +296,11 @@ export function RoundtableModelPicker({
             </div>
           )}
 
-          {!disabled && !current && <small className="roundtable-slider-note" role="status">{t("正在读取模型选项…")}</small>}
-          {!disabled && current && !current.options && (
+          {!disabled && !current?.options && !current?.failed && <small className="roundtable-slider-note" role="status">{t("正在读取模型选项…")}</small>}
+          {!disabled && current?.failed && (
             <div className="roundtable-options-error">
               <small role="status">{t("无法读取模型选项")}</small>
-              <button type="button" onClick={() => setAttempt(value => value + 1)}>{t("重试")}</button>
+              <button type="button" onClick={() => void catalog.load(displayAgent, model, true)}>{t("重试")}</button>
             </div>
           )}
           {current?.options && !levels.length && (

@@ -10,6 +10,7 @@ export interface SettingControl {
 export const settingControls: readonly SettingControl[] = [
   { section: "generalSettings", label: "终端字号", keywords: "字号 字体大小 终端 terminal font size", selector: "#general-terminal-font-size" },
   { section: "generalSettings", label: "终端字体", keywords: "字体 font family monospace", selector: "#general-terminal-font" },
+  { section: "generalSettings", label: "侧聊和子智能体的打开位置", keywords: "侧聊 子任务 子智能体 右侧 主视图 side chat subagent", selector: "#roundtable-related-location" },
   { section: "appearance", label: "界面语言", keywords: "语言 language 中文 english", selector: ".general-interface-language select" },
   { section: "generalSettings", label: "HTTP 代理", keywords: "代理 http proxy network", selector: "#general-http-proxy" },
   { section: "generalSettings", label: "代理例外地址", keywords: "不使用代理 no proxy bypass", selector: "#general-http-no-proxy" },

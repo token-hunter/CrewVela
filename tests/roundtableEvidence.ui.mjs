@@ -97,7 +97,7 @@ try {
 
   // 左下角「+」→「上传或添加文件」弹窗、选择文件回显与 Ctrl+U 快捷键。
   await integrated.locator(".roundtable-attach-trigger").click();
-  await integrated.getByRole("menuitem", { name: /上传或添加文件/ }).click();
+  await integrated.getByRole("menuitem", { name: "上传或添加文件", exact: true }).click();
   const uploadDialog = integrated.getByRole("dialog", { name: "上传或添加文件" });
   await uploadDialog.waitFor();
   await uploadDialog.getByText("将文件或照片拖到此处").waitFor();

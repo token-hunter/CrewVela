@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { createInterface } from "node:readline";
+
+const [scenario, protocol] = process.argv.slice(2);
+const deepseek = protocol === "deepseek";
+const acp = protocol === "acp" || deepseek;
+const model = '["deepseek-official","deepseek-v4-flash"]';
+const configOptions = [
+  { id: "model", type: "select", currentValue: model },
+  { id: "reasoning_effort", type: "select", currentValue: "low" },
+];
+const flash = '["deepseek-official","deepseek-flash"]';
+const pro = '["deepseek-official","deepseek-v4-pro"]';
+if (scenario === "refresh-catalog") {
+  configOptions[0].options = [{ group: "deepseek-official", name: "DeepSeek", options: [{ value: model, name: "deepseek-v4-flash" }] }];
+}
+const id = "173c0542-60d0-4d88-aecb-507faef5f042";
+const scoped = { threadId: id, turnId: "turn-1" };
+let requestId;
+const send = frame => console.log(JSON.stringify(acp ? { jsonrpc: "2.0", ...frame } : frame));
+const update = update => send({ method: "session/update", params: { sessionId: id, update } });
+const notify = (method, params) => send({ method, params: { ...scoped, ...params } });
+const reply = (id, result) => send({ id, result });
+
+function done(cancelled = false) {
+  if (acp) {
+    if (!cancelled) {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "本轮完成" } });
+      update({ sessionUpdate: "usage_update", size: 512000, used: 120 });
+    }
+    reply(requestId, { stopReason: cancelled ? "cancelled" : "end_turn",
+      usage: { inputTokens: 30, outputTokens: 10, cachedReadTokens: 80, cachedWriteTokens: 0, thoughtTokens: 3 } });
+  } else {
+    if (!cancelled) notify("item/completed", { item: { id: "answer", type: "agentMessage", text: "本轮完成" } });
+    notify("turn/completed", { turn: { id: "turn-1", status: cancelled ? "interrupted" : "completed" } });
+  }
+}
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const m = JSON.parse(line);
+  const p = m.params ?? {};
+  switch (m.method) {
+    case "initialize":
+      if (scenario === "unsupported") {
+        send({ id: m.id, error: { code: -32601, message: "unsupported" } });
+      } else {
+        reply(m.id, deepseek ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }
+          : acp ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } : {});
+      }
+      break;
+    case "initialized":
+      break;
+    case "thread/resume":
+      assert.equal(p.threadId, id);
+      assert.equal(p.excludeTurns, true);
+      assert.equal(p.sandbox, "workspace-write");
+      reply(m.id, { thread: { id }, model: "test-model" });
+      break;
+    case "session/load":
+      assert.equal(p.sessionId, id);
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "旧消息不能重复" } });
+      reply(m.id, { sessionId: id });
+      break;
+    case "session/new":
+      assert.equal(deepseek, true);
+      reply(m.id, { sessionId: id, configOptions });
+      break;
+    case "session/resume":
+      assert.equal(deepseek, true);
+      assert.equal(p.sessionId, id);
+      reply(m.id, { configOptions });
+      break;
+    case "session/close":
+      assert.equal(deepseek, true);
+      assert.equal(p.sessionId, id);
+      reply(m.id, {});
+      break;
+    case "session/set_config_option": {
+      assert.equal(deepseek, true);
+      const setting = configOptions.find(item => item.id === p.configId);
+      assert.ok(setting);
+      if (scenario === "refresh-catalog") {
+        assert.equal(p.configId, "model");
+        assert.ok([model, flash, pro].includes(p.value));
+        const catalog = [
+          { value: flash, name: "DeepSeek-V4.1-Flash" },
+          { value: pro, name: "DeepSeek-V4-Pro" },
+        ];
+        setting.options = [
+          { group: "deepseek-official", name: "DeepSeek", options: [{ value: model, name: "deepseek-v4-flash" }, ...catalog] },
+          { group: "deepseek-account", name: "DeepSeek Account", options: catalog.map(entry => ({
+            ...entry, value: entry.value.replace("deepseek-official", "deepseek-account"),
+          })) },
+        ];
+      }
+      setting.currentValue = p.value;
+      reply(m.id, { configOptions });
+      break;
+    }
+    case "session/set_mode":
+      assert.equal(p.modeId, "accept-edits");
+      reply(m.id, {});
+      break;
+    case "turn/start":
+    case "session/prompt":
+      requestId = m.id;
+      assert.equal(p.input?.[0]?.text ?? p.prompt?.[0]?.text, "保持中文\n& literal");
+      if (scenario === "failed-after-dispatch") {
+        send({ id: m.id, error: { code: -32000, message: "failed after dispatch" } });
+        break;
+      }
+      if (acp) {
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "流式正文。" } });
+        const tool = { toolCallId: "call-1", title: "查看命令", rawInput: { CommandLine: "echo fixture" } };
+        if (deepseek) {
+          assert.equal(configOptions[1].currentValue, "high");
+          update({ sessionUpdate: "tool_call", toolCallId: tool.toolCallId, title: tool.title, kind: "execute", status: "pending" });
+          update({ sessionUpdate: "tool_call_update", toolCallId: tool.toolCallId, rawInput: tool.rawInput, status: "in_progress" });
+        }
+        send({ id: 70, method: "session/request_permission", params: {
+          sessionId: id, toolCall: deepseek ? { toolCallId: tool.toolCallId } : tool,
+          options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }],
+        }});
+      } else {
+        assert.equal(p.approvalPolicy, "on-request");
+        reply(m.id, { turn: { id: "turn-1", status: "inProgress" } });
+        if (scenario === "subagents") {
+          notify("item/completed", { item: { type: "subAgentActivity", kind: "started", agentThreadId: "child-test", agentPath: "/root/reader" } });
+          notify("item/agentMessage/delta", { threadId: "child-test", turnId: "child-turn", delta: "子智能体正在核对。" });
+          notify("item/agentMessage/delta", { threadId: "unrelated", turnId: "other-turn", delta: "不得混入的内容" });
+          notify("item/completed", { item: { type: "collabAgentToolCall", tool: "wait", receiverThreadIds: ["child-test"],
+            agentsStates: { "child-test": { status: "completed", message: "核对完成。" } } } });
+          break;
+        }
+        notify("item/agentMessage/delta", { delta: "流式正文。" });
+        send({ id: 70, method: "item/commandExecution/requestApproval", params: {
+          ...scoped, itemId: "call-1", command: "echo fixture",
+        }});
+      }
+      break;
+    case "thread/read":
+      assert.equal(scenario, "subagents");
+      assert.equal(p.threadId, "child-test");
+      assert.equal(p.includeTurns, true);
+      reply(m.id, { thread: { id: p.threadId, turns: [{ items: [{ type: "agentMessage", text: "子智能体历史。" }] }] } });
+      done();
+      break;
+    case "turn/interrupt":
+      assert.equal(p.turnId, "turn-1");
+      reply(m.id, {});
+      done(true);
+      break;
+    case "session/cancel":
+      assert.equal(p.sessionId, id);
+      done(true);
+      break;
+    case undefined:
+      if (scenario === "cancel") break;
+      if (m.id === 71) {
+        assert.deepEqual(m.result, { answers: { style: { answers: ["甲"] } } });
+        done();
+        break;
+      }
+      if (m.id !== 70) break;
+      if (acp) assert.equal(m.result.outcome.optionId, scenario === "allow" ? "allow" : "reject");
+      else assert.equal(m.result.decision, scenario === "allow" ? "accept" : "decline");
+      if (!acp && scenario === "allow") {
+        send({ id: 71, method: "item/tool/requestUserInput", params: {
+          ...scoped, questions: [{ id: "style", question: "选哪个？",
+            options: [{ label: "甲", description: "" }, { label: "乙", description: "" }] }],
+        }});
+      } else done();
+      break;
+    default:
+      throw new Error("Unexpected method " + m.method);
+  }
+}

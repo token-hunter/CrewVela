@@ -173,6 +173,10 @@ impl std::fmt::Display for CliStopPending {
 impl std::error::Error for CliStopPending {}
 
 impl CliStopPending {
+    pub(crate) fn retain(child: std::process::Child, identity: crate::acp::ProcessIdentityGuard, error: anyhow::Error) -> Self {
+        Self { child: std::sync::Mutex::new(child), identity, detail: error.to_string() }
+    }
+
     pub(crate) fn confirm_stop(&self) -> Result<()> {
         let mut child = self.child.lock().map_err(|_| anyhow!("原生进程停止状态锁不可用"))?;
         if !self.identity.is_verified() {

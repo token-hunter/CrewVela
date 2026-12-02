@@ -110,6 +110,7 @@ mod tests {
             let mut stopped = Step::pending(Agent::Codex, Role::Reply);
             stopped.status = Status::Cancelled;
             thread.data.rounds.push(Round {
+                goal: None,
                 id: new_id(),
                 request_id: new_id(),
                 text: "confidential".into(),
@@ -122,6 +123,7 @@ mod tests {
                 retry_of: None,
                 steps: vec![rejected, startup, stopped, unknown],
                 per_agent: Default::default(),
+                project_memory: Vec::new(),
             });
             save_thread(&state.connection, &thread).unwrap();
             thread.data.summary.id = new_id();

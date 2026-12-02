@@ -1,0 +1,108 @@
+import { once } from "node:events";
+import { createConnection } from "node:net";
+import { pathToFileURL } from "node:url";
+
+function askDesktop(approval, request, signal) {
+  if (signal?.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const socket = createConnection({ host: "127.0.0.1", port: approval.port });
+    let reply = "";
+    const finish = value => {
+      signal?.removeEventListener("abort", abort);
+      socket.destroy();
+      resolve(value);
+    };
+    const abort = () => finish(null);
+    signal?.addEventListener("abort", abort, { once: true });
+    socket.setTimeout(approval.timeoutMs, abort);
+    socket.setEncoding("utf8");
+    socket.once("connect", () => socket.write(JSON.stringify({ token: approval.token, request }) + "\n"));
+    socket.on("data", chunk => {
+      reply += chunk;
+      if (Buffer.byteLength(reply) > 128 * 1024) return finish(null);
+      if (!reply.includes("\n")) return;
+      try { finish(JSON.parse(reply.slice(0, reply.indexOf("\n")))); }
+      catch { finish(null); }
+    });
+    socket.once("error", abort);
+    socket.once("close", abort);
+  });
+}
+
+async function send(message) {
+  if (!process.stdout.write(JSON.stringify(message) + "\n")) {
+    await once(process.stdout, "drain");
+  }
+}
+
+function deny(message = "CrewVela permission was denied, cancelled, or expired.") {
+  return { behavior: "deny", message };
+}
+
+async function main() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const config = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  let query;
+  try {
+    ({ query } = await import(pathToFileURL(config.modulePath)));
+    if (typeof query !== "function") throw new Error("Invalid Claude Agent SDK");
+  } catch {
+    await send({ type: "crewvela_sdk_unavailable" });
+    process.exitCode = 1;
+    return;
+  }
+
+  // A streamed prompt keeps the SDK control channel available for permission
+  // callbacks while still submitting exactly one message.
+  async function* prompt() {
+    yield {
+      type: "user",
+      message: { role: "user", content: config.prompt },
+      parent_tool_use_id: null,
+      session_id: config.resume || "",
+    };
+  }
+
+  let lastDecision = Promise.resolve(null);
+  const stream = query({
+    prompt: prompt(),
+    options: {
+      cwd: process.cwd(),
+      pathToClaudeCodeExecutable: config.claudePath,
+      settingSources: ["user", "project", "local"],
+      systemPrompt: { type: "preset", preset: "claude_code" },
+      permissionMode: config.permissionMode,
+      includePartialMessages: true,
+      ...(config.resume ? { resume: config.resume } : {}),
+      ...(config.model ? { model: config.model } : {}),
+      ...(config.effort ? { extraArgs: { effort: config.effort } } : {}),
+      async canUseTool(tool, input, { signal, toolUseID }) {
+        if (config.permissionMode === "plan" && tool !== "AskUserQuestion") {
+          return deny("This CrewVela step is read-only.");
+        }
+        const request = { tool_name: tool, input, tool_use_id: toolUseID };
+        // Claude can ask about several tool calls at once. Present them in order.
+        lastDecision = lastDecision.then(() => askDesktop(config.approval, request, signal)).catch(() => null);
+        const decision = await lastDecision;
+        if (signal?.aborted || decision?.approved !== true) return deny();
+        if (tool === "AskUserQuestion") {
+          if (!decision.answers || typeof decision.answers !== "object") return deny();
+          return { behavior: "allow", updatedInput: { ...input, answers: decision.answers } };
+        }
+        return { behavior: "allow", updatedInput: input };
+      },
+    },
+  });
+  try {
+    for await (const message of stream) await send(message);
+  } finally {
+    stream.close?.();
+  }
+}
+
+main().catch(error => {
+  // Rust classifies diagnostics and does not forward raw CLI or SDK errors to the UI.
+  process.stderr.write(String(error?.message ?? error));
+  process.exitCode = 1;
+});

@@ -1,41 +1,28 @@
 import {
-  CaretDown, ChatCircleDots, FileCode, FileText, Image as ImageIcon, ListPlus, Paperclip, Plus, Terminal, UsersThree, X,
+  BookmarkSimple, ChatCircleText, FileCode, FileText, Image as ImageIcon, ListPlus, Paperclip, Plus, Quotes, Target, UsersThree, X,
 } from "@phosphor-icons/react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { createPortal } from "react-dom";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
-import { IS_MAC } from "../platform";
 import { RUNTIME_LOGOS } from "../runtimeLogos";
 import {
-  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, ROUNDTABLE_TEST_COMMANDS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor,
+  ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor,
   roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableAttachment, type RoundtableClient, type RoundtableDraft, type RoundtableSkill,
-  type RoundtableTestCommand,
+  type RoundtableRelatedKind,
 } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
 import { RoundtableModelPicker } from "./RoundtableModelPicker";
 import { RoundtableTelemetryPopover } from "./RoundtableTelemetryPopover";
+import { RelatedOpenButton } from "./RoundtableRelated";
 
 function EnterSendIcon() {
   return (
     <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M13.5 4.25v4.25a2.5 2.5 0 0 1-2.5 2.5H4.5" />
       <path d="M7.5 8 4.5 11l3 3" />
-    </svg>
-  );
-}
-
-function CollaborateMeshIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="5.5" r="2.5" />
-      <circle cx="6" cy="17" r="2.5" />
-      <circle cx="18" cy="17" r="2.5" />
-      <path d="M10.7 7.7 7.3 14.8" />
-      <path d="M13.3 7.7 16.7 14.8" />
-      <path d="M8.5 17h7" />
     </svg>
   );
 }
@@ -71,6 +58,11 @@ interface Props {
   primary: RoundtableAgent;
   onChange: (draft: RoundtableDraft) => void;
   onSend: () => void;
+  onProjectMemory?: () => void;
+  onGoal?: (objective?: string) => void;
+  onCreateRelated?: (kind: RoundtableRelatedKind, main: boolean) => void;
+  relatedBusy?: boolean;
+  sidePanel?: boolean;
   available: Partial<Record<RoundtableAgent, RoundtableAgentStatus>>;
   sending: boolean;
   blocked: boolean;
@@ -80,16 +72,13 @@ interface Props {
   telemetryRevision: string | number;
   inputRef: RefObject<HTMLTextAreaElement>;
   membersRequest: number;
-  testCommand?: RoundtableTestCommand;
-  onTestCommandChange: (value?: RoundtableTestCommand) => void;
 }
 
 export function RoundtableComposer({
   t, client, active, draft, primary, onChange, onSend, available, sending, blocked, queued, directory, threadId, telemetryRevision, inputRef, membersRequest,
-  testCommand, onTestCommandChange,
+  onProjectMemory, onGoal, onCreateRelated, relatedBusy, sidePanel,
 }: Props) {
   const listId = useId();
-  const testCommandHintId = useId();
   const attachTitleId = useId();
   const attachMenu = useRef<HTMLDetailsElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -114,13 +103,13 @@ export function RoundtableComposer({
   }, [membersRequest]);
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
-  const collaborators = participants.filter(agent => agent !== primary);
   const configAgent = preferredAgent && participants.includes(preferredAgent) ? preferredAgent
     : participants.includes(primary) ? primary : participants[0];
   const modelConfigAgent = participants.length > 1 ? configAgent : primary;
   const unavailable = participants.find(agent => available[agent]?.available === false);
   const mention = !inputFocused || cursor === null ? null : mentionAtCursor(draft.text, cursor);
-  const slash = active && inputFocused && cursor !== null && available[configAgent]?.available !== false
+  const goalCommand = onGoal ? draft.text.match(/^\s*\/goal(?:\s+([\s\S]*))?\s*$/) : null;
+  const slash = !goalCommand && active && inputFocused && cursor !== null && configAgent !== "deepseek_harness" && available[configAgent]?.available !== false
     ? slashAtCursor(draft.text, cursor) : null;
   const showingSkills = !!slash;
   const skillKey = JSON.stringify([directory ?? null, configAgent]);
@@ -138,8 +127,7 @@ export function RoundtableComposer({
   const activeSuggestion = suggestions[suggestionIndex] ?? suggestions[0];
   const activeIndex = activeSuggestion ? suggestions.indexOf(activeSuggestion) : -1;
   const sendLabel = t(queued ? "加入队列" : "发送");
-  const disabled = !hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked || sending
-    || (draft.mode === "collaborate" && collaborators.length === 0);
+  const disabled = sending || (!goalCommand && (!hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked));
 
   useEffect(() => {
     setSkills(undefined);
@@ -240,7 +228,8 @@ export function RoundtableComposer({
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!disabled && !slash) onSend();
+      if (goalCommand && !sending) onGoal?.(goalCommand[1]);
+      else if (!disabled && !slash) onSend();
     }
   };
 
@@ -337,6 +326,8 @@ export function RoundtableComposer({
     if (!active) return;
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "u") {
+        const focusedSide = document.activeElement?.closest("[data-side-chat]");
+        if (sidePanel ? focusedSide !== inputRef.current?.closest("[data-side-chat]") : focusedSide) return;
         event.preventDefault();
         openAttachDialog();
         return;
@@ -349,7 +340,7 @@ export function RoundtableComposer({
     };
     window.addEventListener("keydown", onGlobalKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onGlobalKeyDown, { capture: true });
-  }, [active, attachModalOpen]);
+  }, [active, attachModalOpen, inputRef, sidePanel]);
 
   useEffect(() => {
     if (!attachModalOpen || !isTauri()) return;
@@ -386,7 +377,8 @@ export function RoundtableComposer({
 
   return <form className="roundtable-composer" onSubmit={event => {
     event.preventDefault();
-    if (!disabled) onSend();
+    if (goalCommand && !sending) onGoal?.(goalCommand[1]);
+    else if (!disabled) onSend();
   }}>
     {activeSuggestion && <ul className={`roundtable-popup roundtable-mention-menu${showingSkills ? " roundtable-skill-menu" : ""}`}
       role="listbox" id={listId} aria-label={showingSkills ? `${t("选择技能")} · ${ROUNDTABLE_LABELS[configAgent]}` : t("回复成员")}>
@@ -404,6 +396,15 @@ export function RoundtableComposer({
         onClick={() => setCatalogAttempt(value => value + 1)}>{t("重试")}</button>}
     </div>}
     {awaitingCompletedSkill && !showingSkills && <span className="roundtable-composer-note" role="status">{t("正在读取技能…")}</span>}
+    {draft.quote && <div className="roundtable-attachments">
+      <span className="roundtable-attachment-chip" title={draft.quote}>
+        <Quotes size={14} aria-hidden="true" />
+        <span className="roundtable-attachment-name">{t("已选文本片段")} · {draft.quote}</span>
+        <button type="button" className="roundtable-attachment-remove" aria-label={t("移除引用")} onClick={() => onChange({ ...draft, quote: undefined })}>
+          <X size={12} aria-hidden="true" />
+        </button>
+      </span>
+    </div>}
     {!!draft.attachments?.length && <div className="roundtable-attachments" aria-label={t("上传或添加文件")}>
       {draft.attachments.map(file => (
         <span key={file.path} className="roundtable-attachment-chip" title={file.path}>
@@ -420,6 +421,16 @@ export function RoundtableComposer({
           </button>
         </span>
       ))}
+    </div>}
+    {!!draft.projectMemory?.length && <div className="roundtable-attachments" aria-label={t("记忆")}>
+      {draft.projectMemory.map(note => <span key={note.id} className="roundtable-attachment-chip" title={note.title}>
+        <BookmarkSimple size={14} aria-hidden="true" />
+        <span className="roundtable-attachment-name">{note.title}</span>
+        <button type="button" className="roundtable-attachment-remove" aria-label={`${t("移除记忆")} · ${note.title}`}
+          onClick={() => onChange({ ...draft, projectMemory: draft.projectMemory?.filter(item => item.id !== note.id) })}>
+          <X size={12} aria-hidden="true" />
+        </button>
+      </span>)}
     </div>}
     {participants.some(agent => draft.perAgent?.[agent]?.skills?.length) && <div className="roundtable-selected-skills">
       {participants.flatMap(agent => (draft.perAgent?.[agent]?.skills ?? []).map(skill =>
@@ -446,7 +457,8 @@ export function RoundtableComposer({
       onSelect={event => setCursor(event.currentTarget.selectionStart)}
       onChange={event => {
         const { value, selectionStart } = event.currentTarget;
-        const completed = available[configAgent]?.available === false ? null : completedSlashQuery(draft.text, value, selectionStart);
+        const completed = configAgent === "deepseek_harness" || available[configAgent]?.available === false
+          ? null : completedSlashQuery(draft.text, value, selectionStart);
         if (completed) {
           const fromOpenMenu = slash?.start === completed.start && slash.query === completed.query;
           const choice = fromOpenMenu ? soleMatch(completed.query) : undefined;
@@ -488,34 +500,37 @@ export function RoundtableComposer({
             <button type="button" role="menuitem" className="roundtable-attach-option" onClick={openAttachDialog}>
               <Paperclip size={16} aria-hidden="true" />
               <span>{t("上传或添加文件")}</span>
-              <kbd>{IS_MAC ? "⌘U" : "Ctrl+U"}</kbd>
             </button>
+            {onProjectMemory && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+              if (attachMenu.current) attachMenu.current.open = false;
+              onProjectMemory();
+            }}><BookmarkSimple size={16} aria-hidden="true" /><span>{t("记忆")}</span></button>}
+            {onGoal && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+              if (attachMenu.current) attachMenu.current.open = false;
+              onGoal();
+            }}><Target size={16} aria-hidden="true" /><span>{t("目标")}</span></button>}
+            {onCreateRelated && (["side_chat", "subtask"] as const).map(kind => <RelatedOpenButton key={kind}
+              role="menuitem" className="roundtable-attach-option" disabled={relatedBusy} open={main => {
+                if (attachMenu.current) attachMenu.current.open = false;
+                onCreateRelated(kind, main);
+              }}>{kind === "side_chat" ? <ChatCircleText size={16} /> : <ListPlus size={16} />}
+              <span>{t(kind === "side_chat" ? "新建侧聊" : "新建子任务")}</span></RelatedOpenButton>)}
             <div className="roundtable-attach-divider" role="separator" />
             <div className="roundtable-members">
               <fieldset>
                 <legend>{t("回复成员")}</legend>
                 {ROUNDTABLE_AGENTS.map(agent => <label className="roundtable-member-option" key={agent}>
-                  <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
-                    disabled={available[agent]?.available === false || mentioned.includes(agent) || (draft.mode === "collaborate" && agent === primary)}
+                  <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent)}
+                    disabled={available[agent]?.available === false || mentioned.includes(agent)}
                     onChange={() => toggleMember(agent)} />
                   <RoundtableAgentMark agent={agent} />
                   <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
                 </label>)}
               </fieldset>
-              <fieldset className="roundtable-mode-options">
-                <legend>{t("成员设置")}</legend>
-                <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "reply"}
-                  onChange={() => onChange({ ...draft, mode: "reply" })} /><ChatCircleDots size={16} />{t("独立回复")}</label>
-                <label><input type="radio" name={`roundtable-mode-${listId}`} checked={draft.mode === "collaborate"}
-                  onChange={() => onChange({ ...draft, mode: "collaborate" })} /><CollaborateMeshIcon />{t("分工协作")}</label>
-              </fieldset>
-              {draft.mode === "collaborate" && <div className="roundtable-role-preview">
-                {[primary, ...collaborators].map((agent, index) => <span key={agent}>{t(index === 0 ? "实现" : index === 1 ? "审查" : "测试")} · {ROUNDTABLE_LABELS[agent]}</span>)}
-              </div>}
             </div>
           </div>
         </details>
-        {(draft.members.length > 0 || draft.mode === "collaborate") && (
+        {draft.members.length > 0 && (
           <button
             type="button"
             className="roundtable-attach-status"
@@ -525,22 +540,10 @@ export function RoundtableComposer({
               attachMenu.current.open = !attachMenu.current.open;
             }}
           >
-            {draft.mode === "collaborate" ? <CollaborateMeshIcon /> : <UsersThree size={14} aria-hidden="true" />}
-            <span>{draft.mode === "collaborate" ? t("分工协作") : `${participants.length} ${t("位成员")}`}</span>
+            <UsersThree size={14} aria-hidden="true" />
+            <span>{participants.length} {t("位成员")}</span>
           </button>
         )}
-        {draft.mode === "collaborate" && <label className="roundtable-test-command" title={
-          collaborators.length === 2 ? t("本轮由 CrewVela 在当前项目目录运行一次。") : t("指定审查和测试成员后可选择本轮测试命令。")
-        }>
-          <Terminal size={15} aria-hidden="true" />
-          <select aria-label={t("本轮测试命令")} aria-describedby={testCommand ? testCommandHintId : undefined}
-            value={testCommand ?? ""} disabled={collaborators.length !== 2 || !directory || sending}
-            onChange={event => onTestCommandChange(ROUNDTABLE_TEST_COMMANDS.find(value => value === event.currentTarget.value))}>
-            <option value="">{t("沿用 CLI 本机权限")}</option>
-            {ROUNDTABLE_TEST_COMMANDS.map(command => <option key={command} value={command}>{command}</option>)}
-          </select>
-          <CaretDown size={11} aria-hidden="true" />
-        </label>}
       </div>
       <div className="roundtable-composer-right">
         <RoundtableTelemetryPopover
@@ -560,6 +563,7 @@ export function RoundtableComposer({
           available={available}
           active={active}
           config={draft.perAgent?.[modelConfigAgent]}
+          configured={draft.perAgent}
           disabled={available[modelConfigAgent]?.available === false}
           onPrimaryChange={next => {
             setPreferredAgent(undefined);
@@ -573,9 +577,6 @@ export function RoundtableComposer({
         </button>
       </div>
     </div>
-    {testCommand && directory && <p id={testCommandHintId} className="roundtable-composer-note">
-      {t(queued ? "此条排到时由 CrewVela 在当前项目目录运行一次。" : "本轮由 CrewVela 在当前项目目录运行一次。")} <code>{directory}</code>
-    </p>}
     {!directory && hasRoundtableMessage(draft, participants) && <p className="roundtable-composer-note">{t("选择工作目录后发送首条消息")}</p>}
     {unavailable && <p className="roundtable-composer-note" role="status">{ROUNDTABLE_LABELS[unavailable]} · {t("运行时不可用")}{available[unavailable]?.detail ? ` · ${available[unavailable]?.detail}` : ""}</p>}
     {attachModalOpen && createPortal(

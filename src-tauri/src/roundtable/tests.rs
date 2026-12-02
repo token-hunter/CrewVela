@@ -2,10 +2,166 @@ use super::*;
 use std::fs;
 use std::sync::mpsc;
 
+mod automatic_memory;
 mod live_codex_command;
 mod live_options;
 mod live_queue;
 mod member_options;
+
+#[test]
+fn deepseek_roundtable_accepts_frontend_agent_id_and_reads_legacy_history() {
+    let canonical = "deepseek_harness";
+    for wire_id in [canonical, "deep_seek_harness"] {
+        let request: SendRequest = serde_json::from_value(serde_json::json!({
+            "requestId": "deepseek-wire-id",
+            "directory": "G:/tmp",
+            "text": "你是谁",
+            "primary": wire_id,
+            "recipients": [wire_id],
+            "mode": "reply",
+            "perAgent": { (wire_id): { "reasoning": "low" } }
+        })).expect("roundtable_send must decode the request before dispatch");
+        assert_eq!(request.primary, Agent::DeepSeekHarness);
+        assert_eq!(request.recipients, vec![Agent::DeepSeekHarness]);
+        assert!(request.per_agent.contains_key(&Agent::DeepSeekHarness));
+        let encoded = serde_json::to_value(request).unwrap();
+        assert_eq!(encoded["primary"], canonical);
+        assert_eq!(encoded["recipients"][0], canonical);
+        assert_eq!(encoded["perAgent"][canonical]["reasoning"], "low");
+    }
+
+    let mut history = serde_json::to_value(Step::pending(Agent::DeepSeekHarness, Role::Reply)).unwrap();
+    history["agent"] = serde_json::json!("deep_seek_harness");
+    let restored: Step = serde_json::from_value(history).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap()["agent"], canonical);
+}
+
+#[test]
+fn deepseek_roundtable_blocks_collaboration_and_ambiguous_replay() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(|kind, _, prompt, _, _, _| {
+        if kind == AgentRuntimeKind::DeepSeekHarness {
+            assert!(prompt.contains("出现断线"));
+            return Err(anyhow!("transport disappeared").context(roundtable_runtime::deepseek_acp::SubmissionUncertain));
+        }
+        Ok(output("normal Codex execution", NATIVE_CODEX))
+    })).unwrap();
+    let mut invalid = fixture.request("deepseek-collaboration", Agent::Codex, "非法分工");
+    invalid.mode = Mode::Collaborate;
+    invalid.recipients.push(Agent::DeepSeekHarness);
+    assert!(manager.send(invalid, fixture.sessions()).is_err());
+    let first = fixture.request("deepseek-uncertain", Agent::DeepSeekHarness, "出现断线");
+    let id = manager.send(first, fixture.sessions()).unwrap().summary.id;
+    let thread = await_round(&manager, &id);
+    let round = &thread.rounds[0];
+    assert!(round.steps[0].submission_uncertain);
+    assert!(manager.retry(&id, &round.id, "deepseek-retry", None, fixture.sessions()).is_err());
+    let mut follow = fixture.request("deepseek-followup", Agent::DeepSeekHarness, "不应再次运行");
+    follow.thread_id = Some(id.clone());
+    manager.send(follow, fixture.sessions()).unwrap();
+    let thread = await_round(&manager, &id);
+    assert_eq!(thread.rounds[1].status, Status::Interrupted);
+    let mut codex = fixture.request("codex-followup", Agent::Codex, "普通发送");
+    codex.thread_id = Some(id.clone());
+    manager.send(codex, fixture.sessions()).unwrap();
+    let thread = await_round(&manager, &id);
+    assert_eq!(thread.rounds[2].status, Status::Completed);
+}
+
+#[test]
+fn project_memory_is_opt_in_worktree_scoped_and_reuses_the_accepted_snapshot() {
+    let fixture = Fixture::new(true);
+    let linked = fixture.root.join("linked");
+    let clone = fixture.root.join("clone");
+    let git = |args: &[&str]| crate::git_source_control::run_git_bytes(&fixture.work, args).unwrap();
+    git(&["-c", "user.name=CrewVela Test", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+    git(&["worktree", "add", "-q", "--detach", linked.to_str().unwrap(), "HEAD"]);
+    git(&["clone", "-q", ".", clone.to_str().unwrap()]);
+    git(&["remote", "add", "origin", "https://example.test/shared.git"]);
+    crate::git_source_control::run_git_bytes(&clone, &["remote", "set-url", "origin", "https://example.test/shared.git"]).unwrap();
+    fs::write(fixture.root.join("projects.json"), serde_json::to_vec(&serde_json::json!({
+        "version": 1, "projects": [
+            { "id": "original", "name": "原项目", "path": fixture.work, "badgeColor": "#555555", "createdAt": 1, "updatedAt": 1 },
+            { "id": "clone", "name": "分开克隆", "path": clone, "badgeColor": "#555555", "createdAt": 1, "updatedAt": 1 }
+        ]
+    })).unwrap()).unwrap();
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&prompts);
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(move |agent, _, prompt, _, _, _| {
+        let mut all = recorded.lock().unwrap();
+        all.push(prompt.to_owned());
+        if prompt.contains("请复查权限") && all.iter().filter(|item| item.contains("请复查权限")).count() == 1 {
+            return Err(anyhow!("fixture stopped"));
+        }
+        Ok(output("审批结果由本地桥接保存。", if agent == AgentRuntimeKind::Codex { NATIVE_CODEX } else { NATIVE_CLAUDE }))
+    })).unwrap();
+    let origin = manager.send(fixture.request("memory-source", Agent::ClaudeCode, "确认项目约定"), fixture.sessions()).unwrap().summary.id;
+    let origin_thread = await_round(&manager, &origin);
+    let scope = manager.memory.for_project("original").unwrap();
+    assert!(!manager.memory.status(scope.clone()).unwrap().enabled);
+    assert!(!fixture.root.join("project-memory.db").exists());
+    assert_eq!(manager.memory.for_directory(&linked).unwrap().unwrap(), scope);
+    let other = manager.memory.for_project("clone").unwrap();
+    manager.memory.set_enabled(other.clone(), true).unwrap();
+    assert!(manager.memory.save(&scope, None, "审批", "约定", None).is_err());
+    manager.memory.set_enabled(scope.clone(), true).unwrap();
+    let source_round = &origin_thread.rounds[0];
+    let target = crate::project_memory::SourceRef {
+        thread_id: origin, round_id: source_round.id.clone(), step_id: Some(source_round.steps[0].id.clone()),
+    };
+    assert!(manager.project_memory_source(&other, target.clone()).is_err());
+    let source = manager.project_memory_source(&scope, target).unwrap();
+    manager.memory.save(&scope, None, "权限约定", "审批结果由本地桥接保存。", Some(source)).unwrap();
+    manager.memory.save(&scope, None, "另一条", "仅供未选中时验证", None).unwrap();
+    assert!(manager.memory.search(&other, "审批结果").unwrap().is_empty());
+    let note = serde_json::to_value(&manager.memory.search(&scope, "审批结果").unwrap()[0]).unwrap();
+    assert_eq!(note["source"]["agent"], "claude_code");
+    assert_eq!(note["source"]["stepId"], source_round.steps[0].id);
+    let item: MemoryReference = serde_json::from_value(note).unwrap();
+    assert!(manager.memory.snapshot(&clone, std::slice::from_ref(&item)).is_err());
+
+    let mut next = fixture.request("memory-linked", Agent::Codex, "请复查权限");
+    next.directory = Some(linked.to_string_lossy().into_owned());
+    next.project_memory.push(item.clone());
+    let id = manager.send(next.clone(), fixture.sessions()).unwrap().summary.id;
+    let first = await_round(&manager, &id);
+    assert_eq!(first.rounds[0].status, Status::Failed);
+    assert_eq!(first.rounds[0].project_memory[0].body, "审批结果由本地桥接保存。");
+
+    let mut queued = fixture.request("memory-queued", Agent::Codex, "核对排队快照");
+    queued.thread_id = Some(id.clone());
+    queued.directory = None;
+    queued.project_memory.push(item.clone());
+    assert_eq!(manager.queue_message(queued).unwrap().pending_messages[0].project_memory[0].body, "审批结果由本地桥接保存。");
+    manager.memory.save(&scope, Some(&item), "新约定", "后来编辑的正文", None).unwrap();
+    assert!(manager.memory.snapshot(&linked, &[item]).is_err());
+    assert_eq!(manager.send(next, fixture.sessions()).unwrap().summary.id, id);
+    manager.memory.set_enabled(scope.clone(), false).unwrap();
+    manager.retry(&id, &first.rounds[0].id, "memory-retry", None, fixture.sessions()).unwrap();
+    let settled = await_round(&manager, &id);
+    assert!(settled.rounds.iter().skip(1).all(|round| round.project_memory[0].body == "审批结果由本地桥接保存。"));
+    if !settled.pending_messages.is_empty() {
+        manager.resume_queue(&id, "memory-queued", fixture.sessions()).unwrap();
+    }
+    let settled = await_round(&manager, &id);
+    assert_eq!(settled.rounds.len(), 3);
+    assert_eq!(settled.rounds[2].project_memory[0].body, "审批结果由本地桥接保存。");
+    assert!(prompts.lock().unwrap().iter().skip(1).all(|prompt| {
+        prompt.contains("审批结果由本地桥接保存。") && !prompt.contains("仅供未选中时验证") && !prompt.contains("后来编辑的正文")
+    }));
+    manager.memory.set_enabled(scope.clone(), true).unwrap();
+    let updated = manager.memory.search(&scope, "后来编辑").unwrap();
+    let item = serde_json::from_value(serde_json::to_value(&updated[0]).unwrap()).unwrap();
+    manager.memory.delete(&scope, &item).unwrap();
+    assert!(manager.memory.search(&scope, "后来编辑").unwrap().is_empty());
+
+    let database = fixture.root.join("project-memory.db");
+    fs::remove_file(&database).unwrap();
+    fs::create_dir(&database).unwrap();
+    let plain = manager.send(fixture.request("memory-unavailable", Agent::Codex, "普通对话"), fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, &plain.summary.id).rounds[0].status, Status::Completed);
+    assert!(!prompts.lock().unwrap().last().unwrap().contains("用户为本轮明确选择的记忆"));
+}
 
 #[test]
 fn lost_ack_lookup_is_project_scoped_and_does_not_resend_a_withdrawn_request() {
@@ -53,6 +209,53 @@ mod queue_tests;
 const NATIVE_CODEX: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NATIVE_CLAUDE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
+#[test]
+fn roundtable_goal_restores_explicitly_without_reusing_the_regular_codex_session() {
+    let fixture = Fixture::new(false);
+    let runner: Arc<ConfiguredRunner> = Arc::new(|_, _, _, prior, _, _, _, live| {
+        assert!(prior.is_none(), "ordinary Codex must not resume the dedicated goal thread");
+        if let Some(live_goal) = &live.goal {
+            let mut goal = live_goal.initial.clone();
+            if goal.action == GoalAction::Start {
+                assert!(goal.native_thread_id.is_none());
+                goal.native_thread_id = Some(NATIVE_CODEX.into());
+                goal.status = GoalStatus::Paused;
+                goal.tokens_used = 100;
+            } else {
+                assert_eq!(goal.native_thread_id.as_deref(), Some(NATIVE_CODEX));
+                assert_eq!(goal.tokens_used, 100);
+                goal.status = GoalStatus::Complete;
+            }
+            (live_goal.publish)(&goal)?;
+            return Ok(output("目标回执", NATIVE_CODEX));
+        }
+        Ok(output("普通聊天", NATIVE_CLAUDE))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(&fixture.db(), runner.clone(), RuntimeAdmission::default()).unwrap();
+    let goal = || GoalInput { objective: "修复导出".into(), token_budget: 20_000, verification: None };
+    let request = fixture.request("goal-first", Agent::Codex, "");
+    let id = manager.start_goal(request.clone(), goal(), fixture.sessions()).unwrap().summary.id;
+    let thread = await_round(&manager, &id);
+    let round = &thread.rounds[0];
+    assert_eq!(round.goal.as_ref().unwrap().status, GoalStatus::Paused);
+    assert_eq!(manager.start_goal(request, goal(), fixture.sessions()).unwrap().rounds.len(), 1);
+    let mut second = fixture.request("goal-second", Agent::Codex, "");
+    second.thread_id = Some(id.clone());
+    assert!(manager.start_goal(second, goal(), fixture.sessions()).is_err());
+    drop(manager);
+    let manager = RoundtableManager::with_runner_and_admission(&fixture.db(), runner, RuntimeAdmission::default()).unwrap();
+    assert!(!manager.has_active());
+    assert_eq!(manager.thread(&id).unwrap().rounds[0].goal.as_ref().unwrap().tokens_used, 100);
+    manager.control_goal(&id, &round.id, "goal-resume", GoalControl::Resume, fixture.sessions()).unwrap();
+    let resumed = await_round(&manager, &id);
+    assert_eq!(resumed.rounds[1].goal.as_ref().unwrap().status, GoalStatus::Complete);
+    assert_eq!(manager.control_goal(&id, &round.id, "goal-resume", GoalControl::Resume, fixture.sessions()).unwrap().rounds.len(), 2);
+    let mut normal = fixture.request("goal-normal-chat", Agent::Codex, "查看结果");
+    normal.thread_id = Some(id.clone());
+    manager.send(normal, fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, &id).rounds[2].steps[0].text.as_deref(), Some("普通聊天"));
+}
+
 struct Fixture {
     root: PathBuf,
     work: PathBuf,
@@ -89,6 +292,7 @@ impl Fixture {
             mode: Mode::Reply,
             test_command: None,
             per_agent: BTreeMap::new(),
+            project_memory: Vec::new(),
         }
     }
 }
@@ -130,6 +334,66 @@ fn await_round_with_timeout(manager: &RoundtableManager, id: &str, timeout: Dura
 
 fn await_round(manager: &RoundtableManager, id: &str) -> Thread {
     await_round_with_timeout(manager, id, Duration::from_secs(20))
+}
+
+#[test]
+fn related_chat_inherits_only_its_source_and_uses_an_independent_session_for_each_agent() {
+    let fixture = Fixture::new(false);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let release = Arc::new(AtomicBool::new(false));
+    let hold = release.clone();
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(move |kind, _, prompt, prior, _, cancelled| {
+        recorded.lock().unwrap().push((kind, prompt.to_owned(), prior.map(str::to_owned)));
+        if prompt.ends_with("来源之后的内容") {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !hold.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(output("已确认表头", NATIVE_CODEX))
+    })).unwrap();
+    let parent = manager.send(fixture.request("related-source", Agent::Codex, "保持表头原有顺序"), fixture.sessions()).unwrap();
+    let parent_id = &parent.summary.id;
+    let source = await_round(&manager, parent_id);
+    let mut later = fixture.request("related-later", Agent::Codex, "来源之后的内容");
+    later.thread_id = Some(parent_id.clone());
+    manager.send(later, fixture.sessions()).unwrap();
+
+    let make = |primary: Agent, kind: &str, step: &str| serde_json::from_value(serde_json::json!({
+        "origin": { "threadId": parent_id, "roundId": source.rounds[0].id, "stepId": step, "kind": kind },
+        "primary": primary
+    })).unwrap();
+    assert!(manager.create_related(make(Agent::Codex, "side_chat", "missing")).is_err());
+    let ready_child = manager.create_related(make(Agent::Codex, "side_chat", &source.rounds[0].steps[0].id)).unwrap();
+    let mut blocked = fixture.request("related-busy-directory", Agent::Codex, "先打开侧聊");
+    blocked.thread_id = Some(ready_child.summary.id.clone());
+    let busy_error = manager.send(blocked, fixture.sessions()).unwrap_err();
+    release.store(true, Ordering::Release);
+    await_round(&manager, parent_id);
+    assert!(busy_error.to_string().contains("当前目录已有回复正在执行"));
+    for (index, agent) in [Agent::Codex, Agent::ClaudeCode, Agent::Antigravity, Agent::DeepSeekHarness].into_iter().enumerate() {
+        let child = if index == 0 { ready_child.clone() } else {
+            manager.create_related(make(agent, "subtask", &source.rounds[0].steps[0].id)).unwrap()
+        };
+        assert!(child.rounds.is_empty());
+        assert_ne!(child.summary.id, *parent_id);
+        assert_eq!(child.summary.primary, agent);
+        assert_eq!(child.summary.directory, source.summary.directory);
+        let mut followup = fixture.request(&format!("related-child-{index}"), agent, "请解释原因");
+        followup.thread_id = Some(child.summary.id.clone());
+        manager.send(followup, fixture.sessions()).unwrap();
+        assert_eq!(await_round(&manager, &child.summary.id).rounds[0].status, Status::Completed);
+        let runs = events.lock().unwrap();
+        let (_, prompt, prior) = runs.last().unwrap();
+        assert!(prior.is_none());
+        assert!(prompt.contains("保持表头原有顺序"));
+        assert!(prompt.contains("已确认表头"));
+        assert!(!prompt.contains("来源之后的内容"));
+        assert!(prompt.ends_with("请解释原因"));
+    }
+    assert_eq!(manager.thread(parent_id).unwrap().rounds.len(), 2);
+    assert_eq!(manager.list(None).unwrap().iter().filter(|entry| entry.origin.is_some()).count(), 4);
 }
 
 #[test]
@@ -184,6 +448,15 @@ fn first_send_uses_selected_branch_and_followups_keep_the_same_checkout() {
     manager.queue_message(next).unwrap();
     manager.resume_queue(id, "worktree-next", fixture.sessions()).unwrap();
     assert_eq!(await_round(&manager, id).rounds[1].status, Status::Completed);
+    let child = manager.create_related(serde_json::from_value(serde_json::json!({
+        "origin": { "threadId": id, "kind": "side_chat" }, "primary": Agent::ClaudeCode,
+    })).unwrap()).unwrap();
+    assert_eq!(child.summary.worktree.as_ref().unwrap().cwd, checkout.cwd);
+    let mut related = fixture.request("worktree-child", Agent::ClaudeCode, "read the same checkout");
+    related.thread_id = Some(child.summary.id.clone());
+    manager.send(related, fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, &child.summary.id).rounds[0].status, Status::Completed);
+    assert_eq!(fs::read_dir(&managed).unwrap().count(), 1);
     let record = read_thread(&manager.lock().unwrap().connection, id).unwrap();
     crate::worktree::remove_checkout(record.worktree.as_ref().unwrap(), id).unwrap();
     let mut missing = fixture.request("worktree-missing", Agent::ClaudeCode, "checkout disappeared");
@@ -696,6 +969,7 @@ fn reopening_an_interrupted_round_keeps_completed_outputs_without_replaying() {
     steps[0].text = Some("保存的输出".into());
     steps[1].status = Status::Running;
     stored.data.rounds.push(Round {
+        goal: None,
         id: new_id(),
         request_id: "restart-fixture".into(),
         text: "初始任务".into(),
@@ -708,6 +982,7 @@ fn reopening_an_interrupted_round_keeps_completed_outputs_without_replaying() {
         retry_of: None,
         steps,
         per_agent: BTreeMap::new(),
+        project_memory: Vec::new(),
     });
     let runner: Arc<Runner> = Arc::new(|_, _, _, _, _, _| panic!("reopen must not execute"));
     {
