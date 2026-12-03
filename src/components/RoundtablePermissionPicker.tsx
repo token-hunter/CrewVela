@@ -1,5 +1,5 @@
 import { ShieldCheck, ShieldWarning } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, type RoundtableAgent } from "../roundtableModel";
 import { permissionChoices, type ChatPermission, type ChatPermissions } from "../roundtablePermissions";
 import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
@@ -40,11 +40,22 @@ export function RoundtablePermissionPicker({ t, primary, value, disabled, onChan
   t: RoundtableText; primary: RoundtableAgent; value: ChatPermissions; disabled: boolean;
   onChange: (agent: RoundtableAgent, choice?: ChatPermission) => void;
 }) {
+  const picker = useRef<HTMLDetailsElement>(null);
   const [editing, setEditing] = useState<RoundtableAgent>();
   const [confirm, setConfirm] = useState<ChatPermission>();
   const agent = editing ?? primary;
   const current = value[primary];
-  return <details className="roundtable-permissions"
+  useEffect(() => {
+    const menu = picker.current;
+    if (!menu) return;
+    const document = menu.ownerDocument;
+    const dismissOutside = (event: PointerEvent) => {
+      if (menu.open && !event.composedPath().includes(menu)) menu.open = false;
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
+  }, []);
+  return <details className="roundtable-permissions" ref={picker}
     onToggle={event => { if (!event.currentTarget.open) { setEditing(undefined); setConfirm(undefined); } }}
     onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
     onKeyDown={event => {

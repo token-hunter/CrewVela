@@ -7,7 +7,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1340, height: 900 } });
   page.setDefaultTimeout(10_000);
   await page.goto(new URL("/tests/fixtures/roundtable.html?sample&app&deepseek-test", base).href);
-  await page.getByRole("heading", { name: "修复 CSV 导出表头" }).waitFor();
+  const heading = page.getByRole("heading", { name: "修复 CSV 导出表头" });
+  await heading.waitFor();
   const picker = page.locator(".roundtable-permissions");
   const menu = picker.getByRole("group", { name: "权限模式" });
   const button = picker.getByLabel("权限", { exact: true });
@@ -15,6 +16,10 @@ try {
   await button.click();
   assert.equal(await menu.getByRole("button", { name: "默认", exact: true }).getAttribute("aria-pressed"), "true");
   await menu.getByRole("button", { name: /请求批准/ }).click();
+  await heading.click();
+  await menu.waitFor({ state: "hidden", timeout: 1500 });
+  await button.click();
+  assert.equal(await menu.getByRole("button", { name: /请求批准/ }).getAttribute("aria-pressed"), "true");
   await agent.selectOption("claude_code");
   await menu.getByRole("button", { name: /^Plan/ }).click();
   await agent.selectOption("antigravity");
@@ -26,6 +31,13 @@ try {
   const confirmation = picker.getByRole("group", { name: "确认扩大权限" });
   await confirmation.waitFor();
   assert.equal(await menu.getByRole("button", { name: /^完全权限/ }).getAttribute("aria-pressed"), "false");
+  await heading.click();
+  await menu.waitFor({ state: "hidden" });
+  await button.click();
+  assert.equal(await agent.inputValue(), "codex");
+  await agent.selectOption("deepseek_harness");
+  assert.equal(await confirmation.count(), 0);
+  await menu.getByRole("button", { name: /^完全权限/ }).click();
   await confirmation.getByRole("button", { name: "确认启用" }).click();
   await menu.getByRole("button", { name: /^仅可查看/ }).click();
   await agent.selectOption("opencode");
@@ -49,6 +61,9 @@ try {
   await menu.getByRole("button", { name: /^帮我批准/ }).click();
   await agent.selectOption("pi");
   await menu.getByRole("button", { name: /^逐次审批/ }).click();
+  await agent.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await button.evaluate(element => element === document.activeElement), true);
   const trace = await page.evaluate(() => window.roundtableFixture.calls);
   const send = trace.find(item => item.command === "roundtable_send").payload.request;
   const pending = trace.find(item => item.command === "roundtable_queue_message").payload.request;
@@ -70,7 +85,7 @@ try {
   assert.equal(await menu.getByRole("button", { name: /^禁止编辑和命令/ }).getAttribute("aria-pressed"), "true");
   await agent.selectOption("pi");
   assert.equal(await menu.getByRole("button", { name: /^逐次审批/ }).getAttribute("aria-pressed"), "true");
-  console.log("PASS: six agent menus, explicit full-access confirmation, saved permissions, per-agent queued snapshots");
+  console.log("PASS: outside click and Escape dismiss permissions, explicit confirmation, saved choices and queued snapshots");
 } finally {
   await browser.close();
 }
