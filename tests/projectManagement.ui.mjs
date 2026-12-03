@@ -164,7 +164,7 @@ try {
   await assertCollapsed();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+  await page.getByRole("menuitem", { name: "CLI", exact: true }).click();
   const launcher = page.getByRole("dialog", { name: "新建会话", exact: true });
   assert.equal(await launcher.getByRole("combobox", { name: "工作目录", exact: true }).inputValue(), "fixture-project");
   await launcher.getByText("F:\\converter-moved", { exact: true }).waitFor();

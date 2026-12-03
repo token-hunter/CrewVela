@@ -4,10 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
-import { FolderSimplePlusIcon } from "@phosphor-icons/react/dist/csr/FolderSimplePlus";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
-import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
+import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import type { Project, SessionDirectory } from "../types";
 import { TERMINAL_AGENTS } from "../newSessionAgents";
@@ -80,7 +79,7 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
             </label>
           )}
           <button type="button" className="ews-row is-other" disabled={picking} onClick={() => void pickDirectory()}>
-            <FolderSimplePlusIcon size={16} aria-hidden="true" />
+            <FolderSimpleIcon size={16} aria-hidden="true" />
             <span className="ews-row-label">{picking ? "正在选择目录…" : t("选择其他目录…")}</span>
           </button>
         </div>
@@ -94,8 +93,8 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
           </button>
           <button type="button" className="ews-pill" disabled={picking || !directory || !hasEnabledAgent}
             aria-haspopup="dialog" onClick={() => { if (directory && !pickingRef.current) onLaunch(directory); }}>
-            <TerminalWindowIcon size={16} aria-hidden="true" />
-            <span>{t("新建CLI会话")}</span>
+            <TerminalIcon size={16} aria-hidden="true" />
+            <span>{t("新建CLI")}</span>
           </button>
           <button type="button" className="ews-pill" disabled={picking}
             onClick={() => { if (!pickingRef.current) onOpenBots(directory ?? undefined); }}>

@@ -28,7 +28,6 @@ import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
-import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import type {
@@ -424,8 +423,8 @@ export function AppSidebar(props: Props) {
           {newMenuOpen && (
               <div ref={newSessionMenuRef} id="sidebar-new-session-menu" className={`rail-new-menu unified-new-menu runtime-submenu${toolsMenuOpen ? "" : " direct-new-menu"}`} role="menu" aria-label={t("新建 Runtime 会话")}>
                 <button type="button" role="menuitem" onClick={() => runNewAction(props.onNewCliSession)}>
-                  <TerminalWindowIcon size={20} />
-                  <span><strong>{t("CLI 终端")}</strong></span>
+                  <TerminalIcon size={20} aria-hidden="true" />
+                  <span><strong>CLI</strong></span>
                 </button>
                 {props.onOpenRoundtable && (
                   <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenRoundtable!)}>
@@ -440,7 +439,7 @@ export function AppSidebar(props: Props) {
                   </button>
                 )}
                 {terminalShells().map(shell => <button key={shell} type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewTerminal(shell))}>
-                  <TerminalWindowIcon size={20} />
+                  <TerminalIcon size={20} aria-hidden="true" />
                   <span><strong>{shellLabel(shell)}</strong></span>
                 </button>)}
                 <button type="button" role="menuitem" onClick={() => runNewAction(props.onAddProject)}>

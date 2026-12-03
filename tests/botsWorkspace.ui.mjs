@@ -121,7 +121,7 @@ try {
   await emptyPage.evaluate(value => { window.roundtableFixture.directoryToPick = value; }, directory);
   await empty.getByRole("button", { name: "选择其他目录…", exact: true }).click();
   await empty.getByRole("radio", { name: "临时项目", exact: true }).waitFor();
-  assert.deepEqual(await empty.locator(".ews-actions button").allTextContents(), ["新建聊天", "新建CLI会话", "打开Bots"]);
+  assert.deepEqual(await empty.locator(".ews-actions button").allTextContents(), ["新建聊天", "新建CLI", "打开Bots"]);
   if (process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT) await emptyPage.screenshot({ path: process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT });
   await empty.getByRole("button", { name: "打开Bots", exact: true }).click();
   const emptyBots = emptyPage.getByRole("region", { name: "Bots 工作台" });

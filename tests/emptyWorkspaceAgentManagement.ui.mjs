@@ -30,7 +30,7 @@ try {
   await management.getByRole('button',{name:'Runtime',exact:true}).click();
  };
  const closeManagement=()=>management.getByRole('button',{name:'关闭设置',exact:true}).click();
- const start=card.getByRole('button',{name:'新建CLI会话',exact:true});
+ const start=card.getByRole('button',{name:'新建CLI',exact:true});
  const cliLaunch=page.getByRole('dialog',{name:'新建会话',exact:true});
  const agent=cliLaunch.getByRole('combobox',{name:'启动 Agent',exact:true});
  await openManagement();

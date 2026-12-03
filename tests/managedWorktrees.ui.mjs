@@ -35,7 +35,7 @@ try {
 
   async function openLauncher(kind) {
     await page.getByRole("button", { name: "新建", exact: true }).click();
-    await page.getByRole("menu", { name: "新建 Runtime 会话" }).getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+    await page.getByRole("menu", { name: "新建 Runtime 会话" }).getByRole("menuitem", { name: "CLI", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "新建会话", exact: true });
     await dialog.getByRole("combobox", { name: "启动 Agent" }).selectOption(kind);
     await dialog.getByRole("combobox", { name: "工作目录", exact: true }).selectOption("fixture-project");

@@ -14,7 +14,7 @@ try {
   });
   await page.goto(new URL("/?ui-preview=1&sessions=empty", base).href);
 
-  const picker = page.getByRole("button", { name: "新建CLI会话", exact: true });
+  const picker = page.getByRole("button", { name: "新建CLI", exact: true });
   const sidebarNew = page.getByRole("button", { name: "新建", exact: true });
   const sidebarMenu = page.getByRole("menu", { name: "新建 Runtime 会话", exact: true });
   const managed = page.getByRole("dialog", { name: "设置", exact: true });
@@ -36,7 +36,7 @@ try {
 
   await sidebarNew.click();
   assert.equal(await sidebarMenu.getByRole("menuitem", { name: "Codex CLI", exact: true }).count(), 0);
-  await sidebarMenu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+  await sidebarMenu.getByRole("menuitem", { name: "CLI", exact: true }).click();
   assert.equal(await agents.inputValue(), "codex");
   assert.equal(await agents.locator("option").first().getAttribute("value"), "codex");
   await launch.getByRole("button", { name: "取消", exact: true }).click();

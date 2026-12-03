@@ -32,7 +32,7 @@ try {
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: /MiniMax|MCode/ }).count(), 0);
   await page.screenshot({ path: ".scratch/minimax-retirement/new-menu.png" });
-  await menu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "CLI", exact: true }).click();
   const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
   assert.equal(await launch.getByRole("option", { name: /MiniMax|MCode/ }).count(), 0);
   assert.deepEqual(errors, []);

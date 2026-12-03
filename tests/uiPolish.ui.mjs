@@ -76,7 +76,7 @@ try {
     assert.doesNotMatch(directItems.join(" "), /Hermes|Chat|ZCode Desktop|DeepSeek Harness/);
     assert.equal(directItems.includes("管理 Agent"), false, `${size.name}: 管理 Agent removed from sidebar new menu`);
     assert.ok(directItems.includes("聊天"), `${size.name}: 聊天 added to sidebar new menu`);
-    assert.deepEqual(directItems.slice(0, 3), ["CLI 终端", "聊天", "Bot"]);
+    assert.deepEqual(directItems.slice(0, 3), ["CLI", "聊天", "Bot"]);
     assert.equal(await page.locator(".roundtable-home-button").count(), 0, `${size.name}: top sidebar roundtable button removed`);
     if (size.name === "1440-dark") await page.screenshot({ path: `${output}/${size.name}-new-session-menu.png` });
     const bounds = await menu.boundingBox();
@@ -156,7 +156,7 @@ try {
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     await direct.click();
-    await menu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "CLI", exact: true }).click();
     const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
     assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 7);
     await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).selectOption("codex");

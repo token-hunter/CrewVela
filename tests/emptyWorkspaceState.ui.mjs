@@ -42,7 +42,7 @@ try {
     const area = await empty.boundingBox();
     assert.ok(inside(await card.boundingBox(), area), `${size}: card inside the empty state`);
 
-    const pill = card.getByRole("button", { name: "新建CLI会话", exact: true });
+    const pill = card.getByRole("button", { name: "新建CLI", exact: true });
     const launchStep = page.getByRole("dialog", { name: "新建会话", exact: true });
     await pill.click();
     await launchStep.waitFor();
@@ -122,7 +122,7 @@ try {
 
       // 从侧栏打开新会话不受上一次启动设置影响。
       await newSession.click();
-      await runtimeMenu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+      await runtimeMenu.getByRole("menuitem", { name: "CLI", exact: true }).click();
       const directLaunch = page.getByRole("dialog", { name: "新建会话", exact: true });
       await directLaunch.waitFor();
       assert.equal(await directLaunch.getByRole("combobox", { name: "启动 Agent" }).inputValue(), "claude_code");

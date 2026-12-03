@@ -9,7 +9,7 @@ const errors = [];
 const currentWorkspace = () => JSON.parse(localStorage.getItem('crewvela-workspace-tabs'));
 async function choose(page, kind) {
   await page.getByRole('button', {name:'新建',exact:true}).first().click();
-  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:'CLI 终端',exact:true}).click();
+  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:'CLI',exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'新建会话',exact:true});
   await dialog.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption(kind);
   return dialog;
@@ -324,7 +324,7 @@ try {
     await page.getByRole('button',{name:'新增页签',exact:true}).click();
     await page.locator('.ews-card').waitFor();
     await page.locator('.ews-card .ews-row').filter({hasText:'Fixture project'}).click();
-    await page.getByRole('button',{name:'新建CLI会话',exact:true}).click();
+    await page.getByRole('button',{name:'新建CLI',exact:true}).click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true});
     await dialog.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption('codex');
     await dialog.getByRole('button',{name:'启动',exact:true}).click();await dialog.waitFor({state:'detached'});
