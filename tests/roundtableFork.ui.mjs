@@ -15,25 +15,12 @@ try {
   await main.getByRole("heading", { name: originalTitle, exact: true }).waitFor();
   const draft = main.getByRole("textbox", { name: "消息" });
   await draft.fill("留在原聊天的草稿");
-  const branch = main.getByRole("button", { name: "分支到新聊天", exact: true });
-  const transcript = main.locator(".roundtable-transcript");
-  await transcript.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await main.locator('[data-step-id="csv-3-1"]').getByTitle("更多操作").click();
+  const reply = main.locator('[data-step-id="csv-2-1"]');
+  const actions = reply.getByRole("group", { name: "消息操作", exact: true });
+  const branch = actions.getByRole("button", { name: "分支到新聊天", exact: true });
   await branch.waitFor();
-  const viewport = await transcript.boundingBox();
-  const option = await branch.boundingBox();
-  assert.ok(option.y + option.height <= viewport.y + viewport.height, "Latest reply menu remains above the composer");
-  await draft.click();
-  await branch.waitFor({ state: "hidden" });
-
-  const more = main.locator('[data-step-id="csv-2-1"]').getByTitle("更多操作");
-  await more.click();
-  await branch.waitFor();
-  await branch.focus();
-  await page.keyboard.press("Escape");
-  await branch.waitFor({ state: "hidden" });
-  assert.equal(await more.evaluate(element => document.activeElement === element), true);
-  await more.click();
+  assert.equal(await branch.evaluate(button => button.parentElement.classList.contains("roundtable-reply-actions")), true);
+  assert.equal(await reply.getByTitle("更多操作").count(), 0);
   await branch.click();
   await main.getByRole("heading", { name: branchTitle, exact: true }).waitFor();
   await main.getByText("已在 export.ts 补上表头。", { exact: true }).waitFor();
@@ -61,7 +48,7 @@ try {
   await main.getByRole("heading", { name: branchTitle, exact: true }).waitFor();
   await main.getByText("在分支里继续", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS: reply menu, exact branch cutoff, independent follow-up, saved source draft, and reopen after reload");
+  console.log("PASS: direct reply action, exact branch cutoff, independent follow-up, saved source draft, and reopen after reload");
 } finally {
   await browser.close();
 }

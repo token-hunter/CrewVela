@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
-  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DotsThree, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, GitFork, Notepad, PencilSimple, Sparkle, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
+  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, GitFork, Notepad, PencilSimple, Sparkle, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
 } from "@phosphor-icons/react";
 import type { ReactNode, RefObject } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
@@ -305,40 +305,6 @@ function ApprovalCard({ request, agent, t, onDecide }: {
   </section>;
 }
 
-function ReplyActionsMenu({ t, onFork, disabled }: { t: RoundtableText; onFork: () => void; disabled?: boolean }) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  return <details className="roundtable-reply-menu" ref={menu}
-    onToggle={event => {
-      const details = event.currentTarget;
-      delete details.dataset.openAbove;
-      if (!details.open) return;
-      const transcript = details.closest(".roundtable-transcript")?.getBoundingClientRect();
-      const popup = details.querySelector(".roundtable-reply-menu-popup")?.getBoundingClientRect();
-      if (transcript && popup && popup.bottom > transcript.bottom) details.dataset.openAbove = "true";
-    }}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
-    onKeyDown={event => {
-      if (!event.currentTarget.open || event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.currentTarget.open = false;
-      menu.current?.querySelector("summary")?.focus();
-    }}>
-    <summary className="roundtable-message-action" aria-label={t("更多操作")} title={t("更多操作")}>
-      <DotsThree size={17} weight="bold" aria-hidden="true" />
-    </summary>
-    <div className="roundtable-popup roundtable-reply-menu-popup">
-      <button type="button" disabled={disabled} onClick={() => {
-        if (menu.current) {
-          menu.current.open = false;
-          menu.current.querySelector("summary")?.focus({ preventScroll: true });
-        }
-        onFork();
-      }}><GitFork size={15} aria-hidden="true" />{t("分支到新聊天")}</button>
-    </div>
-  </details>;
-}
-
 function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide, onSaveMemory, onGenerateSkill, onOpenMemorySource, onChild, onBringBack, onFork, forking }: {
   t: RoundtableText;
   step: RoundtableStep;
@@ -445,7 +411,9 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
         {onGenerateSkill && step.status === "completed" && !step.permissionsLimited && <button type="button"
           className="roundtable-message-action" onClick={onGenerateSkill}
           title={t("生成 Skill 草稿")} aria-label={t("生成 Skill 草稿")}><Sparkle size={14} aria-hidden="true" /></button>}
-        {onFork && step.status === "completed" && step.text.trim() && <ReplyActionsMenu t={t} onFork={onFork} disabled={forking} />}
+        {onFork && step.status === "completed" && step.text.trim() && <button type="button"
+          className="roundtable-message-action" onClick={onFork} disabled={forking}
+          title={t("分支到新聊天")} aria-label={t("分支到新聊天")}><GitFork size={15} aria-hidden="true" /></button>}
       </div>}
     </div>
   </div>;

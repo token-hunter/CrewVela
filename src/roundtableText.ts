@@ -2,7 +2,6 @@ import { useInterfaceLanguage } from "./useInterfaceLanguage";
 
 // Standalone roundtable labels use the same locale selection as the shell.
 const en = {
-  "更多操作": "More actions",
   "分支到新聊天": "Branch in new chat",
   "语音输入": "Voice input",
   "语音输入设置": "Voice input settings",
