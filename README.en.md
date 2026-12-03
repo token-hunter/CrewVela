@@ -66,6 +66,7 @@ For message flow and agent integration details, see the [technical architecture 
 | **Branches, side chats, and subtasks** | Branch from a reply or keep follow-up questions and separate tasks in the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
 | **Project tools** | Work with files, terminals, the browser, Git changes, and optional Git worktrees |
+| **Multi-agent skill management** | Import and manage skills in one place, then deploy them in batches to selected agents at global or project scope |
 | **MCP and voice input** | Search, import, and assign MCP servers, or download a model for offline dictation |
 
 ## Bring the agents you already use
