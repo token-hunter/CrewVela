@@ -10,6 +10,7 @@ import type {
   BrowserControlSettingsStyle,
   GeneralSettingsStyle,
   GitSettingsStyle,
+  McpSettingsStyle,
   NotificationSettingsStyle,
   PrivacySettingsStyle,
   ProjectManagementStyle,
@@ -80,6 +81,13 @@ export const DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE: AgentDiagnosticsSettingsS
 export const AGENT_DIAGNOSTICS_SETTINGS_STYLES: AgentDiagnosticsSettingsStyle[] = [
   "classic",
   "sonar",
+];
+
+export const DEFAULT_MCP_SETTINGS_STYLE: McpSettingsStyle = "classic";
+export const MCP_SETTINGS_STYLES: McpSettingsStyle[] = [
+  "classic",
+  "cartridge",
+  "dockyard",
 ];
 
 export type ProjectGalleryDensity = "large" | "medium" | "compact";
@@ -181,6 +189,9 @@ export function loadAppearance(): AppAppearance {
           : {}),
         ...(includesValue(AGENT_DIAGNOSTICS_SETTINGS_STYLES, stored.agentDiagnosticsSettingsStyle)
           ? { agentDiagnosticsSettingsStyle: stored.agentDiagnosticsSettingsStyle }
+          : {}),
+        ...(includesValue(MCP_SETTINGS_STYLES, stored.mcpSettingsStyle)
+          ? { mcpSettingsStyle: stored.mcpSettingsStyle }
           : {}),
       };
     }
@@ -332,6 +343,14 @@ export function resolveAgentDiagnosticsSettingsStyle(
   )
     ? appearance.agentDiagnosticsSettingsStyle
     : DEFAULT_AGENT_DIAGNOSTICS_SETTINGS_STYLE;
+}
+
+export function resolveMcpSettingsStyle(
+  appearance: AppAppearance,
+): McpSettingsStyle {
+  return includesValue(MCP_SETTINGS_STYLES, appearance.mcpSettingsStyle)
+    ? appearance.mcpSettingsStyle
+    : DEFAULT_MCP_SETTINGS_STYLE;
 }
 
 export function loadProjectGalleryDensity(): ProjectGalleryDensity {

@@ -36,6 +36,7 @@ import {
   resolveBrowserControlSettingsStyle,
   resolveGeneralSettingsStyle,
   resolveGitSettingsStyle,
+  resolveMcpSettingsStyle,
   resolveNotificationSettingsStyle,
   resolvePrivacySettingsStyle,
   resolveProjectManagementStyle,
@@ -704,7 +705,14 @@ export function SettingsDialog({
                 viewStyle={resolveBrowserControlSettingsStyle(appearance)}
               />
             ) : activeSection === "roundtableMcp" ? (
-              <RoundtableMcpPanel directory={quickContext?.cwd} />
+              <RoundtableMcpPanel
+                directory={quickContext?.cwd}
+                viewStyle={resolveMcpSettingsStyle(appearance)}
+                onViewStyleChange={(style) =>
+                  onAppearanceChange((current) => ({ ...current, mcpSettingsStyle: style }))
+                }
+                onOpenAppearanceSettings={() => setActiveSection("appearance")}
+              />
             ) : activeSection === "skills" ? (
               <SkillCenterPanel projects={projects} />
             ) : activeSection === "notifications" ? (

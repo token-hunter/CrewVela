@@ -5,34 +5,25 @@ import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimpl
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import type { McpSettingsStyle } from "../types";
 import { useTranslation } from "../useInterfaceLanguage";
+import { SettingsStyleMenu } from "./SettingsStyleMenu";
+import {
+  MCP_AGENTS as agents,
+  MCP_AGENT_IDS as agentIds,
+  MCP_STATUS_LABELS as statusLabels,
+  McpCartridgeView,
+  McpDockyardView,
+  mcpTransportName as transportName,
+  type McpAgent as Agent,
+  type McpConfig as Config,
+  type McpProbe as Probe,
+  type McpProbeRecord,
+  type McpRow as Row,
+} from "./McpCreativeViews";
 import "../styles/roundtable-mcp.css";
 
-const agents = { claude_code: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi",
-  antigravity: "Google Antigravity", deepseek_harness: "DeepSeek Harness" } as const;
-type Agent = keyof typeof agents;
-type State = "loaded" | "connected" | "configured" | "no_tools" | "needs_auth" | "unavailable" | "conflict" | "pending" | "failed";
-type Status = { state: State; tools: number | null };
-interface Config {
-  name: string;
-  key: string;
-  transport: "stdio" | "http";
-  command: string | null;
-  args: string[];
-  url: string | null;
-  bearerTokenEnv: string | null;
-  envRefs: Record<string, string>;
-  enabled: boolean;
-  agents: Agent[];
-}
-interface Row {
-  id: string;
-  revision: string;
-  config: Config;
-  statuses: Partial<Record<Agent, Status>>;
-}
 interface Editor { row?: Row; config: Config; args: string; env: string }
-interface Probe { ok: boolean; tools: number; state: State | null }
 interface ImportCandidate {
   id: string;
   name: string;
@@ -48,14 +39,7 @@ const newConfig = (): Config => ({
   name: "", key: "mcp-" + crypto.randomUUID().slice(0, 8), transport: "http", command: null, args: [], url: null,
   bearerTokenEnv: null, envRefs: {}, enabled: true, agents: [],
 });
-const agentIds = Object.keys(agents) as Agent[];
-const statusLabels: Record<State, string> = {
-  loaded: "已加载", no_tools: "已连接，暂无工具", needs_auth: "需要登录或凭据",
-  connected: "已连接", configured: "已传入会话，工具待确认",
-  unavailable: "暂不可用", conflict: "与原生配置同名", pending: "待验证", failed: "连接失败",
-};
 const selectTransport = (value: string): Config["transport"] => value === "stdio" ? "stdio" : "http";
-const transportName = (value: Config["transport"]) => value === "stdio" ? "stdio" : "Streamable HTTP";
 type Translate = ReturnType<typeof useTranslation>;
 
 function AgentChoices({ value, onChange }: { value: Agent[]; onChange: (value: Agent[]) => void }) {
@@ -189,7 +173,17 @@ function draftConfig(editor: Editor): Config {
   return { ...editor.config, args, envRefs: Object.fromEntries(refs) };
 }
 
-export function RoundtableMcpPanel({ directory = null }: { directory?: string | null }) {
+export function RoundtableMcpPanel({
+  directory = null,
+  viewStyle = "classic",
+  onViewStyleChange,
+  onOpenAppearanceSettings,
+}: {
+  directory?: string | null;
+  viewStyle?: McpSettingsStyle;
+  onViewStyleChange?: (style: McpSettingsStyle) => void;
+  onOpenAppearanceSettings?: () => void;
+}) {
   const t = useTranslation();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -197,7 +191,7 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
   const [importOpen, setImportOpen] = useState(false);
   const [imported, setImported] = useState(0);
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ id: string; revision: string; probe: Probe } | null>(null);
+  const [result, setResult] = useState<McpProbeRecord | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -247,6 +241,28 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
       setResult({ id: row.id, revision: row.revision, probe });
     });
   };
+  const toggleEnabled = (row: Row) => {
+    void act("toggle", async () => {
+      await save(row, { ...row.config, enabled: !row.config.enabled });
+      await reload();
+    });
+  };
+  const toggleAgent = (row: Row, agent: Agent) => {
+    const next = row.config.agents.includes(agent)
+      ? row.config.agents.filter(item => item !== agent)
+      : [...row.config.agents, agent];
+    void act("assign", async () => {
+      await save(row, { ...row.config, agents: next });
+      await reload();
+    });
+  };
+  const confirmDelete = (row: Row) => {
+    void act("delete", async () => {
+      await invoke("roundtable_mcp_delete", { id: row.id, revision: row.revision });
+      setDeleteId(null);
+      await reload();
+    });
+  };
   const search = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visible = rows?.filter(({ config }) => {
     const fields = [config.name, config.key, config.command, config.url, transportName(config.transport),
@@ -254,9 +270,29 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
     return search.every(term => fields.includes(term));
   });
   const modalOpen = !!editor || importOpen;
-  return <section className="mcp-page" aria-labelledby="settings-title">
+  const pageClass = viewStyle === "cartridge"
+    ? "mcp-page is-cartridge"
+    : viewStyle === "dockyard"
+      ? "mcp-page is-dockyard"
+      : "mcp-page";
+  return <section className={pageClass} aria-labelledby="settings-title">
     <div className="dialog-heading settings-heading mcp-heading">
-      <div><h2 id="settings-title">MCP</h2></div>
+      <div className="mcp-heading-title">
+        <h2 id="settings-title">MCP</h2>
+        {onViewStyleChange && (
+          <SettingsStyleMenu
+            label={t("MCP 页面模式")}
+            value={viewStyle}
+            options={[
+              { id: "classic", label: "经典布局" },
+              { id: "cartridge", label: "卡匣工具坞" },
+              { id: "dockyard", label: "星港对接坞" },
+            ]}
+            onChange={onViewStyleChange}
+            onOpenAppearanceSettings={onOpenAppearanceSettings}
+          />
+        )}
+      </div>
       <div className="mcp-heading-actions">
         <label className="mcp-search">
           <MagnifyingGlassIcon size={16} aria-hidden="true" />
@@ -287,6 +323,42 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
     {rows === null ? <p className="mcp-note">{t(error ? "无法读取 MCP 服务" : "正在读取 MCP 服务…")}</p>
       : rows.length === 0 ? <p className="mcp-table-wrap mcp-empty">{t("还没有 MCP 服务")}</p>
       : !visible?.length ? <p className="mcp-table-wrap mcp-empty" role="status">{t("没有匹配的 MCP 服务")}</p>
+      : viewStyle === "cartridge" ? <McpCartridgeView
+        allRows={rows}
+        visible={visible}
+        expanded={expanded}
+        onToggleExpand={id => setExpanded(expanded === id ? null : id)}
+        busy={busy}
+        modalOpen={modalOpen}
+        result={result}
+        deleteId={deleteId}
+        onRequestDelete={id => { setExpanded(id); setDeleteId(id); }}
+        onCancelDelete={() => setDeleteId(null)}
+        onConfirmDelete={confirmDelete}
+        onEdit={openEditor}
+        onToggleEnabled={toggleEnabled}
+        onToggleAgent={toggleAgent}
+        onTest={test}
+        t={t}
+      />
+      : viewStyle === "dockyard" ? <McpDockyardView
+        allRows={rows}
+        visible={visible}
+        expanded={expanded}
+        onToggleExpand={id => setExpanded(expanded === id ? null : id)}
+        busy={busy}
+        modalOpen={modalOpen}
+        result={result}
+        deleteId={deleteId}
+        onRequestDelete={id => { setExpanded(id); setDeleteId(id); }}
+        onCancelDelete={() => setDeleteId(null)}
+        onConfirmDelete={confirmDelete}
+        onEdit={openEditor}
+        onToggleEnabled={toggleEnabled}
+        onToggleAgent={toggleAgent}
+        onTest={test}
+        t={t}
+      />
       : <div className="mcp-table-wrap">
         <table className="mcp-table">
           <thead><tr><th scope="col">{t("服务")}</th><th scope="col">{t("Agent 加载状态")}</th><th scope="col">{t("操作")}</th></tr></thead>
@@ -311,7 +383,7 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
                       <button type="button" disabled={busy !== null || modalOpen} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); openEditor(row); }}>{t("编辑")}</button>
                       <button type="button" disabled={busy !== null || modalOpen} onClick={event => {
                         event.currentTarget.closest("details")?.removeAttribute("open");
-                        void act("toggle", async () => { await save(row, { ...row.config, enabled: !row.config.enabled }); await reload(); });
+                        toggleEnabled(row);
                       }}>{t(row.config.enabled ? "停用" : "启用")}</button>
                       <button type="button" disabled={busy !== null || modalOpen} onClick={event => {
                         event.currentTarget.closest("details")?.removeAttribute("open"); setExpanded(row.id); setDeleteId(row.id);
@@ -324,10 +396,7 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
                 <div className="mcp-detail">
                   <div className="mcp-assignment"><span>{t("分配的 Agent")}</span>
                     {agentIds.map(agent => <label key={agent}><input type="checkbox" checked={row.config.agents.includes(agent)}
-                      disabled={!!busy || modalOpen} onChange={event => {
-                        const next = event.target.checked ? [...row.config.agents, agent] : row.config.agents.filter(item => item !== agent);
-                        void act("assign", async () => { await save(row, { ...row.config, agents: next }); await reload(); });
-                      }} />{agents[agent]}</label>)}
+                      disabled={!!busy || modalOpen} onChange={() => toggleAgent(row, agent)} />{agents[agent]}</label>)}
                   </div>
                   <div className="mcp-address"><span>{t(row.config.transport === "http" ? "服务地址" : "启动命令")}</span><code>{row.config.url ?? row.config.command}</code>
                     <button className="btn secondary" type="button" disabled={!!busy || modalOpen} onClick={() => openEditor(row)}>{t("编辑")}</button>
@@ -338,11 +407,7 @@ export function RoundtableMcpPanel({ directory = null }: { directory?: string | 
                   {deleteId === row.id && <div className="mcp-actions" role="group" aria-label={t("确认删除 MCP 服务")}>
                     <span>{t("删除后，聊天中新启动的 Agent 将不再加载此服务。")}</span>
                     <button type="button" className="btn secondary" disabled={!!busy} onClick={() => setDeleteId(null)}>{t("取消")}</button>
-                    <button type="button" className="btn secondary" disabled={!!busy || modalOpen} onClick={() => void act("delete", async () => {
-                      await invoke("roundtable_mcp_delete", { id: row.id, revision: row.revision });
-                      setDeleteId(null);
-                      await reload();
-                    })}>{t("确认删除")}</button>
+                    <button type="button" className="btn secondary" disabled={!!busy || modalOpen} onClick={() => confirmDelete(row)}>{t("确认删除")}</button>
                   </div>}
                 </div>
               </td></tr>}

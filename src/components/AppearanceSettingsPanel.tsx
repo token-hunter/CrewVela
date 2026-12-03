@@ -15,6 +15,7 @@ import type {
   BrowserControlSettingsStyle,
   GeneralSettingsStyle,
   GitSettingsStyle,
+  McpSettingsStyle,
   NotificationSettingsStyle,
   PrivacySettingsStyle,
   ProjectManagementStyle,
@@ -29,6 +30,7 @@ import {
   resolveBrowserControlSettingsStyle,
   resolveGeneralSettingsStyle,
   resolveGitSettingsStyle,
+  resolveMcpSettingsStyle,
   resolveNotificationSettingsStyle,
   resolvePrivacySettingsStyle,
   resolveProjectManagementStyle,
@@ -241,7 +243,8 @@ type ExtraStyleModuleId =
   | "browserControl"
   | "archivedSessions"
   | "privacy"
-  | "agentDiagnostics";
+  | "agentDiagnostics"
+  | "mcp";
 
 function ExtraStylePreview({ module, mode }: { module: ExtraStyleModuleId; mode: string }) {
   if (mode === "classic") {
@@ -369,6 +372,48 @@ function ExtraStylePreview({ module, mode }: { module: ExtraStyleModuleId; mode:
       </span>
     );
   }
+  if (module === "mcp") {
+    if (mode === "dockyard") {
+      return (
+        <span className="appearance-more-preview is-mcp-dockyard" aria-hidden="true">
+          <svg viewBox="0 0 72 48" width="64" height="42">
+            <rect x="4" y="4" width="64" height="40" rx="6" fill="#0d1926" stroke="#d4af68" strokeOpacity="0.55" strokeWidth="1.2" />
+            <rect x="9" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#38d9a9" strokeWidth="1" />
+            <rect x="28.5" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#60a5fa" strokeWidth="1" />
+            <rect x="48" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#f5b951" strokeWidth="1" />
+            <path d="M16.5 16 C16.5 25, 31 23, 31 32" fill="none" stroke="#38d9a9" strokeWidth="1.5" strokeDasharray="3 2.5" />
+            <path d="M36 16 L36 32" fill="none" stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="3 2.5" />
+            <path d="M55.5 16 C55.5 25, 41 23, 41 32" fill="none" stroke="#f5b951" strokeWidth="1.5" strokeDasharray="3 2.5" />
+            <rect x="21" y="32" width="30" height="8" rx="2.5" fill="#182f46" stroke="#d4af68" strokeWidth="1.2" />
+            <circle cx="26" cy="36" r="1.6" fill="#38d9a9" />
+            <rect x="30" y="34.8" width="15" height="2.4" rx="1" fill="#d4af68" opacity="0.8" />
+          </svg>
+        </span>
+      );
+    }
+    return (
+      <span className="appearance-more-preview is-mcp-cartridge" aria-hidden="true">
+        <svg viewBox="0 0 72 48" width="64" height="42">
+          <rect x="5" y="6" width="62" height="36" rx="6" fill="var(--bg-elev)" stroke="var(--border-strong)" strokeWidth="1.4" />
+          <g fill="#d4aa5a">
+            <rect x="9" y="11" width="4" height="3.2" rx="0.8" />
+            <rect x="9" y="16.5" width="4" height="3.2" rx="0.8" />
+            <rect x="9" y="22" width="4" height="3.2" rx="0.8" />
+            <rect x="9" y="27.5" width="4" height="3.2" rx="0.8" />
+            <rect x="9" y="33" width="4" height="3.2" rx="0.8" />
+          </g>
+          <rect x="17" y="11" width="22" height="4" rx="1.5" fill="var(--text)" opacity="0.72" />
+          <rect x="47" y="10.5" width="15" height="5" rx="2" fill="var(--success)" opacity="0.22" stroke="var(--success)" strokeWidth="1" />
+          <circle cx="50.5" cy="13" r="1.4" fill="var(--success)" />
+          <rect x="17" y="21" width="13" height="14" rx="2.5" fill="var(--bg-sunken)" stroke="var(--success)" strokeWidth="1.1" />
+          <rect x="33" y="21" width="13" height="14" rx="2.5" fill="var(--bg-sunken)" stroke="var(--accent)" strokeWidth="1.1" />
+          <rect x="49" y="21" width="13" height="14" rx="2.5" fill="var(--bg-sunken)" stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="2 1.5" />
+          <circle cx="27" cy="24.5" r="1.4" fill="var(--success)" />
+          <circle cx="43" cy="24.5" r="1.4" fill="var(--accent)" />
+        </svg>
+      </span>
+    );
+  }
   return (
     <span className="appearance-more-preview is-vault" aria-hidden="true">
       <svg viewBox="0 0 52 52" width="44" height="44">
@@ -463,6 +508,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
   const activeArchivedSessionsStyle = resolveArchivedSessionsSettingsStyle(appearance);
   const activePrivacyStyle = resolvePrivacySettingsStyle(appearance);
   const activeAgentDiagnosticsStyle = resolveAgentDiagnosticsSettingsStyle(appearance);
+  const activeMcpStyle = resolveMcpSettingsStyle(appearance);
 
   const currentStartStyleOption =
     START_STYLE_OPTIONS.find((item) => item.id === activeStartStyle) ?? START_STYLE_OPTIONS[0];
@@ -485,8 +531,9 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
     activeArchivedSessionsStyle !== "classic",
     activePrivacyStyle !== "classic",
     activeAgentDiagnosticsStyle !== "classic",
+    activeMcpStyle !== "classic",
   ].filter(Boolean).length;
-  const totalStyleModules = 11;
+  const totalStyleModules = 12;
 
   const extraStyleModules: Array<{
     id: ExtraStyleModuleId;
@@ -607,6 +654,21 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
         onChange((current) => ({
           ...current,
           agentDiagnosticsSettingsStyle: mode as AgentDiagnosticsSettingsStyle,
+        })),
+    },
+    {
+      id: "mcp",
+      title: "MCP",
+      activeMode: activeMcpStyle,
+      options: [
+        { id: "classic", label: "经典", hint: "现有服务列表、Agent 加载状态与展开详情布局" },
+        { id: "cartridge", label: "卡匣工具坞", hint: "金手指卡匣、6 槽位热插拔与通电脉冲检测" },
+        { id: "dockyard", label: "星港对接坞", hint: "6 泊位动态流光航线与点击泊位实时抛缆分配" },
+      ],
+      onSelect: (mode) =>
+        onChange((current) => ({
+          ...current,
+          mcpSettingsStyle: mode as McpSettingsStyle,
         })),
     },
   ];
@@ -812,7 +874,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
       <SettingsSection
         className="appearance-settings-section appearance-more-styles-section"
         title={t("更多页面风格")}
-        description={t("为工作区开始页、项目管理、常规、Git、Worktrees、通知、自动化、浏览器控制、归档会话、隐私与 Agent诊断开启可选创意模式，默认均保持现有设计。")}
+        description={t("为工作区开始页、项目管理、常规、Git、Worktrees、通知、自动化、浏览器控制、归档会话、隐私、Agent诊断与 MCP 开启可选创意模式，默认均保持现有设计。")}
       >
         <div className="appearance-more-styles-bar">
           <span className="appearance-more-styles-summary">
@@ -843,6 +905,10 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   archivedSessionsSettingsStyle: "tea",
                   privacySettingsStyle: "vault",
                   agentDiagnosticsSettingsStyle: "sonar",
+                  mcpSettingsStyle:
+                    resolveMcpSettingsStyle(current) === "classic"
+                      ? "cartridge"
+                      : resolveMcpSettingsStyle(current),
                 }))
               }
             >
@@ -866,6 +932,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   archivedSessionsSettingsStyle: "classic",
                   privacySettingsStyle: "classic",
                   agentDiagnosticsSettingsStyle: "classic",
+                  mcpSettingsStyle: "classic",
                 }))
               }
             >
@@ -982,7 +1049,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   </div>
                 </div>
                 <div
-                  className="appearance-more-style-pills"
+                  className={`appearance-more-style-pills${mod.options.length >= 3 ? " is-three-options" : ""}`}
                   role="group"
                   aria-label={t("{name}页面风格", { name: t(mod.title) })}
                 >
@@ -994,6 +1061,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                         type="button"
                         className={selected ? "selected" : ""}
                         aria-pressed={selected}
+                        title={t(opt.label)}
                         onClick={() => mod.onSelect(opt.id)}
                       >
                         {t(opt.label)}

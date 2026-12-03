@@ -97,8 +97,36 @@ try {
   await created.getByRole("button", { name: "删除", exact: true }).click();
   await page.getByRole("button", { name: "确认删除", exact: true }).click();
   await created.waitFor({ state: "detached" });
+
+  // 切换到「卡匣工具坞」创意模式，验证核心交互与零横向溢出
+  await page.getByRole("button", { name: /切换MCP 页面模式/ }).click();
+  await page.getByRole("menuitemradio", { name: "卡匣工具坞" }).click();
+  await page.locator(".mcp-cart-chassis").waitFor();
+  await page.locator(".mcp-cart-slot").first().getByRole("button", { name: "测试连接" }).click();
+  await page.getByRole("status").filter({ hasText: "服务连接正常" }).waitFor();
+  await page.setViewportSize({ width: 740, height: 600 });
+  assert.ok(await page.locator(".settings-content").evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1));
+  await page.setViewportSize({ width: 1488, height: 1058 });
+
+  // 切换到「星港对接坞」创意模式，验证 6 泊位单行对齐、SVG 航线、切船与窄屏自适应
+  await page.getByRole("button", { name: /切换MCP 页面模式/ }).click();
+  await page.getByRole("menuitemradio", { name: "星港对接坞" }).click();
+  await page.locator(".mcp-dock-harbor").waitFor();
+  await page.locator(".mcp-dock-cables").waitFor();
+  assert.equal(await page.locator(".mcp-dock-berth").count(), 6);
+  await page.locator(".mcp-dock-ship").filter({ hasText: "本地知识库" }).click();
+  await page.locator(".mcp-dock-vessel").getByText("本地知识库").waitFor();
+  await page.setViewportSize({ width: 740, height: 600 });
+  assert.ok(await page.locator(".settings-content").evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1));
+  await page.setViewportSize({ width: 1488, height: 1058 });
+
+  // 切回经典布局，确保默认体验与表格契约完全恢复
+  await page.getByRole("button", { name: /切换MCP 页面模式/ }).click();
+  await page.getByRole("menuitemradio", { name: "经典布局" }).click();
+  assert.deepEqual(await page.getByRole("columnheader").allTextContents(), ["服务", "Agent 加载状态", "操作"]);
+
   assert.deepEqual(errors, []);
-  console.log("PASS: MCP settings navigation, per-agent status, connection test, add, disable and delete.");
+  console.log("PASS: MCP settings navigation, per-agent status, connection test, add, disable, delete, and creative modes (cartridge & dockyard).");
 } finally {
   await browser.close();
 }

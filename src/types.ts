@@ -149,6 +149,7 @@ export type BrowserControlSettingsStyle = "classic" | "patchbay";
 export type ArchivedSessionsSettingsStyle = "classic" | "tea";
 export type PrivacySettingsStyle = "classic" | "vault";
 export type AgentDiagnosticsSettingsStyle = "classic" | "sonar";
+export type McpSettingsStyle = "classic" | "cartridge" | "dockyard";
 
 export interface AppAppearance {
   theme: AppearanceTheme;
@@ -169,6 +170,7 @@ export interface AppAppearance {
   archivedSessionsSettingsStyle?: ArchivedSessionsSettingsStyle;
   privacySettingsStyle?: PrivacySettingsStyle;
   agentDiagnosticsSettingsStyle?: AgentDiagnosticsSettingsStyle;
+  mcpSettingsStyle?: McpSettingsStyle;
 }
 
 export type SessionStatus =
