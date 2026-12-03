@@ -2,7 +2,7 @@
 
 # CrewVela
 
-### 本地多 Agent 圆桌对话
+### 本地多 Agent 聊天
 
 [![版本 0.1.3 Beta](https://img.shields.io/badge/version-0.1.3--beta-8B6CEF?style=flat-square)](CHANGELOG.md)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,15 +15,15 @@
 
 </div>
 
-CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续圆桌对话或独立终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
+CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续聊天或独立终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
 
-本分支默认打开圆桌对话。先写任务、选目录和主 Agent，即可在同一段历史里切换 Claude Code、Codex 与 Google Antigravity。勾选成员或用 `@` 点名，即可让多位 Agent 分别回复。点某轮回复的「查看本轮改动」查看已保存的代码差异。左侧「独立会话与终端」保留原生工具入口。[圆桌操作说明](docs/user-guide.md#圆桌对话)
+本分支默认打开聊天。先写任务、选目录和主 Agent，即可在同一段历史里切换 Claude Code、Codex 与 Google Antigravity。勾选成员或用 `@` 点名，即可让多位 Agent 分别回复。点某轮回复的「查看本轮改动」查看已保存的代码差异。左侧「独立会话与终端」保留原生工具入口。[聊天操作说明](docs/user-guide.md#聊天)
 
 下载页的已发布安装包对应各自的发布标签。
 
 ## 接入你已经在用的 Agent
 
-可在独立终端启动 Claude Code、Codex、Antigravity CLI、ZCode CLI、Kimi Code、OpenCode 和 Pi。圆桌支持其中的 Claude Code、Codex 和 Antigravity。每个 CLI 沿用本机账号、订阅和模型配置。
+可在独立终端启动 Claude Code、Codex、Antigravity CLI、ZCode CLI、Kimi Code、OpenCode 和 Pi。聊天支持其中的 Claude Code、Codex 和 Antigravity。每个 CLI 沿用本机账号、订阅和模型配置。
 
 打开「选择 Agent → 管理 Agent」可管理七种 CLI 的启用状态、默认启动模式、排序、安装和版本。[CLI 安装与版本管理](docs/runtime-installation.md)
 
@@ -88,7 +88,7 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 ## 常见问题
 
-**何时用独立终端，何时用圆桌？** 想直接操作某款 CLI 时打开独立终端。想在同一条对话里切换 CLI 或请多位 Agent 回复时打开圆桌。
+**何时用独立终端，何时用聊天？** 想直接操作某款 CLI 时打开独立终端。想在同一条对话里切换 CLI 或请多位 Agent 回复时打开聊天工作区。
 
 
 **模型请求在哪里运行？** 请求发送到你为对应 Agent 配置的模型服务。CrewVela 是本机桌面工作台，不代表模型离线推理。

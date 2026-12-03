@@ -7,9 +7,12 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::{LazyLock, Mutex}};
 use uuid::Uuid;
 
+mod import;
+pub(crate) use import::{discover, import_selected, Discovery};
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Agent { ClaudeCode, Codex }
+pub(crate) enum Agent { ClaudeCode, Codex, OpenCode, Pi, Antigravity, #[serde(rename = "deepseek_harness")] DeepSeekHarness }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -38,7 +41,7 @@ struct Entry {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum State { Loaded, NoTools, NeedsAuth, Unavailable, Conflict, Pending, Failed }
+pub(crate) enum State { Loaded, Connected, Configured, NoTools, NeedsAuth, Unavailable, Conflict, Pending, Failed }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +77,7 @@ fn registry_path() -> Result<PathBuf> {
 
 fn read(path: &Path) -> Result<Vec<Entry>> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("读取圆桌 MCP 配置失败"),
+        Ok(bytes) => serde_json::from_slice(&bytes).context("读取聊天 MCP 配置失败"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error.into()),
     }
@@ -95,6 +98,8 @@ impl Draft {
             && self.key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)), "服务标识只能使用英文字母、数字、下划线和连字符");
         self.agents.sort_unstable();
         self.agents.dedup();
+        ensure!(!self.agents.contains(&Agent::DeepSeekHarness) || self.key.len() <= 32,
+            "分配给 DeepSeek Harness 的服务标识最多 32 个字符");
         match self.transport {
             McpTransport::Stdio => {
                 let command = self.command.as_deref().unwrap_or_default().trim();
@@ -125,7 +130,7 @@ impl Draft {
 pub(crate) fn list() -> Result<Vec<Row>> { list_at(&registry_path()?) }
 
 fn list_at(path: &Path) -> Result<Vec<Row>> {
-    let cache = CACHE.lock().map_err(|_| anyhow!("圆桌 MCP 状态暂不可用"))?;
+    let cache = CACHE.lock().map_err(|_| anyhow!("聊天 MCP 状态暂不可用"))?;
     Ok(read(path)?.into_iter().map(|entry| {
         let statuses = entry.config.agents.iter().filter_map(|&agent| {
             cache.statuses.get(&(entry.id, entry.revision, agent)).copied().map(|status| (agent, status))
@@ -140,7 +145,7 @@ pub(crate) fn save(id: Option<Uuid>, revision: Option<Uuid>, config: Draft) -> R
 
 fn save_at(path: &Path, id: Option<Uuid>, revision: Option<Uuid>, mut config: Draft) -> Result<()> {
     config.validate()?;
-    let mut cache = CACHE.lock().map_err(|_| anyhow!("圆桌 MCP 状态暂不可用"))?;
+    let mut cache = CACHE.lock().map_err(|_| anyhow!("聊天 MCP 状态暂不可用"))?;
     let mut entries = read(path)?;
     ensure!(!entries.iter().any(|entry| Some(entry.id) != id && entry.config.key.eq_ignore_ascii_case(&config.key)), "已存在同名 MCP 服务标识");
     let current = if let Some(id) = id {
@@ -161,7 +166,7 @@ fn save_at(path: &Path, id: Option<Uuid>, revision: Option<Uuid>, mut config: Dr
 
 pub(crate) fn delete(id: Uuid, revision: Uuid) -> Result<()> {
     let path = registry_path()?;
-    let mut cache = CACHE.lock().map_err(|_| anyhow!("圆桌 MCP 状态暂不可用"))?;
+    let mut cache = CACHE.lock().map_err(|_| anyhow!("聊天 MCP 状态暂不可用"))?;
     let mut entries = read(&path)?;
     let index = entries.iter().position(|entry| entry.id == id && entry.revision == revision)
         .context("服务配置已更新，请重新打开后再删除")?;
@@ -246,7 +251,25 @@ impl Snapshot {
                         value["bearer_token_env_var"] = json!(reference);
                     }
                     value
-                }
+                },
+                Agent::OpenCode if server.transport == McpTransport::Stdio => json!({
+                    "type":"local", "command":server.command.iter().chain(&server.args).collect::<Vec<_>>(),
+                    "environment":server.env, "codemode":false,
+                }),
+                Agent::OpenCode => json!({"type":"remote","url":server.url,"headers":server.headers,"codemode":false}),
+                Agent::Pi if server.transport == McpTransport::Stdio => json!({
+                    "command":server.command,"args":server.args,"env":server.env,"exposure":"direct",
+                }),
+                Agent::Pi => json!({"url":server.url,"headers":server.headers,"exposure":"direct"}),
+                Agent::Antigravity | Agent::DeepSeekHarness => {
+                    let pairs = |values: &BTreeMap<String, String>| values.iter()
+                        .map(|(name, value)| json!({"name":name,"value":value})).collect::<Vec<_>>();
+                    if server.transport == McpTransport::Stdio {
+                        json!({"name":entry.config.key,"command":server.command,"args":server.args,"env":pairs(&server.env)})
+                    } else {
+                        json!({"name":entry.config.key,"type":"http","url":server.url,"headers":pairs(&server.headers)})
+                    }
+                },
             };
             Some((entry.config.key.clone(), value))
         }).collect()
@@ -268,7 +291,47 @@ impl Snapshot {
             self.report(agent, &entry.config.key, Observation::new(State::Unavailable));
         }
     }
+
+    pub(crate) fn acp_servers(&self, agent: Agent, capabilities: &Value) -> Vec<Value> {
+        self.configurations(agent).into_iter().filter_map(|(key, value)| {
+            // ACP v1 always supports stdio. Some Antigravity versions omit the
+            // capability object while accepting standard streamable HTTP.
+            let http = &capabilities["mcpCapabilities"]["http"];
+            if value["type"] == "http" && (http == false || (agent == Agent::DeepSeekHarness && http != true)) {
+                self.report(agent, &key, Observation::new(State::Unavailable));
+                None
+            } else { Some(value) }
+        }).collect()
+    }
+
+    pub(crate) fn report_acp(&self, agent: Agent, servers: &[Value], accepted: bool) {
+        for server in servers {
+            if let Some(key) = server["name"].as_str() {
+                self.report(agent, key, Observation::new(if accepted { State::Configured } else { State::Unavailable }));
+            }
+        }
+    }
+
+    pub(crate) fn report_worker(&self, agent: Agent, frame: &Value) {
+        let Some(key) = frame["key"].as_str() else { return };
+        let status = match frame["state"].as_str() {
+            Some("loaded") => {
+                let Some(count) = frame["tools"].as_u64().and_then(|count| usize::try_from(count).ok()) else { return };
+                Observation::catalog(count)
+            }
+            Some("connected") => Observation::new(State::Connected),
+            Some("configured") => Observation::new(State::Configured),
+            Some("pending") => Observation::new(State::Pending),
+            Some("needs_auth") => Observation::new(State::NeedsAuth),
+            Some("conflict") => Observation::new(State::Conflict),
+            Some("unavailable") => Observation::new(State::Unavailable),
+            Some("failed") => Observation::new(State::Failed),
+            _ => return,
+        };
+        self.report(agent, key, status);
+    }
 }
+
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -301,6 +364,37 @@ pub(crate) async fn probe(id: Uuid, revision: Uuid) -> Result<Probe> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_select_all_six_agents_and_encode_each_native_transport() {
+        let agents = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Pi, Agent::Antigravity, Agent::DeepSeekHarness];
+        let mut config: Draft = serde_json::from_value(json!({
+            "name":"Docs","key":"docs","enabled":true,"agents":agents,
+            "transport":"http","url":"http://127.0.0.1:36712/mcp",
+        })).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.agents, agents);
+        let snapshot = |config| Snapshot { entries: vec![Entry { id: Uuid::new_v4(), revision: Uuid::new_v4(), config }] };
+        let http = snapshot(config.clone());
+        assert_eq!(http.configurations(Agent::OpenCode)["docs"]["type"], "remote");
+        assert_eq!(http.configurations(Agent::Pi)["docs"]["exposure"], "direct");
+        for agent in [Agent::Antigravity, Agent::DeepSeekHarness] {
+            let wire = http.acp_servers(agent, &json!({"mcpCapabilities":{"http":true}}));
+            assert_eq!(wire, [json!({"name":"docs","type":"http","url":"http://127.0.0.1:36712/mcp","headers":[]})]);
+            assert!(http.acp_servers(agent, &json!({"mcpCapabilities":{"http":false}})).is_empty());
+        }
+        config.transport = McpTransport::Stdio;
+        config.command = Some(std::env::current_exe().unwrap().into_os_string().into_string().unwrap());
+        config.args = vec!["--fixture".into()];
+        config.validate().unwrap();
+        let stdio = snapshot(config);
+        assert_eq!(stdio.configurations(Agent::OpenCode)["docs"]["command"][1], "--fixture");
+        for agent in [Agent::Pi, Agent::Antigravity, Agent::DeepSeekHarness] {
+            let wire = &stdio.configurations(agent)["docs"];
+            assert!(wire["command"].as_str().is_some());
+            assert_eq!(wire["args"], json!(["--fixture"]));
+        }
+    }
 
     #[test]
     fn roundtable_mcp_persists_assignments_and_credential_references_with_edit_guard() {

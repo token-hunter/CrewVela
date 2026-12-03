@@ -5,8 +5,8 @@ export const permissionChoices = {
   codex: ["codex_ask", "codex_auto_review", "codex_full"],
   antigravity: ["antigravity_review", "antigravity_default", "antigravity_auto", "antigravity_turbo"],
   deepseek_harness: ["deepseek_read_only", "deepseek_workspace", "deepseek_full", "deepseek_auto_review"],
-  opencode: [],
-  pi: [],
+  opencode: ["opencode_restrict_changes"],
+  pi: ["pi_read_only", "pi_ask_each_tool"],
   claude_code: ["claude_manual", "claude_accept_edits", "claude_plan", "claude_auto", "claude_yolo"],
 } as const;
 export type ChatPermission = typeof permissionChoices[RoundtableAgent][number];

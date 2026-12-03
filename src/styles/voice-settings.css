@@ -1,0 +1,52 @@
+.voice-settings {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.voice-settings-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+}
+
+.voice-settings-card h3 { margin: 0 0 6px; font-size: 15px; }
+.voice-settings-card p, .voice-settings-model small { color: var(--text-dim); font-size: 13px; }
+.voice-settings-card p { margin: 4px 0 0; line-height: 1.5; }
+.voice-settings-card p[role="alert"] { color: var(--danger); margin-top: 10px; }
+
+.voice-settings-row, .voice-settings-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.voice-settings-row label { font-weight: 600; }
+.voice-settings-row select {
+  width: min(100%, 265px);
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.voice-settings-row select:disabled { opacity: .75; }
+.voice-settings-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.voice-settings-model { margin-top: 12px; }
+.voice-settings-model small { display: block; margin-top: 3px; }
+.voice-settings-progress { flex-wrap: nowrap; margin-top: 10px; font-size: 12px; }
+.voice-settings-progress progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+.voice-settings-card kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}

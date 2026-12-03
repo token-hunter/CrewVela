@@ -28,6 +28,10 @@ try {
   assert.equal(await menu.getByRole("button", { name: /^完全权限/ }).getAttribute("aria-pressed"), "false");
   await confirmation.getByRole("button", { name: "确认启用" }).click();
   await menu.getByRole("button", { name: /^仅可查看/ }).click();
+  await agent.selectOption("opencode");
+  await menu.getByRole("button", { name: /^禁止编辑和命令/ }).click();
+  await agent.selectOption("pi");
+  await menu.getByRole("button", { name: /^仅读取工具/ }).click();
   await page.evaluate(() => { window.roundtableFixture.holdRuns = true; });
   const input = page.getByRole("textbox", { name: "消息" });
   await input.fill("第一条消息");
@@ -37,21 +41,36 @@ try {
   await input.press("Enter");
   const queued = page.getByRole("region", { name: "待发送队列" });
   await queued.getByText(/Codex \(请求批准\).*Claude Code \(Plan\)/).waitFor();
+  await input.fill("@OpenCode @Pi 检查工具权限");
+  await input.press("Enter");
+  const newAgentPermissions = queued.getByText(/OpenCode \(禁止编辑和命令\).*Pi \(仅读取工具\)/);
+  await newAgentPermissions.waitFor();
   await button.click();
   await menu.getByRole("button", { name: /^帮我批准/ }).click();
+  await agent.selectOption("pi");
+  await menu.getByRole("button", { name: /^逐次审批/ }).click();
   const trace = await page.evaluate(() => window.roundtableFixture.calls);
   const send = trace.find(item => item.command === "roundtable_send").payload.request;
   const pending = trace.find(item => item.command === "roundtable_queue_message").payload.request;
   assert.equal(send.perAgent.codex.permission, "codex_ask");
   assert.deepEqual(pending.perAgent, { codex: { permission: "codex_ask" }, claude_code: { permission: "claude_plan" } });
+  const secondPending = trace.filter(item => item.command === "roundtable_queue_message")[1].payload.request;
+  assert.deepEqual(secondPending.perAgent, {
+    opencode: { permission: "opencode_restrict_changes" }, pi: { permission: "pi_read_only" },
+  });
   await queued.getByText(/Codex \(请求批准\).*Claude Code \(Plan\)/).waitFor();
+  await newAgentPermissions.waitFor();
 
   await page.reload();
   await button.click();
   assert.equal(await menu.getByRole("button", { name: /^帮我批准/ }).getAttribute("aria-pressed"), "true");
   await agent.selectOption("deepseek_harness");
   assert.equal(await menu.getByRole("button", { name: /^仅可查看/ }).getAttribute("aria-pressed"), "true");
-  console.log("PASS: four agent menus, explicit full-access confirmation, saved permissions, per-agent queued snapshot");
+  await agent.selectOption("opencode");
+  assert.equal(await menu.getByRole("button", { name: /^禁止编辑和命令/ }).getAttribute("aria-pressed"), "true");
+  await agent.selectOption("pi");
+  assert.equal(await menu.getByRole("button", { name: /^逐次审批/ }).getAttribute("aria-pressed"), "true");
+  console.log("PASS: six agent menus, explicit full-access confirmation, saved permissions, per-agent queued snapshots");
 } finally {
   await browser.close();
 }

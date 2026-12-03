@@ -53,7 +53,7 @@ impl AutomationManager {
         {
             anyhow::bail!("上一轮仍在执行或结果未确认，请先核对该轮，不能重复派发");
         }
-        if let Some(previous) = retry_of {
+        let change = if let Some(previous) = retry_of {
             let run = item
                 .recent_runs
                 .iter()
@@ -62,8 +62,13 @@ impl AutomationManager {
             if !matches!(run.stage.as_deref(), Some("failed" | "cancelled")) {
                 anyhow::bail!("只能重试已确认失败或取消的执行");
             }
-        }
-        let run = new_run(
+            run.watch_change.as_deref().map(|id| {
+                item.watch_state.as_ref().and_then(|state| state.pending.as_ref())
+                    .filter(|change| change.id == id)
+                    .context("这次变化已处理或监控条件已更改。你可以手动运行当前计划")
+            }).transpose()?
+        } else { None };
+        let mut run = new_run(
             now,
             if retry_of.is_some() {
                 "retry"
@@ -72,7 +77,9 @@ impl AutomationManager {
             },
             retry_of.map(str::to_owned),
         );
-        let result = (run.id.clone(), item.action.clone());
+        run.watch_change = change.map(|change| change.id.clone());
+        let action = change.map_or_else(|| item.action.clone(), |change| change.apply(&item.action));
+        let result = (run.id.clone(), action);
         item.request_receipts
             .insert(request_id.into(), run.id.clone());
         item.recent_runs.push(run);
@@ -274,13 +281,14 @@ impl AutomationManager {
                 if before != serde_json::to_value(&*run)? {
                     run.updated_at = now;
                     changed = true;
-                    if matches!(stage, "completed" | "failed") {
-                        settlements.push(stage == "completed");
+                    if matches!(stage, "completed" | "failed" | "cancelled") {
+                        settlements.push((stage, run.watch_change.clone()));
                     }
                 }
             }
-            for ok in settlements {
-                settle_failure(item, ok);
+            for (stage, change) in settlements {
+                if stage != "failed" { WatchState::consume(item, change.as_deref()); }
+                if stage != "cancelled" { settle_failure(item, stage == "completed"); }
             }
             trim_history(item);
         }
@@ -315,17 +323,18 @@ impl AutomationManager {
         )?;
         let mut items = self.items.lock().unwrap();
         let mut next = items.clone();
-        let run = next
+        let item = next
             .iter_mut()
-            .find(|a| a.id == id)
-            .and_then(|a| a.recent_runs.iter_mut().find(|r| r.id == run_id))
-            .context("执行不存在")?;
+            .find(|a| a.id == id).context("执行不存在")?;
+        let run = item.recent_runs.iter_mut().find(|r| r.id == run_id).context("执行不存在")?;
         run.stage = Some("cancelled".into());
         run.detail = "本轮未投递的消息已撤销；后续计划保持原状态".into();
         run.updated_at = now_millis();
         for target in &mut run.targets {
             target.stage = "cancelled".into();
         }
+        let change = run.watch_change.clone();
+        WatchState::consume(item, change.as_deref());
         self.persist(&next)?;
         *items = next;
         Ok(())
@@ -358,17 +367,18 @@ impl AutomationManager {
         }
         let mut items = self.items.lock().unwrap();
         let mut next = items.clone();
-        let current = next
+        let item = next
             .iter_mut()
-            .find(|a| a.id == id)
-            .and_then(|a| a.recent_runs.iter_mut().find(|r| r.id == run_id))
-            .context("执行不存在")?;
+            .find(|a| a.id == id).context("执行不存在")?;
+        let current = item.recent_runs.iter_mut().find(|r| r.id == run_id).context("执行不存在")?;
         if current.stage.as_deref() != Some("unconfirmed") {
             anyhow::bail!("状态已变化，请刷新后重新核对");
         }
         current.stage = Some("acknowledged".into());
         current.detail = "用户已核对原会话；实际结果仍未知，未计为成功，也未重发消息".into();
         current.updated_at = now_millis();
+        let change = current.watch_change.clone();
+        WatchState::consume(item, change.as_deref());
         self.persist(&next)?;
         *items = next;
         Ok(())

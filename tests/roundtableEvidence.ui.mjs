@@ -44,12 +44,12 @@ try {
   assert.equal(await panel.getByRole("button", { name: /支持导出表头/ }).getAttribute("aria-pressed"), "true");
   assert.match(await draft.inputValue(), /src\/export.ts:42/);
 
-  await page.getByRole("button", { name: "隐藏圆桌" }).click();
+  await page.getByRole("button", { name: "隐藏聊天" }).click();
   await page.evaluate(() => window.dispatchEvent(new Event("crewvela-roundtable-history")));
   const before = await page.evaluate(() => window.roundtableFixture.calls.length);
   await page.waitForTimeout(1000);
   assert.equal(await page.evaluate(() => window.roundtableFixture.calls.length), before);
-  await page.getByRole("button", { name: "显示圆桌" }).click();
+  await page.getByRole("button", { name: "显示聊天" }).click();
   await page.getByRole("button", { name: "关闭改动面板" }).click();
   assert.equal(await panel.count(), 0);
 

@@ -39,7 +39,7 @@ try {
     const report = page.locator("#agent-diagnostic-report pre");
     await report.waitFor();
     const redacted = await report.textContent();
-    assert.match(redacted, /Claude Code · 圆桌聊天 · CLI 已拒绝/);
+    assert.match(redacted, /Claude Code · Agent 聊天 · CLI 已拒绝/);
     assert.match(redacted, /Codex · 独立终端 · CLI 异常退出/);
     assert.doesNotMatch(redacted, /secret|C:\/private|claude\.exe/);
     const copy = page.getByRole("button", { name: "复制脱敏报告" });
@@ -55,7 +55,7 @@ try {
       window.fixtureDiagnostics.failInventory = true;
     });
     await page.getByRole("button", { name: "刷新", exact: true }).click();
-    await page.getByText("暂时无法读取圆桌聊天诊断，已显示独立终端结果。", { exact: true }).waitFor();
+    await page.getByText("暂时无法读取聊天诊断，已显示独立终端结果。", { exact: true }).waitFor();
     await page.getByText("无法读取 CLI 状态。", { exact: true }).waitFor();
     assert.match(await report.textContent(), /CLI 异常退出/);
     assert.doesNotMatch(await report.textContent(), /secret|C:\/private/);

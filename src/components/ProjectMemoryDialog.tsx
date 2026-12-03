@@ -97,7 +97,7 @@ export function ProjectMemoryDialog({ target, initialDraft, onClose, onSaved, on
         });
       }} />{t("启用记忆")}
     </label>
-      <p className="project-memory-source">{t("启用后，圆桌会自动保存明确的长期约定，并在相关消息中最多带入两条。")}</p>
+      <p className="project-memory-source">{t("启用后，CrewVela 会自动保存明确的长期约定，并在相关消息中最多带入两条。")}</p>
     </>}
     {status && !enabled && <p>{t("记忆已关闭。已保存的内容会保留。")}</p>}
     {error && <p className="project-management-error" role="alert">{error}</p>}

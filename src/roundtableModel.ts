@@ -79,6 +79,33 @@ export interface RoundtableSummary {
   worktree?: { cwd: string; branch: string; baseRef: string; baseCommit: string };
 }
 
+export interface RoundtableMessageLocation {
+  threadId: string;
+  roundId: string;
+  stepId?: string | null;
+}
+
+export interface RoundtableSearchHit extends Omit<RoundtableMessageLocation, "threadId"> {
+  thread: RoundtableSummary;
+  snippet: string;
+}
+
+export interface RoundtableMessageSource {
+  thread: RoundtableSummary;
+  request: string;
+  reply: string | null;
+  agent: RoundtableAgent | null;
+}
+
+export interface RoundtableSkillDraft {
+  name: string;
+  description: string;
+  body: string;
+}
+
+export const SKILL_DRAFT_AGENTS = ["codex", "claude_code", "pi"] as const;
+export type SkillDraftAgent = typeof SKILL_DRAFT_AGENTS[number];
+
 export interface RoundtableWorktreeOptions {
   branch: string | null;
   hasHead: boolean;
@@ -153,6 +180,7 @@ export interface RoundtableRound {
 
 export interface RoundtableThread extends RoundtableSummary {
   rounds: RoundtableRound[];
+  forkedRoundCount?: number;
   pendingMessages?: RoundtablePendingMessage[];
   queuePaused?: boolean;
   queuePauseReason?: string | null;
@@ -225,7 +253,12 @@ export interface RoundtableClient {
   decideApproval?: (threadId: string, roundId: string, stepId: string, requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   list(directory?: string, includeArchived?: boolean): Promise<RoundtableSummary[]>;
   thread(threadId: string): Promise<RoundtableThread>;
+  searchMessages?(directory: string, query: string): Promise<RoundtableSearchHit[]>;
+  messageSource?(location: RoundtableMessageLocation): Promise<RoundtableMessageSource>;
+  generateSkillDraft?(location: RoundtableMessageLocation, generator: SkillDraftAgent): Promise<RoundtableSkillDraft>;
+  saveSkillDraft?(location: RoundtableMessageLocation, draft: RoundtableSkillDraft): Promise<unknown>;
   createRelated?(origin: RoundtableOrigin, primary: RoundtableAgent): Promise<RoundtableThread>;
+  forkChat?(location: RoundtableMessageLocation & { stepId: string }): Promise<RoundtableThread>;
   requestThread(requestId: string, directory: string): Promise<RoundtableThread | null>;
   send(request: RoundtableRequest): Promise<RoundtableThread>;
   startGoal?(request: RoundtableRequest, goal: RoundtableGoalInput): Promise<RoundtableThread>;

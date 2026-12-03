@@ -207,6 +207,7 @@ export interface SessionWorktree {
 export type AutomationTrigger =
   | { kind: "once"; at: number }
   | { kind: "interval"; minutes: number }
+  | { kind: "on_file_change"; minutes: number; watch: { path: string; field?: { key: string; expected: string } } }
   | { kind: "daily"; hour: number; minute: number }
   | { kind: "weekly"; weekdays: number[]; hour: number; minute: number }
   | { kind: "cron"; expr: string }

@@ -13,6 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 mod execution;
+mod file_watch;
+pub use file_watch::FileWatch;
+use file_watch::WatchState;
 #[cfg(test)]
 mod execution_tests;
 #[cfg(test)]
@@ -21,7 +24,7 @@ mod edit_tests;
 pub const MAX_RECENT_RUNS: usize = 20;
 pub const MAX_BODY_CHARS: usize = 32_000;
 const DEFAULT_MAX_CONSECUTIVE_FAILURES: u32 = 3;
-const AUTOMATION_FILE_VERSION: u32 = 4;
+const AUTOMATION_FILE_VERSION: u32 = 5;
 
 pub fn now_millis() -> u64 {
     SystemTime::now()
@@ -55,6 +58,8 @@ pub struct Automation {
     pub overlap_policy: OverlapPolicy,
     #[serde(default)]
     pub active_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watch_state: Option<WatchState>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +69,8 @@ pub enum AutomationTrigger {
     Once { at: u64 },
     /// 每隔 N 分钟；错过不补跑，触发后从当前时刻推进下一次。
     Interval { minutes: u32 },
+    /// Poll a local file on an interval, dispatching only after a matching change.
+    OnFileChange { minutes: u32, watch: FileWatch },
     /// 每天本地时间 HH:MM。
     Daily { hour: u32, minute: u32 },
     /// 每周：weekdays 用 ISO 1=周一..7=周日，可多天（[1,2,3,4,5] 即工作日）。
@@ -141,6 +148,8 @@ pub struct AutomationRun {
     pub at: u64,
     pub ok: bool,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watch_change: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -162,7 +171,7 @@ pub fn is_active_stage(stage: &str) -> bool {
 fn new_run(now: u64, origin: &str, retry_of: Option<String>) -> AutomationRun {
     AutomationRun { id: uuid::Uuid::new_v4().to_string(), origin: origin.into(), retry_of,
         targets: Vec::new(), updated_at: now, stage: Some("dispatching".into()), at: now, ok: true,
-        detail: "执行已登记，正在准备派发".into() }
+        detail: "执行已登记，正在准备派发".into(), watch_change: None }
 }
 
 fn trim_history(item: &mut Automation) {
@@ -409,7 +418,7 @@ pub fn cron_next_runs(expr: &str, after_ms: u64, count: usize) -> Result<Vec<u64
 fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
     match trigger {
         AutomationTrigger::Once { at } => Some(*at),
-        AutomationTrigger::Interval { minutes } => Some(now + u64::from(*minutes) * 60_000),
+        AutomationTrigger::Interval { minutes } | AutomationTrigger::OnFileChange { minutes, .. } => Some(now + u64::from(*minutes) * 60_000),
         AutomationTrigger::Daily { hour, minute } => next_daily_after(*hour, *minute, now),
         AutomationTrigger::Weekly {
             weekdays,
@@ -435,7 +444,7 @@ fn advance_after_run(
     match trigger {
         AutomationTrigger::Once { .. }
         | AutomationTrigger::OnSessionEvent { .. } | AutomationTrigger::OnSessionEventFiltered { .. } => None,
-        AutomationTrigger::Interval { minutes } => Some(now + u64::from(*minutes) * 60_000),
+        AutomationTrigger::Interval { minutes } | AutomationTrigger::OnFileChange { minutes, .. } => Some(now + u64::from(*minutes) * 60_000),
         AutomationTrigger::Daily { hour, minute } => next_daily_after(*hour, *minute, now),
         AutomationTrigger::Weekly {
             weekdays,
@@ -474,6 +483,16 @@ fn append_skipped_with_reason(item: &mut Automation, now: u64, reason: &str) {
     run.detail = reason.into();
     item.recent_runs.push(run);
     trim_history(item);
+}
+
+fn is_due(item: &Automation, now: u64) -> bool {
+    item.enabled && item.next_run_at.is_some_and(|at| at <= now)
+        && item.max_runs.is_none_or(|max| item.run_count < max)
+}
+
+fn watch_busy(item: &Automation, busy: &std::collections::HashSet<String>) -> bool {
+    busy.contains(&item.id) || item.recent_runs.iter()
+        .any(|run| is_active_stage(run.stage.as_deref().unwrap_or("unconfirmed")))
 }
 
 impl AutomationManager {
@@ -598,6 +617,10 @@ impl AutomationManager {
             AutomationTrigger::Interval { minutes } if !(1..=1440).contains(minutes) => {
                 return Err(anyhow!("间隔分钟数必须在 1-1440 之间"));
             }
+            AutomationTrigger::OnFileChange { minutes, watch } => {
+                anyhow::ensure!((1..=1440).contains(minutes), "间隔分钟数必须在 1-1440 之间");
+                watch.validate()?;
+            }
             AutomationTrigger::Daily { hour, minute } => validate_clock(*hour, *minute)?,
             AutomationTrigger::Weekly {
                 weekdays,
@@ -647,8 +670,11 @@ impl AutomationManager {
         if body.trim().is_empty() {
             return Err(anyhow!("自动化的 Prompt/消息内容不能为空"));
         }
-        if body.chars().count() > MAX_BODY_CHARS {
-            return Err(anyhow!("内容不能超过 {MAX_BODY_CHARS} 个字符"));
+        let max_body = MAX_BODY_CHARS - if matches!(input.trigger, AutomationTrigger::OnFileChange { .. }) {
+            file_watch::CONTEXT_CHARS
+        } else { 0 };
+        if body.chars().count() > max_body {
+            return Err(anyhow!("内容不能超过 {max_body} 个字符"));
         }
         if input.max_runs.is_some_and(|max| max == 0) {
             return Err(anyhow!("最大触发次数至少为 1"));
@@ -684,6 +710,7 @@ impl AutomationManager {
             recent_runs: Vec::new(),
             overlap_policy: input.overlap_policy,
             active_session_ids: Vec::new(),
+            watch_state: None,
 
         };
         let mut updated = items.clone();
@@ -707,6 +734,11 @@ impl AutomationManager {
         let reschedule = trigger_changed || item.max_runs != input.max_runs;
         item.name = input.name.trim().into();
 
+        let same_watch = match (&item.trigger, &input.trigger) {
+            (AutomationTrigger::OnFileChange { watch: old, .. }, AutomationTrigger::OnFileChange { watch: new, .. }) => old == new,
+            _ => false,
+        };
+        if !same_watch { item.watch_state = None; }
         item.trigger = input.trigger;
         item.action = input.action;
         item.max_runs = input.max_runs;
@@ -778,16 +810,45 @@ impl AutomationManager {
         self.collect_due_with_busy(now, &std::collections::HashSet::new())
     }
     pub fn collect_due_with_busy(&self, now: u64, busy: &std::collections::HashSet<String>) -> Result<Vec<(String, String, AutomationAction)>> {
+        // Probe files outside the state lock. A concurrent tick or edit can invalidate
+        // a sample. Recheck the schedule and source when applying it under the lock.
+        let monitors: Vec<_> = self.items.lock().unwrap().iter().filter_map(|item| {
+            let AutomationTrigger::OnFileChange { watch, .. } = &item.trigger else { return None };
+            (is_due(item, now) && !watch_busy(item, busy)
+                && item.watch_state.as_ref().is_none_or(|state| state.pending.is_none()))
+                .then(|| (item.id.clone(), item.next_run_at, watch.clone()))
+        }).collect();
+        let mut observations: std::collections::HashMap<_, _> = monitors.into_iter().map(|(id, next, watch)| {
+            let result = watch.read();
+            (id, (next, watch, result))
+        }).collect();
         let mut due = Vec::new();
         let mut items = self.items.lock().unwrap();
         let mut snapshot = items.clone();
         let mut changed = false;
         for item in snapshot.iter_mut() {
-            if !item.enabled
-                || !item.next_run_at.is_some_and(|at| at <= now)
-                || item.max_runs.is_some_and(|max| item.run_count >= max)
-            {
-                continue;
+            if !is_due(item, now) { continue; }
+            if let AutomationTrigger::OnFileChange { watch, .. } = &item.trigger {
+                if watch_busy(item, busy) {
+                    item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
+                    append_skipped(item, now);
+                    changed = true;
+                    continue;
+                }
+                if item.watch_state.as_ref().is_none_or(|state| state.pending.is_none()) {
+                    let Some((next, source, result)) = observations.remove(&item.id) else { continue };
+                    if next != item.next_run_at || source != *watch { continue; }
+                    let reason = match result {
+                        Ok(value) => item.watch_state.get_or_insert_with(WatchState::default).record(watch, value).map(str::to_owned),
+                        Err(error) => Some(format!("监控检查失败，本轮未启动 Agent（{error}）")),
+                    };
+                    if let Some(reason) = reason {
+                        item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
+                        append_skipped_with_reason(item, now, &reason);
+                        changed = true;
+                        continue;
+                    }
+                }
             }
             changed = true;
             if item.recent_runs.iter().filter(|r| is_active_stage(r.stage.as_deref().unwrap_or("unconfirmed"))).count() >= MAX_RECENT_RUNS || (item.overlap_policy == OverlapPolicy::Skip && (busy.contains(&item.id) || self.dispatching.lock().unwrap().contains(&item.id))) {
@@ -798,8 +859,14 @@ impl AutomationManager {
             item.run_count += 1;
             item.last_run_at = Some(now);
             item.next_run_at = advance_after_run(&item.trigger, now, item.run_count, item.max_runs);
-            let run = new_run(now, "schedule", None);
-            due.push((item.id.clone(), run.id.clone(), item.action.clone()));
+            let change = item.watch_state.as_ref().and_then(|state| state.pending.as_ref());
+            let retry_of = change.and_then(|change| item.recent_runs.iter().rev().find(|run|
+                run.stage.as_deref() == Some("failed") && run.watch_change.as_ref() == Some(&change.id)
+            )).map(|run| run.id.clone());
+            let mut run = new_run(now, if retry_of.is_some() { "retry" } else { "schedule" }, retry_of);
+            run.watch_change = change.map(|change| change.id.clone());
+            let action = change.map_or_else(|| item.action.clone(), |change| change.apply(&item.action));
+            due.push((item.id.clone(), run.id.clone(), action));
             item.recent_runs.push(run); trim_history(item);
         }
         if changed {

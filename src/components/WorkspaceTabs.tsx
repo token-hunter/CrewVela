@@ -81,7 +81,7 @@ export function WorkspaceTabs({
       aria-label={t("工作区页签")}
       data-tauri-drag-region
     >
-      {roundtable && <span className="roundtable-wordmark" data-tauri-drag-region><strong>CrewVela</strong><span>{t("圆桌对话")}</span></span>}
+      {roundtable && <span className="roundtable-wordmark" data-tauri-drag-region><strong>CrewVela</strong><span>{t("聊天")}</span></span>}
       {sidebarCollapsed && <CollapsedAppTools view={viewMenu} onSettings={onOpenSettings} />}
       {sidebarCollapsed && (
         <button

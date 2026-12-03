@@ -337,6 +337,155 @@ fn await_round(manager: &RoundtableManager, id: &str) -> Thread {
 }
 
 #[test]
+fn scoped_message_search_reads_existing_and_archived_messages() {
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::open(&fixture.db()).unwrap();
+    let project = fixture.work.to_string_lossy().into_owned();
+    let mut stored = StoredThread::new(project.clone(), Agent::Codex, "导出故障诊断");
+    let mut step = Step::pending(Agent::Codex, Role::Reply);
+    step.status = Status::Completed;
+    step.text = Some(format!("{}关闭 CSV 句柄后再重试", "已核对。".repeat(20)));
+    let location = MessageLocation {
+        thread_id: stored.data.summary.id.clone(),
+        round_id: new_id(),
+        step_id: Some(step.id.clone()),
+    };
+    stored.data.rounds.push(Round {
+        id: location.round_id.clone(), request_id: new_id(), text: "处理导出句柄异常".into(),
+        primary: Agent::Codex, mode: Mode::Reply, status: Status::Completed, created_at: now(),
+        steps: vec![step], test_command: None, handoff: None, retry_of: None,
+        per_agent: BTreeMap::new(), project_memory: Vec::new(), goal: None,
+    });
+    save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
+    drop(manager);
+    let manager = RoundtableManager::open(&fixture.db()).unwrap();
+    let hits = manager.search_messages(&project, "句柄").unwrap();
+    let hits = serde_json::to_value(hits).unwrap();
+    let hits = hits.as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["roundId"], location.round_id);
+    assert!(hits[0]["stepId"].is_null());
+    assert_eq!(hits[1]["stepId"], location.step_id.as_deref().unwrap());
+    assert!(hits[1]["snippet"].as_str().unwrap().contains("句柄"));
+    assert_eq!(manager.search_messages(&project, "csv").unwrap().len(), 1);
+    assert!(manager.search_messages(&project, "句%柄").unwrap().is_empty());
+    assert!(manager.search_messages(&fixture.root.to_string_lossy(), "句柄").unwrap().is_empty());
+    manager.manage_thread(&location.thread_id, ThreadAction::Archive).unwrap();
+    assert!(manager.thread(&location.thread_id).is_err());
+    let results = serde_json::to_value(manager.search_messages(&project, "csv").unwrap()).unwrap();
+    assert!(results[0]["thread"]["archivedAt"].is_i64());
+    let source = manager.message_source(&location).unwrap();
+    assert_eq!(source.agent, Some(Agent::Codex));
+    assert!(source.reply.unwrap().ends_with("CSV 句柄后再重试"));
+    assert!(manager.skill_draft_source_ref(&location).unwrap().starts_with("roundtable:"));
+    manager.manage_thread(&location.thread_id, ThreadAction::Delete).unwrap();
+    assert!(manager.search_messages(&project, "csv").unwrap().is_empty());
+    assert!(manager.message_source(&location).is_err());
+}
+
+#[test]
+#[ignore = "requires an installed, logged-in Agent and sends one synthetic request"]
+fn skill_draft_live_roundtrip() {
+    let generator = match std::env::var("CREWVELA_SKILL_DRAFT_TEST_GENERATOR").as_deref() {
+        Ok("claude_code") => Agent::ClaudeCode,
+        Ok("pi") => Agent::Pi,
+        _ => Agent::Codex,
+    };
+    let fixture = Fixture::new(false);
+    let manager = RoundtableManager::open(&fixture.db()).unwrap();
+    let mut stored = StoredThread::new(fixture.work.to_string_lossy().into_owned(), Agent::Codex, "校验 CSV 导出");
+    let mut step = Step::pending(Agent::Codex, Role::Reply);
+    step.status = Status::Completed;
+    step.text = Some("已运行 npm test，退出码为 0。导出后先检查第一行是 name,total，再检查第二行字段数为 2。修改导出模板后重复这两项核对。".into());
+    let location = MessageLocation {
+        thread_id: stored.data.summary.id.clone(), round_id: new_id(), step_id: Some(step.id.clone()),
+    };
+    stored.data.rounds.push(Round {
+        id: location.round_id.clone(), request_id: new_id(), text: "验证 CSV 导出的列顺序。".into(),
+        primary: Agent::Codex, mode: Mode::Reply, status: Status::Completed, created_at: now(),
+        steps: vec![step], test_command: None, handoff: None, retry_of: None,
+        per_agent: BTreeMap::new(), project_memory: Vec::new(), goal: None,
+    });
+    save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
+    let draft = manager.generate_skill_draft(&location, generator).unwrap();
+    assert!(draft.body.contains("name,total") && draft.body.contains("npm test"));
+    let center = crate::skill_center::SkillCenter::open_at(fixture.root.join("skill-center")).unwrap();
+    let asset = center.save_chat_draft(draft, manager.skill_draft_source_ref(&location).unwrap()).unwrap();
+    assert_eq!(asset.source_type, "roundtable");
+    assert!(center.preview(&asset.id).unwrap().skill_md.contains("name,total"));
+}
+
+#[test]
+fn fork_chat_copies_the_visible_prefix_and_starts_a_fresh_native_session() {
+    let fixture = Fixture::new(false);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let manager = RoundtableManager::with_runner(
+        &fixture.db(),
+        Arc::new(move |kind, _, prompt, resume, _, _| {
+            observed.lock().unwrap().push((prompt.to_owned(), resume.map(str::to_owned)));
+            let (text, native) = if kind == AgentRuntimeKind::ClaudeCode {
+                ("分支点之后的同轮回复", NATIVE_CLAUDE)
+            } else {
+                ("已经确认表头", NATIVE_CODEX)
+            };
+            Ok(output(text, native))
+        }),
+    ).unwrap();
+    let mut first = fixture.request("fork-original", Agent::Codex, "继承这条问题");
+    first.recipients = vec![Agent::Codex, Agent::ClaudeCode];
+    let source_id = manager.send(first, fixture.sessions()).unwrap().summary.id;
+    let first = await_round(&manager, &source_id);
+    let round = &first.rounds[0];
+    let step = &round.steps[0];
+    assert_eq!(step.agent, Agent::Codex);
+    let mut later = fixture.request("fork-later", Agent::Codex, "分支点之后的提问");
+    later.thread_id = Some(source_id.clone());
+    manager.send(later, fixture.sessions()).unwrap();
+    let source = await_round(&manager, &source_id);
+    {
+        let inner = manager.lock().unwrap();
+        let mut stored = read_thread(&inner.connection, &source_id).unwrap();
+        stored.data.rounds[0].steps[0].has_changes = true;
+        save_thread(&inner.connection, &stored).unwrap();
+        inner.connection.execute(
+            "INSERT INTO roundtable_changes(thread_id, round_id, step_id, document) VALUES (?1, ?2, ?3, ?4)",
+            params![source_id, round.id, step.id, r#"{"files":[],"checks":[],"limited":true}"#],
+        ).unwrap();
+    }
+    let make = |step_id: &str| ForkChat { thread_id: source_id.clone(), round_id: round.id.clone(), step_id: step_id.into() };
+    assert!(manager.fork_chat(make("missing")).is_err());
+    let fork = manager.fork_chat(make(&step.id)).unwrap();
+    let id = &fork.summary.id;
+    assert_ne!(*id, source_id);
+    assert!(fork.summary.title.starts_with("分支 · "));
+    assert_eq!(fork.summary.directory, source.summary.directory);
+    assert_eq!(fork.summary.primary, Agent::Codex);
+    assert!(fork.summary.origin.is_none());
+    assert!(fork.pending_messages.is_empty());
+    assert_eq!(fork.forked_round_count, 1);
+    assert_eq!(fork.rounds.len(), 1);
+    assert_eq!(fork.rounds[0].steps.len(), 1);
+    let snapshot = &fork.rounds[0];
+    assert_ne!(snapshot.id, round.id);
+    assert_ne!(snapshot.steps[0].id, step.id);
+    assert_eq!(snapshot.steps[0].text.as_deref(), Some("已经确认表头"));
+    assert!(manager.diff(id, &snapshot.id, &snapshot.steps[0].id).unwrap().unwrap().changes.limited);
+    assert!(manager.retry(id, &snapshot.id, "fork-retry-history", None, fixture.sessions()).unwrap_err().to_string().contains("历史轮次"));
+    let mut followup = fixture.request("fork-followup", Agent::Codex, "在分支里继续");
+    followup.thread_id = Some(id.clone());
+    manager.send(followup, fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, id).rounds.len(), 2);
+    assert_eq!(manager.thread(&source_id).unwrap().rounds[0].steps.len(), 2);
+    assert_eq!(manager.thread(&source_id).unwrap().rounds[1].text, "分支点之后的提问");
+    let calls = calls.lock().unwrap();
+    let (prompt, resume) = calls.last().unwrap();
+    assert_eq!(*resume, None);
+    assert!(prompt.contains("继承这条问题") && prompt.contains("已经确认表头") && prompt.ends_with("在分支里继续"));
+    assert!(!prompt.contains("分支点之后"));
+}
+
+#[test]
 fn related_chat_inherits_only_its_source_and_uses_an_independent_session_for_each_agent() {
     let fixture = Fixture::new(false);
     let events = Arc::new(Mutex::new(Vec::new()));

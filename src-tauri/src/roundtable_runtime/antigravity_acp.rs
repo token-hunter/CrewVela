@@ -2,6 +2,7 @@ use super::rpc::{self, Rpc};
 use super::*;
 use progress::ToolStatus;
 use permission::ChatPermission;
+use crate::roundtable_mcp::{Agent as McpAgent, Snapshot as McpSnapshot};
 
 pub(super) fn run(
     mut command: Command,
@@ -26,7 +27,9 @@ pub(super) fn run(
     command.arg("acp");
     if sandbox { command.arg("--sandbox"); }
     else { command.arg("--dangerously-skip-permissions"); }
+    let mcp = if mode == TurnMode::Development { McpSnapshot::load(McpAgent::Antigravity) } else { McpSnapshot::default() };
     let Some(mut client) = rpc::begin(command, cwd, true, cancelled)? else {
+        mcp.unavailable(McpAgent::Antigravity);
         return Ok(None);
     };
     let result = turn(
@@ -38,8 +41,9 @@ pub(super) fn run(
         cancelled,
         selection,
         live,
+        &mcp,
     );
-    if live.permission.is_some() { client.finish_explicit(result) } else { client.finish(result) }
+    if live.permission.is_some() || mcp.active() { client.finish_explicit(result) } else { client.finish(result) }
 }
 
 fn turn(
@@ -51,6 +55,7 @@ fn turn(
     cancelled: &AtomicBool,
     selection: &Selection,
     live: &LiveTurn,
+    mcp: &McpSnapshot,
 ) -> Result<TurnOutput> {
     let init = client.request(
         "initialize",
@@ -61,11 +66,12 @@ fn turn(
         cancelled,
     )?;
     ensure!(init["protocolVersion"] == 1, "Antigravity ACP 版本不兼容");
-    let mut params = json!({"cwd":runtime::external_command_path(cwd),"mcpServers":[]});
-    let mut session = if let Some(id) = prior {
-        let capabilities = &init["agentCapabilities"];
+    let capabilities = &init["agentCapabilities"];
+    let servers = mcp.acp_servers(McpAgent::Antigravity, capabilities);
+    let mut params = json!({"cwd":runtime::external_command_path(cwd),"mcpServers":&servers});
+    let method = if let Some(id) = prior {
         params["sessionId"] = json!(id);
-        let method = if capabilities["sessionCapabilities"]["resume"].is_object() {
+        if capabilities["sessionCapabilities"]["resume"].is_object() {
             "session/resume"
         } else {
             ensure!(
@@ -73,11 +79,11 @@ fn turn(
                 "Antigravity 未公布原会话恢复能力"
             );
             "session/load"
-        };
-        client.request(method, params, cancelled)?
-    } else {
-        client.request("session/new", params, cancelled)?
-    };
+        }
+    } else { "session/new" };
+    let session = client.request(method, params, cancelled);
+    mcp.report_acp(McpAgent::Antigravity, &servers, session.is_ok());
+    let mut session = session?;
     let id = if let Some(old) = prior {
         ensure!(
             session["sessionId"].is_null() || session["sessionId"].as_str() == Some(old),

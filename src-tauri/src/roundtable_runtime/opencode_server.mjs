@@ -4,8 +4,37 @@ import { mkdir, realpath } from "node:fs/promises";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 const request = () => ({ signal: AbortSignal.timeout(6_000) });
+const permissionKey = "crewvelaOriginalPermissions";
+const restrictedActions = ["edit", "shell", "subagent"].map(action => ({ action, resource: "*", effect: "deny" }));
+
+async function applyPermissions(client, session, permission) {
+  const restrict = permission === "opencode_restrict_changes";
+  const saved = session.metadata?.[permissionKey];
+  if (!restrict && saved == null) return;
+
+  // Keep the original native rules alongside the preset so a stopped worker
+  // can restore them on the next turn that uses the default.
+  const current = session.permissions ?? [];
+  if (saved != null && (!Array.isArray(saved) || !isDeepStrictEqual(current, [...saved, ...restrictedActions]))) {
+    fail("OpenCode 会话权限已在其他地方修改，请检查原生会话设置");
+  }
+  if (restrict && saved != null) return;
+  const original = saved ?? current;
+  const rules = restrict ? [...original, ...restrictedActions] : original;
+  try {
+    await client.session.update({
+      sessionID: session.id, permissions: rules,
+      metadata: { ...session.metadata, [permissionKey]: restrict ? original : null },
+    }, request());
+    const updated = await client.session.get({ sessionID: session.id }, request());
+    if (isDeepStrictEqual(updated.permissions ?? [], rules) &&
+        isDeepStrictEqual(updated.metadata?.[permissionKey] ?? null, restrict ? original : null)) return;
+  } catch { /* Do not submit a turn whose permissions could not be verified. */ }
+  fail("无法应用 OpenCode 会话权限，请检查聊天运行时版本");
+}
 
 async function startServer(config, sdk) {
   const secret = randomBytes(32).toString("hex");
@@ -45,7 +74,7 @@ async function startServer(config, sdk) {
       fetch: (url, options) => fetch(url, { ...options, redirect: "error" }),
     });
     const info = await client.server.info(request());
-    if (!/^2\./.test(info.version)) fail("圆桌要求 OpenCode 2.x Server API");
+    if (!/^2\./.test(info.version)) fail("OpenCode 聊天需要 2.x Server API");
     return { child, client };
   } catch (error) {
     child.kill();
@@ -161,6 +190,43 @@ function usage(messages) {
   return { ...total, model: model?.id };
 }
 
+async function attachMcp(client, location, servers) {
+  const entries = Object.entries(servers ?? {});
+  if (!entries.length) return;
+  const report = (key, state) => send({ type: "mcp_status", key, state });
+  if (typeof client.mcp?.list !== "function" || typeof client.experimental?.mcp?.add !== "function") {
+    for (const [key] of entries) report(key, "unavailable");
+    return;
+  }
+  let original;
+  try { original = (await client.mcp.list({ location }, request())).data; }
+  catch {
+    for (const [key] of entries) report(key, "unavailable");
+    return;
+  }
+  const names = new Set(original.map(server => server.name.toLowerCase()));
+  const added = await Promise.all(entries.map(async ([key, config]) => {
+    if (names.has(key.toLowerCase())) { report(key, "conflict"); return null; }
+    try {
+      await client.experimental.mcp.add({ server: key, location, config }, request());
+      return key;
+    } catch { report(key, "failed"); return null; }
+  }));
+  const pending = new Set(added.filter(Boolean));
+  const deadline = Date.now() + 4_000;
+  while (pending.size && Date.now() < deadline) {
+    try {
+      for (const { name, status } of (await client.mcp.list({ location }, request())).data) {
+        if (!pending.has(name) || status.status === "pending") continue;
+        report(name, status.status === "connected" ? "connected" : status.status === "needs_auth" ? "needs_auth" : "failed");
+        pending.delete(name);
+      }
+    } catch { break; }
+    if (pending.size) await sleep(100);
+  }
+  for (const key of pending) report(key, "pending");
+}
+
 async function streamPreview(client, sessionID, signal, onDelta) {
   // These deltas are for the running view. The final reply is read from storage.
   try {
@@ -175,7 +241,7 @@ async function streamPreview(client, sessionID, signal, onDelta) {
 async function turn(client, config) {
   const location = { directory: process.cwd() };
   const available = await models(client);
-  if (!available.length) fail("圆桌 OpenCode 2.x 没有可用模型，请为其独立配置登录 Provider");
+  if (!available.length) fail("OpenCode 2.x 聊天没有可用模型，请为其独立配置登录 Provider");
   const selected = config.model && available.find(model => modelKey(model) === config.model);
   if (config.model && !selected) fail("OpenCode 模型已不可用，请重新选择并检查 Provider 凭据");
   if (config.reasoning && !selected?.variants?.some(variant => variant.id === config.reasoning)) fail("OpenCode 推理变体已不可用");
@@ -189,6 +255,8 @@ async function turn(client, config) {
   if (config.prior && model) await client.session.switchModel({ sessionID, model }, request());
   const active = await client.session.active(request());
   if (active[sessionID]) fail("OpenCode 原生会话仍有执行中的任务");
+  await applyPermissions(client, session, config.permission);
+  await attachMcp(client, location, config.mcpServers);
 
   const events = new AbortController();
   let lastSnapshot = "";

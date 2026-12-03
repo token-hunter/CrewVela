@@ -17,7 +17,7 @@ try {
             $controls = $window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
             $names = @($controls | ForEach-Object { $_.Current.Name })
             $text = $names -join ' '
-            if ($text.Contains('圆桌对话') -and $text.Contains('主 Agent') -and $text.Contains('回复成员') -and $text.Contains('模型与推理')) {
+            if ($text.Contains('聊天') -and $text.Contains('主 Agent') -and $text.Contains('回复成员') -and $text.Contains('模型与推理')) {
                 $modelMenu = $controls | Where-Object { $_.Current.Name -eq '模型与推理' } | Select-Object -First 1
                 if (-not $modelMenu) { throw 'The model and reasoning menu is missing.' }
                 $menuPattern = $null

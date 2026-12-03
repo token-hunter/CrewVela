@@ -112,6 +112,12 @@ fn answer_without_tools_with_options(
     result
 }
 
+pub(crate) fn draft_text(
+    runtime: crate::runtime::AgentRuntimeKind, instructions: &str, prompt: &str,
+) -> Result<String> {
+    answer_without_tools_with_options(runtime, instructions, prompt, SUMMARY_TIMEOUT, "生成 Skill 草稿", None)
+}
+
 pub(crate) fn summary_command(path: &std::path::Path, runtime: crate::runtime::AgentRuntimeKind) -> Result<Command> {
     if !cfg!(windows) || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")) {
         return Ok(Command::new(path));

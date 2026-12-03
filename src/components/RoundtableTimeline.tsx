@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
-  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, Notepad, PencilSimple, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
+  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DotsThree, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, GitFork, Notepad, PencilSimple, Sparkle, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
 } from "@phosphor-icons/react";
 import type { ReactNode, RefObject } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
@@ -101,6 +101,8 @@ interface Props {
   thread: RoundtableThread;
   evidence?: RoundtableEvidenceSelection;
   busy: boolean;
+  onFork?: (roundId: string, stepId: string) => void;
+  forking?: boolean;
   directory?: string;
   onOpenFile?: RoundtableOpenFile;
   foundRoundId?: string;
@@ -110,8 +112,9 @@ interface Props {
   onDecideApproval?: (roundId: string, stepId: string, requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   onEdit?: (text: string) => void;
   onSaveMemory?: (roundId: string, step: RoundtableStep, excerpt?: string) => void;
+  onGenerateSkill?: (round: RoundtableRound, step: RoundtableStep) => void;
   onOpenMemorySource?: (source: ProjectMemorySource) => Promise<void>;
-  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean) => void;
+  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean, title: string) => void;
   onBringBack?: (text: string) => void;
 }
 
@@ -302,9 +305,45 @@ function ApprovalCard({ request, agent, t, onDecide }: {
   </section>;
 }
 
-function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide, onSaveMemory, onOpenMemorySource, onChild, onBringBack }: {
+function ReplyActionsMenu({ t, onFork, disabled }: { t: RoundtableText; onFork: () => void; disabled?: boolean }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  return <details className="roundtable-reply-menu" ref={menu}
+    onToggle={event => {
+      const details = event.currentTarget;
+      delete details.dataset.openAbove;
+      if (!details.open) return;
+      const transcript = details.closest(".roundtable-transcript")?.getBoundingClientRect();
+      const popup = details.querySelector(".roundtable-reply-menu-popup")?.getBoundingClientRect();
+      if (transcript && popup && popup.bottom > transcript.bottom) details.dataset.openAbove = "true";
+    }}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+    onKeyDown={event => {
+      if (!event.currentTarget.open || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      menu.current?.querySelector("summary")?.focus();
+    }}>
+    <summary className="roundtable-message-action" aria-label={t("更多操作")} title={t("更多操作")}>
+      <DotsThree size={17} weight="bold" aria-hidden="true" />
+    </summary>
+    <div className="roundtable-popup roundtable-reply-menu-popup">
+      <button type="button" disabled={disabled} onClick={() => {
+        if (menu.current) {
+          menu.current.open = false;
+          menu.current.querySelector("summary")?.focus({ preventScroll: true });
+        }
+        onFork();
+      }}><GitFork size={15} aria-hidden="true" />{t("分支到新聊天")}</button>
+    </div>
+  </details>;
+}
+
+function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide, onSaveMemory, onGenerateSkill, onOpenMemorySource, onChild, onBringBack, onFork, forking }: {
   t: RoundtableText;
   step: RoundtableStep;
+  onFork?: () => void;
+  forking?: boolean;
   config?: NonNullable<RoundtableRound["perAgent"]>[RoundtableStep["agent"]];
   collaborate: boolean;
   selected: boolean;
@@ -314,8 +353,9 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   createdAt: number;
   onDecide?: (requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   onSaveMemory?: (excerpt?: string) => void;
+  onGenerateSkill?: () => void;
   onOpenMemorySource?: (source: ProjectMemorySource) => Promise<void>;
-  onChild?: (childId: string, main: boolean) => void;
+  onChild?: (childId: string, main: boolean, title: string) => void;
   onBringBack?: (text: string) => void;
 }) {
   const replyBody = useRef<HTMLDivElement>(null);
@@ -346,16 +386,6 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
           {step.status === "failed" && <WarningCircle size={15} />}
           {partialAnswer ? t("已回答，未能验证") : t(statusText[step.status])}
         </span>}
-        {step.text && <span className="roundtable-message-actions roundtable-reply-actions" role="group" aria-label={t("消息操作")}>
-          <CopyActionButton t={t} text={step.text} />
-          {onBringBack && <button type="button" className="roundtable-message-action" aria-label={t("带回主聊")}
-            title={t("带回主聊")} onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
-            onClick={() => onBringBack(selectedExcerpt() || step.text!)}><ArrowUUpLeft size={14} /></button>}
-          {onSaveMemory && <button type="button" className="roundtable-message-action"
-            onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
-            onClick={() => onSaveMemory(selectedExcerpt())}
-            title={t("保存到记忆")} aria-label={t("保存到记忆")}><BookmarkSimple size={14} aria-hidden="true" /></button>}
-        </span>}
       </div>
       {context && <p className="roundtable-handoff-context">
         <Notepad size={15} />
@@ -366,11 +396,15 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
           : <span>· {t("历史内容已节选")}</span>)}
       </p>}
       <RoundtableProgress t={t} step={step} createdAt={createdAt} />
-      {onChild && !!step.progress?.children?.length && <div className="roundtable-related-links" aria-label={t("子智能体")}>
-        {step.progress.children.map(child => <RelatedOpenButton key={child.id} open={main => onChild(child.id, main)}
-          title={child.description || child.title || t("子智能体")}><UsersThree size={15} />
-          <span>{child.title || t("子智能体")}</span><small>{t(nativeChildStatus[child.status])}</small>
-        </RelatedOpenButton>)}
+      {onChild && !!step.progress?.children?.length && <div className="roundtable-related-links" role="group" aria-label={t("子智能体")}>
+        <span className="roundtable-native-child-label">{t("子智能体")}</span>
+        {step.progress.children.map((child, index) => {
+          const title = child.title || `${t("子智能体")} ${index + 1}`;
+          return <RelatedOpenButton key={child.id} open={main => onChild(child.id, main, title)}
+            title={child.description || title}><UsersThree size={15} aria-hidden="true" />
+            <span>{title}</span><small>{t(nativeChildStatus[child.status])}</small>
+          </RelatedOpenButton>;
+        })}
       </div>}
       {step.status === "running" && request && onDecide && <ApprovalCard key={request.id}
         t={t} request={request} agent={step.agent} onDecide={(allow, answers) => onDecide(request.id, allow, answers)} />}
@@ -399,13 +433,27 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
       {!!step.artifacts?.length && directory && onOpenFile && <ReplyDeliverables t={t} directory={directory} paths={step.artifacts} onOpenFile={onOpenFile} />}
       {step.error && <p className="roundtable-error">{partialAnswer ? t("已有回复，仍有步骤未确认。") : step.error}</p>}
       {step.changesNote && <small className="roundtable-evidence-note">{step.changesNote}</small>}
+      {step.text && <div className="roundtable-message-actions roundtable-reply-actions" role="group" aria-label={t("消息操作")}>
+        <CopyActionButton t={t} text={step.text} />
+        {onBringBack && <button type="button" className="roundtable-message-action" aria-label={t("带回主聊")}
+          title={t("带回主聊")} onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
+          onClick={() => onBringBack(selectedExcerpt() || step.text!)}><ArrowUUpLeft size={14} /></button>}
+        {onSaveMemory && <button type="button" className="roundtable-message-action"
+          onMouseDown={event => { if (selectedExcerpt()) event.preventDefault(); }}
+          onClick={() => onSaveMemory(selectedExcerpt())}
+          title={t("保存到记忆")} aria-label={t("保存到记忆")}><BookmarkSimple size={14} aria-hidden="true" /></button>}
+        {onGenerateSkill && step.status === "completed" && !step.permissionsLimited && <button type="button"
+          className="roundtable-message-action" onClick={onGenerateSkill}
+          title={t("生成 Skill 草稿")} aria-label={t("生成 Skill 草稿")}><Sparkle size={14} aria-hidden="true" /></button>}
+        {onFork && step.status === "completed" && step.text.trim() && <ReplyActionsMenu t={t} onFork={onFork} disabled={forking} />}
+      </div>}
     </div>
   </div>;
 }
 
-function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, foundRoundId, onDecideApproval, onSaveMemory, onOpenMemorySource, onOpenNativeChild, onBringBack }: Props & { round: RoundtableRound }) {
+function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, foundRoundId, onDecideApproval, onSaveMemory, onGenerateSkill, onOpenMemorySource, onOpenNativeChild, onBringBack, onFork, forking }: Props & { round: RoundtableRound; inherited: boolean }) {
   const active = isRoundActive(round.status);
-  const retryable = !round.goal && round.mode === "reply" && ["failed", "cancelled", "interrupted"].includes(round.status)
+  const retryable = !inherited && !round.goal && round.mode === "reply" && ["failed", "cancelled", "interrupted"].includes(round.status)
     && !round.steps.some(step => step.submissionUncertain)
     && !thread.rounds.some(candidate => candidate.retryOf === round.id);
   const canRetry = retryable && !thread.rounds.some(candidate => isRoundActive(candidate.status));
@@ -455,10 +503,12 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
     </span>}
     <div className="roundtable-turn-replies" data-grouped={round.steps.length > 1 || undefined}>
       {round.steps.map(step => <RoundtableReply key={step.id} t={t} step={step} config={round.perAgent?.[step.agent]} collaborate={round.mode === "collaborate"}
-        onChild={onOpenNativeChild ? (childId, main) => onOpenNativeChild({ threadId: thread.id, roundId: round.id, stepId: step.id, childId }, main) : undefined}
+        onChild={onOpenNativeChild ? (childId, main, title) => onOpenNativeChild({ threadId: thread.id, roundId: round.id, stepId: step.id, childId }, main, title) : undefined}
         onBringBack={onBringBack}
         onOpenMemorySource={onOpenMemorySource}
         onSaveMemory={onSaveMemory ? excerpt => onSaveMemory(round.id, step, excerpt) : undefined}
+        onGenerateSkill={onGenerateSkill ? () => onGenerateSkill(round, step) : undefined}
+        onFork={onFork ? () => onFork(round.id, step.id) : undefined} forking={forking}
         createdAt={round.createdAt}
         onDecide={onDecideApproval ? (requestId, allow, answers) => onDecideApproval(round.id, step.id, requestId, allow, answers) : undefined}
         directory={directory} onOpenFile={onOpenFile}
@@ -474,5 +524,6 @@ function RoundtableTurn({ t, thread, round, evidence, busy, onDiff, onStop, onRe
 }
 
 export function RoundtableTimeline(props: Props) {
-  return <>{props.thread.rounds.map(round => <RoundtableTurn key={round.id} {...props} round={round} />)}</>;
+  return <>{props.thread.rounds.map((round, index) =>
+    <RoundtableTurn key={round.id} {...props} round={round} inherited={index < (props.thread.forkedRoundCount ?? 0)} />)}</>;
 }

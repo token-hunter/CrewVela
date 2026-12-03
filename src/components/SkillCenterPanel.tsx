@@ -62,7 +62,7 @@ interface DiscoveredSkill {
 }
 interface SkillPreview { skillId: string; skillMd: string; files: Array<{ path: string; size: number; isScript: boolean }>; }
 
-const SOURCE_LABELS: Record<string, string> = { git: "Git 仓库", local: "本地导入", archive: "压缩包", adopted: "Agent 扫描" };
+const SOURCE_LABELS: Record<string, string> = { git: "Git 仓库", local: "本地导入", archive: "压缩包", adopted: "Agent 扫描", roundtable: "来自聊天" };
 function skillIcon(name: string) {
   if (/browser/i.test(name)) return Browser;
   if (/commit|git/i.test(name)) return GitBranch;
@@ -410,7 +410,7 @@ export function SkillCenterPanel({ projects }: Props) {
               <div className="skill-library-card-copy">
                 <button className="skill-card-title" title={t("查看 {name} 文件与信任状态", { name: asset.name })} onClick={() => void showPreview(asset)}>{asset.name}</button>
                 <p className="skill-card-description" title={asset.description}>{asset.description || t("未提供描述，可打开文件预览查看 SKILL.md。")}</p>
-                <p className="skill-card-metadata"><span title={asset.sourceRef ?? undefined}>{SOURCE_LABELS[asset.sourceType] ?? t("其他来源")}</span><span aria-hidden="true">·</span><span className={`skill-trust-label ${asset.trustState === "trusted" ? "ok" : asset.trustState === "blocked" ? "danger" : "warn"}`}>{asset.trustState === "trusted" ? t("已信任") : asset.trustState === "blocked" ? t("已阻止") : t("待审阅")}</span></p>
+                <p className="skill-card-metadata"><span title={asset.sourceRef ?? undefined}>{t(SOURCE_LABELS[asset.sourceType] ?? "其他来源")}</span><span aria-hidden="true">·</span><span className={`skill-trust-label ${asset.trustState === "trusted" ? "ok" : asset.trustState === "blocked" ? "danger" : "warn"}`}>{asset.trustState === "trusted" ? t("已信任") : asset.trustState === "blocked" ? t("已阻止") : t("待审阅")}</span></p>
                 <div className="skill-card-deployments" aria-label={t("{name} 分发状态", { name: asset.name })}>{selectedRuntimes.length ? selectedRuntimes.map(runtime => {
                   const deployment = deploymentFor(asset.id, runtime.runtime);
                   const status = deployment ? STATUS[deployment.status] ?? STATUS.unverified : null;

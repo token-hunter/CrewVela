@@ -51,7 +51,7 @@ interface Props {
   onOpenAppearanceSettings?: () => void;
 }
 
-const supportedTriggers: readonly AutomationTrigger["kind"][] = ["once", "interval", "daily", "weekly", "cron", "on_session_event", "on_session_event_filtered"];
+const supportedTriggers: readonly AutomationTrigger["kind"][] = ["once", "interval", "on_file_change", "daily", "weekly", "cron", "on_session_event", "on_session_event_filtered"];
 
 const AUTOMATION_STYLE_OPTIONS: ReadonlyArray<{ id: AutomationSettingsStyle; label: string }> = [
   { id: "classic", label: "经典列表" },
@@ -187,6 +187,10 @@ export function AutomationPanel({
   >("daily");
   const [onceAt, setOnceAt] = useState("");
   const [intervalMinutes, setIntervalMinutes] = useState("30");
+  const [watchPath, setWatchPath] = useState("");
+  const [watchMode, setWatchMode] = useState<"content" | "field">("content");
+  const [watchKey, setWatchKey] = useState("");
+  const [watchExpected, setWatchExpected] = useState("");
   const [dailyTime, setDailyTime] = useState("09:00");
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [weeklyTime, setWeeklyTime] = useState("09:00");
@@ -209,6 +213,7 @@ export function AutomationPanel({
   const openCreate = () => {
     setEditing(null); setError(null); setName(""); setTriggerKind("daily"); setOnceAt(""); setIntervalMinutes("30");
     setDailyTime("09:00"); setWeekdays([1, 2, 3, 4, 5]); setWeeklyTime("09:00"); setCronExpr(""); setCronPreview({ state: "idle" });
+    setWatchMode("content"); setWatchPath(""); setWatchKey(""); setWatchExpected("");
     setForm({ runtime: "", mode: "new", source: "local", providerId: "", model: "", cwd: "", prompt: "", sessionId: "" });
     setMaxRuns(""); setMaxFailures("3"); setOverlap("skip"); setEventSource("session"); setEventSourceId(""); setEventRuntime(""); setFormOpen(true);
   };
@@ -221,6 +226,9 @@ export function AutomationPanel({
       setMaxRuns(item.maxRuns?.toString() ?? ""); setMaxFailures(String(item.maxConsecutiveFailures)); setOverlap(item.overlapPolicy ?? "allow");
       setCronExpr(""); setCronPreview({ state: "idle" }); setEventSourceId(""); setEventRuntime(""); setEventSource("session");
       const trigger = item.trigger;
+      const watch = trigger.kind === "on_file_change" ? trigger.watch : undefined;
+      setWatchMode(watch?.field ? "field" : "content");
+      setWatchPath(watch?.path ?? ""); setWatchKey(watch?.field?.key ?? ""); setWatchExpected(watch?.field?.expected ?? "");
       if (trigger.kind === "on_session_event" || trigger.kind === "on_session_event_filtered") {
         setTriggerKind(trigger.event === "completed" ? "on_completed" : "on_failed");
         if (trigger.kind === "on_session_event") setEventSource("any");
@@ -229,7 +237,7 @@ export function AutomationPanel({
       } else {
         setTriggerKind(trigger.kind);
         if (trigger.kind === "once") { const date = new Date(trigger.at); setOnceAt(`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3,"0")}`); }
-        if (trigger.kind === "interval") setIntervalMinutes(String(trigger.minutes));
+        if (trigger.kind === "interval" || trigger.kind === "on_file_change") setIntervalMinutes(String(trigger.minutes));
         if (trigger.kind === "daily") setDailyTime(`${pad(trigger.hour)}:${pad(trigger.minute)}`);
         if (trigger.kind === "weekly") { setWeeklyTime(`${pad(trigger.hour)}:${pad(trigger.minute)}`); setWeekdays([...trigger.weekdays]); }
         if (trigger.kind === "cron") setCronExpr(trigger.expr);
@@ -327,6 +335,12 @@ export function AutomationPanel({
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
       return "间隔分钟数必须在 1-1440 之间";
     }
+    if (triggerKind === "on_file_change") {
+      if (!watchPath.trim()) return "请选择监控文件";
+      const field = watchMode === "field" ? { key: watchKey.trim(), expected: watchExpected.trim() } : undefined;
+      if (field && (!field.key || !field.expected)) return "请填写 JSON 字段和目标值";
+      return { kind: "on_file_change", minutes, watch: { path: watchPath.trim(), ...(field && { field }) } };
+    }
     return { kind: "interval", minutes };
   };
 
@@ -339,6 +353,10 @@ export function AutomationPanel({
   const selectDirectory = async () => {
     try { const path = await openDirectory({ directory: true, multiple: false }); if (typeof path === "string") patchForm({ cwd: path }); }
     catch (reason) { setError(`选择目录失败：${String(reason)}`); }
+  };
+  const selectWatchFile = async () => {
+    try { const path = await openDirectory({ directory: false, multiple: false }); if (typeof path === "string") setWatchPath(path); }
+    catch (reason) { setError(String(reason)); }
   };
 
   const create = async () => {
@@ -360,7 +378,7 @@ export function AutomationPanel({
       action,
       maxRuns: runs,
       maxConsecutiveFailures: failures,
-      overlapPolicy: overlap,
+      overlapPolicy: trigger.kind === "on_file_change" ? "skip" : overlap,
     };
     mutationInFlight.current = true;
     setBusy(true);
@@ -414,6 +432,7 @@ export function AutomationPanel({
   };
 
   const triggerText = (trigger: AutomationTrigger): string => {
+    if (trigger.kind === "on_file_change") return t("每 {minutes} 分钟检查变化", { minutes: trigger.minutes });
     if (trigger.kind === "once") return t("一次性") + " · " + formatDateTime(trigger.at);
     if (trigger.kind === "daily") {
       return t("每天 {time}", { time: pad(trigger.hour) + ":" + pad(trigger.minute) });
@@ -557,11 +576,13 @@ export function AutomationPanel({
                 <label>
                   {t("触发")}
                   <select
+                    aria-label={t("触发")}
                     value={triggerKind}
                     onChange={(event) => setTriggerKind(event.target.value as typeof triggerKind)}
                   >
                     <option value="once">{t("一次性")}</option>
                     <option value="interval">{t("每隔 N 分钟")}</option>
+                    <option value="on_file_change">{t("有变化时才运行")}</option>
                     <option value="daily">{t("每天")}</option>
                     <option value="weekly">{t("每周 / 工作日")}</option>
                     <option value="cron">{t("cron 表达式")}</option>
@@ -585,7 +606,7 @@ export function AutomationPanel({
                     />
                   </label>
                 )}
-                {triggerKind === "interval" && (
+                {(triggerKind === "interval" || triggerKind === "on_file_change") && (
                   <label>
                     {t("间隔（分钟）")}
                     <input
@@ -629,6 +650,25 @@ export function AutomationPanel({
                   </label>
                 )}
               </div>
+              {triggerKind === "on_file_change" && <>
+                <label className="automation-setting-row"><span>{t("监控文件")}</span>
+                  <div className="automation-directory">
+                    <input aria-label={t("监控文件")} placeholder={t("本地文件的完整路径")} maxLength={800} value={watchPath} onChange={event => setWatchPath(event.target.value)} />
+                    <button type="button" aria-label={t("选择监控文件")} onClick={() => void selectWatchFile()}><FolderOpenIcon size={18} /></button>
+                  </div>
+                </label>
+                <label className="automation-setting-row"><span>{t("变化条件")}</span>
+                  <select aria-label={t("变化条件")} value={watchMode} onChange={event => setWatchMode(event.target.value === "field" ? "field" : "content")}>
+                    <option value="content">{t("文件内容改变")}</option>
+                    <option value="field">{t("JSON 字段变为目标值")}</option>
+                  </select>
+                </label>
+                {watchMode === "field" && <div className="automation-form-row">
+                  <label>{t("JSON 字段")}<input placeholder="build.status" maxLength={160} value={watchKey} onChange={event => setWatchKey(event.target.value)} /></label>
+                  <label>{t("目标值")}<input placeholder="failed" maxLength={160} value={watchExpected} onChange={event => setWatchExpected(event.target.value)} /></label>
+                </div>}
+                <p className="hint">{t("首次检查建立基准。执行确认失败时，下次检查重试，受次数和熔断限制。")}</p>
+              </>}
               {triggerKind === "weekly" && (
                 <div className="automation-weekdays" role="group" aria-label={t("选择星期")}>
                   {WEEKDAY_LABELS.map((item) => (
@@ -663,7 +703,7 @@ export function AutomationPanel({
                     {eventSource !== "runtime" && eventSource !== "any" && <label>{t("来源目标")}<select aria-label={t("来源目标")} value={eventSourceId} onChange={e => setEventSourceId(e.target.value)}><option value="">{t("请选择具体来源")}</option>{eventSource === "session" ? sessions.filter(s => !isReadOnlySession(s) && !s.archivedAt && (s.agentRuntimeKind || s.kind === "claude")).map(s => <option key={s.id} value={s.id}>{s.title}</option>) : projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
                     <p>{t("只响应所选来源的状态事件；请避免任务自身的完成事件不断触发下一轮，可在高级设置中限制次数。")}</p>
                   </div>}
-                  <label className="automation-setting-row"><span>{t("上一轮未结束")}</span><select aria-label={t("上一轮未结束")} value={overlap} onChange={e => setOverlap(e.target.value as "skip" | "allow")}><option value="skip">{t("跳过本轮")}</option><option value="allow">{t("允许继续派发")}</option></select><small>{overlap === "skip" ? t("任务或发送队列仍未结束时不重复启动。") : t("可能并行新建会话；复用目标仍按其原生队列执行。")}</small></label>
+                  <label className="automation-setting-row"><span>{t("上一轮未结束")}</span><select aria-label={t("上一轮未结束")} value={triggerKind === "on_file_change" ? "skip" : overlap} disabled={triggerKind === "on_file_change"} onChange={e => setOverlap(e.target.value as "skip" | "allow")}><option value="skip">{t("跳过本轮")}</option><option value="allow">{t("允许继续派发")}</option></select><small>{triggerKind === "on_file_change" || overlap === "skip" ? t("任务或发送队列仍未结束时不重复启动。") : t("可能并行新建会话；复用目标仍按其原生队列执行。")}</small></label>
                   <details className="automation-options"><summary>{t("高级设置（最大次数、连续失败熔断）")}</summary><div className="automation-form-row"><label>{t("最大触发次数（留空不限）")}<input aria-label={t("最大触发次数")} type="number" min={1} value={maxRuns} onChange={e => setMaxRuns(e.target.value)} /></label><label>{t("连续失败熔断")}<input aria-label={t("连续失败熔断")} type="number" min={1} max={10} value={maxFailures} onChange={e => setMaxFailures(e.target.value)} /></label></div></details>
                 </section>
 
@@ -926,7 +966,7 @@ export function AutomationPanel({
           </div>
 
           {formOpen && (
-            <div className={`automation-form-actions${error ? " has-error" : ""}`}>{error && <p className="automation-error" role="alert"><LocalizedErrorText source={error} /></p>}<span className="automation-execution-summary">{AUTOMATION_LABELS[form.runtime as AgentRuntimeKind] ?? t("未选择 Agent")} · {form.mode === "new" ? t("本地配置") : t("沿用目标配置")} · {({ new: t("新建会话"), session: t("指定会话") })[form.mode]} · {triggerKind === "daily" ? t("每天 {time}", { time: dailyTime }) : triggerKind === "interval" ? t("每隔 {minutes} 分钟", { minutes: intervalMinutes }) : triggerKind === "weekly" ? t("每周 {time}", { time: weeklyTime }) : triggerKind === "cron" ? t("cron 触发") : triggerKind === "once" ? t("一次性触发") : t("指定会话事件")} · {overlap === "skip" ? t("未结束则跳过") : t("允许继续派发")}</span>
+            <div className={`automation-form-actions${error ? " has-error" : ""}`}>{error && <p className="automation-error" role="alert"><LocalizedErrorText source={error} /></p>}<span className="automation-execution-summary">{AUTOMATION_LABELS[form.runtime as AgentRuntimeKind] ?? t("未选择 Agent")} · {form.mode === "new" ? t("本地配置") : t("沿用目标配置")} · {({ new: t("新建会话"), session: t("指定会话") })[form.mode]} · {triggerKind === "daily" ? t("每天 {time}", { time: dailyTime }) : triggerKind === "interval" ? t("每隔 {minutes} 分钟", { minutes: intervalMinutes }) : triggerKind === "on_file_change" ? t("每 {minutes} 分钟检查变化", { minutes: intervalMinutes }) : triggerKind === "weekly" ? t("每周 {time}", { time: weeklyTime }) : triggerKind === "cron" ? t("cron 触发") : triggerKind === "once" ? t("一次性触发") : t("指定会话事件")} · {triggerKind === "on_file_change" || overlap === "skip" ? t("未结束则跳过") : t("允许继续派发")}</span>
               <button className="btn" disabled={busy} onClick={() => setFormOpen(false)}>{t("取消")}</button>
               <button className="btn automation-primary" disabled={busy} onClick={() => void create()}>
                 {editing ? t("保存修改") : t("保存自动化")}

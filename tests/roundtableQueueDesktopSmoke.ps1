@@ -21,7 +21,7 @@ writeFileSync(join(root, ".crewvela-test-profile"), "crewvela-isolated-test-v1\n
 
 const summary = {
   id: "native-queue-fixture",
-  title: "圆桌桌面验收记录",
+  title: "聊天桌面验收记录",
   directory,
   primary: "claude_code",
   updatedAt: Date.now(),
@@ -94,7 +94,7 @@ try {
     $search.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $thread = Wait-Control {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
-        $_.Current.Name -like '圆桌桌面验收记录*' -and $_.Current.Name -notlike '*更多操作'
+        $_.Current.Name -like '聊天桌面验收记录*' -and $_.Current.Name -notlike '*更多操作'
     } 'the seeded chat in search results'
     $thread.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $null = Wait-Control { $_.Current.Name -eq '请接手 CSV 导出修复' } 'the saved user message'

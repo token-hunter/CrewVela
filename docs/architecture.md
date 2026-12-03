@@ -1,10 +1,10 @@
 # CrewVela 技术架构
 
-圆桌在同一条产品对话中记录多个本机 CLI 的回复。工作区也可按目录组织独立会话。React 界面通过 Tauri 命令选择运行时、打开 CLI 终端或圆桌对话，Rust 层管理记录、进程和事件。模型请求沿用所选运行时自己的账号和配置。
+聊天功能在同一条对话中记录多个本机 CLI 的回复。工作区也可按目录组织独立会话。React 界面通过 Tauri 命令选择运行时、打开 CLI 终端或聊天，Rust 层管理记录、进程和事件。模型请求沿用所选运行时自己的账号和配置。
 
 | 操作 | 代码入口 |
 | --- | --- |
-| 圆桌会话与执行 | [前端圆桌](../src/components/Roundtable.tsx)、[线程与轮次存储](../src-tauri/src/roundtable.rs)、[CLI 运行器](../src-tauri/src/roundtable_runtime.rs) |
+| 聊天会话与执行 | [聊天界面](../src/components/Roundtable.tsx)、[线程与轮次存储](../src-tauri/src/roundtable.rs)、[CLI 运行器](../src-tauri/src/roundtable_runtime.rs) |
 | 按轮次查看改动 | [差异捕获](../src-tauri/src/chat_turn_changes.rs)、[证据面板](../src/components/RoundtableEvidence.tsx) |
 | 启动、停止和恢复会话 | [Tauri 命令](../src-tauri/src/lib.rs)、[会话记录](../src-tauri/src/sessions.rs) |
 | 在终端与本机 CLI 交互 | [PTY](../src-tauri/src/pty.rs) |

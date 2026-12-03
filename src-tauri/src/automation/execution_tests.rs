@@ -224,6 +224,101 @@ fn automation_completion_requires_fresh_matching_start_and_stop() {
 }
 
 #[test]
+fn file_watch_waits_for_target_and_retries_the_same_change_until_a_completion_receipt() {
+    const MINUTE: u64 = 60_000;
+    let f = Fixture::new();
+    f.manager.set_enabled(&f.id, false, 0).unwrap();
+    let file = f.root.join("build.json");
+    let write = |contents: &str| std::fs::write(&file, contents).unwrap();
+    let id = f.manager.create(NewAutomation {
+        name: "Build failed".into(),
+        trigger: AutomationTrigger::OnFileChange { minutes: 1, watch: FileWatch {
+            path: file.display().to_string(),
+            field: Some(file_watch::FileField { key: "build.status".into(), expected: "failed".into() }),
+        } },
+        action: AutomationAction::Message {
+            session_id: "session-test".into(), project_id: None, agent_id: None, body: "分析失败原因".into(),
+        },
+        max_runs: None, max_consecutive_failures: Some(3), overlap_policy: OverlapPolicy::Allow,
+    }, 0).unwrap().id;
+    write(r#"{"build":{"status":"running"},"elapsed":17}"#);
+    assert!(f.manager.collect_due(MINUTE).unwrap().is_empty());
+    write(r#"{"elapsed":20,"build":{"status":"running"}}"#);
+    assert!(f.manager.collect_due(2 * MINUTE).unwrap().is_empty());
+    write(r#"{"build":{"status":"success"}}"#);
+    assert!(f.manager.collect_due(3 * MINUTE).unwrap().is_empty());
+    write("{");
+    assert!(f.manager.collect_due(4 * MINUTE).unwrap().is_empty());
+    let before = f.manager.list().into_iter().find(|item| item.id == id).unwrap();
+    assert_eq!(before.run_count, 0);
+    assert_eq!(before.consecutive_failures, 0);
+    assert!(before.recent_runs.last().unwrap().detail.contains("监控检查失败"));
+
+    write(r#"{"build":{"status":"failed"},"log":"RAW_FILE_CONTENT"}"#);
+    let first = f.manager.collect_due(5 * MINUTE).unwrap().pop().unwrap();
+    let AutomationAction::Message { body: original_body, .. } = first.2 else { panic!("wrong action") };
+    assert!(original_body.starts_with("分析失败原因\n\n"));
+    assert!(original_body.contains("build.status") && original_body.contains("failed"));
+    assert!(!original_body.contains("RAW_FILE_CONTENT"));
+    assert!(f.manager.collect_due(6 * MINUTE).unwrap().is_empty(), "in-flight change must not dispatch twice");
+    f.manager.finish_dispatch(&id, &first.1, false, "confirmed failure".into(), 6 * MINUTE).unwrap();
+
+    let manager = AutomationManager::open_at(f.root.join("automations.json")).unwrap();
+    let (retry_id, action) = manager.collect_due(7 * MINUTE).unwrap().pop().map(|(_, id, action)| (id, action)).unwrap();
+    let AutomationAction::Message { body, .. } = action else { panic!("wrong action") };
+    assert_eq!(body, original_body);
+    let snapshot = manager.list().into_iter().find(|item| item.id == id).unwrap();
+    assert_eq!(snapshot.recent_runs.last().unwrap().retry_of.as_deref(), Some(first.1.as_str()));
+    let message_id = format!("automation-{retry_id}-message");
+    manager.register_target(&retry_id, AutomationTarget {
+        session_id: f.session.clone(), message_id: message_id.clone(), project_id: None,
+        task_id: None, run_id: None, stage: "queued".into(), detail: "queued".into(),
+    }).unwrap();
+    manager.finish_dispatch(&id, &retry_id, true, "queued".into(), 7 * MINUTE).unwrap();
+    f.sessions.bind_automation_message(&f.session, &message_id, &body);
+    f.hook("UserPromptSubmit", &body, None);
+    f.hook("Stop", &body, None);
+    manager.reconcile(&f.queue, &f.sessions, 7 * MINUTE + 1).unwrap();
+    let after = manager.list().into_iter().find(|item| item.id == id).unwrap();
+    assert_eq!(after.recent_runs.last().unwrap().stage.as_deref(), Some("completed"));
+    assert!(after.watch_state.unwrap().pending.is_none());
+    assert!(manager.collect_due(8 * MINUTE).unwrap().is_empty());
+}
+
+#[test]
+fn file_watch_keeps_pending_change_on_manual_retry_and_resets_basis_when_source_changes() {
+    const MINUTE: u64 = 60_000;
+    let f = Fixture::new();
+    f.manager.set_enabled(&f.id, false, 0).unwrap();
+    let file = f.root.join("build.txt");
+    let another = f.root.join("reconfigured.txt");
+    let input = |file: &std::path::Path| NewAutomation {
+        name: "Watch build output".into(),
+        trigger: AutomationTrigger::OnFileChange { minutes: 1, watch: FileWatch {
+            path: file.display().to_string(), field: None,
+        } },
+        action: AutomationAction::Message {
+            session_id: "session-test".into(), project_id: None, agent_id: None, body: "检查改动".into(),
+        },
+        max_runs: Some(1), max_consecutive_failures: Some(1), overlap_policy: OverlapPolicy::Skip,
+    };
+    std::fs::write(&file, "a").unwrap();
+    let id = f.manager.create(input(&file), 0).unwrap().id;
+    assert!(f.manager.collect_due(MINUTE).unwrap().is_empty());
+    std::fs::write(&file, "b").unwrap();
+    let (_, run, _) = f.manager.collect_due(2 * MINUTE).unwrap().pop().unwrap();
+    f.manager.finish_dispatch(&id, &run, false, "failed".into(), 2 * MINUTE).unwrap();
+    assert!(f.manager.collect_due(3 * MINUTE).unwrap().is_empty(), "failure circuit and max runs still apply");
+    let (retry, action) = f.manager.begin_manual(&id, &uuid::Uuid::new_v4().to_string(), Some(&run), 3 * MINUTE).unwrap().unwrap();
+    let AutomationAction::Message { body, .. } = action else { panic!("wrong action") };
+    assert!(body.contains("SHA-256") && body.contains("build.txt"));
+    f.manager.finish_dispatch(&id, &retry, false, "failed".into(), 3 * MINUTE).unwrap();
+    f.manager.update(&id, input(&another), 3 * MINUTE + 1).unwrap();
+    assert!(f.manager.begin_manual(&id, &uuid::Uuid::new_v4().to_string(), Some(&run), 4 * MINUTE).is_err());
+    assert!(f.manager.list().into_iter().find(|item| item.id == id).unwrap().watch_state.is_none());
+}
+
+#[test]
 fn automation_manual_takeover_does_not_claim_someone_elses_reply() {
     let f = Fixture::new();
     let (_, message) = f.enqueue();

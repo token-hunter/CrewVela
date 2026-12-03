@@ -19,6 +19,7 @@ import { HeartIcon } from "@phosphor-icons/react/dist/csr/Heart";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
 import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
@@ -51,6 +52,7 @@ import type { AppHelpSection } from "../appHelp";
 import type { AppViewMenuProps } from "../appView";
 import { SidebarAttention } from "./SidebarAttention";
 import { SidebarSearchModal } from "./SidebarSearchModal";
+import type { RoundtableClient, RoundtableSummary } from "../roundtableModel";
 import type { AttentionKind } from "../sidebarAttention";
 import type { SettingsSection } from "./SettingsDialog";
 import {
@@ -62,6 +64,7 @@ import {
 // 与设置页导航保持一致的图标/字重复现；key 即 sidebarShortcuts 的 option id。
 const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   generalSettings: () => <GearSixIcon size={17} />,
+  chatVoice: () => <MicrophoneIcon size={17} />,
   git: () => <GitBranchIcon size={17} />,
   worktrees: () => <GitBranchIcon size={17} />,
   notifications: () => <BellIcon size={17} />,
@@ -122,6 +125,9 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onOpenRoundtable?: () => void;
   onStartRoundtable?: () => void;
   workspaceRoot?: string | null;
+  chatSearchDirectory?: string | null;
+  chatSearch?: Pick<RoundtableClient, "searchMessages" | "messageSource">;
+  onSelectChatThread?: (thread: RoundtableSummary, source?: { roundId: string; stepId?: string | null }) => void;
   onOpenFileLocation?: (root: string, path: string, line?: number, column?: number) => void;
   onOpenSettingControl?: (control: SettingControl) => void;
   onOpenAttentionSession: (session: SessionRecord, kind: AttentionKind) => void;
@@ -225,6 +231,8 @@ export function AppSidebar(props: Props) {
 
   const searchModal = (      <SidebarSearchModal
         root={props.workspaceRoot}
+        chatSearchDirectory={props.chatSearchDirectory}
+        chatSearch={props.chatSearch}
         onOpenFile={props.onOpenFileLocation}
         onOpenSetting={props.onOpenSettingControl}
         open={searchModalOpen}

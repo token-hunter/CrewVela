@@ -35,6 +35,9 @@
     }
   },
   "bundle": {
+    "macOS": {
+      "entitlements": "VoiceEntitlements.plist"
+    },
     "resources": {
       "../LICENSE": "licenses/CrewVela-LICENSE.txt",
       "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",

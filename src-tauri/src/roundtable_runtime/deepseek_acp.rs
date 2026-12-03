@@ -2,6 +2,7 @@ use super::antigravity_acp::{cancelled_outcome, AcpTurn};
 use super::rpc::{self, Rpc};
 use super::*;
 use permission::ChatPermission;
+use crate::roundtable_mcp::{Agent as McpAgent, Snapshot as McpSnapshot};
 
 const NAME: &str = "DeepSeek Harness";
 
@@ -178,6 +179,7 @@ fn open(
     cwd: &Path,
     prior: Option<&str>,
     cancelled: &AtomicBool,
+    mcp: &McpSnapshot,
 ) -> Result<(String, Value)> {
     let init = client.request(
         "initialize",
@@ -196,21 +198,27 @@ fn open(
         capabilities["resume"].is_object() && capabilities["close"].is_object(),
         "此版本的 DeepSeek Harness 缺少会话恢复或关闭能力"
     );
-    let mut params = json!({"cwd":runtime::external_command_path(cwd),"mcpServers":[]});
+    let servers = mcp.acp_servers(McpAgent::DeepSeekHarness, &init["agentCapabilities"]);
+    let mut params = json!({"cwd":runtime::external_command_path(cwd),"mcpServers":&servers});
+    let mut request = |method, params| {
+        let result = client.request(method, params, cancelled);
+        mcp.report_acp(McpAgent::DeepSeekHarness, &servers, result.is_ok());
+        result
+    };
     let (id, session) = if let Some(id) = prior {
         ensure!(
             Uuid::parse_str(id).is_ok(),
             "DeepSeek Harness 原生会话 ID 无效"
         );
         params["sessionId"] = json!(id);
-        let session = client.request("session/resume", params, cancelled)?;
+        let session = request("session/resume", params)?;
         ensure!(
             session["sessionId"].is_null() || session["sessionId"] == id,
             "DeepSeek Harness 未确认接回原会话"
         );
         (id.to_owned(), session)
     } else {
-        let session = client.request("session/new", params, cancelled)?;
+        let session = request("session/new", params)?;
         let id =
             session_id(&session["sessionId"]).context("DeepSeek Harness 未返回有效的会话 ID")?;
         (id, session)
@@ -233,7 +241,7 @@ fn catalog_with(
     let mut client = Rpc::spawn(command, cwd, true)?;
     let cancelled = AtomicBool::new(false);
     let result = (|| {
-        let (id, mut session) = open(&mut client, cwd, None, &cancelled)?;
+        let (id, mut session) = open(&mut client, cwd, None, &cancelled, &McpSnapshot::default())?;
         refresh_catalog(&mut client, &mut session, &id, &cancelled)?;
         let selected = preferred_model(&session, model);
         let offered = runtime::models::deepseek_model_values(config_options(&session));
@@ -311,7 +319,7 @@ fn run_command(
     let mut client = before_native_turn(Rpc::spawn(command, cwd, true))?;
     let result = (|| {
         let (id, session) = before_native_turn((|| {
-            let (id, mut session) = open(&mut client, cwd, prior, cancelled)?;
+            let (id, mut session) = open(&mut client, cwd, prior, cancelled, &McpSnapshot::load(McpAgent::DeepSeekHarness))?;
             refresh_catalog(&mut client, &mut session, &id, cancelled)?;
             let selected = Selection {
                 model: preferred_model(&session, selection.model.as_deref()),
@@ -584,7 +592,7 @@ mod tests {
             command.env("DSH_HOME", &home);
             scratch.configure(&mut command, &sessions, &cwd).unwrap();
             let mut client = Rpc::spawn(command, &cwd, true).unwrap();
-            let result = open(&mut client, &cwd, id.as_deref(), &cancelled).and_then(
+            let result = open(&mut client, &cwd, id.as_deref(), &cancelled, &McpSnapshot::default()).and_then(
                 |(session_id, config)| {
                     close(&mut client, &session_id)?;
                     Ok((session_id, config))
@@ -620,7 +628,7 @@ mod tests {
     #[ignore = "uses the user's installed DeepSeek credentials for two small test prompts"]
     fn installed_deepseek_roundtable_replies_and_resumes() {
         let scratch = Scratch::new().unwrap();
-        let cwd = scratch.0.join("圆桌 smoke");
+        let cwd = scratch.0.join("聊天 smoke");
         let sessions = scratch.0.join("sessions");
         std::fs::create_dir(&cwd).unwrap();
         let run = |prompt, prior, chosen| {

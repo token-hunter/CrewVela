@@ -1,0 +1,30 @@
+.project-management-dialog.roundtable-skill-draft {
+  width: min(650px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.roundtable-skill-draft form,
+.roundtable-skill-draft form label {
+  display: grid;
+  gap: 8px;
+}
+.roundtable-skill-draft form { gap: 12px; margin-top: 12px; }
+.roundtable-skill-draft-source { margin-top: 12px; overflow-wrap: anywhere; }
+.roundtable-skill-draft-source summary { cursor: pointer; }
+.roundtable-skill-draft-source > div { max-height: 180px; overflow: auto; padding-block: 8px; }
+.roundtable-skill-draft-source p { white-space: pre-wrap; margin-block: 4px 12px; }
+.roundtable-skill-draft textarea { resize: vertical; min-height: 8em; }
+.roundtable-skill-draft select {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font: inherit;
+}
+.roundtable-skill-draft select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

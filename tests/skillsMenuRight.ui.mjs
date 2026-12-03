@@ -44,9 +44,37 @@ try{
       await trigger.click();await page.setViewportSize({width:820,height:540});
       const right=await page.locator('.skill-tools-menu>.skill-center-actions').evaluate(e=>e.getBoundingClientRect().right);
       assert.ok(right<=820,'open menu repositions after resize');
+      await page.setViewportSize(size);
+      const nav=page.getByRole('navigation',{name:'设置分类'});
+      const importButton=page.locator('.skill-import-menu > summary');
+      const fills=new Set();
+      for (const [label, accent] of [['陶土','clay'],['紫色','purple'],['青色','cyan'],['无强调色','none']]) {
+        await nav.getByRole('button',{name:'外观',exact:true}).click();
+        await page.getByRole('radio',{name:label,exact:true}).click();
+        await page.waitForFunction(accent=>document.documentElement.dataset.appearanceAccent===accent,accent);
+        await nav.getByRole('button',{name:'Skills',exact:true}).click();
+        const colors=await importButton.evaluate(element=>{
+          const probe=document.createElement('span');
+          element.append(probe);
+          const resolve=token=>{
+            probe.style.color=`var(${token})`;
+            return getComputedStyle(probe).color;
+          };
+          const style=getComputedStyle(element);
+          const result={fill:style.backgroundColor,border:style.borderTopColor,text:style.color,
+            accent:resolve('--accent'),onAccent:resolve('--on-accent'),hover:resolve('--accent-strong')};
+          probe.remove();
+          return result;
+        });
+        assert.deepEqual([colors.fill,colors.border,colors.text],[colors.accent,colors.accent,colors.onAccent]);
+        fills.add(colors.fill);
+        await importButton.hover();
+        await page.waitForFunction(color=>getComputedStyle(document.querySelector('.skill-import-menu > summary')).backgroundColor===color,colors.hover);
+      }
+      assert.equal(fills.size,4,'the import button follows each selected accent');
     }
     await page.close();
   }
   assert.deepEqual(errors,[]);writeFileSync(`${dir}/results.json`,JSON.stringify({results,errors},null,2));
-  console.log('PASS: rightward menu, clipping bounds, both tabs/themes, three sizes, outside/Escape/item close and import entry');
+  console.log('PASS: Skills menu navigation, layout, import entry and appearance accent in both themes');
 }finally{await browser.close();}

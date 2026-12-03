@@ -197,6 +197,16 @@ pub(crate) fn summarize(prompt: &str, model: Option<&str>) -> Result<String> {
     summarize_command(command, prompt, model, true)
 }
 
+pub(crate) fn draft_text(prompt: &str, instructions: &str, schema: Value) -> Result<String> {
+    use crate::runtime::AgentRuntimeKind;
+    let _lease = crate::runtime_preferences::acquire(AgentRuntimeKind::Codex)?;
+    let path = crate::runtime::resolve_runtime_executable(AgentRuntimeKind::Codex)
+        .context("Codex 未安装")?;
+    let mut command = crate::runtime::command_for_path(&path);
+    command.arg("app-server");
+    structured_command(command, prompt, None, instructions, Some(schema))
+}
+
 fn summarize_command(
     command: std::process::Command,
     prompt: &str,

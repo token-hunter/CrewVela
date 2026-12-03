@@ -1,14 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/roundtable-mcp.css";
 
-const agents = { claude_code: "Claude Code", codex: "Codex" } as const;
+const agents = { claude_code: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi",
+  antigravity: "Google Antigravity", deepseek_harness: "DeepSeek Harness" } as const;
 type Agent = keyof typeof agents;
-type State = "loaded" | "no_tools" | "needs_auth" | "unavailable" | "conflict" | "pending" | "failed";
+type State = "loaded" | "connected" | "configured" | "no_tools" | "needs_auth" | "unavailable" | "conflict" | "pending" | "failed";
 type Status = { state: State; tools: number | null };
 interface Config {
   name: string;
@@ -30,6 +33,16 @@ interface Row {
 }
 interface Editor { row?: Row; config: Config; args: string; env: string }
 interface Probe { ok: boolean; tools: number; state: State | null }
+interface ImportCandidate {
+  id: string;
+  name: string;
+  agent: Agent;
+  path: string;
+  project: boolean;
+  transport: Config["transport"] | null;
+  reason: string | null;
+}
+interface Discovery { candidates: ImportCandidate[]; unreadable: number }
 
 const newConfig = (): Config => ({
   name: "", key: "mcp-" + crypto.randomUUID().slice(0, 8), transport: "http", command: null, args: [], url: null,
@@ -38,15 +51,85 @@ const newConfig = (): Config => ({
 const agentIds = Object.keys(agents) as Agent[];
 const statusLabels: Record<State, string> = {
   loaded: "已加载", no_tools: "已连接，暂无工具", needs_auth: "需要登录或凭据",
+  connected: "已连接", configured: "已传入会话，工具待确认",
   unavailable: "暂不可用", conflict: "与原生配置同名", pending: "待验证", failed: "连接失败",
 };
 const selectTransport = (value: string): Config["transport"] => value === "stdio" ? "stdio" : "http";
 const transportName = (value: Config["transport"]) => value === "stdio" ? "stdio" : "Streamable HTTP";
 type Translate = ReturnType<typeof useTranslation>;
 
+function AgentChoices({ value, onChange }: { value: Agent[]; onChange: (value: Agent[]) => void }) {
+  return <>{agentIds.map(agent => <label key={agent}>
+    <input type="checkbox" checked={value.includes(agent)} onChange={event => onChange(
+      event.target.checked ? [...value, agent] : value.filter(item => item !== agent))} />{agents[agent]}
+  </label>)}</>;
+}
+
+function ImportForm({ directory, onClose, onImport, busy, t }: {
+  directory: string | null; onClose: () => void; onImport: (ids: string[], agents: Agent[]) => void; busy: boolean; t: Translate;
+}) {
+  const [data, setData] = useState<Discovery>();
+  const [error, setError] = useState(false);
+  const [scan, setScan] = useState(0);
+  const [selected, setSelected] = useState<ImportCandidate[]>([]);
+  const [targets, setTargets] = useState<Agent[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    setData(undefined);
+    setSelected([]);
+    setError(false);
+    void invoke<Discovery>("roundtable_mcp_discover", { directory }).then(
+      result => { if (active) setData(result); },
+      () => { if (active) setError(true); },
+    );
+    return () => { active = false; };
+  }, [directory, scan]);
+
+  return <form className="mcp-editor mcp-import" onSubmit={event => {
+    event.preventDefault();
+    onImport(selected.map(item => item.id), targets);
+  }}>
+    <fieldset disabled={busy}>
+      <legend>{t("导入 MCP 服务")}</legend>
+      {!data && !error && <p role="status">{t("正在扫描外部 Agent 的 MCP 配置…")}</p>}
+      {error && <p role="alert">{t("无法扫描 MCP 配置，请重试。")}</p>}
+      {!!data?.unreadable && <p className="mcp-note">{t("有 {count} 个配置文件无法读取。", { count: data.unreadable })}</p>}
+      {data && !data.candidates.length && <p className="mcp-note">{t("未找到可导入的 MCP 服务。")}</p>}
+      {!!data?.candidates.length && <>
+        <ul className="mcp-import-list" aria-label={t("发现的 MCP 服务")}>
+          {data.candidates.map(item => {
+            const checked = selected.some(choice => choice.id === item.id);
+            const duplicate = !checked && selected.some(choice => choice.name.trim().toLowerCase() === item.name.trim().toLowerCase());
+            const reason = item.reason ?? (duplicate ? "已选择同名服务" : null);
+            return <li key={item.id}>
+              <label title={item.path}>
+                <input type="checkbox" disabled={!!reason} checked={checked} onChange={event => {
+                  setSelected(event.target.checked ? [...selected, item] : selected.filter(choice => choice.id !== item.id));
+                }} />
+                <span><strong>{item.name}</strong><small>{agents[item.agent]} · {t(item.project ? "项目配置" : "用户配置")}{item.transport && <> · {transportName(item.transport)}</>}</small></span>
+              </label>
+              {reason && <span className="mcp-import-reason">{t(reason)}</span>}
+            </li>;
+          })}
+        </ul>
+        <div className="mcp-assignment">
+          <span>{t("分配的 Agent")}</span>
+          <AgentChoices value={targets} onChange={setTargets} />
+        </div>
+        <p className="mcp-note">{t("导入的服务默认停用。核对配置后可在列表中启用。")}</p>
+      </>}
+    </fieldset>
+    <div className="mcp-actions">
+      <button className="btn secondary" type="button" disabled={busy || (!data && !error)} onClick={() => setScan(value => value + 1)}>{t("重新扫描")}</button>
+      <button className="btn secondary" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
+      <button className="btn primary" type="submit" disabled={busy || selected.length === 0}>{t("导入所选服务")}</button>
+    </div>
+  </form>;
+}
+
 function StatusCell({ row, agent, t }: { row: Row; agent: Agent; t: Translate }) {
   const status = row.statuses[agent];
-  if (!row.config.agents.includes(agent)) return <span className="mcp-state">{t("未分配")}</span>;
   if (!row.config.enabled) return <span className="mcp-state">{t("已停用")}</span>;
   return <span className="mcp-state" data-state={status?.state ?? "pending"} title={status?.state === "conflict" ? t("请编辑 CrewVela 的服务标识，避开 Agent 已有的同名服务。") : undefined}>
     {t(statusLabels[status?.state ?? "pending"])}
@@ -80,13 +163,10 @@ function EditorForm({ editor, onChange, onClose, onSave, busy, t }: {
       </div>
       <div className="mcp-assignment">
         <span>{t("分配的 Agent")}</span>
-        {agentIds.map(agent => <label key={agent}>
-          <input type="checkbox" checked={config.agents.includes(agent)} onChange={event => update("agents",
-            event.target.checked ? [...config.agents, agent] : config.agents.filter(item => item !== agent))} />{agents[agent]}
-        </label>)}
+        <AgentChoices value={config.agents} onChange={value => update("agents", value)} />
         <label><input type="checkbox" checked={config.enabled} onChange={event => update("enabled", event.target.checked)} />{t("启用 MCP 服务")}</label>
       </div>
-      <p className="mcp-note">{t("凭据读取 CrewVela 进程里的环境变量。修改将在下次启动圆桌 Agent 时应用。")}</p>
+      <p className="mcp-note">{t("凭据读取 CrewVela 进程里的环境变量。聊天中下次启动 Agent 时会应用修改。")}</p>
     </fieldset>
     <div className="mcp-actions">
       <button className="btn secondary" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
@@ -109,11 +189,14 @@ function draftConfig(editor: Editor): Config {
   return { ...editor.config, args, envRefs: Object.fromEntries(refs) };
 }
 
-export function RoundtableMcpPanel() {
+export function RoundtableMcpPanel({ directory = null }: { directory?: string | null }) {
   const t = useTranslation();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [imported, setImported] = useState(0);
+  const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ id: string; revision: string; probe: Probe } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -135,6 +218,7 @@ export function RoundtableMcpPanel() {
     mutation.current = true;
     setBusy(key);
     setError("");
+    setImported(0);
     try { await action(); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { mutation.current = false; setBusy(null); }
   };
@@ -163,63 +247,98 @@ export function RoundtableMcpPanel() {
       setResult({ id: row.id, revision: row.revision, probe });
     });
   };
+  const search = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = rows?.filter(({ config }) => {
+    const fields = [config.name, config.key, config.command, config.url, transportName(config.transport),
+      ...config.agents.map(agent => agents[agent])].join(" ").toLowerCase();
+    return search.every(term => fields.includes(term));
+  });
+  const modalOpen = !!editor || importOpen;
   return <section className="mcp-page" aria-labelledby="settings-title">
     <div className="dialog-heading settings-heading mcp-heading">
-      <div><h2 id="settings-title">MCP</h2><p>{t("配置一次，供多个圆桌 Agent 使用。")}</p></div>
-      <button type="button" className="btn primary mcp-add" onClick={() => openEditor()} disabled={!!busy || editor != null || rows == null}>
-        <PlusIcon size={18} aria-hidden="true" />{t("添加服务")}
-      </button>
+      <div><h2 id="settings-title">MCP</h2></div>
+      <div className="mcp-heading-actions">
+        <label className="mcp-search">
+          <MagnifyingGlassIcon size={16} aria-hidden="true" />
+          <input type="search" aria-label={t("搜索 MCP 服务")} placeholder={t("搜索 MCP 服务")} value={query}
+            onChange={event => setQuery(event.target.value)} />
+        </label>
+        <button type="button" className="btn secondary mcp-add" disabled={!!busy || modalOpen || rows == null}
+          onClick={() => { setError(""); setImported(0); setImportOpen(true); }}>
+          <DownloadSimpleIcon size={16} aria-hidden="true" />{t("导入")}
+        </button>
+        <button type="button" className="btn primary mcp-add" onClick={() => openEditor()} disabled={!!busy || modalOpen || rows == null}>
+          <PlusIcon size={18} aria-hidden="true" />{t("添加服务")}
+        </button>
+      </div>
     </div>
     {error && <p className="error-text" role="alert">{t(error)}</p>}
+    {!!imported && <p className="mcp-note" role="status">{t("已导入 {count} 个 MCP 服务。", { count: imported })}</p>}
+    {importOpen && <ImportForm directory={directory} onClose={() => { setImportOpen(false); setError(""); }} busy={!!busy} t={t}
+      onImport={(ids, agents) => void act("import", async () => {
+        const count = await invoke<number>("roundtable_mcp_import", { directory, ids, agents });
+        setImported(count);
+        setImportOpen(false);
+        setQuery("");
+        await reload();
+      })} />}
     {editor && <EditorForm editor={editor} onChange={setEditor} onClose={() => { setEditor(null); setError(""); }}
       onSave={submit} busy={busy !== null} t={t} />}
     {rows === null ? <p className="mcp-note">{t(error ? "无法读取 MCP 服务" : "正在读取 MCP 服务…")}</p>
+      : rows.length === 0 ? <p className="mcp-table-wrap mcp-empty">{t("还没有 MCP 服务")}</p>
+      : !visible?.length ? <p className="mcp-table-wrap mcp-empty" role="status">{t("没有匹配的 MCP 服务")}</p>
       : <div className="mcp-table-wrap">
         <table className="mcp-table">
-          <thead><tr><th scope="col">{t("服务")}</th><th scope="col">Claude Code</th><th scope="col">Codex</th><th scope="col">{t("操作")}</th></tr></thead>
-          <tbody>{rows.length === 0 && <tr><td colSpan={4} className="mcp-empty">{t("还没有 MCP 服务")}</td></tr>}
-            {rows.map(row => <Fragment key={row.id}>
+          <thead><tr><th scope="col">{t("服务")}</th><th scope="col">{t("Agent 加载状态")}</th><th scope="col">{t("操作")}</th></tr></thead>
+          <tbody>
+            {visible.map(row => <Fragment key={row.id}>
               <tr>
                 <th scope="row"><button type="button" className="mcp-service-toggle" aria-expanded={expanded === row.id} onClick={() => setExpanded(expanded === row.id ? null : row.id)}>
                   <CaretRightIcon size={16} aria-hidden="true" /><span><strong>{row.config.name}</strong><small>{transportName(row.config.transport)}</small></span>
                 </button></th>
-                {agentIds.map(agent => <td key={agent}><StatusCell row={row} agent={agent} t={t} /></td>)}
+                <td>{row.config.agents.length > 0
+                  ? <div className="mcp-agent-statuses" role="group" aria-label={t("Agent 加载状态")}>
+                    {agentIds.filter(agent => row.config.agents.includes(agent)).map(agent => <span key={agent} className="mcp-agent-status">
+                      <strong>{agents[agent]}</strong><StatusCell row={row} agent={agent} t={t} />
+                    </span>)}
+                  </div>
+                  : <span className="mcp-state">{t("未分配")}</span>}</td>
                 <td><div className="mcp-row-actions">
-                  <button type="button" className="btn secondary" disabled={busy !== null || editor !== null} onClick={() => test(row)}>{busy === row.id ? t("测试中…") : t("测试连接")}</button>
+                  <button type="button" className="btn secondary" disabled={busy !== null || modalOpen} onClick={() => test(row)}>{busy === row.id ? t("测试中…") : t("测试连接")}</button>
                   <details className="mcp-menu">
                     <summary aria-label={t("服务操作")}><DotsThreeIcon size={22} aria-hidden="true" /></summary>
                     <div>
-                      <button type="button" disabled={busy !== null || editor !== null} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); openEditor(row); }}>{t("编辑")}</button>
-                      <button type="button" disabled={busy !== null || editor !== null} onClick={event => {
+                      <button type="button" disabled={busy !== null || modalOpen} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); openEditor(row); }}>{t("编辑")}</button>
+                      <button type="button" disabled={busy !== null || modalOpen} onClick={event => {
                         event.currentTarget.closest("details")?.removeAttribute("open");
                         void act("toggle", async () => { await save(row, { ...row.config, enabled: !row.config.enabled }); await reload(); });
                       }}>{t(row.config.enabled ? "停用" : "启用")}</button>
-                      <button type="button" disabled={busy !== null || editor !== null} onClick={event => {
+                      <button type="button" disabled={busy !== null || modalOpen} onClick={event => {
                         event.currentTarget.closest("details")?.removeAttribute("open"); setExpanded(row.id); setDeleteId(row.id);
                       }}>{t("删除")}</button>
                     </div>
                   </details>
                 </div></td>
               </tr>
-              {expanded === row.id && <tr className="mcp-detail-row"><td colSpan={4}>
+              {expanded === row.id && <tr className="mcp-detail-row"><td colSpan={3}>
                 <div className="mcp-detail">
                   <div className="mcp-assignment"><span>{t("分配的 Agent")}</span>
                     {agentIds.map(agent => <label key={agent}><input type="checkbox" checked={row.config.agents.includes(agent)}
-                      disabled={!!busy || editor !== null} onChange={event => {
+                      disabled={!!busy || modalOpen} onChange={event => {
                         const next = event.target.checked ? [...row.config.agents, agent] : row.config.agents.filter(item => item !== agent);
                         void act("assign", async () => { await save(row, { ...row.config, agents: next }); await reload(); });
                       }} />{agents[agent]}</label>)}
                   </div>
                   <div className="mcp-address"><span>{t(row.config.transport === "http" ? "服务地址" : "启动命令")}</span><code>{row.config.url ?? row.config.command}</code>
-                    <button className="btn secondary" type="button" disabled={!!busy || editor !== null} onClick={() => openEditor(row)}>{t("编辑")}</button>
+                    <button className="btn secondary" type="button" disabled={!!busy || modalOpen} onClick={() => openEditor(row)}>{t("编辑")}</button>
                   </div>
                   {result?.id === row.id && result.revision === row.revision && <p role="status" className="mcp-note">{result.probe.ok
                     ? <>{t("服务连接正常")} · {t("{count} 个工具", { count: result.probe.tools })}</>
                     : t(statusLabels[result.probe.state ?? "failed"])}</p>}
                   {deleteId === row.id && <div className="mcp-actions" role="group" aria-label={t("确认删除 MCP 服务")}>
-                    <span>{t("删除后，新启动的圆桌 Agent 将不再加载此服务。")}</span>
+                    <span>{t("删除后，聊天中新启动的 Agent 将不再加载此服务。")}</span>
                     <button type="button" className="btn secondary" disabled={!!busy} onClick={() => setDeleteId(null)}>{t("取消")}</button>
-                    <button type="button" className="btn secondary" disabled={!!busy} onClick={() => void act("delete", async () => {
+                    <button type="button" className="btn secondary" disabled={!!busy || modalOpen} onClick={() => void act("delete", async () => {
                       await invoke("roundtable_mcp_delete", { id: row.id, revision: row.revision });
                       setDeleteId(null);
                       await reload();
@@ -231,6 +350,6 @@ export function RoundtableMcpPanel() {
           </tbody>
         </table>
       </div>}
-    <p className="mcp-note">{t("测试连接会检查服务。各 Agent 的加载状态在圆桌运行后更新。")}</p>
+    {!!rows?.length && <p className="mcp-note">{t("测试连接会检查服务。各 Agent 在聊天中运行后会更新加载状态。")}</p>}
   </section>;
 }

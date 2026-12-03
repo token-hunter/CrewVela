@@ -9,6 +9,7 @@ import type { RightSidebarStartStyle, TerminalShell } from "../types";
 import { useEffect, useRef } from "react";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { ChatCircleTextIcon } from "@phosphor-icons/react/dist/csr/ChatCircleText";
+import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
@@ -42,7 +43,8 @@ function ResourceIcon({ id }: { id: string }) {
   if (id === "browser") return <GlobeIcon size={16} />;
   if (id === "git") return <GitBranchIcon size={16} weight="regular" />;
   if (id === "terminal") return <TerminalIcon size={16} aria-hidden="true" />;
-  if (id === "sidechat" || id === "subagent") return <ChatCircleTextIcon size={16} />;
+  if (id === "sidechat") return <ChatCircleTextIcon size={16} aria-hidden="true" />;
+  if (id === "subagent") return <UsersThreeIcon size={16} aria-hidden="true" />;
   return <HouseIcon size={16} />;
 }
 export function RightSidebarActivityBar(props: Props) {

@@ -43,7 +43,7 @@ impl Rpc {
                     .and_then(|()| stdin.flush())
                     .is_err()
                 {
-                    let _ = write_errors.send(Err(anyhow!("圆桌协议写入失败")));
+                    let _ = write_errors.send(Err(anyhow!("聊天协议写入失败")));
                     break;
                 }
             }
@@ -58,19 +58,19 @@ impl Rpc {
                     .read_until(b'\n', &mut line)
                 {
                     Ok(0) => break,
-                    Ok(len) if len as u64 > FRAME_LIMIT => Err(anyhow!("圆桌协议输出超过单帧上限")),
+                    Ok(len) if len as u64 > FRAME_LIMIT => Err(anyhow!("聊天协议输出超过单帧上限")),
                     Ok(_) if line.iter().all(u8::is_ascii_whitespace) => continue,
                     Ok(_) => {
-                        serde_json::from_slice(&line).map_err(|_| anyhow!("圆桌协议返回无效 JSON"))
+                        serde_json::from_slice(&line).map_err(|_| anyhow!("聊天协议返回无效 JSON"))
                     }
-                    Err(_) => Err(anyhow!("圆桌协议读取失败")),
+                    Err(_) => Err(anyhow!("聊天协议读取失败")),
                 };
                 let failed = frame.is_err();
                 if reads.send(frame).is_err() || failed {
                     return;
                 }
             }
-            let _ = reads.send(Err(anyhow!("圆桌协议进程已关闭输出")));
+            let _ = reads.send(Err(anyhow!("聊天协议进程已关闭输出")));
         });
         std::thread::spawn(move || {
             let _ = io::copy(&mut stderr, &mut io::sink());
@@ -94,7 +94,7 @@ impl Rpc {
         bytes.push(b'\n');
         self.outgoing
             .try_send(bytes)
-            .map_err(|_| anyhow!("圆桌协议写入通道不可用"))
+            .map_err(|_| anyhow!("聊天协议写入通道不可用"))
     }
 
     pub(super) fn send(&mut self, method: &str, params: Value) -> Result<u64> {
@@ -132,7 +132,7 @@ impl Rpc {
         match self.incoming.recv_timeout(POLL) {
             Ok(value) => value.map(Some),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
-            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("圆桌协议已断开"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("聊天协议已断开"),
         }
     }
 
@@ -191,7 +191,7 @@ impl Rpc {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(error) if !dispatched && !error.is::<NativeTurnNotStarted>() => {
-                tracing::debug!("圆桌新协议未发送任务，沿用 CLI JSON 链路：{error}");
+                tracing::debug!("聊天的新版协议未发送任务，沿用 CLI JSON 链路：{error}");
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -213,7 +213,7 @@ impl Rpc {
         let result = crate::acp::stop_child_checked(&mut child).and_then(|()| {
             child
                 .wait()
-                .context("无法确认圆桌协议进程已退出")
+                .context("无法确认聊天协议进程已退出")
                 .map(|_| ())
         });
         result.map_err(|error| {

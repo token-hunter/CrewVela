@@ -1,6 +1,6 @@
 # ZCode Desktop Runtime
 
-> 历史说明：文中独立原生聊天入口已退役。当前版本的可用 CLI 和圆桌入口见 [README](../README.md)。
+> 历史说明：文中独立原生聊天入口已退役。当前版本的可用 CLI 和聊天入口见 [README](../README.md)。
 
 CrewVela 调用 ZCode Desktop 现有 Agent，通过原生 `app-server --stdio` v4 协议提交任务、接收结果和处理审批。ZCode Desktop 不是 ACP Runtime，本接入不重新实现模型调用、工具执行或 Agent 循环。
 

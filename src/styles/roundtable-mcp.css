@@ -6,8 +6,37 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
 }
+
+.mcp-heading-actions, .mcp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-heading-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; margin-inline-start: auto; }
+.mcp-search {
+  width: 225px;
+  max-width: 100%;
+  min-height: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-dim);
+}
+.mcp-search svg { flex: none; }
+.mcp-search input {
+  min-width: 0;
+  width: 100%;
+  padding: 5px 0;
+  background: transparent;
+  border: none;
+  color: var(--text);
+}
+.mcp-search:focus-within { border-color: var(--accent); }
 
 .mcp-add {
   display: inline-flex;
@@ -60,8 +89,7 @@
 .mcp-table thead th:last-child { border-top-right-radius: 9px; }
 .mcp-table tbody tr:last-child > * { border-bottom: 0; }
 .mcp-table thead th:first-child { width: 31%; padding-left: 49px; }
-.mcp-table thead th:nth-child(2),
-.mcp-table thead th:nth-child(3) { width: 22%; }
+.mcp-table thead th:nth-child(2) { width: 44%; }
 
 .mcp-service-toggle,
 .mcp-assignment,
@@ -89,13 +117,13 @@
 .mcp-service-toggle small { display: block; margin-top: 3px; color: var(--text-dim); font-weight: normal; }
 .mcp-state { white-space: nowrap; color: var(--text-dim); }
 .mcp-state::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 8px 1px 0; border-radius: 50%; background: currentColor; }
-.mcp-state[data-state="loaded"]::before { color: var(--success, #62bc7d); }
+.mcp-state[data-state="loaded"]::before, .mcp-state[data-state="connected"]::before { color: var(--success, #62bc7d); }
 .mcp-state[data-state="needs_auth"]::before,
 .mcp-state[data-state="conflict"]::before { color: var(--warning, #e8ac63); }
 .mcp-state[data-state="failed"]::before { color: var(--danger, #ed817a); }
 .mcp-state[data-state="loaded"],
 .mcp-state[data-state="needs_auth"] { color: var(--text); }
-.mcp-table .mcp-empty { text-align: center; padding: 32px 16px; color: var(--text-dim); }
+.mcp-empty { margin: 0; text-align: center; padding: 32px 16px; color: var(--text-dim); }
 .mcp-row-actions { white-space: nowrap; }
 .settings-dialog.settings-native .mcp-row-actions .btn { min-height: 34px; }
 .mcp-menu { position: relative; }
@@ -128,6 +156,10 @@
 .mcp-detail { display: grid; gap: 13px; padding: 16px 20px; background: color-mix(in srgb, var(--text) 2%, transparent); }
 .mcp-assignment { column-gap: 20px; flex-wrap: wrap; }
 .mcp-assignment > span { min-width: 112px; color: var(--text-dim); }
+.mcp-agent-statuses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 12px; }
+.mcp-agent-status { display: grid; gap: 2px; }
+.mcp-agent-status strong { font-size: 13px; }
+.mcp-agent-status .mcp-state { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
 .mcp-assignment input { accent-color: var(--accent); margin: 0; }
 .mcp-address { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; column-gap: 20px; }
 .mcp-address > span { color: var(--text-dim); }
@@ -157,6 +189,29 @@
 .mcp-note { margin: 12px 0 0; color: var(--text-dim); font-size: 13px; }
 .mcp-detail .mcp-note { margin: 0; }
 .mcp-actions { justify-content: flex-end; flex-wrap: wrap; }
+.mcp-import .mcp-actions { margin-top: 14px; }
+.mcp-import-list {
+  max-height: 250px;
+  overflow-y: auto;
+  list-style: none;
+  margin: 10px 0 14px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.mcp-import-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 8px 4px;
+}
+.mcp-import-list li + li { border-top: 1px solid var(--border); }
+.mcp-import-list label { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.mcp-import-list input { flex: none; accent-color: var(--accent); }
+.mcp-import-list small { display: block; margin-top: 2px; }
+.mcp-import-list small, .mcp-import-reason { color: var(--text-dim); font-size: 12px; }
 
 @media (max-width: 850px) {
   .mcp-state { white-space: normal; }

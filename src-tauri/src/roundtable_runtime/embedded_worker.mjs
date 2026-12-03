@@ -50,7 +50,7 @@ async function main(run, failure) {
   try {
     if (Number(process.versions.node.split(".")[0]) < 22
         || (process.versions.node.startsWith("22.") && Number(process.versions.node.split(".")[1]) < 19)) {
-      fail("圆桌 OpenCode 和 Pi 需要 Node.js 22.19 或更新版本");
+      fail("在聊天中使用 OpenCode 和 Pi 需要 Node.js 22.19 或更新版本");
     }
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);

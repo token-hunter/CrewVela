@@ -30,7 +30,7 @@ impl RoundtableManager {
                     .recipients
                     .iter()
                     .all(|agent| *agent == Agent::Codex),
-            "目前仅支持单个 Codex 执行圆桌目标"
+            "目前仅支持单个 Codex 执行聊天目标"
         );
         let objective = input.objective.trim().to_owned();
         ensure!(

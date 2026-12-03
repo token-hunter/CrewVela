@@ -56,7 +56,7 @@ impl RoundtableManager {
             Ok(Some((scope, recalled)))
         })();
         result.unwrap_or_else(|_| {
-            tracing::warn!("圆桌自动记忆读取失败，继续执行本轮");
+            tracing::warn!("聊天自动记忆读取失败，继续执行本轮");
             None
         })
     }
@@ -91,7 +91,7 @@ impl RoundtableManager {
             )
         })();
         if saved.is_err() {
-            tracing::warn!("圆桌自动记忆保存失败，聊天结果已保留");
+            tracing::warn!("聊天自动记忆保存失败，聊天结果已保留");
         }
     }
 }

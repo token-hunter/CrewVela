@@ -22,15 +22,16 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { Project, SessionRecord } from "../types";
 import { useTranslation } from "../useInterfaceLanguage";
 import { isSessionActive, sessionDisplayProvider, sessionDisplayTitle } from "../sessionCapabilities";
-import { directoryKey, ROUNDTABLE_LABELS, type RoundtableSummary } from "../roundtableModel";
+import { directoryKey, ROUNDTABLE_LABELS, type RoundtableClient, type RoundtableMessageLocation, type RoundtableMessageSource, type RoundtableSearchHit, type RoundtableSummary } from "../roundtableModel";
 import { AgentAvatar } from "./AgentAvatar";
+import { Modal } from "./ui/Modal";
 import "../styles/sidebar-search-modal.css";
 
 type SearchTab = "all" | "sessions" | "terminals" | "projects" | "files" | "settings" | "actions";
 
 interface SearchResultItem {
   id: string;
-  section: "attention" | "recent" | "projects" | "files" | "settings" | "actions";
+  section: "attention" | "recent" | "messages" | "projects" | "files" | "settings" | "actions";
   kind: "session" | "terminal" | "project" | "file" | "setting" | "action";
   title: string;
   subtitle?: string;
@@ -45,6 +46,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   root?: string | null;
+  chatSearchDirectory?: string | null;
+  chatSearch?: Pick<RoundtableClient, "searchMessages" | "messageSource">;
   onOpenFile?: (root: string, path: string, line?: number, column?: number) => void;
   onOpenSetting?: (control: SettingControl) => void;
   sessions: SessionRecord[];
@@ -53,7 +56,7 @@ interface Props {
   onSelectSession: (id: string) => void;
   chatThreads?: RoundtableSummary[];
   activeChatThreadId?: string | null;
-  onSelectChatThread?: (thread: RoundtableSummary) => void;
+  onSelectChatThread?: (thread: RoundtableSummary, source?: { roundId: string; stepId?: string | null }) => void;
   onRenameSession: (session: SessionRecord) => void;
   onStopSession: (session: SessionRecord) => void;
   onDeleteSession: (session: SessionRecord) => void;
@@ -94,6 +97,8 @@ function sessionTone(session: SessionRecord): "running" | "waiting" | "error" | 
 export function SidebarSearchModal({
   open,
   root,
+  chatSearchDirectory,
+  chatSearch,
   onOpenFile,
   onOpenSetting,
   onClose,
@@ -148,6 +153,30 @@ export function SidebarSearchModal({
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchFiles, root, location.path]);
   const currentFiles = fileSearch?.root === root && fileSearch?.query === location.path ? fileSearch : null;
+  const [messageSearch, setMessageSearch] = useState<{ directory: string; query: string; hits: RoundtableSearchHit[]; error?: string }>();
+  const [archivedHit, setArchivedHit] = useState<RoundtableSearchHit>();
+  const terms = query.trim();
+  const messageSearchEnabled = open && !!chatSearchDirectory && !!chatSearch?.searchMessages
+    && !!onSelectChatThread && !!terms && Array.from(terms).length <= 120
+    && (activeTab === "all" || activeTab === "sessions");
+  useEffect(() => {
+    if (!messageSearchEnabled || !chatSearchDirectory || !chatSearch?.searchMessages) return;
+    const search = chatSearch.searchMessages;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void search(chatSearchDirectory, terms).then(hits => {
+        if (current) setMessageSearch({ directory: chatSearchDirectory, query: terms, hits });
+      }, error => {
+        if (current) setMessageSearch({ directory: chatSearchDirectory, query: terms, hits: [], error: String(error) });
+      });
+    }, 180);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [messageSearchEnabled, chatSearchDirectory, chatSearch, terms]);
+  const currentMessages = messageSearchEnabled && messageSearch?.directory === chatSearchDirectory
+    && messageSearch?.query === terms ? messageSearch : undefined;
 
   const projectById = useMemo(() => {
     const map = new Map<string, Project>();
@@ -341,13 +370,26 @@ export function SidebarSearchModal({
         items: recentSlice,
       });
     }
+    if (currentMessages?.hits.length && onSelectChatThread) {
+      const items: SearchResultItem[] = currentMessages.hits.map(hit => ({
+        id: `message:${hit.thread.id}:${hit.roundId}:${hit.stepId ?? ""}`,
+        section: "messages", kind: "session", title: hit.snippet, chat: hit.thread,
+        subtitle: [hit.thread.title, hit.thread.archivedAt == null ? null : t("已归档")].filter(Boolean).join(" · "),
+        onExecute: () => {
+          onClose();
+          if (hit.thread.archivedAt != null && chatSearch?.messageSource) setArchivedHit(hit);
+          else onSelectChatThread(hit.thread, { roundId: hit.roundId, stepId: hit.stepId });
+        },
+      }));
+      sections.push({ key: "messages", label: t("当前项目的聊天消息"), items });
+    }
     if (projectSlice.length) sections.push({ key: "projects", label: t("项目"), items: projectSlice });
     if (actionItems.length) sections.push({ key: "actions", label: t("操作"), items: actionItems });
 
     const flat = sections.flatMap((sec) => sec.items);
     return { sections, flat };
   }, [
-    query, currentFiles, root, location, onOpenFile, onOpenSetting, searchFiles,
+    query, currentFiles, currentMessages, chatSearch, root, location, onOpenFile, onOpenSetting, searchFiles,
     activeTab,
     sessions,
     projects,
@@ -382,7 +424,9 @@ export function SidebarSearchModal({
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open]);
 
-  if (!open) return null;
+  if (!open) return archivedHit && chatSearch?.messageSource
+    ? <ArchivedMessageDialog key={`${archivedHit.thread.id}:${archivedHit.roundId}:${archivedHit.stepId}`}
+      hit={archivedHit} read={chatSearch.messageSource} onClose={() => setArchivedHit(undefined)} /> : null;
 
   const stepTab = (delta: number) => {
     const idx = TABS.findIndex((tab) => tab.id === activeTab);
@@ -505,7 +549,9 @@ export function SidebarSearchModal({
           {searchFiles && location.path && !currentFiles && <p className="ssm-group-label" role="status">{t("正在搜索项目文件…")}</p>}
           {currentFiles?.error && <p className="ssm-group-label" role="alert">{currentFiles.error}</p>}
           {currentFiles?.truncated && <p className="ssm-group-label" role="status">{t("已达到搜索上限，请输入更具体的路径")}</p>}
-          {grouped.sections.length === 0 && !(searchFiles && location.path && !currentFiles) ? (
+          {messageSearchEnabled && !currentMessages && <p className="ssm-group-label" role="status">{t("正在搜索聊天消息…")}</p>}
+          {currentMessages?.error && <p className="ssm-group-label" role="alert">{currentMessages.error}</p>}
+          {grouped.sections.length === 0 && !(searchFiles && location.path && !currentFiles) && !(messageSearchEnabled && !currentMessages) ? (
             <div className="ssm-empty">
               <MagnifyingGlassIcon size={24} aria-hidden="true" />
               <span>{t("没有找到匹配结果")}</span>
@@ -657,4 +703,34 @@ export function SidebarSearchModal({
     </div>,
     document.body,
   );
+}
+
+function ArchivedMessageDialog({ hit, read, onClose }: {
+  hit: RoundtableSearchHit;
+  read: (location: RoundtableMessageLocation) => Promise<RoundtableMessageSource>;
+  onClose: () => void;
+}) {
+  const t = useTranslation();
+  const [message, setMessage] = useState<RoundtableMessageSource>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    void read({ threadId: hit.thread.id, roundId: hit.roundId, stepId: hit.stepId }).then(result => {
+      if (current) setMessage(result);
+    }, reason => {
+      if (current) setError(String(reason));
+    });
+    return () => { current = false; };
+  }, [hit, read]);
+  return createPortal(<Modal className="project-management-dialog archived-search-message"
+    ariaLabel={t("归档聊天消息")} onClose={onClose}>
+    <header className="project-memory-header">
+      <h3>{message?.thread.title ?? hit.thread.title}</h3>
+      <button type="button" className="icon-button" aria-label={t("关闭")} onClick={onClose}><XIcon size={18} /></button>
+    </header>
+    {error ? <p role="alert">{error}</p> : message ? <div className="archived-search-message-body">
+      {message.request.trim() && <section><strong>{t("提问")}</strong><p>{message.request}</p></section>}
+      {message.reply && <section><strong>{message.agent ? ROUNDTABLE_LABELS[message.agent] : t("回复")}</strong><p>{message.reply}</p></section>}
+    </div> : <p role="status">{t("正在读取消息…")}</p>}
+  </Modal>, document.body);
 }

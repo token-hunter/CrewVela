@@ -212,7 +212,7 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
             AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity | AgentRuntimeKind::DeepSeekHarness
                 | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi
         ),
-        "该运行时不支持圆桌聊天"
+        "该运行时不支持聊天"
     );
     Ok(())
 }

@@ -1,6 +1,6 @@
 # ZCode 会话简短标题接入
 
-> 历史说明：文中独立原生聊天入口已退役。当前版本的可用 CLI 和圆桌入口见 [README](../README.md)。
+> 历史说明：文中独立原生聊天入口已退役。当前版本的可用 CLI 和聊天入口见 [README](../README.md)。
 
 本次先接入 ZCode Desktop / ZCode CLI 共用的原生会话链路。标题由 ZCode 自己生成，CrewVela 接收权威会话元数据并保存到已有会话记录，不新增模型配置或摘要服务。会话列表沿用已有 `zcode-session-update` → `onSessionRecord` 更新链路；未修改 CLI 布局或 CSS。
 

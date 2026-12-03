@@ -23,6 +23,16 @@ pub(crate) struct CreateRelated {
     primary: Agent,
 }
 
+impl StoredThread {
+    pub(super) fn inherit_worktree(&mut self, source: &Self) {
+        if let Some(worktree) = &source.worktree {
+            self.worktree_owner = Some(source.worktree_owner.clone().unwrap_or_else(|| source.data.summary.id.clone()));
+            self.worktree = Some(worktree.clone());
+            self.data.summary.worktree = source.data.summary.worktree.clone();
+        }
+    }
+}
+
 impl RoundtableManager {
     pub(crate) fn create_related(&self, request: CreateRelated) -> Result<Thread> {
         let inner = self.lock()?;
@@ -69,11 +79,7 @@ impl RoundtableManager {
         if child.inherited_context.is_empty() {
             child.inherited_context = parent.inherited_context.clone();
         }
-        if parent.worktree.is_some() {
-            child.worktree_owner = Some(parent.worktree_owner.unwrap_or(parent.data.summary.id));
-            child.worktree = parent.worktree;
-            child.data.summary.worktree = parent.data.summary.worktree;
-        }
+        child.inherit_worktree(&parent);
         child.data.summary.origin = Some(origin);
         save_thread(&inner.connection, &child)?;
         Ok(child.data)

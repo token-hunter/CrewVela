@@ -158,7 +158,7 @@ export function AgentDiagnosticsPanel({
     const agent = RUNTIME_LABELS[incident.agent];
     const labels = incidentLabels[incident.kind];
     const cli = cliList.find(item => item.agent === incident.agent);
-    const context = incident.surface === "roundtable" ? t("圆桌聊天") : t("独立终端");
+    const context = incident.surface === "roundtable" ? t("Agent 聊天") : t("独立终端");
     const date = incident.at === null ? null : dateFormat.format(incident.at);
     const fields: Field[] = [
       [t("发生阶段"), t(labels.stage)],
@@ -206,7 +206,7 @@ export function AgentDiagnosticsPanel({
 
   const recentError = t("无法读取故障与待处理状态。");
   const inventoryError = t("无法读取 CLI 状态。");
-  const recentPartial = t("暂时无法读取圆桌聊天诊断，已显示独立终端结果。");
+  const recentPartial = t("暂时无法读取聊天诊断，已显示独立终端结果。");
   const noIncidents = t("暂无可显示的故障或待处理事项。");
   const noCli = t("暂无 CLI 检测结果。");
   const report = [

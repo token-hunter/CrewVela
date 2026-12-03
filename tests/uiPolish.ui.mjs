@@ -30,6 +30,12 @@ try {
     await page.goto(`${base}/?ui-preview=1`);
     const direct = page.getByRole("button", { name: "新建", exact: true });
     await direct.waitFor();
+    await page.mouse.move(0, 0);
+    const newButtonBackground = () => direct.evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(await newButtonBackground(), "rgba(0, 0, 0, 0)", `${size.name}: new button has no resting fill`);
+    await direct.hover();
+    assert.notEqual(await newButtonBackground(), "rgba(0, 0, 0, 0)", `${size.name}: new button still responds to hover`);
+    await page.mouse.move(0, 0);
     const session = page.locator(".session-item").filter({ hasText: "需求拆解" });
     const canSelectSession = await session.isVisible();
     assert.equal(canSelectSession, true, `session navigation remains available: ${size.name}`);

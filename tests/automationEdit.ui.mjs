@@ -80,11 +80,34 @@ try{
  await host.getByRole('button',{name:'保存修改',exact:true}).click();
  await host.getByRole('heading',{name:'自动化',exact:true}).waitFor();
  assert.equal(await host.evaluate(()=>window.__automationCalls.filter(c=>c.command==='update_automation').length),1);await host.close();
- for(const trigger of [{kind:'once',at:Date.parse('2026-11-15T10:20:30.456+08:00')},{kind:'interval',minutes:37},{kind:'weekly',weekdays:[2,4,7],hour:13,minute:47},{kind:'cron',expr:'15 10 * * 1-5'},{kind:'on_session_event',event:'failed'},{kind:'on_session_event_filtered',event:'completed',runtimeKind:'codex',sessionId:null,projectId:null}]){
+ const watch = {kind:'on_file_change',minutes:10,watch:{path:'C:/fixture/build.json',field:{key:'build.status',expected:'failed'}}};
+ for(const trigger of [{kind:'once',at:Date.parse('2026-11-15T10:20:30.456+08:00')},{kind:'interval',minutes:37},{kind:'weekly',weekdays:[2,4,7],hour:13,minute:47},{kind:'cron',expr:'15 10 * * 1-5'},{kind:'on_session_event',event:'failed'},{kind:'on_session_event_filtered',event:'completed',runtimeKind:'codex',sessionId:null,projectId:null},watch]){
   const page=await fresh('',1440,[{...seed,trigger}]);await page.locator('.automation-card-schedule').click();await editForm(page).waitFor();
   await page.getByRole('button',{name:'保存修改',exact:true}).click();await editForm(page).waitFor({state:'hidden'});
   assert.deepEqual((await calls(page,'update_automation'))[0].args.input.trigger,trigger,'Unchanged trigger round-trips without broadening scope or losing milliseconds');await page.close();
  }
+ const watchPage=await fresh('theme=dark',390,[seed]);
+ await watchPage.getByRole('button',{name:'新建自动化',exact:true}).click();
+ await watchPage.getByLabel('名称',{exact:true}).fill('构建失败时分析');
+ await watchPage.getByLabel('工作目录',{exact:true}).fill('C:/fixture');
+ await watchPage.getByLabel('执行任务',{exact:true}).fill('分析构建失败原因');
+ await watchPage.getByLabel('触发',{exact:true}).selectOption('on_file_change');
+ await watchPage.getByLabel('间隔（分钟）',{exact:true}).fill('10');
+ await watchPage.getByLabel('监控文件',{exact:true}).fill(watch.watch.path);
+ await watchPage.getByLabel('变化条件',{exact:true}).selectOption('field');
+ await watchPage.getByLabel('JSON 字段',{exact:true}).fill('build.status');
+ await watchPage.getByLabel('目标值',{exact:true}).fill('failed');
+ assert.equal(await watchPage.getByLabel('上一轮未结束',{exact:true}).isDisabled(),true);
+ assert.equal(await watchPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ await watchPage.screenshot({path:`${out}/watch-dark-390.png`,fullPage:true});
+ await watchPage.getByRole('button',{name:'保存自动化',exact:true}).click();
+ await editForm(watchPage).waitFor({state:'hidden'});
+ const watchCreate=(await calls(watchPage,'create_automation'))[0].args.input;
+ assert.deepEqual(watchCreate.trigger,watch);
+ assert.equal(watchCreate.overlapPolicy,'skip');
+ await watchPage.getByRole('heading',{name:'构建失败时分析',exact:true}).waitFor();
+ await watchPage.getByText('每 10 分钟检查变化',{exact:false}).waitFor();
+ await watchPage.close();
  assert.deepEqual(errors,[]);
  console.log('PASS automation editing: menu/card/name/keyboard, all trigger kinds, save by ID, cancel/new isolation, failure retry, independent controls, history retention, dark/light/narrow');
 }finally{await browser.close();}

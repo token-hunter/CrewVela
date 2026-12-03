@@ -5,7 +5,7 @@ import { ProjectManagementPanel } from "../../src/components/ProjectManagementPa
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
 import {
-  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableGoalInput, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSummary, type RoundtableThread,
+  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableGoalInput, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
 import type { SessionDirectory } from "../../src/types";
 import "../../src/styles.css";
@@ -54,6 +54,12 @@ if (params.has("related-proof")) {
     step.progress = { children: [{ id: `child-${index}`, title: name, description: "仅核对表头", status: "completed",
       text: `子智能体记录 ${index + 1}`, summary: "" }] };
   }
+}
+if (params.has("fork-proof")) {
+  sample.rounds.push({
+    ...sample.rounds[0], id: "csv-3", requestId: "seed-3", text: "分支点之后的提问",
+    steps: [{ ...sample.rounds[0].steps[0], id: "csv-3-1", text: "分支点之后的回复" }],
+  });
 }
 const autoMemorySource: RoundtableThread = {
   ...sample, title: "报价导出的原始约定",
@@ -112,7 +118,14 @@ const activityThread: RoundtableThread = { ...sample, title: "核对 CSV 导出�
     startedAt: Date.now() - 6000, progress: { thinking: "先核对项目文档与表头实现。外部规范只引用能核实的资料。",
       preview: "我先核对项目里现有的导出说明。", tools: [{ name: "Read", status: "completed" }, { name: "WebSearch", status: "running" }] } }],
 }] };
+const archivedSearchThread: RoundtableThread = { ...sample, id: "archive-handle", title: "归档导出排查",
+  archivedAt: stamp, rounds: [{ ...sample.rounds[0], id: "archive-round", text: "怎么解决句柄占用？",
+    steps: [{ ...sample.rounds[0].steps[0], id: "archive-reply", text: "关闭句柄后再执行导出。" }] }] };
+const manualSubtask: RoundtableThread = { ...sample, id: "legacy-subtask", title: `子任务 · ${sample.title}`,
+  origin: { kind: "subtask", threadId: sample.id }, rounds: [] };
 const seed = approvalPreview || params.has("activity-preview") ? [activityThread] : params.has("file-preview") ? [previewThread]
+  : params.has("search-and-skill") ? [sample, secondary, archivedSearchThread, ungrouped]
+  : params.has("related-proof") ? [sample, manualSubtask]
   : params.has("legacy-collaboration") ? [legacyThread] : params.has("session-management") ? [sample, secondary, ungrouped]
     : automaticMemoryTest ? [autoMemoryThread, autoMemorySource] : params.has("sample") ? [sample] : [];
 const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? JSON.stringify(seed));
@@ -126,6 +139,9 @@ const fixture = {
   holdNextAcknowledgement: false,
   releaseSend: null as (() => void) | null,
   holdRuns: false,
+  voice: null as { text: (text: string) => void; error: (reason: string) => void } | null,
+  voiceModelReady: false,
+  voiceModelDownload: null as { progress: (percent: number) => void; finish: () => void; fail: () => void } | null,
   directoryToPick: exampleDirectory,
   extraSkills: [] as Array<{ id: string; name: string; description: string }>,
   available: ROUNDTABLE_AGENTS.filter(agent => (agent !== "antigravity" || !params.has("without-antigravity"))
@@ -232,6 +248,25 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
+    case "chat_voice_start":
+      if (payload.useModel && !fixture.voiceModelReady) throw "model_missing";
+      return await new Promise<string>((text, error) => {
+        fixture.voice = { text, error };
+        (payload.onReady as { onmessage: (ready: null) => void }).onmessage(null);
+      });
+    case "chat_voice_control":
+      if (payload.cancel) fixture.voice?.error("cancelled");
+      return;
+    case "chat_voice_model_status":
+      return { available: true, ready: fixture.voiceModelReady, bytes: 252_684_608 };
+    case "chat_voice_model_download":
+      return await new Promise<void>((resolve, reject) => {
+        fixture.voiceModelDownload = {
+          progress: (percent) => (payload.progress as { onmessage: (value: number) => void }).onmessage(percent),
+          finish: () => { fixture.voiceModelReady = true; resolve(); },
+          fail: () => reject("download_failed"),
+        };
+      });
     case "project_memory_status":
       return memoryTest && (payload.directory === exampleDirectory || payload.projectId === "sales")
         ? { scope: memoryScope, enabled: memoryEnabled } : null;
@@ -314,6 +349,25 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         .map(({ rounds, ...t }): RoundtableSummary => ({ ...t, activeRoundId: rounds.find(round => isRoundActive(round.status))?.id }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     }
+    case "roundtable_search_messages": {
+      const query = String(payload.query).toLowerCase();
+      return threads.filter(thread => thread.directory === payload.directory).flatMap(({ rounds, ...thread }) =>
+        rounds.flatMap(round => [
+          { thread, roundId: round.id, snippet: round.text },
+          ...round.steps.map(step => ({ thread, roundId: round.id, stepId: step.id, snippet: step.text ?? "" })),
+        ].filter(hit => hit.snippet.toLowerCase().includes(query)))) satisfies RoundtableSearchHit[];
+    }
+    case "roundtable_message_source": {
+      const { threadId, roundId, stepId } = payload.location as RoundtableMessageLocation;
+      const { rounds, ...thread } = getThread(threads, threadId);
+      const round = rounds.find(round => round.id === roundId)!;
+      const step = round.steps.find(step => step.id === stepId);
+      return { thread, request: round.text, reply: step?.text ?? null, agent: step?.agent ?? null };
+    }
+    case "roundtable_generate_skill_draft": return {
+      name: "check-csv-headers", description: "CSV 导出后确认表头", body: "## 步骤\n核对列顺序。",
+    };
+    case "roundtable_save_skill_draft": return { id: "saved-test-skill" };
     case "roundtable_manage_thread": {
       const thread = getThread(threads, String(payload.threadId));
       const action = payload.action as { kind: string; title?: string };
@@ -324,6 +378,25 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return null;
     }
     case "roundtable_thread": return getThread(threads, String(payload.threadId));
+    case "roundtable_fork_chat": {
+      const { threadId, roundId, stepId } = payload.request as RoundtableMessageLocation;
+      const source = getThread(threads, threadId);
+      const index = source.rounds.findIndex(round => round.id === roundId);
+      const target = source.rounds[index];
+      const stepIndex = target?.steps.findIndex(step => step.id === stepId) ?? -1;
+      if (stepIndex < 0 || target.steps[stepIndex].status !== "completed") throw new Error("找不到已完成的回复");
+      const rounds = source.rounds.slice(0, index + 1).map((round, i) => ({
+        ...round, id: crypto.randomUUID(), requestId: crypto.randomUUID(),
+        steps: round.steps.slice(0, i === index ? stepIndex + 1 : undefined)
+          .map(step => ({ ...step, id: crypto.randomUUID(), pendingApproval: undefined })),
+      }));
+      const branch: RoundtableThread = {
+        id: crypto.randomUUID(), title: `分支 · ${source.title}`, directory: source.directory, worktree: source.worktree,
+        primary: target.steps[stepIndex].agent, updatedAt: Date.now(), rounds, forkedRoundCount: rounds.length,
+      };
+      save([...threads, branch]);
+      return branch;
+    }
     case "roundtable_create_related": {
       const { origin, primary } = payload.request as { origin: RoundtableOrigin; primary: RoundtableAgent };
       const parent = getThread(threads, origin.threadId);
@@ -547,7 +620,7 @@ function Fixture() {
     </Modal>}
     {params.has("scope-check") && <div>
       <button type="button" onClick={switchWorkspace}>{scoped ? workspaceId === "example" ? "回到客户管理" : "回到销售报表" : "切换工作区"}</button>
-      <button type="button" onClick={() => setActive(!active)}>{active ? "隐藏圆桌" : "显示圆桌"}</button>
+      <button type="button" onClick={() => setActive(!active)}>{active ? "隐藏聊天" : "显示聊天"}</button>
     </div>}
     <Roundtable project={project} workspaceId={workspaceId} active={active} onProjectChange={setProject}
       onOpenFile={(root, path, line, column) => { fixture.file = { root, path, line, column }; }} />

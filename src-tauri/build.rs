@@ -1,4 +1,14 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=CREWVELA_VOICE_ENGINE_ARCHIVE");
+    let voice_asset = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
+        .join("voice-engine.tar.gz");
+    if let Some(source) = std::env::var_os("CREWVELA_VOICE_ENGINE_ARCHIVE") {
+        let source = std::path::PathBuf::from(source);
+        println!("cargo:rerun-if-changed={}", source.display());
+        std::fs::copy(source, voice_asset).expect("copy pinned voice engine");
+    } else {
+        std::fs::write(voice_asset, []).expect("write empty voice engine asset");
+    }
     let sdk = std::path::Path::new("../node_modules/@anthropic-ai/claude-agent-sdk");
     let sdk_module = sdk.join("sdk.mjs");
     let sdk_license = sdk.join("LICENSE.md");

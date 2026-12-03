@@ -251,7 +251,7 @@ pub(super) fn build_prompt(
     };
     let mut history = transfer_history(stored, round, step.agent, previous, &deliveries);
     let mut prompt = format!(
-        "你是 CrewVela 圆桌对话中的 {}。{}\n",
+        "你是 {}，通过 CrewVela 与用户对话。{}\n如需自我介绍，直接使用你的 Agent 名称。应用名称使用 CrewVela。\n",
         step.agent.name(),
         step.role.instruction()
     );

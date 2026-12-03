@@ -14,6 +14,9 @@ pub(crate) enum ChatPermission {
     DeepseekWorkspace,
     DeepseekFull,
     DeepseekAutoReview,
+    OpencodeRestrictChanges,
+    PiReadOnly,
+    PiAskEachTool,
     ClaudeManual,
     ClaudeAcceptEdits,
     ClaudePlan,
@@ -32,6 +35,8 @@ impl ChatPermission {
             DeepseekReadOnly | DeepseekWorkspace | DeepseekFull | DeepseekAutoReview => {
                 AgentRuntimeKind::DeepSeekHarness
             }
+            OpencodeRestrictChanges => AgentRuntimeKind::OpenCode,
+            PiReadOnly | PiAskEachTool => AgentRuntimeKind::Pi,
             ClaudeManual | ClaudeAcceptEdits | ClaudePlan | ClaudeAuto | ClaudeYolo => {
                 AgentRuntimeKind::ClaudeCode
             }

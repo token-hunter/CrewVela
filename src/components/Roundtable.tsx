@@ -2,6 +2,7 @@ import {
   ArrowsClockwise, ArrowLeft, ArrowSquareOut, CaretDown, CaretUp, ChatCircleText, ClockCounterClockwise, FolderSimple, GitBranch, MagnifyingGlass, Plus, TerminalWindow, X,
 } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
 import {
   PROJECT_MEMORY_CHANGED, projectMemory, sameProjectMemoryScope,
   type ProjectMemorySource, type ProjectMemorySourceRef, type ProjectMemoryStatus,
@@ -14,7 +15,7 @@ import {
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableClient, type RoundtableDraft,
   type RoundtableMode, type RoundtableRequest, type RoundtableSummary, type RoundtableThread,
   type RoundtableGoalInput, type RoundtableGoalControl,
-  type RoundtableNativeChildRef, type RoundtableOrigin, type RoundtableRelatedKind,
+  type RoundtableNativeChildRef, type RoundtableOrigin,
   type RoundtableWorktreeOptions,
 } from "../roundtableModel";
 import {
@@ -29,7 +30,7 @@ import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidenc
 import { RoundtableQueue } from "./RoundtableQueue";
 import { RoundtableGoalDialog, RoundtableGoalStatusBar } from "./RoundtableGoal";
 import { RoundtableTimeline } from "./RoundtableTimeline";
-import { RelatedOpenButton } from "./RoundtableRelated";
+import { RelatedChatMenu, RelatedOpenButton } from "./RoundtableRelated";
 import "../styles/roundtable.css";
 
 export interface RoundtableProps {
@@ -46,7 +47,8 @@ export interface RoundtableProps {
   client?: RoundtableClient;
   fixedThreadId?: string;
   onOpenRelated?: (thread: RoundtableSummary, main: boolean) => void;
-  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean) => void;
+  onOpenVoiceSettings?: () => void;
+  onOpenNativeChild?: (reference: RoundtableNativeChildRef, main: boolean, title: string) => void;
   onRelatedCreated?: () => void;
   onOpenOrigin?: (thread: RoundtableThread, origin: RoundtableOrigin, quote?: string) => void;
 }
@@ -192,7 +194,7 @@ type WorkspaceProps = RoundtableProps & {
 function RoundtableWorkspace({
   scope, project, directoryNotice, sourceJump, onSourceJump, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
   embedded = false, onThreadsChange, onSelectedThreadChange, active = true, threadListRevision,
-  client = nativeRoundtableClient, fixedThreadId, onOpenRelated, onOpenNativeChild, onRelatedCreated, onOpenOrigin,
+  client = nativeRoundtableClient, fixedThreadId, onOpenRelated, onOpenNativeChild, onRelatedCreated, onOpenOrigin, onOpenVoiceSettings,
 }: WorkspaceProps) {
   const t = useRoundtableText();
   const workspaceStore = roundtableScope(scope);
@@ -233,6 +235,8 @@ function RoundtableWorkspace({
   const viewport = useRef<HTMLDivElement>(null);
   const followConversation = useRef(true);
   const [search, setSearch] = useState("");
+  const [skillDraftSource, setSkillDraftSource] = useState<SkillDraftSource>();
+  const [skillSavedThread, setSkillSavedThread] = useState<string>();
   const [searchIndex, setSearchIndex] = useState(0);
   const [memory, setMemory] = useState<{ directory: string; status: ProjectMemoryStatus | null }>();
   const [memoryDialog, setMemoryDialog] = useState<{ directory: string; draftKey: string; initialDraft?: MemoryDraft }>();
@@ -240,6 +244,8 @@ function RoundtableWorkspace({
   const [memorySaved, setMemorySaved] = useState(false);
   const appliedSourceJump = useRef<MemoryJump>();
   const [relatedBusy, setRelatedBusy] = useState(false);
+  const [forking, setForking] = useState(false);
+  const creatingFork = useRef(false);
   const [sideEvidence, setSideEvidence] = useState<RoundtableEvidenceSelection>();
   const [excerpt, setExcerpt] = useState<{ roundId: string; stepId?: string; text: string; x: number; y: number }>();
   const creatingRelated = useRef(false);
@@ -248,6 +254,8 @@ function RoundtableWorkspace({
   const actionError = actionOwner === draftKey ? error : undefined;
   const draft = view.drafts[draftKey] ?? emptyDraft();
   const current = thread?.id === selected ? thread : acknowledged?.id === selected ? acknowledged : undefined;
+  const relatedThreads = !fixedThreadId && current && onOpenRelated
+    ? threads?.filter(item => item.origin?.threadId === current.id) ?? [] : [];
   const working = current?.rounds.some(round => isRoundActive(round.status)) ?? false;
   const pendingMessages = current?.pendingMessages ?? [];
   const directory = current?.directory ?? project?.path;
@@ -682,13 +690,13 @@ function RoundtableWorkspace({
     } else onHistoricalProject(thread, jump);
   }
 
-  async function createRelated(kind: RoundtableRelatedKind, main: boolean, roundId?: string, stepId?: string, quote?: string) {
+  async function createSideChat(main: boolean, roundId?: string, stepId?: string, quote?: string) {
     if (!current || !onOpenRelated || !client.createRelated || creatingRelated.current) return;
     creatingRelated.current = true;
     setRelatedBusy(true);
     setDirectoryError("");
     try {
-      const result = await client.createRelated({ kind, threadId: current.id, roundId, stepId }, primary);
+      const result = await client.createRelated({ kind: "side_chat", threadId: current.id, roundId, stepId }, primary);
       const options = draft.perAgent?.[primary];
       if (quote || options?.model || options?.reasoning) {
         setSavedView(value => ({
@@ -714,6 +722,28 @@ function RoundtableWorkspace({
     }
   }
 
+  async function forkChat(roundId: string, stepId: string) {
+    if (!current || !client.forkChat || !onOpenRelated || !activeRef.current || creatingFork.current) return;
+    creatingFork.current = true;
+    setForking(true);
+    setDirectoryError("");
+    try {
+      const result = await client.forkChat({ threadId: current.id, roundId, stepId });
+      onRelatedCreated?.();
+      if (liveRef.current) {
+        setReload(value => value + 1);
+        if (activeRef.current && (fixedThreadId || workspaceStore.snapshot().view.selected === selected)) {
+          onOpenRelated(result, true);
+        }
+      }
+    } catch (reason) {
+      if (liveRef.current) setDirectoryError(String(reason));
+    } finally {
+      creatingFork.current = false;
+      if (liveRef.current) setForking(false);
+    }
+  }
+
   async function openOrigin(quote?: string) {
     if (!current?.origin || !onOpenOrigin) return;
     const origin = current.origin;
@@ -725,7 +755,7 @@ function RoundtableWorkspace({
     }
   }
 
-  const title = current?.title ?? threads?.find(item => item.id === selected)?.title ?? t("圆桌对话");
+  const title = current?.title ?? threads?.find(item => item.id === selected)?.title ?? t("聊天");
   const projectName = project?.name ?? (directory ? roundtableTitle(directory) : null);
   const showEmpty = !selected && !loadError;
   function readSelection() {
@@ -745,7 +775,7 @@ function RoundtableWorkspace({
     setExcerpt({ roundId, text, stepId: body.closest<HTMLElement>("[data-step-id]")?.dataset.stepId,
       x: Math.max(8, Math.min(rect.left, window.innerWidth - 175)), y: Math.max(8, rect.top - 36) });
   }
-  return <section className="roundtable" aria-label={fixedThreadId ? t("侧聊") : t("圆桌对话")} data-embedded={embedded ? "true" : undefined}
+  return <section className="roundtable" aria-label={fixedThreadId ? t("侧聊") : t("聊天")} data-embedded={embedded ? "true" : undefined}
     data-side-chat={fixedThreadId ? "true" : undefined} data-evidence={!!evidence} hidden={!active}>
     {!embedded && <header className="roundtable-header">
       <div className="roundtable-navigation">
@@ -801,12 +831,9 @@ function RoundtableWorkspace({
               <button type="button" aria-label={t("清除查找")} onClick={() => setSearch("")}><X size={14} /></button>
             </>}
           </div>}
+          {active && onOpenRelated && relatedThreads.length > 0 &&
+            <RelatedChatMenu key={current.id} threads={relatedThreads} onOpen={onOpenRelated} />}
         </div>}
-        {!fixedThreadId && selected && onOpenRelated && !!threads?.some(item => item.origin?.threadId === selected) &&
-          <div className="roundtable-related-links" aria-label={t("侧聊")}>
-            {threads.filter(item => item.origin?.threadId === selected).map(item => <RelatedOpenButton key={item.id}
-              open={main => onOpenRelated(item, main)} title={item.title}><ChatCircleText size={14} />{item.title}</RelatedOpenButton>)}
-          </div>}
         {!embedded && <div className="roundtable-participants" aria-label={t("参与成员")}>
           {[...participants].map(agent => <span key={agent} data-unavailable={agentStatus[agent]?.available === false || undefined}
             title={agentStatus[agent]?.detail ?? undefined}>
@@ -837,6 +864,7 @@ function RoundtableWorkspace({
               {!current?.origin && <p>{t("从一位 Agent 开始，随时邀请其他成员。")}</p>}
             </div>}
             {current && <RoundtableTimeline t={t} thread={current} evidence={evidence} busy={busy}
+              onFork={client.forkChat && onOpenRelated ? forkChat : undefined} forking={forking}
               directory={executionDirectory} onOpenFile={onOpenFile} foundRoundId={focusedResult}
               onOpenMemorySource={openMemorySource}
               onOpenNativeChild={onOpenNativeChild}
@@ -845,6 +873,11 @@ function RoundtableWorkspace({
                 const body = (excerpt || step.text || "").trim();
                 const title = Array.from(body.split("\n")[0]).slice(0, 60).join("");
                 openMemoryDialog({ title, body, source: { threadId: current.id, roundId, stepId: step.id } });
+              } : undefined}
+              onGenerateSkill={client.generateSkillDraft && client.saveSkillDraft ? (round, step) => {
+                setSkillSavedThread(undefined);
+                setSkillDraftSource({ threadId: current.id, roundId: round.id, stepId: step.id,
+                  agent: step.agent, title: current.title, request: round.text, reply: step.text ?? "" });
               } : undefined}
               onDecideApproval={client.decideApproval?.bind(client, current.id)}
               onDiff={updateEvidence}
@@ -866,7 +899,7 @@ function RoundtableWorkspace({
             onPointerUp={event => event.stopPropagation()} open={main => {
               setExcerpt(undefined);
               window.getSelection()?.removeAllRanges();
-              void createRelated("side_chat", main, excerpt.roundId, excerpt.stepId, excerpt.text);
+              void createSideChat(main, excerpt.roundId, excerpt.stepId, excerpt.text);
             }}><ChatCircleText size={15} />{t("在侧聊中追问")}</RelatedOpenButton>}
         </div>
         <div className="roundtable-composer-area">
@@ -908,6 +941,7 @@ function RoundtableWorkspace({
           {directoryError && <p role="alert" className="roundtable-error">{directoryError}</p>}
           {actionError && <p role="alert" className="roundtable-error">{actionError}</p>}
           {memorySaved && <p role="status" className="roundtable-message-muted">{t("记忆已保存。")}</p>}
+          {current && skillSavedThread === current.id && <p role="status" className="roundtable-message-muted">{t("Skill 已保存，可在设置的 Skills 中分发。")}</p>}
           {deepSeekBlocked && <p role="status" className="roundtable-message-muted">
             {t("DeepSeek Harness 的上一条消息执行未确认。请核对工作区后新建聊天。")}
           </p>}
@@ -917,6 +951,7 @@ function RoundtableWorkspace({
           {goalRound?.goal && <RoundtableGoalStatusBar t={t} goal={goalRound.goal}
             working={isRoundActive(goalRound.status)} busy={busy || (working && !isRoundActive(goalRound.status))} onControl={controlGoal} />}
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
+            onOpenVoiceSettings={onOpenVoiceSettings}
             permissions={permissions} onPermissionChange={(agent: RoundtableAgent, permission?: ChatPermission) => {
               const next = { ...permissions };
               if (permission) next[agent] = permission;
@@ -924,7 +959,7 @@ function RoundtableWorkspace({
               updateChatPermissions(permissionKey, next);
             }}
             sidePanel={!!fixedThreadId}
-            onCreateRelated={current && onOpenRelated && client.createRelated ? (kind, main) => void createRelated(kind, main) : undefined}
+            onCreateSideChat={current && onOpenRelated && client.createRelated ? main => void createSideChat(main) : undefined}
             relatedBusy={relatedBusy}
             onGoal={client.startGoal ? objective => {
               workspaceStore.clearError();
@@ -950,6 +985,10 @@ function RoundtableWorkspace({
     </div>
     {goalDialog?.draftKey === draftKey && <RoundtableGoalDialog t={t} initial={goalDialog.initial} busy={busy}
       unavailable={goalUnavailable} error={actionError} onClose={() => setGoalDialog(undefined)} onStart={startGoal} />}
+    {active && skillDraftSource && skillDraftSource.threadId === current?.id && client.generateSkillDraft && client.saveSkillDraft &&
+      <RoundtableSkillDraftDialog source={skillDraftSource} availability={agentStatus}
+        generate={client.generateSkillDraft} save={client.saveSkillDraft} onClose={() => setSkillDraftSource(undefined)}
+        onSaved={() => { setSkillSavedThread(skillDraftSource.threadId); setSkillDraftSource(undefined); }} />}
     {memoryDialog && memoryDialog.directory === directory && memoryDialog.draftKey === draftKey && <ProjectMemoryDialog
       target={{ directory: memoryDialog.directory }} initialDraft={memoryDialog.initialDraft}
       onClose={() => setMemoryDialog(undefined)} onSaved={() => setMemorySaved(true)} selected={draft.projectMemory}

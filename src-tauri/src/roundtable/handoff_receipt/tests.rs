@@ -61,6 +61,24 @@ fn prepare(
 }
 
 #[test]
+fn chat_identity_is_set_on_new_and_resumed_opencode_turns() {
+    let earlier = round(
+        "你是谁？", Agent::OpenCode, Mode::Reply,
+        vec![reply(Agent::OpenCode, Role::Reply, "我是旧入口里的 OpenCode。")],
+    );
+    let native = NativeSession { id: "ses_example".into(), last_step: earlier.steps[0].id.clone(), permission: None };
+    let new_request = round("hello", Agent::OpenCode, Mode::Reply, vec![Step::pending(Agent::OpenCode, Role::Reply)]);
+    let stored = thread(vec![earlier, new_request]);
+    for previous in [None, Some(&native)] {
+        let (prompt, _) = prepare(&stored, 0, previous);
+        assert!(prompt.starts_with("你是 OpenCode，通过 CrewVela 与用户对话。"));
+        assert!(prompt.contains("如需自我介绍，直接使用你的 Agent 名称。"));
+        assert!(prompt.ends_with("当前用户请求：\nhello"));
+    }
+    assert_eq!(stored.data.rounds[0].steps[0].text.as_deref(), Some("我是旧入口里的 OpenCode。"));
+}
+
+#[test]
 fn handoff_keeps_utf8_head_and_tail_and_the_complete_current_request() {
     let original = format!("需求开头甲{}需求末尾乙", "之前😀".repeat(1800));
     let request = "本轮修正：".to_owned() + &"当前😺".repeat(2200);

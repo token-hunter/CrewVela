@@ -9,6 +9,7 @@ import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { HeartIcon } from "@phosphor-icons/react/dist/csr/Heart";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
+import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
@@ -59,6 +60,7 @@ import { RoundtableMcpPanel } from "./RoundtableMcpPanel";
 import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
+import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { AgentDiagnosticsPanel } from "./AgentDiagnosticsPanel";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { PrivacySettingsPanel } from "./PrivacySettingsPanel";
@@ -98,6 +100,7 @@ interface Props {
 
 export type SettingsSection =
   | "generalSettings"
+  | "chatVoice"
   | "agentDiagnostics"
   | "projectManagement"
   | "automation"
@@ -207,6 +210,12 @@ export function SettingsDialog({
           icon: <GearSixIcon size={16} weight="regular" />,
         },
         {
+          id: "chatVoice" as const,
+          label: "语音",
+          keywords: "语音输入设置 识别方式 听写 麦克风 录音 转写 本地模型 声音 voice input speech recognition microphone dictation SenseVoiceSmall",
+          icon: <MicrophoneIcon size={16} />,
+        },
+        {
           id: "git" as const,
           label: "Git",
           keywords: "git 源代码控制 diff stage commit worktree",
@@ -311,6 +320,7 @@ export function SettingsDialog({
         "配置网络代理、窗口与电源、终端字体和渲染选项。",
       note: "",
     },
+    chatVoice: { eyebrow: "", title: "语音", description: "管理聊天语音输入和离线转写模型。", note: "" },
     agentDiagnostics: { eyebrow: "", title: "Agent诊断", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
     quickCommands: { eyebrow: "设置 / 智能体", title: "快捷指令", description: "常用操作，选定目标后执行。", note: "" },
@@ -677,6 +687,8 @@ export function SettingsDialog({
                 theme={resolveBaseTheme(resolvedAppearanceTheme)}
                 viewStyle={resolveGeneralSettingsStyle(appearance)}
               />
+            ) : activeSection === "chatVoice" ? (
+              <VoiceSettingsPanel />
             ) : activeSection === "git" ? (
               <GitSettingsPanel
                 viewStyle={resolveGitSettingsStyle(appearance)}
@@ -692,7 +704,7 @@ export function SettingsDialog({
                 viewStyle={resolveBrowserControlSettingsStyle(appearance)}
               />
             ) : activeSection === "roundtableMcp" ? (
-              <RoundtableMcpPanel />
+              <RoundtableMcpPanel directory={quickContext?.cwd} />
             ) : activeSection === "skills" ? (
               <SkillCenterPanel projects={projects} />
             ) : activeSection === "notifications" ? (

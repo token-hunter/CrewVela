@@ -19,8 +19,11 @@ if (params.get("mock") === "skills") installSkillRuntimeFixture(params);
 if (params.get("mock") === "roundtableMcp") {
   const defaults = { transport: "http", command: null, args: [], bearerTokenEnv: null, envRefs: {}, enabled: true, agents: ["claude_code", "codex"] };
   let rows: any[] = params.has("empty") ? [] : [
-    { id: "docs", revision: "1", config: { ...defaults, name: "团队文档", key: "team-docs", url: "https://docs.example.com/mcp" },
-      statuses: { claude_code: { state: "loaded", tools: 4 }, codex: { state: "loaded", tools: 4 } } },
+    { id: "docs", revision: "1", config: { ...defaults, name: "团队文档", key: "team-docs", url: "https://docs.example.com/mcp",
+      agents: [...defaults.agents, "opencode", "pi", "antigravity", "deepseek_harness"] },
+      statuses: { claude_code: { state: "loaded", tools: 4 }, codex: { state: "loaded", tools: 4 },
+        opencode: { state: "connected", tools: null }, pi: { state: "loaded", tools: 3 },
+        antigravity: { state: "configured", tools: null }, deepseek_harness: { state: "configured", tools: null } } },
     { id: "files", revision: "2", config: { ...defaults, name: "本地知识库", key: "local-kb", transport: "stdio", command: "node", url: null, agents: ["claude_code"] },
       statuses: { claude_code: { state: "needs_auth", tools: null } } },
     { id: "example", revision: "3", config: { ...defaults, name: "示例服务", key: "example", url: "https://example.com/mcp", agents: ["claude_code"], enabled: false },
@@ -31,6 +34,23 @@ if (params.get("mock") === "roundtableMcp") {
   (window as any).__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command: string, args: any) {
     calls.push({ command, args });
     if (command === "roundtable_mcp_list") return structuredClone(rows);
+    if (command === "roundtable_mcp_discover") return { unreadable: 0, candidates: [
+      { id: "codex-docs", name: "external-docs", agent: "codex", path: "C:/fixture/.codex/config.toml", project: false, transport: "http", reason: rows.some(row => row.config.key === "external-docs") ? "已存在同名 MCP 服务标识" : null },
+      { id: "claude-docs", name: "external-docs", agent: "claude_code", path: "F:/fixture/.mcp.json", project: true, transport: "http", reason: null },
+      { id: "opencode-runner", name: "external-runner", agent: "opencode", path: "F:/fixture/opencode.json", project: true, transport: "stdio", reason: null },
+      { id: "unsafe-headers", name: "literal-headers", agent: "claude_code", path: "F:/fixture/.mcp.json", project: true, transport: null, reason: "凭据需改用受支持的环境变量引用" },
+    ] };
+    if (command === "roundtable_mcp_import") {
+      for (const id of args.ids) {
+        const isDocs = id === "codex-docs";
+        const key = isDocs ? "external-docs" : "external-runner";
+        rows.push({ id: key, revision: crypto.randomUUID(), config: {
+          ...defaults, name: key, key, enabled: false, agents: args.agents, url: isDocs ? "https://external.test/mcp" : null,
+          transport: isDocs ? "http" : "stdio", command: isDocs ? null : "node",
+        }, statuses: {} });
+      }
+      return args.ids.length;
+    }
     if (command === "roundtable_mcp_save") {
       if (args.id && !rows.some(row => row.id === args.id && row.revision === args.revision)) throw Error("配置已变更");
       const replacement = { id: args.id ?? crypto.randomUUID(), revision: crypto.randomUUID(), config: structuredClone(args.config), statuses: {} };

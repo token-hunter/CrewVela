@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime::models::RuntimeModelOptions;
+use crate::roundtable_mcp::{Agent as McpAgent, Snapshot as McpSnapshot};
 
 const COMMON: &str = include_str!("embedded_worker.mjs");
 const OPENCODE: &str = include_str!("opencode_server.mjs");
@@ -24,14 +25,14 @@ fn package(roots: &[PathBuf], relative: &str) -> Option<PathBuf> {
 impl Launch {
     fn resolve(kind: AgentRuntimeKind) -> Result<Self> {
         ensure!(supports(kind), "此 Agent 没有 SDK 聊天适配器");
-        let node = crate::runtime_dependencies::node_executable().context("圆桌 OpenCode 和 Pi 需要 Node.js 22.19 或更新版本")?;
+        let node = crate::runtime_dependencies::node_executable().context("在聊天中使用 OpenCode 和 Pi 需要 Node.js 22.19 或更新版本")?;
         let install = crate::runtime_dependencies::chat_install_root()?.join("roundtable");
         let mut roots = vec![install.join("node_modules")];
         roots.extend(crate::runtime_dependencies::node_modules_candidates());
         roots.retain(|root| root.is_absolute());
         let (module, server, worker) = if kind == AgentRuntimeKind::OpenCode {
             let module = package(&roots, "@opencode/client/dist/promise/index.js")
-                .context("缺少圆桌 OpenCode 2.x 官方客户端，请安装 @opencode/client")?;
+                .context("缺少聊天所用的 OpenCode 2.x 官方客户端，请安装 @opencode/client")?;
             let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
                 ("windows", "x86_64") => "windows-x64-baseline",
                 ("windows", "aarch64") => "windows-arm64",
@@ -45,7 +46,7 @@ impl Launch {
             let server = package(&roots, &format!("@opencode/cli-{platform}/bin/{filename}"))
                 .or_else(|| package(&roots, &format!("@opencode/cli-{}/bin/{filename}", platform.trim_end_matches("-baseline"))))
                 .or_else(|| which::which("opencode2").ok().filter(|path| path.extension().is_none_or(|ext| ext == "exe")))
-                .context("圆桌需要单独安装 OpenCode 2.x 服务端，现有 OpenCode 1.x 终端仍可使用")?;
+                .context("聊天需要单独安装 OpenCode 2.x 服务端，现有 OpenCode 1.x 终端仍可使用")?;
             (module, Some(server), OPENCODE)
         } else {
             let module = package(&roots, "@earendil-works/pi-coding-agent/dist/index.js")
@@ -111,9 +112,11 @@ pub(super) fn run(
     kind: AgentRuntimeKind, cwd: &Path, prompt: &str, prior: Option<&str>, mode: TurnMode,
     cancelled: &AtomicBool, selection: &Selection, live: &LiveTurn,
 ) -> Result<TurnOutput> {
+    let mcp_agent = if kind == AgentRuntimeKind::Pi { McpAgent::Pi } else { McpAgent::OpenCode };
+    let mcp = McpSnapshot::load(mcp_agent);
     let (launch, pi_sessions, bridge) = before_native_turn((|| {
         ensure!(cwd.is_absolute() && cwd.is_dir(), "工作区目录不存在或无法访问");
-        ensure!(mode == TurnMode::Development, "此 Agent 支持圆桌独立回复");
+        ensure!(mode == TurnMode::Development, "此 Agent 支持在聊天中独立回复");
         validate_selection(kind, selection)?;
         ensure!(prior.is_none_or(|id| if kind == AgentRuntimeKind::OpenCode {
             id.starts_with("ses_") && id.len() <= 96 && id.bytes().all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
@@ -123,13 +126,23 @@ pub(super) fn run(
         } else {
             None
         };
-        Ok((Launch::resolve(kind)?, pi_sessions, ApprovalBridge::start_sdk(live.approvals.clone())?))
+        let launch = Launch::resolve(kind).inspect_err(|_| mcp.unavailable(mcp_agent))?;
+        Ok((launch, pi_sessions, ApprovalBridge::start_sdk(live.approvals.clone())?))
     })())?;
     check_before_native_turn(cancelled)?;
+    let mcp_servers = if live.permission == Some(super::permission::ChatPermission::PiReadOnly) {
+        serde_json::Map::new()
+    } else {
+        mcp.configurations(mcp_agent)
+    };
     let pi_id = pi_sessions.as_ref().map(|_| prior.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string()));
     let progress = live.progress.clone();
     let observer: crate::title_summary::StdoutObserver = Box::new(move |line| {
         let Ok(frame) = serde_json::from_slice::<Value>(line) else { return };
+        if frame["type"] == "mcp_status" {
+            mcp.report_worker(mcp_agent, &frame);
+            return;
+        }
         let Ok(mut progress) = progress.lock() else { return };
         match frame["type"].as_str() {
             Some("delta") => progress.answer_delta(frame["text"].as_str().unwrap_or("")),
@@ -152,6 +165,8 @@ pub(super) fn run(
         "prior": prior,
         "model": selection.model,
         "reasoning": selection.reasoning,
+        "permission": live.permission,
+        "mcpServers": mcp_servers,
         "approval": bridge.sdk_connection(),
         "piSessions": pi_sessions.as_ref().map(|path| runtime::external_command_path(path)),
         "piId": pi_id,
@@ -181,14 +196,14 @@ fn run_worker(
     input["storage"] = json!(launch.storage.as_deref().map(runtime::external_command_path));
     crate::title_summary::run_cli_with_stdout(
         launch.command(cwd), Some(serde_json::to_vec(&input)?), timeout, MAX_OUTPUT,
-        "圆桌聊天 SDK", cancelled, observer,
+        "聊天 SDK", cancelled, observer,
     )
 }
 
 fn response(output: &Output, expected: &str) -> Result<Value> {
     if let Some(error) = frames(&output.stdout).find(|frame| frame["type"] == "error") {
-        bail!("{}", error["message"].as_str().unwrap_or("圆桌运行时执行失败"));
+        bail!("{}", error["message"].as_str().unwrap_or("聊天运行时执行失败"));
     }
-    ensure!(output.status.success(), "圆桌运行时进程异常退出");
-    frames(&output.stdout).find(|frame| frame["type"] == expected).context("没有收到圆桌运行时回执")
+    ensure!(output.status.success(), "聊天运行时进程异常退出");
+    frames(&output.stdout).find(|frame| frame["type"] == expected).context("没有收到聊天运行时回执")
 }

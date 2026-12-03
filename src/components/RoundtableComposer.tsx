@@ -1,5 +1,5 @@
 import {
-  BookmarkSimple, ChatCircleText, FileCode, FileText, Image as ImageIcon, ListPlus, Paperclip, Plus, Quotes, Target, UsersThree, X,
+  BookmarkSimple, ChatCircleText, CircleNotch, FileCode, FileText, Image as ImageIcon, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
 } from "@phosphor-icons/react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -11,7 +11,6 @@ import {
   ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor, supportsRoundtableSkills,
   roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableAttachment, type RoundtableClient, type RoundtableDraft, type RoundtableSkill,
-  type RoundtableRelatedKind,
 } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
 import { RoundtableModelPicker } from "./RoundtableModelPicker";
@@ -19,6 +18,7 @@ import { RoundtableTelemetryPopover } from "./RoundtableTelemetryPopover";
 import { RelatedOpenButton } from "./RoundtableRelated";
 import { RoundtablePermissionPicker } from "./RoundtablePermissionPicker";
 import type { ChatPermission, ChatPermissions } from "../roundtablePermissions";
+import { useChatVoiceInput } from "../useChatVoiceInput";
 
 function EnterSendIcon() {
   return (
@@ -61,8 +61,9 @@ interface Props {
   onChange: (draft: RoundtableDraft) => void;
   onSend: () => void;
   onProjectMemory?: () => void;
+  onOpenVoiceSettings?: () => void;
   onGoal?: (objective?: string) => void;
-  onCreateRelated?: (kind: RoundtableRelatedKind, main: boolean) => void;
+  onCreateSideChat?: (main: boolean) => void;
   relatedBusy?: boolean;
   sidePanel?: boolean;
   available: Partial<Record<RoundtableAgent, RoundtableAgentStatus>>;
@@ -80,7 +81,7 @@ interface Props {
 
 export function RoundtableComposer({
   t, client, active, draft, primary, onChange, onSend, available, sending, blocked, queued, directory, threadId, telemetryRevision, inputRef, membersRequest,
-  onProjectMemory, onGoal, onCreateRelated, relatedBusy, sidePanel, permissions, onPermissionChange,
+  onProjectMemory, onOpenVoiceSettings, onGoal, onCreateSideChat, relatedBusy, sidePanel, permissions, onPermissionChange,
 }: Props) {
   const listId = useId();
   const attachTitleId = useId();
@@ -131,7 +132,10 @@ export function RoundtableComposer({
   const activeSuggestion = suggestions[suggestionIndex] ?? suggestions[0];
   const activeIndex = activeSuggestion ? suggestions.indexOf(activeSuggestion) : -1;
   const sendLabel = t(queued ? "加入队列" : "发送");
-  const disabled = sending || (!goalCommand && (!hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked));
+  const voice = useChatVoiceInput(active && !sending && !attachModalOpen, onOpenVoiceSettings);
+  const voiceLabel = t(voice.phase === "starting" ? "正在启动语音输入…"
+    : voice.phase === "recording" ? "停止录音" : voice.phase === "stopping" ? "正在转写…" : "语音输入");
+  const disabled = sending || !!voice.phase || (!goalCommand && (!hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked));
 
   useEffect(() => {
     setSkills(undefined);
@@ -213,6 +217,24 @@ export function RoundtableComposer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (voice.supported && active && !sending && !attachModalOpen && voice.phase !== "stopping"
+      && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && event.code === "KeyD") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) toggleVoice();
+      return;
+    }
+    if (voice.phase && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      voice.cancel();
+      return;
+    }
+    if (voice.phase && event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      if (voice.phase === "recording") toggleVoice();
+      return;
+    }
     if (activeSuggestion && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       setSuggestionIndex((activeIndex + suggestions.length + (event.key === "ArrowDown" ? 1 : -1)) % suggestions.length);
@@ -246,6 +268,37 @@ export function RoundtableComposer({
   draftRef.current = draft;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+
+  function toggleVoice() {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    const original = draftRef.current.text;
+    const { selectionStart, selectionEnd } = textarea;
+    if (!voice.phase) textarea.focus();
+    voice.toggle(transcript => {
+      const current = draftRef.current;
+      // Keep any edits the user made during recording, including edits to the original selection.
+      const unchanged = current.text === original;
+      const start = unchanged ? selectionStart : current.text.length;
+      const end = unchanged ? selectionEnd : start;
+      const before = current.text.slice(0, start);
+      const after = current.text.slice(end);
+      const prefix = before && !/\s$/.test(before) && !unchanged ? "\n"
+        : /[a-z0-9]$/i.test(before) && /^[a-z0-9]/i.test(transcript) ? " " : "";
+      const suffix = /[a-z0-9]$/i.test(transcript) && /^[a-z0-9]/i.test(after) ? " " : "";
+      const inserted = prefix + transcript;
+      const text = before + inserted + suffix + after;
+      onChangeRef.current({ ...current, text });
+      if (!unchanged || document.activeElement !== textarea) return;
+      const caret = start + inserted.length;
+      requestAnimationFrame(() => {
+        if (inputRef.current === textarea && textarea.value === text && document.activeElement === textarea) {
+          textarea.setSelectionRange(caret, caret);
+          setCursor(caret);
+        }
+      });
+    });
+  }
 
   function addAttachments(incoming: RoundtableAttachment[]) {
     if (incoming.length === 0) return;
@@ -381,6 +434,7 @@ export function RoundtableComposer({
 
   return <form className="roundtable-composer" onSubmit={event => {
     event.preventDefault();
+    if (voice.phase) return;
     if (goalCommand && !sending) onGoal?.(goalCommand[1]);
     else if (!disabled) onSend();
   }}>
@@ -505,6 +559,10 @@ export function RoundtableComposer({
               <Paperclip size={16} aria-hidden="true" />
               <span>{t("上传或添加文件")}</span>
             </button>
+            {voice.supported && onOpenVoiceSettings && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+              if (attachMenu.current) attachMenu.current.open = false;
+              onOpenVoiceSettings();
+            }}><Microphone size={16} aria-hidden="true" /><span>{t("语音输入设置")}</span></button>}
             {onProjectMemory && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
               if (attachMenu.current) attachMenu.current.open = false;
               onProjectMemory();
@@ -513,12 +571,12 @@ export function RoundtableComposer({
               if (attachMenu.current) attachMenu.current.open = false;
               onGoal();
             }}><Target size={16} aria-hidden="true" /><span>{t("目标")}</span></button>}
-            {onCreateRelated && (["side_chat", "subtask"] as const).map(kind => <RelatedOpenButton key={kind}
+            {onCreateSideChat && <RelatedOpenButton
               role="menuitem" className="roundtable-attach-option" disabled={relatedBusy} open={main => {
                 if (attachMenu.current) attachMenu.current.open = false;
-                onCreateRelated(kind, main);
-              }}>{kind === "side_chat" ? <ChatCircleText size={16} /> : <ListPlus size={16} />}
-              <span>{t(kind === "side_chat" ? "新建侧聊" : "新建子任务")}</span></RelatedOpenButton>)}
+                onCreateSideChat(main);
+              }}><ChatCircleText size={16} />
+              <span>{t("新建侧聊")}</span></RelatedOpenButton>}
             <div className="roundtable-attach-divider" role="separator" />
             <div className="roundtable-members">
               <fieldset>
@@ -577,11 +635,24 @@ export function RoundtableComposer({
           onAgentChange={setPreferredAgent}
           onChange={config => changeOptions(modelConfigAgent, config)}
         />
+        {voice.supported && <button type="button" className="roundtable-voice-input"
+          data-recording={voice.phase === "recording" || undefined}
+          aria-label={voiceLabel}
+          aria-keyshortcuts="Control+Shift+D"
+          title={voice.phase ? voiceLabel : `${voiceLabel} · Ctrl+Shift+D`}
+          disabled={!active || sending || voice.phase === "stopping"}
+          onMouseDown={event => event.preventDefault()}
+          onClick={toggleVoice}>
+          {voice.phase === "recording" ? <Stop size={14} weight="fill" aria-hidden="true" />
+            : voice.phase ? <CircleNotch size={16} className="roundtable-voice-spinner" aria-hidden="true" />
+              : <Microphone size={16} aria-hidden="true" />}
+        </button>}
         <button type="submit" className="roundtable-send" data-queued={queued || undefined} aria-label={sendLabel} title={sendLabel} disabled={disabled}>
           {queued ? <><ListPlus size={15} weight="bold" /><span>{sendLabel}</span></> : <EnterSendIcon />}
         </button>
       </div>
     </div>
+    {voice.error && <p className="roundtable-composer-note" role="alert">{t(voice.error)}</p>}
     {!directory && hasRoundtableMessage(draft, participants) && <p className="roundtable-composer-note">{t("选择工作目录后发送首条消息")}</p>}
     {unavailable && <p className="roundtable-composer-note" role="status">{ROUNDTABLE_LABELS[unavailable]} · {t("运行时不可用")}{available[unavailable]?.detail ? ` · ${available[unavailable]?.detail}` : ""}</p>}
     {attachModalOpen && createPortal(

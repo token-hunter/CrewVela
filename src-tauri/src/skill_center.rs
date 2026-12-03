@@ -763,6 +763,34 @@ impl SkillCenter {
         result
     }
 
+    pub(crate) fn save_chat_draft(&self, draft: crate::roundtable::SkillDraft, source_ref: String) -> Result<SkillAsset> {
+        draft.validate()?;
+        let _import_guard = self.import_lock.lock().unwrap();
+        let staging = self.root.join("tmp").join(Uuid::new_v4().to_string());
+        fs::create_dir_all(&staging)?;
+        let skill_file = staging.join("SKILL.md");
+        let result = (|| {
+            let content = format!("---\nname: {}\ndescription: {}\n---\n\n{}\n",
+                draft.name.trim(), serde_json::to_string(draft.description.trim())?, draft.body.trim());
+            fs::write(&skill_file, content)?;
+            let hash = hash_directory(&staging)?;
+            let same_name: bool = self.conn.lock().unwrap().query_row(
+                "SELECT EXISTS(SELECT 1 FROM skill_assets WHERE name = ?1 COLLATE NOCASE AND content_hash <> ?2)",
+                params![draft.name.trim(), hash], |row| row.get(0),
+            )?;
+            anyhow::ensure!(!same_name, "Skills 中已有同名 Skill，请为这份草稿改名");
+            let asset = self.import_one(&ImportSkillInput {
+                source_type: "roundtable".into(), source: source_ref,
+                branch: None, subpath: None, revision: None,
+            }, &staging)?;
+            self.register_update_baseline(&asset, false)?;
+            Ok(asset)
+        })();
+        let _ = fs::remove_file(&skill_file);
+        let _ = fs::remove_dir(&staging);
+        result
+    }
+
     pub fn set_trust(&self, skill_id: &str, trust_state: &str) -> Result<SkillAsset> {
         if !matches!(trust_state, "unknown" | "trusted" | "blocked") {
             bail!("无效的信任状态");
@@ -2054,6 +2082,9 @@ fn read_skill_metadata_internal(root: &Path) -> Result<(String, String, bool)> {
 }
 
 fn unquote(value: &str) -> String {
+    if let Ok(value) = serde_json::from_str::<String>(value.trim()) {
+        return value;
+    }
     value.trim().trim_matches(['\'', '"']).trim().to_string()
 }
 
@@ -2534,6 +2565,30 @@ fn now_ts() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_draft_imports_once_with_source_and_keeps_existing_assets_on_conflict() {
+        let root = std::env::temp_dir().join(format!("crewvela-chat-skill-test-{}", Uuid::new_v4()));
+        let center = SkillCenter::open_at(root.clone()).unwrap();
+        let source = "roundtable:thread/round/reply";
+        let draft = |body: &str| crate::roundtable::SkillDraft {
+            name: "check-csv".into(), description: "核对 \"CSV\" 导出".into(), body: body.into(),
+        };
+        let saved = center.save_chat_draft(draft("检查列顺序。"), source.into()).unwrap();
+        assert_eq!(saved.description, "核对 \"CSV\" 导出");
+        assert_eq!(saved.source_type, "roundtable");
+        assert_eq!(saved.source_ref.as_deref(), Some(source));
+        assert_eq!(saved.trust_state, "unknown");
+        let preview = center.preview(&saved.id).unwrap();
+        assert!(preview.skill_md.contains("检查列顺序。"));
+        assert_eq!(preview.files.len(), 1);
+        let repeated = center.save_chat_draft(draft("检查列顺序。"), source.into()).unwrap();
+        assert_eq!(repeated.id, saved.id);
+        assert!(center.save_chat_draft(draft("覆盖其他版本。"), source.into()).is_err());
+        assert!(center.snapshot().unwrap().deployments.is_empty());
+        drop(center);
+        let _ = fs::remove_dir_all(root);
+    }
 
     fn historical_copy_marker(target: &Path, skill_id: &str, source_hash: &str) -> PathBuf {
         let manager = String::from_utf8(vec![99, 99, 45, 100, 111, 99, 107]).unwrap();

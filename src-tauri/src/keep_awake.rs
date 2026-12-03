@@ -1,4 +1,4 @@
-// 保持电脑运行：有 Agent 或圆桌会话运行，或存在已启用的
+// 保持电脑运行：有 Agent 会话或聊天任务运行，或存在已启用的
 // 自动化任务时，阻止系统因空闲进入休眠。语义对齐 Electron
 // powerSaveBlocker("prevent-app-suspension")：防不了手动睡眠/合盖休眠。
 //

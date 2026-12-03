@@ -69,6 +69,8 @@ mod telemetry;
 mod title_summary;
 mod transcript;
 mod usage;
+mod voice_input;
+pub use voice_input::run_voice_worker;
 #[cfg(target_os = "windows")]
 mod windows_notification;
 mod workspace_files;
@@ -847,6 +849,20 @@ async fn roundtable_mcp_list() -> Result<Vec<roundtable_mcp::Row>, String> {
 }
 
 #[tauri::command]
+async fn roundtable_mcp_discover(directory: Option<String>) -> Result<roundtable_mcp::Discovery, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    blocking_command(move || roundtable_mcp::discover(directory.as_deref()).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_mcp_import(
+    directory: Option<String>, ids: Vec<String>, agents: Vec<roundtable_mcp::Agent>,
+) -> Result<usize, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    blocking_command(move || roundtable_mcp::import_selected(directory.as_deref(), &ids, &agents).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn roundtable_mcp_save(id: Option<uuid::Uuid>, revision: Option<uuid::Uuid>, config: roundtable_mcp::Draft) -> Result<(), String> {
     blocking_command(move || roundtable_mcp::save(id, revision, config).map_err(to_err)).await
 }
@@ -968,6 +984,49 @@ async fn roundtable_manage_thread(
 }
 
 #[tauri::command]
+async fn roundtable_search_messages(
+    directory: String,
+    query: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<Vec<roundtable::MessageSearchHit>, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.search_messages(&directory, &query).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_message_source(
+    location: roundtable::MessageLocation,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::MessageSource, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.message_source(&location).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_generate_skill_draft(
+    location: roundtable::MessageLocation,
+    generator: roundtable::Agent,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::SkillDraft, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.generate_skill_draft(&location, generator).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_save_skill_draft(
+    location: roundtable::MessageLocation,
+    draft: roundtable::SkillDraft,
+    app: AppHandle,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<SkillAsset, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || {
+        let source = manager.skill_draft_source_ref(&location).map_err(to_err)?;
+        app.state::<SkillCenter>().save_chat_draft(draft, source).map_err(to_err)
+    }).await
+}
+
+#[tauri::command]
 async fn roundtable_thread(
     thread_id: String,
     state: State<'_, roundtable::RoundtableState>,
@@ -993,6 +1052,15 @@ async fn roundtable_create_related(
 ) -> Result<roundtable::Thread, String> {
     let manager = state.manager()?.clone();
     blocking_command(move || manager.create_related(request).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn roundtable_fork_chat(
+    request: roundtable::ForkChat,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::Thread, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.fork_chat(request).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -1119,7 +1187,7 @@ async fn roundtable_decide_approval(
     answers: Option<roundtable_approval::QuestionAnswers>,
     state: State<'_, roundtable::RoundtableState>,
 ) -> Result<(), String> {
-    if window.label() != "main" { return Err("只能从圆桌工作区处理工具审批".into()); }
+    if window.label() != "main" { return Err("只能从聊天工作区处理工具审批".into()); }
     let manager = state.manager()?.clone();
     blocking_command(move || manager.decide_approval(&thread_id, &round_id, &step_id, &request_id, allow, answers).map_err(to_err)).await
 }
@@ -3158,7 +3226,7 @@ pub fn run() {
         app_updater::configure_context(&mut context, pubkey);
     }
     let isolated_windows=test_profile::configure_context(&mut context);
-    tauri::Builder::default()
+    voice_input::configure(tauri::Builder::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -3317,12 +3385,22 @@ pub fn run() {
             roundtable_status,
             roundtable_skills,
             roundtable_mcp_list,
+            roundtable_mcp_discover,
+            roundtable_mcp_import,
             roundtable_mcp_save,
             roundtable_mcp_delete,
             roundtable_mcp_probe,
             roundtable_deepseek_model_options,
             roundtable_embedded_model_options,
             roundtable_list,
+            voice_input::chat_voice_start,
+            voice_input::chat_voice_control,
+            voice_input::chat_voice_model_status,
+            voice_input::chat_voice_model_download,
+            roundtable_search_messages,
+            roundtable_message_source,
+            roundtable_generate_skill_draft,
+            roundtable_save_skill_draft,
             agent_diagnostic_incidents,
             agent_diagnostic_cli_status,
             roundtable_worktree_options,
@@ -3330,6 +3408,7 @@ pub fn run() {
             roundtable_thread,
             roundtable_request_thread,
             roundtable_create_related,
+            roundtable_fork_chat,
             roundtable_send,
             roundtable_start_goal,
             roundtable_control_goal,
@@ -3477,7 +3556,7 @@ pub fn run() {
                     if let Ok(manager) = state.manager() {
                         if manager.has_active() {
                             if let Err(error) = manager.shutdown(std::time::Duration::from_secs(10)) {
-                                eprintln!("[crewvela] 退出时无法确认圆桌进程已停止：{error:#}");
+                                eprintln!("[crewvela] 退出时无法确认聊天进程已停止：{error:#}");
                             }
                         }
                     }
@@ -3509,7 +3588,7 @@ fn shutdown_all_sessions<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     if let Some(state) = app.try_state::<roundtable::RoundtableState>() {
         let result = state.manager().map_or(Ok(()), |manager| manager.shutdown(std::time::Duration::from_secs(10)));
         if let Err(error) = result {
-            return report_shutdown_failure(app, format!("圆桌任务停止未确认，未退出应用：{error:#}"));
+            return report_shutdown_failure(app, format!("聊天任务停止未确认，未退出应用：{error:#}"));
         }
     }
     if let Some(services) = app.try_state::<project_preview::LocalProjectServices>() {

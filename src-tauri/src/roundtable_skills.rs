@@ -69,7 +69,7 @@ fn catalog(kind: AgentRuntimeKind, directory: Option<&Path>) -> Result<Vec<Entry
             kind,
             AgentRuntimeKind::Codex | AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Antigravity
         ),
-        "该 Agent 不支持圆桌技能"
+        "该 Agent 不支持聊天技能"
     );
     let _lease = crate::runtime_preferences::acquire(kind)?;
     let scratch = ProbeDirectory::new()?;
@@ -127,7 +127,7 @@ fn catalog(kind: AgentRuntimeKind, directory: Option<&Path>) -> Result<Vec<Entry
                 input,
                 Duration::from_secs(25),
                 4 * 1024 * 1024,
-                "读取圆桌技能目录",
+                "读取聊天技能目录",
             )?;
             ensure!(
                 output.status.success(),

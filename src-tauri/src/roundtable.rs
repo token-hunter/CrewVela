@@ -24,9 +24,15 @@ mod handoff_receipt;
 mod queue;
 mod related;
 pub(crate) use related::CreateRelated;
+mod fork;
+pub(crate) use fork::ForkChat;
 mod request_receipt;
 mod diagnostics;
 mod memory;
+mod search;
+pub(crate) use search::{MessageLocation, MessageSearchHit, MessageSource};
+mod skill_draft;
+pub(crate) use skill_draft::SkillDraft;
 use crate::project_memory::{self, Reference as MemoryReference, Snapshot as MemorySnapshot};
 use crate::roundtable_runtime::goal::{Goal, GoalAction, GoalStatus, LiveGoal};
 mod goals;
@@ -287,12 +293,18 @@ pub(crate) struct Thread {
     #[serde(flatten)]
     summary: ThreadSummary,
     rounds: Vec<Round>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    forked_round_count: usize,
     #[serde(default)]
     pending_messages: Vec<queue::PendingMessage>,
     #[serde(default)]
     queue_paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     queue_pause_reason: Option<String>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -373,7 +385,7 @@ struct StoredThread {
 
 impl StoredThread {
     fn ensure_open(&self) -> Result<()> {
-        ensure!(self.data.summary.archived_at.is_none(), "这条圆桌对话已归档，请先取消归档");
+        ensure!(self.data.summary.archived_at.is_none(), "这条聊天已归档，请先取消归档");
         Ok(())
     }
 
@@ -397,6 +409,7 @@ impl StoredThread {
                     origin: None,
                 },
                 rounds: Vec::new(),
+                forked_round_count: 0,
                 pending_messages: Vec::new(),
                 queue_paused: false,
                 queue_pause_reason: None,
@@ -560,7 +573,7 @@ impl SendRequest {
                 permission.validate(agent.kind())?;
             }
             if agent == Agent::DeepSeekHarness {
-                ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供圆桌技能选择");
+                ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供聊天技能选择");
                 roundtable_runtime::deepseek_acp::validate_selection(&options.model_selection())?;
                 continue;
             }
@@ -661,6 +674,7 @@ type ConfiguredRunner = dyn Fn(
 #[derive(Clone)]
 pub(crate) struct RoundtableManager {
     shared: Arc<Shared>,
+    database_path: PathBuf,
     run_turn: Arc<ConfiguredRunner>,
     admission: RuntimeAdmission,
     pub(crate) memory: project_memory::Store,
@@ -979,7 +993,7 @@ impl RoundtableManager {
         run_turn: Arc<ConfiguredRunner>,
         admission: RuntimeAdmission,
     ) -> Result<Self> {
-        let mut connection = Connection::open(path).context("打开圆桌对话数据库失败")?;
+        let mut connection = Connection::open(path).context("打开聊天数据库失败")?;
         connection.busy_timeout(Duration::from_secs(2))?;
         connection.execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -1039,6 +1053,7 @@ impl RoundtableManager {
                 changed: Condvar::new(),
                 worktree_creation: Mutex::new(()),
             }),
+            database_path: path.to_path_buf(),
             run_turn,
             admission,
             memory: project_memory::Store::for_roundtable(path),
@@ -1053,7 +1068,7 @@ impl RoundtableManager {
         self.shared
             .state
             .lock()
-            .map_err(|_| anyhow!("圆桌对话存储不可用"))
+            .map_err(|_| anyhow!("聊天存储不可用"))
     }
 
     fn directory_lookup_key(raw: &str) -> String {
@@ -1476,6 +1491,11 @@ impl RoundtableManager {
             return Ok(thread);
         }
         let stored = read_thread(&self.lock()?.connection, thread_id)?;
+        ensure!(
+            !stored.data.rounds[..stored.data.forked_round_count.min(stored.data.rounds.len())]
+                .iter().any(|round| round.id == round_id),
+            "分支继承的历史轮次无法重试"
+        );
         let original = stored.round(round_id)?;
         ensure!(original.goal.is_none(), "请通过目标的继续按钮接回");
         ensure!(
@@ -1724,7 +1744,7 @@ impl RoundtableManager {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.execute(&execution, &sessions)
             }))
-            .unwrap_or_else(|_| Err(anyhow!("圆桌执行线程异常退出")));
+            .unwrap_or_else(|_| Err(anyhow!("聊天执行线程异常退出")));
             if let Err(error) = result {
                 self.worker_failed(&execution.thread_id, &execution.round_id, error);
                 return;
@@ -1733,7 +1753,7 @@ impl RoundtableManager {
                 Ok(Some(next)) => execution = next,
                 Ok(None) => return,
                 Err(error) => {
-                    tracing::error!("保存圆桌任务结束状态失败：{error:#}");
+                    tracing::error!("保存聊天任务结束状态失败：{error:#}");
                     return;
                 }
             }
@@ -1788,7 +1808,7 @@ impl RoundtableManager {
         }
         self.shared.changed.notify_all();
         if let Err(error) = result {
-            tracing::error!("保存圆桌任务结束状态失败：{error:#}");
+            tracing::error!("保存聊天任务结束状态失败：{error:#}");
         }
     }
 

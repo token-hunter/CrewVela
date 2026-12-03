@@ -452,3 +452,15 @@
   font: 500 10.5px/18px var(--mono-font, ui-monospace, Consolas, monospace);
   text-align: center;
 }
+.archived-search-message {
+  width: min(680px, calc(100vw - 32px));
+}
+.archived-search-message-body {
+  max-height: min(60vh, 560px);
+  overflow: auto;
+}
+.archived-search-message-body p {
+  margin: 6px 0 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

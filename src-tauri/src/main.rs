@@ -18,6 +18,16 @@ fn main() {
         first=None;
     }
     match first.as_deref() {
+        Some("--chat-voice-worker") => {
+            let (Some(directory), Some(model), None) = (args.next(), args.next(), args.next()) else {
+                std::process::exit(2);
+            };
+            if let Err(error) = crewvela_lib::run_voice_worker(directory.as_ref(), model.as_ref()) {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("--roundtable-approval-mcp") => {
             let result = if args.next().is_none() { crewvela_lib::run_roundtable_approval_mcp() }
                 else { Err(anyhow::anyhow!("工具审批 MCP 不接受参数")) };

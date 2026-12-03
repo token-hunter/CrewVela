@@ -8,6 +8,8 @@ const labels: Record<ChatPermission, RoundtableTextKey> = {
   codex_ask: "请求批准", codex_auto_review: "帮我批准", codex_full: "完全访问",
   antigravity_review: "请求审查", antigravity_default: "默认权限", antigravity_auto: "自动", antigravity_turbo: "Turbo",
   deepseek_read_only: "仅可查看", deepseek_workspace: "工作区内修改", deepseek_full: "完全权限", deepseek_auto_review: "自动审查 EXP",
+  opencode_restrict_changes: "禁止编辑和命令",
+  pi_read_only: "仅读取工具", pi_ask_each_tool: "逐次审批",
   claude_manual: "Manual", claude_accept_edits: "Accept Edits", claude_plan: "Plan", claude_auto: "Auto", claude_yolo: "YOLO",
 };
 const descriptions: Record<ChatPermission, RoundtableTextKey> = {
@@ -22,9 +24,12 @@ const descriptions: Record<ChatPermission, RoundtableTextKey> = {
   deepseek_workspace: "允许在当前工作区内修改，超出范围时请求确认。",
   deepseek_full: "允许访问当前用户可访问的文件和网络。",
   deepseek_auto_review: "ACP 尚未确认自动审查插件，暂不可选。",
+  opencode_restrict_changes: "禁用内置编辑、Shell 和子智能体。MCP 沿用原有权限。",
+  pi_read_only: "仅开放内置文件读取和搜索工具，停用扩展和 MCP。",
+  pi_ask_each_tool: "每次 Agent 工具调用都需要确认，包括文件读取。",
   claude_manual: "按 Claude 的权限规则确认工具操作。",
   claude_accept_edits: "允许工作区内编辑，其他操作仍按规则确认。",
-  claude_plan: "先探索和制定计划，圆桌拒绝规划期间的修改请求。",
+  claude_plan: "先探索和制定计划，CrewVela 会拒绝规划期间的修改请求。",
   claude_auto: "由 Claude 审查工具调用，需模型和账号支持。",
   claude_yolo: "允许跳过 Claude 常规权限提示，仍受管理规则约束。",
 };

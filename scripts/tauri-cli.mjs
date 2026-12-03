@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareVoiceEngine } from './voice-engine-assets.mjs';
 
 // Keep the public npm build command while removing machine-specific compiler
 // source paths. Unit separators preserve paths containing spaces on all hosts.
@@ -34,8 +35,9 @@ export function isReleaseBuild(args) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  const root = fileURLToPath(new URL('../', import.meta.url)).replace(/[\\/]$/, '');
+  if (args[0] === 'build' || args[0] === 'dev') await prepareVoiceEngine(root, args);
   if (isReleaseBuild(args)) {
-    const root = fileURLToPath(new URL('../', import.meta.url)).replace(/[\\/]$/, '');
     const releaseEnv = releaseBuildEnvironment(process.env, root, homedir());
     process.env.CARGO_ENCODED_RUSTFLAGS = releaseEnv.CARGO_ENCODED_RUSTFLAGS;
     process.env.CARGO_PROFILE_RELEASE_STRIP = releaseEnv.CARGO_PROFILE_RELEASE_STRIP;

@@ -35,8 +35,10 @@
   padding-inline: 12px;
   border-radius: 8px;
   color: var(--text);
-  background: var(--desk-selection);
+  background: transparent;
 }
+.session-desk-shell .sidebar-new-session-button:hover,
+.session-desk-shell .sidebar-new-session-button[aria-expanded="true"] { background: var(--bg-hover); }
 .session-desk-shell .session-item.active {
   background: var(--desk-selection);
   box-shadow: none;
