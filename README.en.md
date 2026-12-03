@@ -61,13 +61,13 @@ For message flow and agent integration details, see the [technical architecture 
 
 | Capability | Purpose |
 | --- | --- |
-| **Multi-agent chat** | Switch agents in one conversation, or select multiple agents to reply sequentially or in parallel |
-| **Standalone terminals and messaging** | Keep each CLI's own interface and pass messages between supported sessions |
+| **Multi-agent chat** | Switch the primary agent in one conversation, choose sequential or read-only parallel replies, and set permissions per agent |
+| **Cross-agent messaging and handoff** | Exchange messages between supported CLI sessions, preview a handoff, and bring the resulting progress back to the original session |
 | **Branches, side chats, and subtasks** | Branch from a reply or keep follow-up questions and separate tasks in the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
-| **Project tools** | Work with files, terminals, the browser, Git changes, and optional Git worktrees |
-| **Multi-agent skill management** | Import and manage skills in one place, then deploy them in batches to selected agents at global or project scope |
-| **MCP and voice input** | Search, import, and assign MCP servers, or download a model for offline dictation |
+| **Per-turn changes and verification** | Open a reply to review recorded file diffs, command and test results, and jump to the relevant file and line |
+| **Multi-agent skill management** | Create editable skill drafts from chat or import existing skills, then deploy them in batches to selected agents at global or project scope |
+| **Multi-agent MCP management** | Search and import MCP servers, assign a server to several agents, and check whether it loaded for each one |
 
 ## Bring the agents you already use
 
@@ -141,6 +141,10 @@ This uses an ad-hoc test signature, without Developer ID signing or notarization
 1. Open a chat and choose a project directory and primary agent.
 2. Open **+** in the composer and choose two agents under **Reply members**.
 3. Send your question. Replies run sequentially by default. For independent analysis, choose read-only parallel replies.
+
+### Work toward a goal with Codex
+
+Select Codex and open **+ → Goal**. For example, enter “Fix CSV exports that omit the header row.” Set completion criteria and a token budget. If the project uses `npm test`, require a test result for that command and check its exit code under **View changes for this turn**.
 
 ## Platform and release status
 
