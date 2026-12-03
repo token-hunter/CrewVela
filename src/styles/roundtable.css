@@ -586,7 +586,8 @@
   min-height: 30px;
 }
 .roundtable-composer-left,
-.roundtable-composer-right {
+.roundtable-composer-right,
+.roundtable-composer-menus {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -633,7 +634,8 @@
 .roundtable-telemetry-popover > summary::-webkit-details-marker,
 .roundtable-attach-menu > summary::-webkit-details-marker,
 .roundtable-history > summary::-webkit-details-marker { display: none; }
-.roundtable-attach-menu { position: relative; }
+.roundtable-attach-menu,
+.roundtable-member-anchor { position: relative; }
 .roundtable-attach-trigger {
   list-style: none;
   display: inline-grid;
@@ -687,6 +689,7 @@
   flex-direction: column;
   gap: 2px;
 }
+.roundtable-member-popup { width: 228px; }
 .roundtable-attach-divider {
   height: 1px;
   margin: 4px 6px;
@@ -1511,6 +1514,7 @@
   .roundtable .roundtable-permission-popup,
   .roundtable-model-options,
   .roundtable-telemetry-card { inset-inline: 8px; width: auto; max-height: 54vh; overflow: auto; }
+  .roundtable-attach-popup.roundtable-member-popup { inset-inline: 0 auto; width: min(228px, calc(100cqi - 64px)); }
   .roundtable .roundtable-send { width: 30px; }
 }
 .roundtable-goal-bar {

@@ -230,18 +230,41 @@ try {
   const menu = parallel.locator(".roundtable-attach-popup");
   await menu.getByRole("checkbox", { name: "Codex", exact: true }).check();
   assert.equal(await menu.getByRole("radio", { name: "并行问答" }).count(), 0);
+  await menu.getByRole("menuitem", { name: "上传或添加文件" }).waitFor();
+
+  const members = parallel.locator(".roundtable-attach-status");
+  const memberMenu = parallel.locator(".roundtable-member-popup");
+  await members.click();
+  await memberMenu.waitFor();
+  assert.equal(await parallel.getByRole("menuitem", { name: "上传或添加文件" }).count(), 0);
+  assert.equal(await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).isChecked(), true);
+  await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).uncheck();
+  await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).check();
   for (const agent of ["Claude Code", "Google Antigravity", "DeepSeek Harness", "OpenCode", "Pi"]) {
-    await menu.getByRole("checkbox", { name: agent, exact: true }).check();
+    await memberMenu.getByRole("checkbox", { name: agent, exact: true }).check();
   }
-  const inOrder = menu.getByRole("radio", { name: "按顺序回复" });
-  const together = menu.getByRole("radio", { name: "并行问答" });
+  const anchorBox = await members.boundingBox();
+  const popupBox = await memberMenu.boundingBox();
+  assert.ok(anchorBox && popupBox && Math.abs(anchorBox.x - popupBox.x) <= 1 && popupBox.y + popupBox.height <= anchorBox.y);
+  const inOrder = memberMenu.getByRole("radio", { name: "按顺序回复" });
+  const together = memberMenu.getByRole("radio", { name: "并行问答" });
   assert.equal(await inOrder.isChecked(), true);
-  assert.equal(await menu.getByText("只读", { exact: true }).count(), 0);
+  assert.equal(await memberMenu.getByText("只读", { exact: true }).count(), 0);
   await together.check();
   assert.equal(await together.isChecked(), true);
   assert.equal(await inOrder.isChecked(), false);
+  await plus.click();
+  await memberMenu.waitFor({ state: "hidden" });
+  assert.equal(await menu.getByRole("radio", { name: "并行问答" }).isChecked(), true);
+  await members.click();
+  await memberMenu.waitFor();
+  await parallel.getByRole("heading", { name: "修复 CSV 导出表头" }).click();
+  await memberMenu.waitFor({ state: "hidden" });
+  await members.click();
   await parallel.keyboard.press("Escape");
-  await parallel.getByRole("button", { name: "6 位成员 · 并行" }).waitFor();
+  await memberMenu.waitFor({ state: "hidden" });
+  assert.equal(await members.evaluate(button => document.activeElement === button), true);
+  assert.equal(await members.textContent(), "6 位成员 · 并行");
   const parallelMessage = "请六位成员分别比较这个方案";
   await parallel.getByRole("textbox", { name: "消息" }).fill(parallelMessage);
   await parallel.evaluate(() => { window.roundtableFixture.holdRuns = true; });

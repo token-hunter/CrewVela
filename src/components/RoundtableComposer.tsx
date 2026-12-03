@@ -86,7 +86,11 @@ export function RoundtableComposer({
 }: Props) {
   const listId = useId();
   const attachTitleId = useId();
-  const attachMenu = useRef<HTMLDetailsElement>(null);
+  const menuId = useId();
+  const menuControls = useRef<HTMLDivElement>(null);
+  const addTrigger = useRef<HTMLElement>(null);
+  const memberTrigger = useRef<HTMLButtonElement>(null);
+  const [openMenu, setOpenMenu] = useState<"add" | "members">();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputHighlight = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -103,14 +107,24 @@ export function RoundtableComposer({
   useEffect(() => {
     if (handledMembersRequest.current === membersRequest) return;
     handledMembersRequest.current = membersRequest;
-    if (!attachMenu.current) return;
-    attachMenu.current.open = true;
-    attachMenu.current.querySelector("summary")?.focus();
+    setOpenMenu("add");
+    addTrigger.current?.focus({ preventScroll: true });
   }, [membersRequest]);
+  useEffect(() => {
+    if (!openMenu) return;
+    const container = menuControls.current;
+    if (!container) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!event.composedPath().includes(container)) setOpenMenu(undefined);
+    };
+    container.ownerDocument.addEventListener("pointerdown", dismissOutside, true);
+    return () => container.ownerDocument.removeEventListener("pointerdown", dismissOutside, true);
+  }, [openMenu]);
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
   const canReplyInParallel = participants.length > 1;
   const parallel = canReplyInParallel && draft.parallel === true;
+  const hasMemberTrigger = draft.members.length > 0 || parallel;
   const configAgent = preferredAgent && participants.includes(preferredAgent) ? preferredAgent
     : participants.includes(primary) ? primary : participants[0];
   const modelConfigAgent = participants.length > 1 ? configAgent : primary;
@@ -326,7 +340,7 @@ export function RoundtableComposer({
   }
 
   function openAttachDialog() {
-    if (attachMenu.current) attachMenu.current.open = false;
+    setOpenMenu(undefined);
     setDragOver(false);
     setAttachModalOpen(true);
   }
@@ -434,6 +448,42 @@ export function RoundtableComposer({
       unlisten?.();
     };
   }, [attachModalOpen]);
+
+  const memberOptions = <div className="roundtable-members">
+    <fieldset>
+      <legend>{t("回复成员")}</legend>
+      {ROUNDTABLE_AGENTS.map(agent => <label className="roundtable-member-option" key={agent}>
+        <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent)}
+          disabled={available[agent]?.available === false || mentioned.includes(agent)}
+          onChange={() => toggleMember(agent)} />
+        <RoundtableAgentMark agent={agent} />
+        <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
+      </label>)}
+    </fieldset>
+    {canReplyInParallel && <>
+      <div className="roundtable-attach-divider" role="separator" />
+      <fieldset className="roundtable-reply-mode">
+        <legend>{t("回复方式")}</legend>
+        <label>
+          <input type="radio" name="reply-mode" checked={!parallel}
+            onChange={() => onChange({ ...draft, parallel: undefined })} />
+          <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+          <ListBullets size={16} aria-hidden="true" />
+          <span>{t("按顺序回复")}</span>
+        </label>
+        <label title={t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}>
+          <input type="radio" name="reply-mode" checked={parallel}
+            onChange={() => onChange({ ...draft, parallel: true })} />
+          <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M8 2v12M3 5l5 4 5-4" />
+          </svg>
+          <span>{t("并行问答")}</span>
+        </label>
+      </fieldset>
+    </>}
+  </div>;
 
   return <form className="roundtable-composer" onSubmit={event => {
     event.preventDefault();
@@ -545,93 +595,67 @@ export function RoundtableComposer({
     </div>
     <div className="roundtable-composer-toolbar">
       <div className="roundtable-composer-left">
-        <details className="roundtable-attach-menu" ref={attachMenu}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+        <div className="roundtable-composer-menus" ref={menuControls}
+          onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpenMenu(undefined);
+          }}
           onKeyDown={event => {
-            if (event.key === "Escape" && attachMenu.current?.open) {
-              event.stopPropagation();
-              attachMenu.current.open = false;
-              attachMenu.current.querySelector("summary")?.focus();
-            }
+            if (event.key !== "Escape" || !openMenu) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOpenMenu(undefined);
+            (openMenu === "members" && hasMemberTrigger ? memberTrigger : addTrigger).current?.focus({ preventScroll: true });
           }}>
-          <summary className="roundtable-attach-trigger" aria-label={t("添加内容")} title={t("添加内容")}>
-            <Plus size={15} weight="bold" aria-hidden="true" />
-          </summary>
-          <div className="roundtable-popup roundtable-attach-popup" aria-label={t("添加内容")}>
-            <button type="button" role="menuitem" className="roundtable-attach-option" onClick={openAttachDialog}>
-              <Paperclip size={16} aria-hidden="true" />
-              <span>{t("上传或添加文件")}</span>
+          <details className="roundtable-attach-menu" open={openMenu === "add"}>
+            <summary ref={addTrigger} className="roundtable-attach-trigger" aria-label={t("添加内容")} title={t("添加内容")}
+              aria-expanded={openMenu === "add"} aria-controls={`${menuId}-add`} onClick={event => {
+                event.preventDefault();
+                setOpenMenu(current => current === "add" ? undefined : "add");
+              }}>
+              <Plus size={15} weight="bold" aria-hidden="true" />
+            </summary>
+            {openMenu === "add" && <div id={`${menuId}-add`} className="roundtable-popup roundtable-attach-popup" aria-label={t("添加内容")}>
+              <button type="button" role="menuitem" className="roundtable-attach-option" onClick={openAttachDialog}>
+                <Paperclip size={16} aria-hidden="true" />
+                <span>{t("上传或添加文件")}</span>
+              </button>
+              {onProjectMemory && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+                setOpenMenu(undefined);
+                onProjectMemory();
+              }}><BookmarkSimple size={16} aria-hidden="true" /><span>{t("记忆")}</span></button>}
+              {onProjectHandoff && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+                setOpenMenu(undefined);
+                onProjectHandoff();
+              }}><ArrowsLeftRight size={16} aria-hidden="true" /><span>{t("接手项目")}</span></button>}
+              {onGoal && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+                setOpenMenu(undefined);
+                onGoal();
+              }}><Target size={16} aria-hidden="true" /><span>{t("目标")}</span></button>}
+              {onCreateSideChat && <RelatedOpenButton
+                role="menuitem" className="roundtable-attach-option" disabled={relatedBusy} open={main => {
+                  setOpenMenu(undefined);
+                  onCreateSideChat(main);
+                }}><ChatCircleText size={16} />
+                <span>{t("新建侧聊")}</span></RelatedOpenButton>}
+              <div className="roundtable-attach-divider" role="separator" />
+              {memberOptions}
+            </div>}
+          </details>
+          {(hasMemberTrigger || openMenu === "members") && <div className="roundtable-member-anchor">
+            <button ref={memberTrigger} type="button" className="roundtable-attach-status" title={t("回复成员")}
+              aria-expanded={openMenu === "members"} aria-controls={`${menuId}-members`}
+              onClick={() => {
+                if (!hasMemberTrigger) addTrigger.current?.focus({ preventScroll: true });
+                setOpenMenu(current => current === "members" ? undefined : "members");
+              }}>
+              <UsersThree size={14} aria-hidden="true" />
+              <span>{hasMemberTrigger ? `${participants.length} ${t("位成员")}${parallel ? ` · ${t("并行")}` : ""}` : t("回复成员")}</span>
             </button>
-            {onProjectMemory && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
-              if (attachMenu.current) attachMenu.current.open = false;
-              onProjectMemory();
-            }}><BookmarkSimple size={16} aria-hidden="true" /><span>{t("记忆")}</span></button>}
-            {onProjectHandoff && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
-              if (attachMenu.current) attachMenu.current.open = false;
-              onProjectHandoff();
-            }}><ArrowsLeftRight size={16} aria-hidden="true" /><span>{t("接手项目")}</span></button>}
-            {onGoal && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
-              if (attachMenu.current) attachMenu.current.open = false;
-              onGoal();
-            }}><Target size={16} aria-hidden="true" /><span>{t("目标")}</span></button>}
-            {onCreateSideChat && <RelatedOpenButton
-              role="menuitem" className="roundtable-attach-option" disabled={relatedBusy} open={main => {
-                if (attachMenu.current) attachMenu.current.open = false;
-                onCreateSideChat(main);
-              }}><ChatCircleText size={16} />
-              <span>{t("新建侧聊")}</span></RelatedOpenButton>}
-            <div className="roundtable-attach-divider" role="separator" />
-            <div className="roundtable-members">
-              <fieldset>
-                <legend>{t("回复成员")}</legend>
-                {ROUNDTABLE_AGENTS.map(agent => <label className="roundtable-member-option" key={agent}>
-                  <input type="checkbox" checked={draft.members.includes(agent) || mentioned.includes(agent)}
-                    disabled={available[agent]?.available === false || mentioned.includes(agent)}
-                    onChange={() => toggleMember(agent)} />
-                  <RoundtableAgentMark agent={agent} />
-                  <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
-                </label>)}
-              </fieldset>
-              {canReplyInParallel && <>
-                <div className="roundtable-attach-divider" role="separator" />
-                <fieldset className="roundtable-reply-mode">
-                  <legend>{t("回复方式")}</legend>
-                  <label>
-                    <input type="radio" name="reply-mode" checked={!parallel}
-                      onChange={() => onChange({ ...draft, parallel: undefined })} />
-                    <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
-                    <ListBullets size={16} aria-hidden="true" />
-                    <span>{t("按顺序回复")}</span>
-                  </label>
-                  <label title={t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}>
-                    <input type="radio" name="reply-mode" checked={parallel}
-                      onChange={() => onChange({ ...draft, parallel: true })} />
-                    <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                      strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M8 2v12M3 5l5 4 5-4" />
-                    </svg>
-                    <span>{t("并行问答")}</span>
-                  </label>
-                </fieldset>
-              </>}
-            </div>
-          </div>
-        </details>
-        {(draft.members.length > 0 || parallel) && (
-          <button
-            type="button"
-            className="roundtable-attach-status"
-            title={t("回复成员")}
-            onClick={() => {
-              if (!attachMenu.current) return;
-              attachMenu.current.open = !attachMenu.current.open;
-            }}
-          >
-            <UsersThree size={14} aria-hidden="true" />
-            <span>{participants.length} {t("位成员")}{parallel && ` · ${t("并行")}`}</span>
-          </button>
-        )}
+            {openMenu === "members" && <div id={`${menuId}-members`} className="roundtable-popup roundtable-attach-popup roundtable-member-popup">
+              {memberOptions}
+            </div>}
+          </div>}
+        </div>
         <RoundtablePermissionPicker t={t} primary={primary} value={parallel ? {} : permissions} disabled={sending || parallel} onChange={onPermissionChange} />
       </div>
       <div className="roundtable-composer-right">
