@@ -74,6 +74,7 @@ pub use voice_input::run_voice_worker;
 #[cfg(target_os = "windows")]
 mod windows_notification;
 mod workspace_files;
+mod workspace_spreadsheet;
 mod workspace_trust;
 mod worktree;
 mod worktree_lifecycle;
@@ -1242,6 +1243,11 @@ fn workspace_media_path(
     root: String,
     relative_path: String,
 ) -> Result<String, String> {
+    let relative_path = if std::path::Path::new(&relative_path).is_absolute() {
+        workspace_files::resolve_terminal_file(&root, &relative_path).map_err(to_err)?.relative_path
+    } else {
+        relative_path
+    };
     let path = workspace_files::resolve_path(&root, &relative_path).map_err(to_err)?;
     if !path.is_file() {
         return Err("目标不是文件".into());
@@ -1250,6 +1256,13 @@ fn workspace_media_path(
         .allow_file(&path)
         .map_err(to_err)?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn workspace_spreadsheet_preview(
+    root: String, path: String, sheet: usize,
+) -> Result<workspace_spreadsheet::SpreadsheetPreview, String> {
+    blocking_command(move || workspace_spreadsheet::preview(&root, &path, sheet).map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -3437,6 +3450,7 @@ pub fn run() {
             roundtable_diff,
             roundtable_telemetry,
             workspace_media_path,
+            workspace_spreadsheet_preview,
             workspace_open_path,
             workspace_write_text,
             workspace_reveal_path,

@@ -5,7 +5,9 @@ export type FilePreviewKind =
   | "html"
   | "code"
   | "binary"
-  | "video";
+  | "video"
+  | "audio"
+  | "spreadsheet";
 
 export type FilePreviewSettings = Record<FilePreviewKind, boolean>;
 
@@ -19,6 +21,8 @@ export const DEFAULT_FILE_PREVIEW_SETTINGS: FilePreviewSettings = {
   code: true,
   binary: true,
   video: true,
+  audio: true,
+  spreadsheet: true,
 };
 
 export function loadFilePreviewSettings(): FilePreviewSettings {

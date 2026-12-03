@@ -100,7 +100,7 @@ const legacyThread: RoundtableThread = {
 };
 const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
 const previewDirectory = "F:/fixture/worktrees/preview";
-const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm"];
+const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm", "语音记录.wav", "报价汇总.xlsx"];
 const previewThread: RoundtableThread = {
   ...sample, title: "修复 CSV 导出", worktree: { cwd: previewDirectory, branch:"crewvela/preview", baseRef:"HEAD", baseCommit:"fixture" },
   rounds: [{
@@ -108,7 +108,9 @@ const previewThread: RoundtableThread = {
     steps: [{ ...sample.rounds[0].steps[0], artifacts: demoFiles.slice(1), text: [
       "已修复表头顺序，验证报告已生成。", "", "`src/export.ts:42:3`", "", "```ts",
       "const headers = ['日期', '销售额'];", "writeCsv(headers, rows);", "```", "",
-      "![图片引用](<导出预览.png>) · [视频引用](<操作演示.webm>) · [目录外文件](../secret.txt)",
+      "参考 [论文实验](https://arxiv.org/pdf/2611.16223#page=6) · [无效链接](javascript:alert%281%29) · [目录外文件](../secret.txt)", "",
+      "![图片引用](<导出预览.png>)", "",
+      "[视频引用](<操作演示.webm>) · [音频引用](<语音记录.wav>) · [Excel 报价表](<报价汇总.xlsx>)",
     ].join("\n") }],
   }, sample.rounds[1]],
 };
@@ -305,8 +307,33 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
     }
     case "workspace_read_text": return payload.relativePath === "验证报告.md"
       ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
-    case "workspace_media_path": return payload.relativePath === "操作演示.webm"
-      ? "/tests/fixtures/conversation-preview.webm" : "/src/assets/agent-codex.png";
+    case "workspace_media_path": {
+      if (payload.relativePath === "操作演示.webm") return "/tests/fixtures/conversation-preview.webm";
+      if (payload.relativePath === "语音记录.wav") {
+        const buffer = new Uint8Array(44 + 1600);
+        const header = new DataView(buffer.buffer);
+        buffer.set([82, 73, 70, 70], 0);
+        header.setUint32(4, buffer.length - 8, true);
+        buffer.set([87, 65, 86, 69, 102, 109, 116, 32], 8);
+        header.setUint32(16, 16, true);
+        header.setUint16(20, 1, true);
+        header.setUint16(22, 1, true);
+        header.setUint32(24, 8000, true);
+        header.setUint32(28, 16000, true);
+        header.setUint16(32, 2, true);
+        header.setUint16(34, 16, true);
+        buffer.set([100, 97, 116, 97], 36);
+        header.setUint32(40, buffer.length - 44, true);
+        return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+      }
+      return "/src/assets/agent-codex.png";
+    }
+    case "workspace_spreadsheet_preview": return {
+      sheets: ["报价汇总", "说明"],
+      rows: payload.sheet === 1 ? [["金额以人民币计"]] : [["产品", "金额"], ["报价 A", "1200"]],
+      limited: false,
+    };
+    case "plugin:opener|open_url": return null;
     case "workspace_reveal_path": case "workspace_save_file_copy": case "plugin:clipboard-manager|write_text": return null;
     case "roundtable_worktree_options":
       return payload.directory === otherDirectory ? null : {

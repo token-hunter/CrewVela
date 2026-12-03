@@ -20,6 +20,8 @@ import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import { FileImageIcon } from "@phosphor-icons/react/dist/csr/FileImage";
 import { FileVideoIcon } from "@phosphor-icons/react/dist/csr/FileVideo";
+import { FileAudioIcon } from "@phosphor-icons/react/dist/csr/FileAudio";
+import { TableIcon } from "@phosphor-icons/react/dist/csr/Table";
 import { FloppyDiskIcon } from "@phosphor-icons/react/dist/csr/FloppyDisk";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
@@ -36,6 +38,7 @@ import {
 } from "../filePreviewSettings";
 import { fileDisplayKind, knownFilePreviewKind } from "../fileTypes";
 import { MarkdownFilePreview } from "./MarkdownFilePreview";
+import { SpreadsheetFilePreview } from "./SpreadsheetFilePreview";
 
 export interface WorkspaceFileEntry {
   name: string;
@@ -68,6 +71,8 @@ const PREVIEW_LABELS: Record<FilePreviewKind, string> = {
   code: "代码 / 文本",
   binary: "二进制文件",
   video: "视频",
+  audio: "音频",
+  spreadsheet: "电子表格",
 };
 
 function previewKind(entry: WorkspaceFileEntry): FilePreviewKind {
@@ -76,8 +81,10 @@ function previewKind(entry: WorkspaceFileEntry): FilePreviewKind {
 
 function FileKindIcon({ entry }: { entry: WorkspaceFileEntry }) {
   if (entry.directory) return <FolderIcon size={15} aria-hidden />;
-  const kind = fileDisplayKind(previewKind(entry));
-  const Icon = kind === "image" ? FileImageIcon : kind === "video" ? FileVideoIcon : FileIcon;
+  const preview = previewKind(entry);
+  const kind = preview === "audio" || preview === "spreadsheet" ? preview : fileDisplayKind(preview);
+  const Icon = kind === "image" ? FileImageIcon : kind === "video" ? FileVideoIcon
+    : kind === "audio" ? FileAudioIcon : kind === "spreadsheet" ? TableIcon : FileIcon;
   return <Icon size={15} className="file-kind-icon" data-file-kind={kind} aria-hidden />;
 }
 
@@ -321,13 +328,13 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
     if (!settings[kind]) return;
     const load = async () => {
       try {
-        if (["image", "pdf", "video"].includes(kind) || (kind === "html" && !selected.line)) {
+        if (["image", "pdf", "video", "audio"].includes(kind) || (kind === "html" && !selected.line)) {
           const path = await invoke<string>("workspace_media_path", {
             root,
             relativePath: selected.relativePath,
           });
           if (!cancelled && loadId === previewLoadRef.current) setMediaUrl(convertFileSrc(path));
-        } else if (kind !== "binary") {
+        } else if (kind !== "binary" && kind !== "spreadsheet") {
           const text = await invoke<string>("workspace_read_text", {
             root,
             relativePath: selected.relativePath,
@@ -674,6 +681,11 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
             ) : kind === "video" ? (
               <div className="file-preview-media">{mediaUrl && <video src={mediaUrl} controls playsInline preload="metadata"
                 onError={() => setError("无法播放此视频，可通过标题栏使用系统应用打开。")} />}</div>
+            ) : kind === "audio" ? (
+              <div className="file-preview-media">{mediaUrl && <audio src={mediaUrl} controls preload="metadata" aria-label={selected.name}
+                onError={() => setError("无法播放此音频，可通过标题栏使用系统应用打开。")} />}</div>
+            ) : kind === "spreadsheet" && root ? (
+              <SpreadsheetFilePreview key={fileKey(root, selected.relativePath)} root={root} path={selected.relativePath} />
             ) : kind === "pdf" ? (
               <iframe className="file-preview-frame" title={selected.name} src={mediaUrl} />
             ) : kind === "html" && !selected.line ? (

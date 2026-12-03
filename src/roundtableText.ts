@@ -2,6 +2,8 @@ import { useInterfaceLanguage } from "./useInterfaceLanguage";
 
 // Standalone roundtable labels use the same locale selection as the shell.
 const en = {
+  "打开链接": "Open link",
+  "打开链接失败": "Could not open link",
   "接手项目": "Pick up project",
   "当前项目": "Current project",
   "当前约定": "Project agreement",

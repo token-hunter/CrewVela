@@ -12,6 +12,34 @@ Copyright (c) 2020 Phosphor Icons
 
 聊天功能的 Claude 辅助进程使用 Anthropic 发布的 `@anthropic-ai/claude-agent-sdk`。© Anthropic PBC. All rights reserved. 适用条款见 [Claude Code 法律与合规说明](https://code.claude.com/docs/en/legal-and-compliance)。
 
+## Calamine
+
+Excel 预览使用 [Calamine](https://github.com/tafia/calamine)。
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2016 Johann Tuffe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## 其他随附许可
 
 - 本地语音识别使用 [transcribe.cpp 0.4.1](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.4.1) 和 [CPAL](https://github.com/RustAudio/cpal)。原生运行库与其随附的许可文件来自上游发布包。按需下载的 [SenseVoiceSmall GGUF 模型](https://huggingface.co/handy-computer/SenseVoiceSmall-gguf) 适用模型卡列出的条款。

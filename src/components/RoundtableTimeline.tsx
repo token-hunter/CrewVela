@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
-  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileImage, FileVideo, FolderOpen, GitDiff, GitFork, Notepad, PencilSimple, Sparkle, StopCircle, Terminal, UserCircle, UsersThree, WarningCircle,
+  ArrowRight, ArrowsClockwise, ArrowUUpLeft, BookmarkSimple, CaretRight, Check, CheckCircle, Copy, DownloadSimple, Eye, File, FileAudio, FileImage, FilePdf, FileVideo, FolderOpen, GitDiff, GitFork, Globe, Notepad, PencilSimple, Sparkle, StopCircle, Table, Terminal, UserCircle, UsersThree, WarningCircle,
 } from "@phosphor-icons/react";
+import { Children, isValidElement } from "react";
 import type { ReactNode, RefObject } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
@@ -17,10 +18,13 @@ import {
 import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
 import { roundtableFileReference } from "../roundtableFiles";
+import { knownFilePreviewKind } from "../fileTypes";
 import type { ProjectMemorySource } from "../projectMemory";
 import type { RoundtableOpenFile } from "./RoundtableEvidence";
 import { RelatedOpenButton, nativeChildStatus } from "./RoundtableRelated";
 import { permissionLabel } from "./RoundtablePermissionPicker";
+import { ReplyWebReference, replyWebUrl } from "./ReplyWebReference";
+import "../styles/reply-references.css";
 
 async function copyMessageText(text: string): Promise<boolean> {
   if (isTauri()) {
@@ -118,25 +122,55 @@ interface Props {
   onBringBack?: (text: string) => void;
 }
 
+function referenceKind(path: string, fallback: "file" | "web" = "file") {
+  const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
+  if (["csv", "tsv", "xls", "xlsx", "xlsm"].includes(extension)) return "spreadsheet";
+  const kind = knownFilePreviewKind(extension);
+  return kind === "image" || kind === "video" || kind === "audio" || kind === "pdf" ? kind
+    : kind === "binary" || kind === "markdown" ? "file" : fallback;
+}
+
+const referenceIcons = { file: File, web: Globe, spreadsheet: Table, image: FileImage, video: FileVideo, audio: FileAudio, pdf: FilePdf };
+
+function labelText(children: ReactNode): string {
+  return Children.toArray(children).map(child => {
+    if (isValidElement<{ children?: ReactNode }>(child)) return labelText(child.props.children);
+    return typeof child === "string" || typeof child === "number" ? String(child) : "";
+  }).join("");
+}
+
 function ReplyMarkdown({ t, text, directory, onOpenFile, bodyRef }: {
   t: RoundtableText; text: string; directory?: string; onOpenFile?: RoundtableOpenFile; bodyRef: RefObject<HTMLDivElement>;
 }) {
   const [error, setError] = useState("");
-  const fileChip = (value: string, children: ReactNode) => {
+  const fileChip = (value: string, label: string, showImage = false) => {
     const target = roundtableFileReference(value);
     if (!target || !directory || !onOpenFile) return null;
-    const Icon = target.kind === "image" ? FileImage : target.kind === "video" ? FileVideo : File;
-    return <button type="button" className="roundtable-file-reference" title={`${t("在右侧辅助栏打开")} · ${target.path}`}
+    const kind = referenceKind(target.path);
+    const Icon = referenceIcons[kind];
+    const chip = <button type="button" className="roundtable-file-reference" data-reference-kind={kind}
+      title={`${t("在右侧辅助栏打开")} · ${target.path}`}
       onClick={() => {
         setError("");
         void Promise.resolve(onOpenFile(directory, target.path, target.line, target.column)).catch(reason => setError(String(reason)));
       }}>
-      <Icon size={15} aria-hidden="true" /><span>{children || target.path}</span><ArrowRight size={13} aria-hidden="true" />
+      <Icon size={15} aria-hidden="true" /><span>{label || target.path}</span><ArrowRight size={13} aria-hidden="true" />
     </button>;
+    return showImage && kind === "image" ? <span className="roundtable-reply-image">
+      {chip}
+      <WorkspaceMarkdownImage key={JSON.stringify([directory, target.path])} root={directory} path={target.path} alt={label || target.path} />
+    </span> : chip;
+  };
+  const webLink = (href: string, label: string) => {
+    const url = replyWebUrl(href);
+    if (!url) return null;
+    const kind = referenceKind(url.pathname, "web");
+    const Icon = referenceIcons[kind];
+    return <ReplyWebReference t={t} url={url} kind={kind} icon={<Icon size={15} aria-hidden="true" />} onError={setError}>{label}</ReplyWebReference>;
   };
   const components: Components = {
-    a: ({ href, children }) => href ? fileChip(href, children) ?? <span title={href}>{children}</span> : <span>{children}</span>,
-    img: ({ alt, src }) => src ? fileChip(src, alt) ?? <span>{alt}</span> : <span>{alt}</span>,
+    a: ({ href, children }) => href ? fileChip(href, labelText(children)) ?? webLink(href, labelText(children)) ?? <span>{children}</span> : <span>{children}</span>,
+    img: ({ alt = "", src }) => src ? fileChip(src, alt, true) ?? webLink(src, alt) ?? <span>{alt}</span> : <span>{alt}</span>,
     code: ({ children }) => typeof children === "string" ? fileChip(children, children) ?? <code>{children}</code> : <code>{children}</code>,
     pre: ({ node, children }) => {
       const code = node?.children[0];
@@ -170,10 +204,10 @@ function ReplyDeliverables({ t, directory, paths, onOpenFile }: {
   return <div className="roundtable-deliverables" aria-label={t("交付文件")}>
     {paths.map(path => {
       const name = path.split("/").pop() || path;
-      const kind = roundtableFileReference(path)?.kind;
-      const Icon = kind === "image" ? FileImage : kind === "video" ? FileVideo : File;
+      const kind = referenceKind(path);
+      const Icon = referenceIcons[kind];
       return <div className="roundtable-deliverable" key={path}>
-        <button type="button" className="roundtable-deliverable-name" title={path} onClick={() => act("preview", path)}>
+        <button type="button" className="roundtable-deliverable-name" data-reference-kind={kind} title={path} onClick={() => act("preview", path)}>
           {kind === "image" ? <span className="roundtable-deliverable-thumb"><WorkspaceMarkdownImage root={directory} path={path} alt="" /></span> : <Icon size={17} aria-hidden="true" />}
           <span>{name}</span>
         </button>

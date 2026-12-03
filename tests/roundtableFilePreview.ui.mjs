@@ -11,6 +11,17 @@ try {
   const filePanel = page.locator(".right-sidebar-panel.active .file-explorer-panel");
   const openedFile = name => filePanel.locator(".file-preview-file-line").getByText(name, { exact: true });
 
+  const article = chat.getByRole("link", { name: "论文实验", exact: true });
+  assert.equal(await article.getAttribute("data-reference-kind"), "web");
+  await article.hover();
+  const webCard = page.locator(".roundtable-web-card");
+  await webCard.getByText("arxiv.org", { exact: true }).waitFor();
+  await webCard.getByRole("link", { name: "打开链接", exact: true }).click();
+  await webCard.waitFor({ state: "hidden" });
+  assert.equal(await chat.getByRole("link", { name: "无效链接", exact: true }).count(), 0);
+  const openedUrl = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "plugin:opener|open_url").payload.url);
+  assert.equal(openedUrl, "https://arxiv.org/pdf/2611.16223#page=6");
+
   await chat.getByRole("button", { name: "src/export.ts:42:3", exact: true }).click();
   await openedFile("export.ts").waitFor();
   await filePanel.locator(".source-target[data-source-line='42'] mark").waitFor();
@@ -23,12 +34,27 @@ try {
   await filePanel.getByRole("heading", { name: "CSV 导出验证" }).waitFor();
   await chat.getByRole("button", { name: "所在目录 验证报告.md" }).click();
   await chat.getByRole("button", { name: "另存为 验证报告.md" }).click();
-  await chat.getByRole("button", { name: "图片引用", exact: true }).click();
+  const image = chat.getByRole("button", { name: "图片引用", exact: true });
+  await page.waitForFunction(() => document.querySelector(".roundtable-reply-image img")?.naturalWidth > 0);
+  assert.equal(await image.getAttribute("data-reference-kind"), "image");
+  await image.click();
   await filePanel.getByRole("img", { name: "导出预览.png" }).waitFor();
   await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active .file-preview-image img")?.naturalWidth > 0);
   await chat.getByRole("button", { name: "视频引用", exact: true }).click();
   await openedFile("操作演示.webm").waitFor();
   await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active video")?.readyState >= 2);
+  const audio = chat.getByRole("button", { name: "音频引用", exact: true });
+  assert.equal(await audio.getAttribute("data-reference-kind"), "audio");
+  await audio.click();
+  await openedFile("语音记录.wav").waitFor();
+  await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active audio")?.readyState >= 1);
+  const excel = chat.getByRole("button", { name: "Excel 报价表", exact: true });
+  assert.equal(await excel.getAttribute("data-reference-kind"), "spreadsheet");
+  await excel.click();
+  const sheet = filePanel.getByRole("region", { name: "电子表格预览" });
+  await sheet.getByRole("cell", { name: "1200", exact: true }).waitFor();
+  await sheet.getByRole("combobox", { name: "工作表" }).selectOption("1");
+  await sheet.getByRole("cell", { name: "金额以人民币计", exact: true }).waitFor();
   assert.equal(await chat.getByRole("button", { name: "目录外文件" }).count(), 0);
   await chat.getByRole("searchbox", { name: "查找消息" }).fill("列顺序");
   await chat.locator(".roundtable-turn[data-search-result='true']").getByText(/请分别审查/).waitFor();
@@ -36,11 +62,11 @@ try {
   assert.equal(await chat.locator(".roundtable-turn[data-search-result='true']").count(), 0);
   assert.equal(await chat.getByRole("textbox", { name: "消息" }).isEnabled(), true);
   const paths = await page.evaluate(() => window.roundtableFixture.calls.filter(call =>
-    ["workspace_resolve_terminal_file", "workspace_reveal_path", "workspace_save_file_copy"].includes(call.command)).map(call => call.payload.root));
-  assert.equal(paths.length, 6);
+    ["workspace_resolve_terminal_file", "workspace_reveal_path", "workspace_save_file_copy", "workspace_spreadsheet_preview"].includes(call.command)).map(call => call.payload.root));
+  assert.equal(paths.length, 10);
   assert.ok(paths.every(path => path === "F:/fixture/worktrees/preview"));
   assert.deepEqual(errors, []);
-  process.stdout.write("PASS: chat references, line jump, code copy, delivery actions, worktree-scoped image/video previews and conversation search\n");
+  process.stdout.write("PASS: hover link opening, safe URLs, file links, inline image, video/audio players, Excel tabs and workspace scoping\n");
 } finally {
   await browser.close();
 }
