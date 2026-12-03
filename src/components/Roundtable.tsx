@@ -8,7 +8,7 @@ import {
   type ProjectMemorySource, type ProjectMemorySourceRef, type ProjectMemoryStatus,
 } from "../projectMemory";
 import { nativeRoundtableClient } from "../roundtableClient";
-import { updateChatPermissions, useChatPermissions, type ChatPermission } from "../roundtablePermissions";
+import { updateChatPermissions, useChatPermissions, type ChatPermission, type ChatPermissions } from "../roundtablePermissions";
 import {
   PROJECT_MEMORY_LIMIT, ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
   roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTitle,
@@ -623,13 +623,22 @@ function RoundtableWorkspace({
       void dispatch(() => client.stop(current.id, roundId), result => acceptResponse(result, selected));
       return;
     }
-    const retryKey = roundId;
-    const requestId = workspaceStore.snapshot().view.retryRequests?.[retryKey] ?? crypto.randomUUID();
-    setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [retryKey]: requestId } }));
-    void dispatch(() => client.retry(current.id, roundId, requestId), result => {
+    const original = current.rounds.find(round => round.id === roundId);
+    if (!original) return;
+    const retry = workspaceStore.snapshot().view.retryRequests?.[roundId];
+    const retryPermissions: ChatPermissions = {};
+    for (const step of original.steps) {
+      const choice = permissions[step.agent];
+      if (step.status !== "completed" && choice) retryPermissions[step.agent] = choice;
+    }
+    // Reuse the original snapshot if a retry has already been sent without a receipt.
+    const request = retry ?? { id: crypto.randomUUID(), permissions: retryPermissions };
+    setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [roundId]: request } }));
+    void dispatch(() => typeof request === "string" ? client.retry(current.id, roundId, request)
+      : client.retry(current.id, roundId, request.id, request.permissions), result => {
       setSavedView(value => {
         const retryRequests = { ...value.retryRequests };
-        delete retryRequests[retryKey];
+        delete retryRequests[roundId];
         return { ...value, retryRequests };
       });
       acceptResponse(result, selected);
@@ -647,7 +656,8 @@ function RoundtableWorkspace({
       ...((settings || permission) && { perAgent: { codex: { model: settings?.model, reasoning: settings?.reasoning, permission } } }),
     };
     const key = JSON.stringify(["goal-start", request, goal]);
-    const requestId = workspaceStore.snapshot().view.retryRequests?.[key] ?? crypto.randomUUID();
+    const previous = workspaceStore.snapshot().view.retryRequests?.[key];
+    const requestId = typeof previous === "string" ? previous : crypto.randomUUID();
     setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [key]: requestId } }));
     void dispatch(() => run({ ...request, requestId }, goal), result => {
       setSavedView(value => {
@@ -666,7 +676,8 @@ function RoundtableWorkspace({
     const control = client.controlGoal;
     if (!current || !goalRound || !control || workspaceStore.snapshot().busy) return;
     const key = `goal:${goalRound.id}:${action}`;
-    const requestId = workspaceStore.snapshot().view.retryRequests?.[key] ?? crypto.randomUUID();
+    const previous = workspaceStore.snapshot().view.retryRequests?.[key];
+    const requestId = typeof previous === "string" ? previous : crypto.randomUUID();
     setSavedView(value => ({ ...value, retryRequests: { ...value.retryRequests, [key]: requestId } }));
     void dispatch(() => control(current.id, goalRound.id, requestId, action), result => {
       setSavedView(value => {

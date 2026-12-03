@@ -1473,6 +1473,7 @@ impl RoundtableManager {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn retry(
         &self,
         thread_id: &str,
@@ -1481,8 +1482,22 @@ impl RoundtableManager {
         test_command: Option<TestCommand>,
         sessions: SessionManager,
     ) -> Result<Thread> {
+        self.retry_with_permissions(thread_id, round_id, request_id, test_command, None, sessions)
+    }
+
+    pub(crate) fn retry_with_permissions(
+        &self,
+        thread_id: &str,
+        round_id: &str,
+        request_id: &str,
+        test_command: Option<TestCommand>,
+        permissions: Option<BTreeMap<Agent, roundtable_runtime::permission::ChatPermission>>,
+        sessions: SessionManager,
+    ) -> Result<Thread> {
         validate_request_id(request_id)?;
-        let fingerprint = if let Some(command) = test_command {
+        let fingerprint = if let Some(permissions) = &permissions {
+            serde_json::to_string(&("retry", thread_id, round_id, test_command, permissions))?
+        } else if let Some(command) = test_command {
             serde_json::to_string(&("retry", thread_id, round_id, command))?
         } else {
             serde_json::to_string(&("retry", thread_id, round_id))?
@@ -1522,6 +1537,20 @@ impl RoundtableManager {
                     && steps.iter().any(|step| step.role == Role::Test)),
             "重新授权只适用于原轮已授权的命令和未完成的测试职责"
         );
+        let mut per_agent: BTreeMap<_, _> = original.per_agent.iter()
+            .filter(|(agent, _)| steps.iter().any(|step| step.agent == **agent))
+            .map(|(&agent, options)| (agent, options.clone()))
+            .collect();
+        if let Some(permissions) = permissions {
+            for step in &steps {
+                let permission = permissions.get(&step.agent).copied();
+                if let Some(permission) = permission {
+                    permission.validate(step.agent.kind())?;
+                }
+                per_agent.entry(step.agent).or_default().permission = permission;
+            }
+            per_agent.retain(|_, options| !options.is_empty());
+        }
         self.confirm_pending_stop(thread_id, round_id)?;
         let round = Round {
             id: new_id(),
@@ -1534,12 +1563,7 @@ impl RoundtableManager {
             created_at: now(),
             handoff: None,
             retry_of: Some(round_id.to_owned()),
-            per_agent: original
-                .per_agent
-                .iter()
-                .filter(|(agent, _)| steps.iter().any(|step| step.agent == **agent))
-                .map(|(&agent, options)| (agent, options.clone()))
-                .collect(),
+            per_agent,
             steps,
             project_memory: original.project_memory.clone(),
             goal: None,

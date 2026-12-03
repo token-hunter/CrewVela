@@ -23,7 +23,7 @@ export const nativeRoundtableClient: RoundtableClient = {
   removeQueued: (threadId, messageId) => invoke("roundtable_remove_queued", { threadId, messageId }),
   resumeQueue: (threadId, messageId) => invoke("roundtable_resume_queue", { threadId, messageId }),
   stop: (threadId, roundId) => invoke("roundtable_stop", { threadId, roundId }),
-  retry: (threadId, roundId, requestId) => invoke("roundtable_retry", { threadId, roundId, requestId }),
+  retry: (threadId, roundId, requestId, permissions) => invoke("roundtable_retry", { threadId, roundId, requestId, permissions }),
   diff: (threadId, roundId, stepId) => invoke("roundtable_diff", { threadId, roundId, stepId }),
   status: () => invoke("roundtable_status"),
   modelOptions: (agent, model) => agent === "deepseek_harness"

@@ -1163,6 +1163,7 @@ async fn roundtable_retry(
     thread_id: String,
     round_id: String,
     request_id: String,
+    permissions: Option<std::collections::BTreeMap<roundtable::Agent, roundtable_runtime::permission::ChatPermission>>,
     state: State<'_, roundtable::RoundtableState>,
     sessions: State<'_, SessionManager>,
     admission: State<'_, runtime_admission::RuntimeAdmission>,
@@ -1173,7 +1174,7 @@ async fn roundtable_retry(
     blocking_command(move || {
         let _start = admission.admit().map_err(to_err)?;
         manager.ensure_reply_round(&thread_id, &round_id).map_err(to_err)?;
-        manager.retry(&thread_id, &round_id, &request_id, None, sessions).map_err(to_err)
+        manager.retry_with_permissions(&thread_id, &round_id, &request_id, None, permissions, sessions).map_err(to_err)
     }).await
 }
 

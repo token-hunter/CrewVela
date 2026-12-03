@@ -20,16 +20,23 @@ const subscribe = (listener: () => void) => {
 };
 const storageKey = (key: string) => "crewvela-chat-permissions:v1:" + key;
 
+export function normalizeChatPermissions(value: unknown): ChatPermissions {
+  const choices: ChatPermissions = {};
+  if (!value || typeof value !== "object") return choices;
+  const stored = value as ChatPermissions;
+  for (const agent of Object.keys(permissionChoices) as RoundtableAgent[]) {
+    const choice = stored[agent];
+    if (choice && (permissionChoices[agent] as readonly ChatPermission[]).includes(choice)) choices[agent] = choice;
+  }
+  return choices;
+}
+
 function getPermissions(key: string): ChatPermissions {
   const existing = values.get(key);
   if (existing) return existing;
-  const choices: ChatPermissions = {};
+  let choices: ChatPermissions = {};
   try {
-    const stored: ChatPermissions = JSON.parse(localStorage.getItem(storageKey(key)) ?? "{}");
-    for (const agent of Object.keys(permissionChoices) as RoundtableAgent[]) {
-      const choice = stored[agent];
-      if (choice && (permissionChoices[agent] as readonly ChatPermission[]).includes(choice)) choices[agent] = choice;
-    }
+    choices = normalizeChatPermissions(JSON.parse(localStorage.getItem(storageKey(key)) ?? "{}"));
   } catch { /* Use the default when preferences are unavailable. */ }
   values.set(key, choices);
   return choices;

@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn reply_retry_uses_current_claude_permission_and_keeps_original_history() {
+    use crate::roundtable_runtime::permission::ChatPermission::{ClaudeAcceptEdits, ClaudeAuto};
+
+    let fixture = Fixture::new(false);
+    let (observed, receipts) = mpsc::channel();
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, _, _, _, _, live| {
+        observed.send(live.permission)?;
+        let mut result = output("fixture reply", NATIVE_CODEX);
+        result.permissions_limited = live.permission.is_some();
+        Ok(result)
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(), runner, RuntimeAdmission::default(),
+    ).unwrap();
+    let mut request = fixture.request("claude-original", Agent::ClaudeCode, "check the source");
+    request.per_agent.insert(Agent::ClaudeCode, AgentOptions {
+        permission: Some(ClaudeAcceptEdits),
+        ..AgentOptions::default()
+    });
+    let id = manager.send(request, fixture.sessions()).unwrap().summary.id;
+    let failed = await_round(&manager, &id);
+    let original = &failed.rounds[0];
+    assert_eq!(original.status, Status::Failed);
+    assert_eq!(receipts.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ClaudeAcceptEdits));
+
+    let permissions = Some(BTreeMap::from([(Agent::ClaudeCode, ClaudeAuto)]));
+    manager.retry_with_permissions(&id, &original.id, "claude-auto", None, permissions.clone(), fixture.sessions()).unwrap();
+    let retried = await_round(&manager, &id);
+    assert_eq!(receipts.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ClaudeAuto));
+    assert_eq!(retried.rounds[0].per_agent[&Agent::ClaudeCode].permission, Some(ClaudeAcceptEdits));
+    assert_eq!(retried.rounds[1].retry_of.as_deref(), Some(original.id.as_str()));
+    assert_eq!(retried.rounds[1].status, Status::Failed);
+    let replay = manager.retry_with_permissions(&id, &original.id, "claude-auto", None, permissions, fixture.sessions()).unwrap();
+    assert_eq!(replay.rounds.len(), 2);
+    assert!(manager.retry_with_permissions(&id, &original.id, "claude-auto", None, Some(BTreeMap::new()), fixture.sessions()).is_err());
+
+    manager.retry_with_permissions(&id, &retried.rounds[1].id, "claude-default", None, Some(BTreeMap::new()), fixture.sessions()).unwrap();
+    let reset = await_round(&manager, &id);
+    assert_eq!(reset.rounds.len(), 3);
+    assert_eq!(reset.rounds[2].status, Status::Completed);
+    assert_eq!(receipts.recv_timeout(Duration::from_secs(5)).unwrap(), None);
+}
+
+#[test]
 fn step_progress_is_visible_during_the_round_and_final_reply_replaces_the_preview() {
     let fixture = Fixture::new(false);
     let (observed, ready) = std::sync::mpsc::channel();

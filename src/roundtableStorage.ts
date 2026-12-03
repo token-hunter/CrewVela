@@ -1,4 +1,5 @@
 import { draftFromStored, type RoundtableDraft, type RoundtableThread } from "./roundtableModel";
+import { normalizeChatPermissions, type ChatPermissions } from "./roundtablePermissions";
 import type { SessionDirectory } from "./types";
 
 export interface RoundtableEvidenceSelection {
@@ -12,9 +13,11 @@ export interface RoundtableEvidenceSelection {
 export interface RoundtableViewState {
   selected?: string | null;
   drafts: Record<string, RoundtableDraft>;
-  retryRequests?: Record<string, string>;
+  retryRequests?: Record<string, SavedRetry>;
   evidence?: RoundtableEvidenceSelection;
 }
+
+type SavedRetry = string | { id: string; permissions: ChatPermissions };
 
 const prefix = "crewvela-roundtable:v1:";
 
@@ -46,7 +49,13 @@ function loadRoundtableView(scope: string): RoundtableViewState {
     return {
       selected: typeof stored.selected === "string" || stored.selected === null ? stored.selected : undefined,
       drafts: Object.fromEntries(Object.entries(stored.drafts ?? {}).map(([key, draft]) => [key, draftFromStored(draft)])),
-      retryRequests: Object.fromEntries(Object.entries(stored.retryRequests ?? {}).filter(([, value]) => typeof value === "string")),
+      retryRequests: Object.fromEntries(Object.entries(stored.retryRequests ?? {}).flatMap<[string, SavedRetry]>(([key, value]) => {
+        if (typeof value === "string") return [[key, value]];
+        if (value && typeof value.id === "string" && value.permissions && typeof value.permissions === "object") {
+          return [[key, { id: value.id, permissions: normalizeChatPermissions(value.permissions) }]];
+        }
+        return [];
+      })),
       evidence: evidence && typeof evidence.threadId === "string" && typeof evidence.roundId === "string" && typeof evidence.stepId === "string"
         ? { threadId: evidence.threadId, roundId: evidence.roundId, stepId: evidence.stepId,
           file: typeof evidence.file === "string" ? evidence.file : undefined,

@@ -1,5 +1,5 @@
 import type { ChatTurnChanges } from "./types";
-import type { ChatPermission } from "./roundtablePermissions";
+import type { ChatPermission, ChatPermissions } from "./roundtablePermissions";
 import type { ProjectMemoryRecall, ProjectMemoryReference, ProjectMemorySelection, ProjectMemorySnapshot } from "./projectMemory";
 
 export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness", "opencode", "pi"] as const;
@@ -280,7 +280,7 @@ export interface RoundtableClient {
   removeQueued(threadId: string, messageId: string): Promise<RoundtableThread>;
   resumeQueue(threadId: string, messageId: string): Promise<RoundtableThread>;
   stop(threadId: string, roundId: string): Promise<RoundtableThread>;
-  retry(threadId: string, roundId: string, requestId: string): Promise<RoundtableThread>;
+  retry(threadId: string, roundId: string, requestId: string, permissions?: ChatPermissions): Promise<RoundtableThread>;
   diff(threadId: string, roundId: string, stepId: string): Promise<RoundtableDiff | null>;
   status(): Promise<RoundtableAgentStatus[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
