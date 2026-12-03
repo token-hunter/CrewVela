@@ -426,9 +426,21 @@
     .session-row-time { flex-shrink: 0; font-size: 11px; color: var(--ob-text-dim); }
     .session-row-preview { font-size: 12px; color: var(--ob-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    .sidebar-footer { padding: 8px 10px; border-top: 1px solid var(--ob-border); flex-shrink: 0; }
-    .sidebar-footer .ob-btn { width: 100%; justify-content: flex-start; color: var(--ob-text-muted); }
+    .sidebar-footer {
+      padding: 8px 10px;
+      border-top: 1px solid var(--ob-border);
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .sidebar-footer .ob-btn { width: 100%; justify-content: center; color: var(--ob-text-muted); padding: 0 8px; }
     .sidebar-footer .ob-btn:hover { color: var(--ob-text); }
+    .footer-count-pill {
+      display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px;
+      border-radius: 99px; background: var(--ob-warning-soft); color: var(--ob-warning);
+      font-size: 10.5px; font-weight: 660;
+    }
 
     /* =====================================================================
        CENTER STAGE (From Version B Red Box — Glass Island + Mission Threads)
@@ -491,6 +503,15 @@
     .dot-online {
       position: absolute; top: 5px; right: 5px; width: 6px; height: 6px;
       border-radius: 99px; background: var(--ob-success); box-shadow: 0 0 0 2px var(--ob-surface);
+    }
+    .dot-pending {
+      position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;
+      border-radius: 99px; background: var(--ob-warning); box-shadow: 0 0 0 2px var(--ob-surface);
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+    .suggest-dot {
+      width: 6px; height: 6px; border-radius: 99px; background: var(--ob-info);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--ob-info) 60%, transparent);
     }
 
     /* Mission Thread Timeline */
@@ -555,9 +576,32 @@
     .run-card-author { font-size: 13.5px; font-weight: 620; color: var(--ob-text); }
     .run-card-engine { font-size: 11px; color: var(--ob-text-dim); padding: 1px 6px; border-radius: 5px; background: var(--ob-hover); }
 
+    /* Compact routing-plan strip for planOnly runs & delegated instruction callout */
+    .plan-run-bar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 8px 13px; border-radius: var(--radius-md);
+      background: color-mix(in srgb, var(--ob-surface) 76%, transparent);
+      border: 1px dashed var(--ob-border-strong);
+      font-size: 12px; color: var(--ob-text-muted);
+    }
+    .plan-run-bar strong { color: var(--ob-text-secondary); font-weight: 580; }
+    .plan-run-bar svg { width: 13px; height: 13px; color: var(--ob-accent-text); }
+    .run-instruction-strip {
+      display: flex; align-items: baseline; gap: 7px;
+      padding: 7px 10px; border-radius: var(--radius-sm);
+      background: var(--ob-accent-soft);
+      border: 1px solid color-mix(in srgb, var(--ob-accent) 22%, transparent);
+      font-size: 12.2px; line-height: 1.5; color: var(--ob-text-secondary);
+    }
+    .run-instruction-strip strong {
+      flex-shrink: 0; font-size: 11px; font-weight: 650;
+      color: var(--ob-accent-text); letter-spacing: 0.01em;
+    }
+
     .status-pill {
       display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
       border-radius: var(--radius-pill); font-size: 11px; font-weight: 580;
+      white-space: nowrap; flex-shrink: 0;
       background: var(--ob-surface-raised); color: var(--ob-text-muted);
     }
     .status-pill .s-dot { width: 5.5px; height: 5.5px; border-radius: 99px; background: currentColor; }
@@ -677,6 +721,29 @@
     .glance-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
     .glance-kv span:first-child { color: var(--ob-text-muted); }
     .glance-kv span:last-child { color: var(--ob-text); font-weight: 520; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .glance-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      width: 100%; padding: 6px 9px; border-radius: var(--radius-sm);
+      font-size: 11.5px; font-weight: 560; text-align: left; border: 1px solid transparent;
+      transition: background 130ms ease;
+    }
+    .glance-strip svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .glance-strip.warn {
+      background: var(--ob-warning-soft); color: var(--ob-warning);
+      border-color: color-mix(in srgb, var(--ob-warning) 26%, transparent);
+    }
+    .glance-strip.warn:hover { background: color-mix(in srgb, var(--ob-warning) 22%, transparent); }
+    .glance-strip.suggest {
+      background: var(--ob-info-soft); color: var(--ob-info);
+      border-color: color-mix(in srgb, var(--ob-info) 26%, transparent);
+    }
+    .glance-strip.suggest:hover { background: color-mix(in srgb, var(--ob-info) 22%, transparent); }
+    .glance-meta-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+      border-radius: var(--radius-sm); background: var(--ob-hover);
+      font-size: 11px; color: var(--ob-text-muted);
+    }
+    .glance-meta-pill svg { width: 12px; height: 12px; color: var(--ob-accent-text); }
 
     /* =====================================================================
        FLOATING FROSTED SHEET (All 8 Drawers + Contextual Tab Switcher from V1!)
@@ -703,11 +770,25 @@
     .sheet-head h3 { font-size: 15px; font-weight: 630; }
     .sheet-tabs { display: flex; align-items: center; gap: 3px; flex: 1; min-width: 0; }
     .sheet-tab {
+      position: relative;
+      display: inline-flex; align-items: center; gap: 5px;
       height: 29px; padding: 0 11px; border: 0; border-radius: var(--radius-sm);
       background: transparent; color: var(--ob-text-muted); font-size: 12.5px; font-weight: 520; white-space: nowrap;
     }
     .sheet-tab:hover { background: var(--ob-hover); color: var(--ob-text); }
     .sheet-tab[aria-selected="true"] { background: var(--ob-control-active); color: var(--ob-text); }
+    .sheet-tab-dot { width: 5.5px; height: 5.5px; border-radius: 99px; background: var(--ob-warning); }
+    .sheet-tab-dot.info { background: var(--ob-info); }
+    .suggest-card {
+      padding: 13px 14px; border-radius: var(--radius-lg);
+      background: color-mix(in srgb, var(--ob-info-soft) 55%, var(--ob-surface));
+      border: 1px solid color-mix(in srgb, var(--ob-info) 30%, var(--ob-border));
+      display: grid; gap: 9px;
+    }
+    .skill-builtin-tag {
+      font-size: 9.5px; padding: 0 5px; height: 15px; line-height: 15px; border-radius: 99px;
+      background: var(--ob-accent-soft); color: var(--ob-accent-text); font-weight: 620;
+    }
     .sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 24px; display: flex; flex-direction: column; gap: 14px; }
 
     /* Welcome Canvas (OpenBot first-agent-setup inspired) */
@@ -778,6 +859,27 @@
     .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(10px); }
     .modal-backdrop[hidden] { display: none; }
     .modal-card { width: min(520px, 100%); max-height: 86dvh; display: flex; flex-direction: column; border-radius: 22px; background: var(--ob-glass-strong); border: 1px solid var(--ob-glass-border); box-shadow: var(--ob-glass-highlight), var(--ob-shadow-sheet); overflow: hidden; }
+    .modal-card.wide { width: min(680px, 100%); }
+    .mgmt-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 10px 12px; border-radius: var(--radius-md); background: var(--ob-surface); border: 1px solid var(--ob-border);
+    }
+    .mgmt-row-info { min-width: 180px; flex: 1; display: grid; gap: 3px; }
+    .mgmt-row-info strong { font-size: 13px; color: var(--ob-text); }
+    .mgmt-row-info small { font-size: 11.5px; color: var(--ob-text-muted); }
+    .file-ctx-menu {
+      position: fixed; z-index: 95; min-width: 164px; padding: 5px;
+      border-radius: var(--radius-md); background: var(--ob-glass-strong); border: 1px solid var(--ob-glass-border);
+      box-shadow: var(--ob-glass-highlight), var(--ob-shadow-sheet); backdrop-filter: blur(28px);
+      display: grid; gap: 2px;
+    }
+    .file-ctx-menu[hidden] { display: none; }
+    .file-ctx-menu button {
+      display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px;
+      border: 0; border-radius: var(--radius-sm); background: transparent;
+      color: var(--ob-text-secondary); font-size: 12.5px; text-align: left;
+    }
+    .file-ctx-menu button:hover { background: var(--ob-hover); color: var(--ob-text); }
     .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--ob-border); }
     .modal-body { overflow-y: auto; padding: 16px 18px; display: grid; gap: 13px; }
     .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--ob-border); }
@@ -803,6 +905,7 @@
   <div id="app" class="fusion-shell"></div>
   <div id="sheet-root" class="sheet-backdrop" hidden></div>
   <div id="modal-root" class="modal-backdrop" hidden></div>
+  <div id="file-ctx-menu" class="file-ctx-menu" role="menu" hidden></div>
   <div id="toast" class="toast-pill" role="status" aria-live="polite"></div>
 
   <script src="./shared-data.js"></script>
@@ -814,7 +917,6 @@
         scope: { kind: "group", id: "grp-release" },
         listFilter: "all",
         query: "",
-        taskFilter: false,
         showGlance: true,
         drawer: null,
         replyTo: null,
@@ -830,6 +932,7 @@
         evidenceSelectedLine: 19,
         memoryEditing: null,
         routineEditing: null,
+        ghWriteDraft: null,
         draftDescription: "",
         generatingDraft: false,
       };
@@ -851,10 +954,9 @@
         return { profile, group, members, directory, key: M.scopeKey(state.scope) };
       }
 
-      function chooseScope(next) {
+      function chooseScope(next, opts) {
         state.welcomeMode = false;
         state.scope = next;
-        state.taskFilter = false;
         state.replyTo = null;
         state.showMembers = false;
         state.recipients = [];
@@ -863,42 +965,28 @@
         state.error = "";
         state.memoryEditing = null;
         state.routineEditing = null;
-        state.drawer = null;
+        state.ghWriteDraft = null;
+        state.drawer = opts?.panel ? { kind: opts.panel } : null;
         render();
         requestAnimationFrame(() => {
+          if (opts?.messageId) {
+            const el = document.getElementById(`bot-message-${opts.messageId}`);
+            if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash-jump"); return; }
+          }
           const tl = document.getElementById("mission-timeline");
           if (tl) tl.scrollTop = tl.scrollHeight;
         });
       }
 
-      function totalAttention() {
-        let count = 0;
-        let firstScope = null;
-        for (const g of state.data.groups.filter(x => !x.archived)) {
-          const sum = M.getScopeStatusSummary(state.data, { kind: "group", id: g.id });
-          if (sum.waiting + sum.running > 0) {
-            count += sum.waiting + sum.running;
-            if (!firstScope) firstScope = { kind: "group", id: g.id };
-          }
-        }
-        for (const p of state.data.profiles) {
-          const sum = M.getScopeStatusSummary(state.data, { kind: "bot", id: p.id });
-          if (sum.waiting + sum.running > 0) {
-            count += sum.waiting + sum.running;
-            if (!firstScope) firstScope = { kind: "bot", id: p.id };
-          }
-        }
-        return { count, firstScope };
-      }
-
-      /* LEFT SIDEBAR (Version A Red Box) */
+      /* LEFT SIDEBAR (Version A Red Box + Synced Global Inbox Footer) */
       function renderSidebar() {
         const q = state.query.trim().toLowerCase();
         const matches = name => name.toLowerCase().includes(q);
         const bots = state.data.profiles.filter(p => matches(p.name));
         const activeGroups = state.data.groups.filter(g => !g.archived && matches(g.name));
         const archivedGroups = state.data.groups.filter(g => g.archived && matches(g.name));
-        const attn = totalAttention();
+        const inbox = M.getInboxData(state.data);
+        const inboxTotal = inbox.tasks.length + inbox.github.length;
         const isDark = document.documentElement.getAttribute("data-theme") !== "light";
 
         const counts = {
@@ -923,7 +1011,7 @@
           const avatarHtml = kind === "group" ? M.renderGroupClusterHtml(memberProfiles, 40) : M.renderAvatarHtml(item.avatar, 40);
           const accent = kind === "bot" ? (M.AVATAR_META[item.avatar]?.color || "#4da6ff") : "#007cf7";
           let cornerBadge = "";
-          if (sum.waiting > 0) cornerBadge = `<span class="row-status-dot waiting" title="等待审批或回答">${sum.waiting}</span>`;
+          if (sum.waiting + sum.ghWaiting > 0) cornerBadge = `<span class="row-status-dot waiting" title="等待审批、回答或 GitHub 写入确认">${sum.waiting + sum.ghWaiting}</span>`;
           else if (sum.running > 0) cornerBadge = `<span class="row-status-dot running" title="执行中"><span class="dots"><i></i><i></i><i></i></span></span>`;
 
           const subText = preview?.text || (kind === "group" ? `${item.members.length} 位 Bot` : item.instructions);
@@ -976,10 +1064,10 @@
               </div>
             </div>
 
-            ${attn.count > 0 ? `
-              <button type="button" class="sidebar-attention" data-jump-attention="${attn.firstScope.kind}:${attn.firstScope.id}">
+            ${inboxTotal > 0 ? `
+              <button type="button" class="sidebar-attention" data-open-drawer="inbox" title="打开跨会话待处理任务收件箱">
                 <i class="sidebar-attention-dot"></i>
-                <span>${attn.count} 项任务运行中或待审批</span>
+                <span>${inboxTotal} 项待处理${inbox.github.length ? ` · 含 ${inbox.github.length} 项 GitHub 审批` : ""}</span>
                 ${M.ICONS.chevronRight}
               </button>
             ` : ""}
@@ -1024,28 +1112,44 @@
             </div>
 
             <footer class="sidebar-footer">
-              <button type="button" class="ob-btn ob-btn-ghost" data-open-modal="settings">
+              <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-open-modal="settings">
                 ${M.ICONS.settings}<span>Bots 设置</span>
+              </button>
+              <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-open-drawer="inbox" aria-pressed="${state.drawer?.kind === "inbox"}">
+                ${M.ICONS.clipboard}<span>待处理</span>${inboxTotal > 0 ? `<span class="footer-count-pill">${inboxTotal}</span>` : ""}
               </button>
             </footer>
           </aside>
         `;
       }
 
-      /* CENTER STAGE: Mission Thread Run Card (Version B Red Box) */
+      /* CENTER STAGE: Mission Thread Run Card (Version B Red Box + planOnly / instruction / PR Comment) */
       function renderRunCard(run, msg, members) {
         const botProfile = state.data.profiles.find(p => p.id === run.botId);
         const status = M.runStatus(run);
         const step = run.round?.steps?.[0];
-        const text = step?.text || "";
-        const preview = step?.progress?.preview || "";
-        const retryable = ["失败", "已中断", "已取消"].includes(status);
+        const text = run.planOnly ? "" : (step?.text || "");
+        const preview = run.planOnly ? "" : (step?.progress?.preview || "");
+        const retryable = !run.planOnly && ["失败", "已中断", "已取消"].includes(status);
         const active = ["排队中", "执行中", "等待审批", "等待回答"].includes(status);
         const tone = status === "执行中" || status === "排队中" ? "running"
           : status === "等待审批" ? "waiting"
           : status === "等待回答" ? "question"
           : status === "已完成" ? "done"
           : status === "失败" ? "failed" : "neutral";
+
+        if (run.planOnly) {
+          return `
+            <div class="plan-run-bar" data-tone="${tone}">
+              ${M.ICONS.route}
+              ${M.renderAvatarHtml(botProfile?.avatar || "release", 20)}
+              <strong>${M.escapeHtml(run.botName)}</strong>
+              <span>按成员职责规划子任务</span>
+              <span class="status-pill" data-tone="${tone}" style="margin-left:auto;"><i class="s-dot"></i>分派规划 · ${status}</span>
+              ${active ? `<button type="button" class="ob-btn ob-btn-danger ob-btn-sm" style="height:22px;" data-stop-run="${run.id}">停止</button>` : ""}
+            </div>
+          `;
+        }
 
         let approvalHtml = "";
         if (step?.pendingApproval) {
@@ -1089,6 +1193,7 @@
               <span class="status-pill" data-tone="${tone}" style="margin-left:auto;"><i class="s-dot"></i>${status}</span>
             </header>
 
+            ${run.instruction ? `<div class="run-instruction-strip"><strong>分派任务</strong><span>${M.escapeHtml(run.instruction)}</span></div>` : ""}
             ${text ? `<div class="run-card-body">${M.renderSimpleMarkdown(text)}</div>` : ""}
             ${!text && preview ? `<div style="font-size:13px;color:var(--ob-text-muted);display:flex;align-items:center;gap:8px;"><span class="status-pill" data-tone="running"><i class="s-dot"></i>实时进度</span><span>${M.escapeHtml(preview)}</span></div>` : ""}
             ${(run.error || step?.error) ? `<div style="font-size:13px;color:var(--ob-danger-text);background:var(--ob-danger-soft);padding:9px 12px;border-radius:10px;">${M.escapeHtml(run.error || step?.error)}</div>` : ""}
@@ -1099,6 +1204,7 @@
               ${step?.status === "completed" && text ? `
                 <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-save-memory-run="${run.id}" data-msg-id="${msg.id}">${M.ICONS.bookmark}<span>存为记忆</span></button>
                 <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-skill-draft-run="${run.id}" data-msg-id="${msg.id}">${M.ICONS.sparkles}<span>生成 Skill 草稿</span></button>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-github-comment-run="${run.id}" data-msg-id="${msg.id}">${M.ICONS.gitPr}<span>拟为 PR 评论</span></button>
               ` : ""}
               ${step?.status === "completed" && members.length > 1 ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-handoff-msg="${msg.id}">${M.ICONS.share}<span>交给其他成员</span></button>` : ""}
               ${active ? `<button type="button" class="ob-btn ob-btn-danger ob-btn-sm" style="margin-left:auto;" data-stop-run="${run.id}">${M.ICONS.stop}<span>停止</span></button>` : ""}
@@ -1157,9 +1263,10 @@
         const { profile, group, members, directory, key } = getActiveTargets();
         const targetName = profile?.name || group?.name || "";
         const msgs = state.data.conversations[key] || [];
-        const visibleMsgs = state.taskFilter ? msgs.filter(m => m.runs.some(r => M.runStatus(r) !== "已完成")) : msgs;
-        const sum = M.getScopeStatusSummary(state.data, state.scope);
-        const ghBound = !!state.data.githubBindings[key]?.repo;
+        const gh = state.data.githubBindings[key];
+        const ghBound = !!gh?.repo;
+        const ghPending = (gh?.writes || []).filter(w => w.phase === "pending" || w.phase === "unconfirmed").length;
+        const suggestions = state.data.suggestions[key] || [];
         const leadName = group ? (members.find(m => m.id === group.lead)?.name || "") : "";
         const optionSkills = profile?.skills || [];
         const detailKind = group ? "group" : "profile";
@@ -1188,32 +1295,32 @@
                 ` : ""}
 
                 <nav class="island-tools" aria-label="会话工具">
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" aria-pressed="${state.taskFilter}" data-action="toggle-task-filter">
-                    ${M.ICONS.clipboard}<span>待处理</span>${sum.pending > 0 ? `<span class="island-badge">${sum.pending}</span>` : ""}
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" aria-pressed="${state.drawer?.kind === "memory"}" data-open-drawer="memory" title="${suggestions.length ? "查看记忆与重复任务学习建议" : "记忆"}">
+                    ${M.ICONS.bookmark}<span>${suggestions.length ? "记忆 · 有建议" : "记忆"}</span>${suggestions.length ? `<i class="suggest-dot"></i>` : ""}
                   </button>
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="记忆" data-open-drawer="memory">${M.ICONS.bookmark}</button>
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="定时任务" data-open-drawer="routines">${M.ICONS.clock}</button>
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" style="position:relative;" title="GitHub 连接器" data-open-drawer="github">
-                    ${M.ICONS.link}${ghBound ? `<i class="dot-online"></i>` : ""}
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="定时任务" title="定时任务" data-open-drawer="routines">${M.ICONS.clock}</button>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" style="position:relative;" aria-label="连接器" title="${ghPending ? `GitHub 连接器（${ghPending} 项写入待审批）` : "GitHub 连接器"}" data-open-drawer="github">
+                    ${M.ICONS.link}${ghPending ? `<i class="dot-pending"></i>` : ghBound ? `<i class="dot-online"></i>` : ""}
                   </button>
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="会话详情" data-open-drawer="${detailKind}">${M.ICONS.settings}</button>
-                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="展开/收起右侧上下文速览" aria-pressed="${state.showGlance}" data-action="toggle-glance">${M.ICONS.panelRight}</button>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="会话详情" title="会话详情" data-open-drawer="${detailKind}">${M.ICONS.settings}</button>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="展开/收起右侧上下文速览（打开工作区文件栏时自动避让）" aria-pressed="${state.showGlance}" data-action="toggle-glance">${M.ICONS.panelRight}</button>
                 </nav>
               </header>
             </div>
 
             <div class="mission-timeline" id="mission-timeline">
-              ${!visibleMsgs.length ? `
+              ${!msgs.length ? `
                 <div style="margin:auto;text-align:center;max-width:400px;display:grid;justify-items:center;gap:10px;padding:32px;">
                   ${group ? M.renderGroupClusterHtml(members, 56) : M.renderAvatarHtml(profile.avatar, 56)}
-                  <h3 style="font-size:18px;font-weight:620;">${state.taskFilter ? "没有待处理任务" : group ? "开始群聊协作" : `和 ${M.escapeHtml(targetName)} 聊聊`}</h3>
-                  <p style="font-size:13px;color:var(--ob-text-muted);line-height:1.6;">${state.taskFilter ? "运行中、等待审批和失败的任务会显示在这里。" : group ? "点击顶部成员头像或下方 @选成员 指定派发对象，任务回执会按线程聚合呈现。" : M.escapeHtml(profile.instructions)}</p>
+                  <h3 style="font-size:18px;font-weight:620;">${group ? "开始群聊协作" : `和 ${M.escapeHtml(targetName)} 聊聊`}</h3>
+                  <p style="font-size:13px;color:var(--ob-text-muted);line-height:1.6;">${group ? "点击顶部成员头像或下方 @选成员 指定派发对象，或由负责人按职责自动规划子任务。" : M.escapeHtml(profile.instructions)}</p>
                 </div>
-              ` : visibleMsgs.map(msg => {
-                const doneCount = msg.runs.filter(r => M.runStatus(r) === "已完成").length;
-                const waitCount = msg.runs.filter(r => ["等待审批", "等待回答"].includes(M.runStatus(r))).length;
-                const runCount = msg.runs.filter(r => ["执行中", "排队中"].includes(M.runStatus(r))).length;
-                const failCount = msg.runs.filter(r => M.runStatus(r) === "失败").length;
+              ` : msgs.map(msg => {
+                const execRuns = msg.runs.filter(r => !r.planOnly);
+                const doneCount = execRuns.filter(r => M.runStatus(r) === "已完成").length;
+                const waitCount = execRuns.filter(r => ["等待审批", "等待回答"].includes(M.runStatus(r))).length;
+                const runCount = execRuns.filter(r => ["执行中", "排队中"].includes(M.runStatus(r))).length;
+                const failCount = execRuns.filter(r => M.runStatus(r) === "失败").length;
                 return `
                   <section class="mission-thread" id="bot-message-${msg.id}">
                     <div class="mission-prompt-card">
@@ -1228,7 +1335,7 @@
                       </div>
                       <p class="mission-prompt-text">${M.escapeHtml(msg.text)}</p>
                       <div class="mission-prompt-foot">
-                        <time title="${M.formatFullTime(msg.createdAt)}">${M.formatHHMM(msg.createdAt)} · ${msg.runs.length} 位 Bot 响应</time>
+                        <time title="${M.formatFullTime(msg.createdAt)}">${M.formatHHMM(msg.createdAt)} · ${execRuns.length} 位 Bot 响应</time>
                         <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="height:24px;" data-quote-msg="${msg.id}">${M.ICONS.quote}<span>引用</span></button>
                       </div>
                     </div>
@@ -1313,8 +1420,13 @@
         }
         const { profile, group, members, key } = getActiveTargets();
         const mems = state.data.memories[key] || [];
+        const sugs = state.data.suggestions[key] || [];
         const rts = state.data.routines[key] || [];
         const gh = state.data.githubBindings[key];
+        const ghPending = (gh?.writes || []).filter(w => w.phase === "pending" || w.phase === "unconfirmed").length;
+        const watchTags = [];
+        if (gh?.watch?.options?.pullRequest) watchTags.push("PR 更新");
+        if (gh?.watch?.options?.ciFailure) watchTags.push("CI 失败");
         const detailKind = group ? "group" : "profile";
         const leadName = group ? (members.find(m => m.id === group.lead)?.name || "") : "";
 
@@ -1327,7 +1439,7 @@
               </div>
               ${group ? `
                 <div class="glance-kv"><span>负责人</span><span>${M.escapeHtml(leadName)}</span></div>
-                <div class="glance-kv"><span>分派模式</span><span>${group.autoAssign ? "关键词自动分派" : "手动指定 / 负责人"}</span></div>
+                <div class="glance-kv"><span>分派模式</span><span>${group.autoAssign ? "按职责自动分派" : "手动指定 / 负责人"}</span></div>
                 <div class="glance-kv"><span>工作目录</span><span title="${M.escapeHtml(group.directory)}">${M.escapeHtml(group.directory.split("/").pop())}</span></div>
               ` : `
                 <p style="font-size:12px;color:var(--ob-text-muted);line-height:1.5;">${M.escapeHtml(profile.instructions)}</p>
@@ -1369,7 +1481,9 @@
                   <span class="status-pill" data-tone="done" style="font-size:10px;">已连接</span>
                 </div>
                 ${gh.result ? `<div style="font-size:11.5px;color:var(--ob-text-muted);">${gh.result.pullRequests.length} 个开放 PR · ${gh.result.workflowRuns.length} 条近期 CI</div>` : ""}
-              ` : `<p style="font-size:12px;color:var(--ob-text-muted);">未绑定仓库，绑定后可接入 PR / CI 定时巡检。</p>`}
+                ${watchTags.length ? `<div class="glance-meta-pill">${M.ICONS.bell}<span>事件监听：${watchTags.join(" · ")}</span></div>` : ""}
+                ${ghPending > 0 ? `<button type="button" class="glance-strip warn" data-open-drawer="github"><span style="display:inline-flex;align-items:center;gap:5px;">${M.ICONS.shieldAlert}${ghPending} 项写入待审批</span>${M.ICONS.chevronRight}</button>` : ""}
+              ` : `<p style="font-size:12px;color:var(--ob-text-muted);">未绑定仓库，绑定后可接入 PR / CI 事件触发与写入审批。</p>`}
             </div>
 
             <div class="glance-card">
@@ -1393,6 +1507,7 @@
                 <span class="glance-card-title">${M.ICONS.bookmark}<span>${group ? "群共享记忆" : "Bot 私有记忆"}（${mems.length}）</span></span>
                 <button type="button" class="glance-link" data-open-drawer="memory">管理</button>
               </div>
+              ${sugs.length ? `<button type="button" class="glance-strip suggest" data-open-drawer="memory"><span style="display:inline-flex;align-items:center;gap:5px;">${M.ICONS.sparkles}${sugs.length} 条重复任务建议</span>${M.ICONS.chevronRight}</button>` : ""}
               ${mems.length ? mems.slice(0, 2).map(m => `
                 <div style="padding-top:4px;border-top:1px solid var(--ob-border);">
                   <div style="font-size:12.5px;font-weight:560;">${M.escapeHtml(m.title)}</div>
@@ -1404,7 +1519,7 @@
         `;
       }
 
-      /* FLOATING FROSTED SHEET (with V1's contextual quick-switch header tabs!) */
+      /* FLOATING FROSTED SHEET (All 9 Drawers + Contextual Tabs with Live Suggestion/Approval Dots) */
       function renderSheet() {
         const root = document.getElementById("sheet-root");
         if (!state.drawer) { root.hidden = true; root.innerHTML = ""; return; }
@@ -1413,8 +1528,11 @@
         const kind = state.drawer.kind;
         const detailKind = group ? "group" : "profile";
         const isContextTab = ["profile", "group", "memory", "routines", "github"].includes(kind) && !state.drawer.creating && state.scope;
+        const hasSugs = (state.data.suggestions[key] || []).length > 0;
+        const ghPending = (state.data.githubBindings[key]?.writes || []).filter(w => w.phase === "pending" || w.phase === "unconfirmed").length;
         const titles = {
           new: "新建 Bot 或群聊",
+          inbox: "待处理任务",
           profile: state.drawer.draft?.id ? "Bot 详情" : "创建 Bot",
           group: state.drawer.draft?.id ? "群聊详情" : "新建群聊",
           memory: group ? "群共享记忆" : "Bot 私有记忆",
@@ -1427,9 +1545,9 @@
         const headHtml = isContextTab ? `
           <div class="sheet-tabs" role="tablist">
             <button type="button" class="sheet-tab" aria-selected="${kind === detailKind}" data-open-drawer="${detailKind}">详情</button>
-            <button type="button" class="sheet-tab" aria-selected="${kind === "memory"}" data-open-drawer="memory">记忆</button>
+            <button type="button" class="sheet-tab" aria-selected="${kind === "memory"}" data-open-drawer="memory">记忆${hasSugs ? `<i class="sheet-tab-dot info"></i>` : ""}</button>
             <button type="button" class="sheet-tab" aria-selected="${kind === "routines"}" data-open-drawer="routines">定时</button>
-            <button type="button" class="sheet-tab" aria-selected="${kind === "github"}" data-open-drawer="github">GitHub</button>
+            <button type="button" class="sheet-tab" aria-selected="${kind === "github"}" data-open-drawer="github">GitHub${ghPending ? `<i class="sheet-tab-dot"></i>` : ""}</button>
           </div>
           <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="关闭" data-action="close-drawer">${M.ICONS.x}</button>
         ` : `
@@ -1438,7 +1556,48 @@
         `;
 
         let body = "";
-        if (kind === "new") {
+        if (kind === "inbox") {
+          const inbox = M.getInboxData(state.data);
+          const labels = { question: "等待回答", approval: "等待审批", running: "执行中", queued: "排队中", failed: "失败", interrupted: "已中断" };
+          const tones = { question: "question", approval: "waiting", running: "running", queued: "running", failed: "failed", interrupted: "failed" };
+          body = !inbox.tasks.length && !inbox.github.length
+            ? `<div class="ob-card" style="text-align:center;padding:30px 16px;"><strong style="font-size:14px;">当前没有待处理任务</strong><p style="font-size:12.5px;color:var(--ob-text-muted);">跨会话的审批请求、失败任务与 GitHub 写入确认会自动汇总在这里。</p></div>`
+            : `
+              ${inbox.github.length ? `
+                <div style="font-size:12px;font-weight:620;color:var(--ob-warning);display:flex;align-items:center;gap:6px;">
+                  ${M.ICONS.shieldAlert}<span>GitHub 写入待审批（${inbox.github.length}）</span>
+                </div>
+                ${inbox.github.map(item => `
+                  <article class="ob-card" style="border-color:color-mix(in srgb,var(--ob-warning) 35%,var(--ob-border));">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <strong style="font-size:13px;">${M.escapeHtml(item.repo)}</strong>
+                      <span class="status-pill" data-tone="waiting">${item.phase === "pending" ? "GitHub 写入待审批" : "GitHub 写入结果待核实"}</span>
+                    </div>
+                    <p style="font-size:12.5px;color:var(--ob-text-secondary);">${M.escapeHtml(item.action.kind === "comment" ? `PR #${item.action.pull} 评论：${item.action.body}` : `提交 ${item.action.sha.slice(0, 12)} · ${item.action.description}`)}</p>
+                    <div style="display:flex;justify-content:flex-end;">
+                      <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" data-inbox-open-scope="${item.scope.kind}:${item.scope.id}" data-inbox-panel="github">打开连接器</button>
+                    </div>
+                  </article>
+                `).join("")}
+              ` : ""}
+              ${inbox.tasks.length ? `
+                <div style="font-size:12px;font-weight:620;color:var(--ob-text-muted);">跨会话待处理任务（${inbox.tasks.length}）</div>
+                ${inbox.tasks.map(item => `
+                  <article class="ob-card">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <strong style="font-size:13px;">${M.escapeHtml(item.name)} · ${M.escapeHtml(item.bot)}</strong>
+                      <span class="status-pill" data-tone="${tones[item.state]}"><i class="s-dot"></i>${labels[item.state]}</span>
+                    </div>
+                    <p style="font-size:12.5px;color:var(--ob-text-secondary);line-height:1.5;">${M.escapeHtml(item.text)}</p>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <span style="font-size:11px;color:var(--ob-text-dim);">${M.formatHHMM(item.at)}</span>
+                      <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-inbox-open-scope="${item.scope.kind}:${item.scope.id}" data-inbox-msg="${item.id}">打开原会话</button>
+                    </div>
+                  </article>
+                `).join("")}
+              ` : ""}
+            `;
+        } else if (kind === "new") {
           body = `
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
               <button type="button" class="ob-btn ob-btn-secondary" style="height:44px;" data-new-blank-bot>${M.ICONS.bot}<span>空白 Bot</span></button>
@@ -1503,7 +1662,10 @@
               </div>
               <div class="ob-card">
                 <div class="ob-field-label">可调用的 Skills</div>
-                <div class="ob-chip-grid">${M.DIRECTORY_SKILLS.map(s => `<label class="ob-toggle-chip"><input type="checkbox" name="skills" value="${s.id}" ${(d.skills || []).includes(s.id) ? "checked" : ""} /><span>${s.name}</span></label>`).join("")}</div>
+                <div class="ob-chip-grid">
+                  ${(state.data.builtInSkills || []).map(s => `<label class="ob-toggle-chip"><input type="checkbox" name="skills" value="${s.id}" ${(d.skills || []).includes(s.id) ? "checked" : ""} /><span>${M.escapeHtml(s.name)}</span><span class="skill-builtin-tag">内置</span></label>`).join("")}
+                  ${M.DIRECTORY_SKILLS.map(s => `<label class="ob-toggle-chip"><input type="checkbox" name="skills" value="${s.id}" ${(d.skills || []).includes(s.id) ? "checked" : ""} /><span>${s.name}</span></label>`).join("")}
+                </div>
               </div>
               <div class="ob-card">
                 <div class="ob-field-label">CrewVela 管理的 MCP</div>
@@ -1534,7 +1696,7 @@
               </div>
               <div class="ob-card">
                 <div class="ob-field"><label class="ob-field-label">负责人</label><select class="ob-select" name="lead" required><option value="">请选择成员</option>${selected.map(p => `<option value="${p.id}" ${g.lead === p.id ? "selected" : ""}>${M.escapeHtml(p.name)}</option>`).join("")}</select></div>
-                <label class="ob-check-row"><input type="checkbox" name="autoAssign" ${g.autoAssign ? "checked" : ""} /><span>按 Bot 名称和关键词分派，其余交给负责人</span></label>
+                <label class="ob-check-row"><input type="checkbox" name="autoAssign" ${g.autoAssign ? "checked" : ""} /><span>允许负责人按职责自动分派</span></label>
                 ${g.id ? `<label class="ob-check-row"><input type="checkbox" name="archived" ${g.archived ? "checked" : ""} /><span>归档群聊</span></label>` : ""}
               </div>
               <div style="display:flex;justify-content:flex-end;"><button type="submit" class="ob-btn ob-btn-primary" ${(!g.members.length || !g.directory) ? "disabled" : ""}>保存群聊</button></div>
@@ -1542,8 +1704,38 @@
           `;
         } else if (kind === "memory") {
           const list = state.data.memories[key] || [];
+          const sugs = state.data.suggestions[key] || [];
           const dup = list.find((m, idx) => list.slice(idx + 1).some(o => m.title.trim().toLowerCase() === o.title.trim().toLowerCase() && m.body.trim() === o.body.trim()));
           body = `
+            ${sugs.length ? `
+              <div style="font-size:12px;font-weight:620;color:var(--ob-info);display:flex;align-items:center;gap:6px;">
+                ${M.ICONS.sparkles}<span>从重复任务发现的建议（${sugs.length}）</span>
+              </div>
+              ${sugs.map(sug => `
+                <article class="suggest-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <strong style="font-size:13.5px;">${M.escapeHtml(sug.title)}</strong>
+                    <span class="status-pill" data-tone="question">${M.escapeHtml(sug.bot)} · ${sug.samples.length} 次成功执行</span>
+                  </div>
+                  <details style="font-size:12px;color:var(--ob-text-muted);">
+                    <summary style="cursor:pointer;font-weight:520;">核对任务来源（${sug.samples.length} 个样本）</summary>
+                    <div style="display:grid;gap:6px;margin-top:8px;">
+                      ${sug.samples.map((sp, si) => `
+                        <div style="padding:7px 9px;border-radius:8px;background:var(--ob-surface);border:1px solid var(--ob-border);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                          <span style="font-size:12px;color:var(--ob-text-secondary);line-height:1.45;">${M.escapeHtml(sp.request)}</span>
+                          <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="height:24px;flex-shrink:0;" data-sug-source="${sug.id}" data-sug-idx="${si}">查看回复</button>
+                        </div>
+                      `).join("")}
+                    </div>
+                  </details>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;border-top:1px solid var(--ob-border);">
+                    <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-sug-memory="${sug.id}">${M.ICONS.bookmark}<span>整理为记忆</span></button>
+                    <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" data-sug-skill="${sug.id}">${M.ICONS.sparkles}<span>生成 Skill 草稿</span></button>
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="margin-left:auto;" data-sug-dismiss="${sug.id}">忽略</button>
+                  </div>
+                </article>
+              `).join("")}
+            ` : ""}
             ${dup ? `<div class="ob-card" style="border-color:var(--ob-warning);"><strong style="font-size:12.5px;color:var(--ob-warning);">发现重复记忆「${M.escapeHtml(dup.title)}」</strong><p style="font-size:12px;color:var(--ob-text-muted);">核对来源后，可以手动删除重复条目。</p></div>` : ""}
             ${!state.memoryEditing ? `<button type="button" class="ob-btn ob-btn-primary" style="width:100%;" data-add-memory>${M.ICONS.plus}<span>添加记忆</span></button>` : `
               <form id="memory-form" class="ob-card">
@@ -1606,8 +1798,13 @@
           `;
         } else if (kind === "github") {
           const gh = state.data.githubBindings[key];
+          const watch = gh?.watch;
+          const opts = watch?.options || { pullRequest: false, ciFailure: false };
+          const writes = gh?.writes || [];
+          const phaseLabels = { pending: "待审批", denied: "已拒绝", sending: "发送中或结果待确认", sent: "已发送", unconfirmed: "结果待核实" };
+          const phaseTones = { pending: "waiting", denied: "neutral", sending: "running", sent: "done", unconfirmed: "failed" };
           body = `
-            <p style="font-size:12.5px;color:var(--ob-text-muted);">使用本机 GitHub CLI 登录读取指定仓库 PR 与 CI。绑定后可在定时任务启用巡检。</p>
+            <p style="font-size:12.5px;color:var(--ob-text-muted);">使用本机 GitHub CLI 登录读取指定仓库 PR 与 CI。支持事件自动触发（只读）与审批后安全写入。</p>
             <form id="github-form" class="ob-card">
               <div class="ob-field"><label class="ob-field-label">GitHub 仓库</label><input class="ob-input" name="repo" required placeholder="owner/repo" value="${M.escapeHtml(gh?.repo || "")}" /></div>
               <div style="display:flex;justify-content:flex-end;"><button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">验证并绑定</button></div>
@@ -1619,6 +1816,59 @@
                   <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" style="flex:1;" data-check-github>读取 PR 和 CI</button>
                   <button type="button" class="ob-btn ob-btn-danger ob-btn-sm" data-unbind-github>解除绑定</button>
                 </div>
+              </div>
+
+              <form id="github-watch-form" class="ob-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <strong style="font-size:13px;display:inline-flex;align-items:center;gap:6px;">${M.ICONS.bell}<span>GitHub 事件触发</span></strong>
+                  ${watch ? `<span class="status-pill" data-tone="${watch.baseline ? "done" : "running"}">${watch.baseline ? `下次 ${M.formatHHMM(watch.nextCheck)}` : "等待首次检查建立基准"}</span>` : ""}
+                </div>
+                <p style="font-size:12px;color:var(--ob-text-muted);">应用运行期间检查事件，触发的 Bot 任务以只读权限运行。</p>
+                <label class="ob-check-row"><input type="checkbox" name="pullRequest" ${opts.pullRequest ? "checked" : ""} /><span>PR 新增或提交更新</span></label>
+                <label class="ob-check-row"><input type="checkbox" name="ciFailure" ${opts.ciFailure ? "checked" : ""} /><span>CI 执行失败</span></label>
+                <div style="display:flex;justify-content:flex-end;"><button type="submit" class="ob-btn ob-btn-secondary ob-btn-sm">保存事件设置</button></div>
+              </form>
+
+              <div class="ob-card">
+                <strong style="font-size:13px;display:inline-flex;align-items:center;gap:6px;">${M.ICONS.shieldAlert}<span>GitHub 写入审批</span></strong>
+                ${!state.ghWriteDraft ? `
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-new-gh-write="comment">${M.ICONS.gitPr}<span>准备 PR 评论</span></button>
+                    <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-new-gh-write="status">${M.ICONS.check}<span>准备提交状态</span></button>
+                  </div>
+                ` : `
+                  <form id="github-write-form" style="display:grid;gap:9px;padding-top:4px;border-top:1px solid var(--ob-border);">
+                    ${state.ghWriteDraft.kind === "comment" ? `
+                      <div class="ob-field"><label class="ob-field-label">PR 编号</label><input class="ob-input" type="number" name="pull" min="1" required value="${state.ghWriteDraft.pull || ""}" placeholder="例如：218" /></div>
+                      <div class="ob-field"><label class="ob-field-label">评论正文</label><textarea class="ob-textarea" name="body" required rows="4">${M.escapeHtml(state.ghWriteDraft.body || "")}</textarea></div>
+                    ` : `
+                      <div class="ob-field"><label class="ob-field-label">提交 SHA（40 位）</label><input class="ob-input" name="sha" required pattern="[a-fA-F0-9]{40}" value="${M.escapeHtml(state.ghWriteDraft.sha || "")}" placeholder="40 位 commit SHA" /></div>
+                      <div class="ob-row-2">
+                        <div class="ob-field"><label class="ob-field-label">状态</label><select class="ob-select" name="state"><option value="pending">等待</option><option value="success" selected>成功</option><option value="failure">失败</option><option value="error">错误</option></select></div>
+                        <div class="ob-field"><label class="ob-field-label">状态说明</label><input class="ob-input" name="description" required maxlength="140" value="${M.escapeHtml(state.ghWriteDraft.description || "")}" /></div>
+                      </div>
+                    `}
+                    <div style="display:flex;justify-content:flex-end;gap:6px;">
+                      <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-cancel-gh-write>取消</button>
+                      <button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">提交审批</button>
+                    </div>
+                  </form>
+                `}
+                ${writes.map(w => `
+                  <article style="padding:10px 11px;border-radius:10px;background:var(--ob-stage);border:1px solid ${w.phase === "pending" ? "color-mix(in srgb,var(--ob-warning) 42%,var(--ob-border))" : "var(--ob-border)"};display:grid;gap:7px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                      <strong style="font-size:12.5px;">${M.escapeHtml(w.repo)} · ${w.action.kind === "comment" ? `PR #${w.action.pull} 评论` : `提交 ${w.action.sha.slice(0, 12)} · ${w.action.state}`}</strong>
+                      <span class="status-pill" data-tone="${phaseTones[w.phase]}">${phaseLabels[w.phase]}</span>
+                    </div>
+                    <p style="font-size:12px;color:var(--ob-text-secondary);white-space:pre-wrap;line-height:1.5;">${M.escapeHtml(w.action.kind === "comment" ? w.action.body : w.action.description)}</p>
+                    ${w.phase === "pending" ? `
+                      <div style="display:flex;justify-content:flex-end;gap:6px;">
+                        <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-decide-gh-write="${w.id}" data-allow="false">拒绝写入</button>
+                        <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" data-decide-gh-write="${w.id}" data-allow="true">批准并发送</button>
+                      </div>
+                    ` : w.receipt ? `<div style="font-size:11px;color:var(--ob-text-muted);font-family:var(--font-mono);">${M.escapeHtml(w.receipt)}</div>` : ""}
+                  </article>
+                `).join("")}
               </div>
             ` : ""}
             ${gh?.result ? `
@@ -1681,35 +1931,76 @@
         if (state.modal.kind === "settings") {
           const s = state.data.settings;
           const perms = M.PERMISSION_CHOICES[s.defaultAgent] || [];
+          const rows = M.getManagementRows(state.data);
           root.innerHTML = `
-            <div class="modal-card" role="dialog" aria-label="Bots 设置">
-              <header class="modal-head"><h3>Bots 全局设置</h3><button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" data-close-modal>${M.ICONS.x}</button></header>
-              <form id="global-settings-form">
-                <div class="modal-body">
+            <div class="modal-card wide" role="dialog" aria-label="Bots 设置">
+              <header class="modal-head"><h3>Bots 全局设置与管理</h3><button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" data-close-modal>${M.ICONS.x}</button></header>
+              <div class="modal-body">
+                <form id="global-settings-form" class="ob-card">
+                  <strong style="font-size:13px;">新建默认值</strong>
                   <div class="ob-row-2">
                     <div class="ob-field"><label class="ob-field-label">默认运行 Agent</label><select class="ob-select" name="defaultAgent" id="settings-agent-select">${Object.entries(M.BOT_AGENT_NAMES).map(([k, l]) => `<option value="${k}" ${s.defaultAgent === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
                     <div class="ob-field"><label class="ob-field-label">默认权限</label><select class="ob-select" name="defaultPermission"><option value="">跟随 Agent</option>${perms.map(p => `<option value="${p.value}" ${s.defaultPermission === p.value ? "selected" : ""}>${p.label}</option>`).join("")}</select></div>
                   </div>
-                  <label class="ob-check-row"><input type="checkbox" name="autoAssignNewGroups" ${s.autoAssignNewGroups ? "checked" : ""} /><span>新建群默认按 Bot 名称分派</span></label>
+                  <label class="ob-check-row"><input type="checkbox" name="autoAssignNewGroups" ${s.autoAssignNewGroups ? "checked" : ""} /><span>新建群默认允许负责人按职责分派</span></label>
+                  <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">保存设置</button>
+                  </div>
+                </form>
+
+                <div style="display:grid;gap:9px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <strong style="font-size:13px;">Bot 与群管理（${rows.length}）</strong>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-mgmt-open-panel="new">${M.ICONS.sparkles}<span>打开 Bot 模板</span></button>
+                      <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-mgmt-open-panel="inbox">${M.ICONS.clipboard}<span>待处理任务</span></button>
+                    </div>
+                  </div>
+                  ${rows.map(row => {
+                    const enabledCnt = row.routines.filter(r => r.enabled).length;
+                    const errList = row.routines.filter(r => r.lastError);
+                    const sc = `${row.scope.kind}:${row.scope.id}`;
+                    return `
+                      <article class="mgmt-row">
+                        <div class="mgmt-row-info">
+                          <strong>${M.escapeHtml(row.name)}</strong>
+                          <small>${M.escapeHtml(row.repository || "未绑定 GitHub")} · ${row.memories} 条记忆 · ${enabledCnt} 项定时任务已启用</small>
+                          ${errList.map(e => `<small style="color:var(--ob-danger-text);">${M.escapeHtml(e.name)} · ${M.escapeHtml(e.lastError)}</small>`).join("")}
+                        </div>
+                        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                          <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-mgmt-open-scope="${sc}">打开会话</button>
+                          <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-mgmt-open-scope="${sc}" data-mgmt-panel="memory">记忆</button>
+                          <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-mgmt-open-scope="${sc}" data-mgmt-panel="routines">定时任务</button>
+                          <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-mgmt-open-scope="${sc}" data-mgmt-panel="github">连接器</button>
+                        </div>
+                      </article>
+                    `;
+                  }).join("")}
                 </div>
-                <footer class="modal-foot"><button type="button" class="ob-btn ob-btn-ghost" data-close-modal>取消</button><button type="submit" class="ob-btn ob-btn-primary">保存设置</button></footer>
-              </form>
+              </div>
+              <footer class="modal-foot"><button type="button" class="ob-btn ob-btn-secondary" data-close-modal>关闭</button></footer>
             </div>
           `;
         } else if (state.modal.kind === "skill") {
           const m = state.modal;
+          const samples = m.examples && m.examples.length ? m.examples : [{ request: m.request, reply: m.reply }];
           root.innerHTML = `
             <div class="modal-card" role="dialog" aria-label="生成 Skill 草稿">
               <header class="modal-head"><h3>生成 Skill 草稿</h3><button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" data-close-modal>${M.ICONS.x}</button></header>
               <form id="skill-draft-form">
                 <div class="modal-body">
-                  <details class="ob-card"><summary style="cursor:pointer;font-size:12.5px;">来源 · ${M.escapeHtml(m.title)} · ${M.BOT_AGENT_NAMES[m.agent] || "Codex"}</summary><p style="font-size:12px;color:var(--ob-text-muted);margin-top:6px;">${M.escapeHtml(m.request)}</p></details>
+                  <details class="ob-card">
+                    <summary style="cursor:pointer;font-size:12.5px;">来源 · ${M.escapeHtml(m.title)} · ${M.BOT_AGENT_NAMES[m.agent] || "Codex"}${m.examples ? `（${m.examples.length} 个重复任务样本）` : ""}</summary>
+                    <div style="display:grid;gap:8px;margin-top:8px;">
+                      ${samples.map(sp => `<div style="padding:7px 9px;border-radius:8px;background:var(--ob-stage);border:1px solid var(--ob-border);font-size:12px;color:var(--ob-text-muted);"><strong style="color:var(--ob-text-secondary);display:block;margin-bottom:2px;">提问</strong>${M.escapeHtml(sp.request)}${sp.reply ? `<strong style="color:var(--ob-text-secondary);display:block;margin:6px 0 2px;">回复</strong>${M.escapeHtml(sp.reply.slice(0, 180))}` : ""}</div>`).join("")}
+                    </div>
+                  </details>
                   ${m.draft ? `
                     <div class="ob-field"><label class="ob-field-label">Skill 名称</label><input class="ob-input" name="name" required value="${M.escapeHtml(m.draft.name)}" /></div>
                     <div class="ob-field"><label class="ob-field-label">适用描述</label><input class="ob-input" name="description" required value="${M.escapeHtml(m.draft.description)}" /></div>
                     <div class="ob-field"><label class="ob-field-label">Skill 正文</label><textarea class="ob-textarea" name="body" required rows="6" style="font-family:var(--font-mono);font-size:12px;">${M.escapeHtml(m.draft.body)}</textarea></div>
                   ` : `
-                    <p style="font-size:13px;color:var(--ob-text-muted);">使用本轮提问与回复生成可复用的 Skill 草稿。</p>
+                    <p style="font-size:13px;color:var(--ob-text-muted);">${m.examples ? "根据这些任务样本提炼共同步骤。生成会调用一次模型。" : "使用本轮提问和这条回复生成草稿。生成会调用一次模型。"}</p>
                     <div class="ob-field"><label class="ob-field-label">生成 Agent</label><select class="ob-select" name="generator"><option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="antigravity">Google Antigravity</option></select></div>
                   `}
                 </div>
@@ -1868,8 +2159,41 @@
         if (ghf) ghf.addEventListener("submit", e => {
           e.preventDefault();
           const repo = String(new FormData(ghf).get("repo") || "").trim();
-          state.data.githubBindings[M.scopeKey(state.scope)] = { repo, result: null };
+          const k = M.scopeKey(state.scope);
+          const prev = state.data.githubBindings[k];
+          state.data.githubBindings[k] = { repo, result: null, watch: prev?.watch || { options: { pullRequest: false, ciFailure: false }, nextCheck: Date.now() + 300000, baseline: false }, writes: prev?.writes || [] };
           render(); showToast(`已绑定仓库 ${repo}`);
+        });
+
+        const ghw = document.getElementById("github-watch-form");
+        if (ghw) ghw.addEventListener("submit", e => {
+          e.preventDefault();
+          const fd = new FormData(ghw);
+          const k = M.scopeKey(state.scope);
+          if (state.data.githubBindings[k]) {
+            state.data.githubBindings[k].watch = {
+              options: { pullRequest: !!fd.get("pullRequest"), ciFailure: !!fd.get("ciFailure") },
+              nextCheck: Date.now() + 300000,
+              baseline: false,
+              lastError: null,
+            };
+            render(); showToast("已保存 GitHub 事件触发设置");
+          }
+        });
+
+        const ghwr = document.getElementById("github-write-form");
+        if (ghwr) ghwr.addEventListener("submit", e => {
+          e.preventDefault();
+          const fd = new FormData(ghwr);
+          const k = M.scopeKey(state.scope);
+          const gh = state.data.githubBindings[k];
+          if (!gh?.repo) return;
+          const action = state.ghWriteDraft.kind === "comment"
+            ? { kind: "comment", pull: Number(fd.get("pull")), body: String(fd.get("body") || "").trim() }
+            : { kind: "status", sha: String(fd.get("sha") || "").trim(), state: String(fd.get("state") || "pending"), description: String(fd.get("description") || "").trim() };
+          gh.writes = [{ id: "ghw-" + Date.now(), scope: state.scope, repo: gh.repo, action, phase: "pending", createdAt: Date.now(), receipt: null }, ...(gh.writes || [])];
+          state.ghWriteDraft = null;
+          render(); showToast("已提交 GitHub 写入审批（等待批准）");
         });
 
         const evs = document.getElementById("evidence-file-select");
@@ -1894,9 +2218,19 @@
         if (skf) skf.addEventListener("submit", e => {
           e.preventDefault();
           if (!state.modal.draft) {
-            state.modal.draft = { name: "bots-studio-hub-audit", description: "核对融合版 Bots 界面对比度、抽屉覆盖率与三栏响应式断点。", body: "# Bots Studio Hub Audit\n\n1. 核对深浅主题统一中性阶梯。\n2. 核对全量 8 个抽屉与弹窗交互。" };
+            state.modal.draft = {
+              name: state.modal.suggestionId ? "release-check" : "bots-studio-hub-audit",
+              description: state.modal.suggestionId ? "按重复任务样本提炼的发布前测试与构建回执核对流程。" : "核对融合版 Bots 界面对比度、抽屉覆盖率与三栏响应式断点。",
+              body: state.modal.suggestionId ? "# Release Check\n\n1. 核对目标提交与版本号。\n2. 运行 `npm run tauri -- build --no-bundle` 与 `tests/botsWorkspace.ui.mjs`。\n3. 汇总阻塞项与验证回执。" : "# Bots Studio Hub Audit\n\n1. 核对深浅主题统一中性阶梯。\n2. 核对全量 9 个抽屉与弹窗交互。",
+            };
             renderModal(); bindEvents();
-          } else { state.modal = null; render(); showToast("已保存到 Skills"); }
+          } else {
+            if (state.modal.suggestionId && state.scope) {
+              const k = M.scopeKey(state.scope);
+              state.data.suggestions[k] = (state.data.suggestions[k] || []).filter(s => s.id !== state.modal.suggestionId);
+            }
+            state.modal = null; render(); showToast("已保存到 Skills");
+          }
         });
 
         document.querySelectorAll("[data-reassign-run]").forEach(sel => {
@@ -1944,16 +2278,60 @@
         if (e.target.id === "sheet-root") { state.drawer = null; render(); }
       });
 
+      const fileMenu = document.getElementById("file-ctx-menu");
+      function hideFileMenu() { if (fileMenu) { fileMenu.hidden = true; fileMenu.innerHTML = ""; } }
+
+      document.addEventListener("contextmenu", e => {
+        const chip = e.target.closest("[data-open-file]");
+        if (!chip || !fileMenu) return;
+        e.preventDefault();
+        const fp = chip.getAttribute("data-open-file");
+        fileMenu.innerHTML = `
+          <button type="button" data-file-ctx-act="open" data-file-ctx-path="${M.escapeHtml(fp)}">在工作区文件栏打开</button>
+          <button type="button" data-file-ctx-act="reveal" data-file-ctx-path="${M.escapeHtml(fp)}">在资源管理器定位</button>
+          <button type="button" data-file-ctx-act="copy" data-file-ctx-path="${M.escapeHtml(fp)}">复制文件路径</button>
+          <button type="button" data-file-ctx-act="saveas" data-file-ctx-path="${M.escapeHtml(fp)}">另存为…</button>
+        `;
+        fileMenu.hidden = false;
+        fileMenu.style.left = Math.min(e.clientX, window.innerWidth - 180) + "px";
+        fileMenu.style.top = Math.min(e.clientY, window.innerHeight - 150) + "px";
+      });
+
       document.addEventListener("click", e => {
-        const t = e.target.closest("[data-action],[data-select-id],[data-list-filter],[data-open-drawer],[data-open-modal],[data-close-modal],[data-jump-attention],[data-quick-dispatch],[data-quote-msg],[data-decide-run],[data-stop-run],[data-retry-run],[data-save-memory-run],[data-skill-draft-run],[data-handoff-msg],[data-copy-code],[data-open-file],[data-new-blank-bot],[data-new-group],[data-trigger-import],[data-pick-template],[data-pick-avatar],[data-pick-dir],[data-copy-bot],[data-export-bot],[data-add-memory],[data-cancel-memory],[data-edit-memory],[data-delete-memory],[data-view-source],[data-add-routine],[data-cancel-routine],[data-edit-routine],[data-run-routine],[data-toggle-routine],[data-delete-routine],[data-jump-msg],[data-check-github],[data-unbind-github],[data-diff-line],[data-open-evidence-file],[data-quote-diff]");
+        if (!e.target.closest("#file-ctx-menu")) hideFileMenu();
+        const t = e.target.closest("[data-action],[data-select-id],[data-list-filter],[data-open-drawer],[data-open-modal],[data-close-modal],[data-quick-dispatch],[data-quote-msg],[data-decide-run],[data-stop-run],[data-retry-run],[data-save-memory-run],[data-skill-draft-run],[data-github-comment-run],[data-handoff-msg],[data-copy-code],[data-open-file],[data-file-ctx-act],[data-new-blank-bot],[data-new-group],[data-trigger-import],[data-pick-template],[data-pick-avatar],[data-pick-dir],[data-copy-bot],[data-export-bot],[data-add-memory],[data-cancel-memory],[data-edit-memory],[data-delete-memory],[data-view-source],[data-sug-source],[data-sug-memory],[data-sug-skill],[data-sug-dismiss],[data-add-routine],[data-cancel-routine],[data-edit-routine],[data-run-routine],[data-toggle-routine],[data-delete-routine],[data-jump-msg],[data-check-github],[data-unbind-github],[data-new-gh-write],[data-cancel-gh-write],[data-decide-gh-write],[data-inbox-open-scope],[data-mgmt-open-panel],[data-mgmt-open-scope],[data-diff-line],[data-open-evidence-file],[data-quote-diff]");
         if (!t) return;
 
+        if (t.hasAttribute("data-file-ctx-act")) {
+          const act = t.getAttribute("data-file-ctx-act");
+          const fp = t.getAttribute("data-file-ctx-path");
+          hideFileMenu();
+          if (act === "copy") { navigator.clipboard?.writeText(fp).catch(() => {}); showToast(`已复制路径 ${fp}`); }
+          else if (act === "reveal") showToast(`已在文件管理器定位 ${fp}`);
+          else if (act === "saveas") showToast(`另存为 ${fp}`);
+          else showToast(`在右侧文件栏打开 ${fp}（上下文速览自动避让）`);
+          return;
+        }
         if (t.hasAttribute("data-select-id")) return chooseScope({ kind: t.getAttribute("data-select-kind"), id: t.getAttribute("data-select-id") });
         if (t.hasAttribute("data-list-filter")) { state.listFilter = t.getAttribute("data-list-filter"); render(); return; }
-        if (t.hasAttribute("data-jump-attention")) {
-          const [kind, id] = t.getAttribute("data-jump-attention").split(":");
-          chooseScope({ kind, id });
-          state.taskFilter = true; render(); return;
+        if (t.hasAttribute("data-inbox-open-scope")) {
+          const [kind, id] = t.getAttribute("data-inbox-open-scope").split(":");
+          const panel = t.getAttribute("data-inbox-panel") || undefined;
+          const messageId = t.getAttribute("data-inbox-msg") || undefined;
+          chooseScope({ kind, id }, { panel, messageId });
+          return;
+        }
+        if (t.hasAttribute("data-mgmt-open-panel")) {
+          state.modal = null;
+          state.drawer = { kind: t.getAttribute("data-mgmt-open-panel") };
+          render(); return;
+        }
+        if (t.hasAttribute("data-mgmt-open-scope")) {
+          const [kind, id] = t.getAttribute("data-mgmt-open-scope").split(":");
+          const panel = t.getAttribute("data-mgmt-panel") || undefined;
+          state.modal = null;
+          chooseScope({ kind, id }, { panel });
+          return;
         }
         if (t.hasAttribute("data-quick-dispatch")) {
           const id = t.getAttribute("data-quick-dispatch");
@@ -1977,9 +2355,8 @@
           if (act === "back") showToast("返回 CrewVela 主工作区");
           else if (act === "toggle-theme") { document.documentElement.setAttribute("data-theme", document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light"); render(); }
           else if (act === "toggle-welcome") { state.welcomeMode = !state.welcomeMode; state.drawer = null; render(); }
-          else if (act === "toggle-task-filter") { state.taskFilter = !state.taskFilter; render(); }
           else if (act === "toggle-glance") { state.showGlance = !state.showGlance; render(); }
-          else if (act === "close-drawer") { state.drawer = null; render(); }
+          else if (act === "close-drawer") { state.drawer = null; state.ghWriteDraft = null; render(); }
           else if (act === "clear-quote") { state.replyTo = null; state.reportBack = false; render(); }
           else if (act === "toggle-members") { state.showMembers = !state.showMembers; render(); }
           else if (act === "select-all-members") { const { group } = getActiveTargets(); if (group) state.recipients = [...group.members]; render(); }
@@ -1995,6 +2372,73 @@
           const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === t.getAttribute("data-handoff-msg"));
           if (msg) { state.replyTo = msg; state.showMembers = true; state.reportBack = true; render(); }
           return;
+        }
+        if (t.hasAttribute("data-github-comment-run")) {
+          const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === t.getAttribute("data-msg-id"));
+          const run = msg?.runs.find(r => r.id === t.getAttribute("data-github-comment-run"));
+          if (run) {
+            state.drawer = { kind: "github" };
+            state.ghWriteDraft = { kind: "comment", pull: 218, body: (run.round.steps[0]?.text || "").slice(0, 800) };
+            render();
+            showToast("已带入回复正文到 PR 评论审批表单");
+          }
+          return;
+        }
+        if (t.hasAttribute("data-new-gh-write")) {
+          const kind = t.getAttribute("data-new-gh-write");
+          state.ghWriteDraft = kind === "comment" ? { kind: "comment", pull: 218, body: "" } : { kind: "status", sha: "", state: "success", description: "" };
+          render(); return;
+        }
+        if (t.hasAttribute("data-cancel-gh-write")) { state.ghWriteDraft = null; render(); return; }
+        if (t.hasAttribute("data-decide-gh-write")) {
+          const wid = t.getAttribute("data-decide-gh-write");
+          const allow = t.getAttribute("data-allow") === "true";
+          const gh = state.data.githubBindings[M.scopeKey(state.scope)];
+          const w = gh?.writes?.find(x => x.id === wid);
+          if (w) {
+            w.phase = allow ? "sent" : "denied";
+            w.receipt = allow ? `201 Created · ${w.action.kind === "comment" ? `issues/${w.action.pull}/comments` : `statuses/${w.action.sha.slice(0, 12)}`}` : null;
+            render();
+            showToast(allow ? "已批准并发送到 GitHub" : "已拒绝本次 GitHub 写入");
+          }
+          return;
+        }
+        if (t.hasAttribute("data-sug-source")) {
+          const sid = t.getAttribute("data-sug-source");
+          const idx = Number(t.getAttribute("data-sug-idx") || 0);
+          const sug = (state.data.suggestions[M.scopeKey(state.scope)] || []).find(s => s.id === sid);
+          const sample = sug?.samples?.[idx];
+          if (sample) { state.drawer = { kind: "source", source: sample.location }; render(); }
+          return;
+        }
+        if (t.hasAttribute("data-sug-memory")) {
+          const sid = t.getAttribute("data-sug-memory");
+          const sug = (state.data.suggestions[M.scopeKey(state.scope)] || []).find(s => s.id === sid);
+          if (sug) {
+            state.memoryEditing = {
+              title: sug.title,
+              body: `多次成功执行的任务：\n${sug.samples.map(sp => "- " + sp.request).join("\n")}\n\n请核对后补充值得长期保留的约定。`,
+              source: sug.samples[0]?.location,
+            };
+            render();
+            showToast("已按重复任务样本预填记忆草稿");
+          }
+          return;
+        }
+        if (t.hasAttribute("data-sug-skill")) {
+          const sid = t.getAttribute("data-sug-skill");
+          const sug = (state.data.suggestions[M.scopeKey(state.scope)] || []).find(s => s.id === sid);
+          if (sug) {
+            state.modal = { kind: "skill", suggestionId: sug.id, title: sug.title, agent: "codex", request: sug.samples[0]?.request || "", reply: sug.samples[0]?.reply || "", examples: sug.samples, draft: null };
+            renderModal(); bindEvents();
+          }
+          return;
+        }
+        if (t.hasAttribute("data-sug-dismiss")) {
+          const sid = t.getAttribute("data-sug-dismiss");
+          const k = M.scopeKey(state.scope);
+          state.data.suggestions[k] = (state.data.suggestions[k] || []).filter(s => s.id !== sid);
+          render(); showToast("已忽略该学习建议"); return;
         }
         if (t.hasAttribute("data-decide-run")) {
           const runId = t.getAttribute("data-decide-run");
@@ -2037,7 +2481,7 @@
           return;
         }
         if (t.hasAttribute("data-copy-code")) { navigator.clipboard?.writeText(t.getAttribute("data-copy-code")).catch(() => {}); showToast("代码已复制"); return; }
-        if (t.hasAttribute("data-open-file")) { showToast(`打开文件 ${t.getAttribute("data-open-file")}`); return; }
+        if (t.hasAttribute("data-open-file")) { showToast(`打开文件 ${t.getAttribute("data-open-file")}（右键支持定位 / 复制 / 另存）`); return; }
         if (t.hasAttribute("data-new-blank-bot")) { state.drawer = { kind: "profile", creating: true, draft: { id: null, name: "", avatar: "bot", instructions: "", directory: M.PROJECTS[0].path, agent: state.data.settings.defaultAgent, permission: state.data.settings.defaultPermission, skills: [], mcpServers: [], routingKeywords: [] } }; render(); return; }
         if (t.hasAttribute("data-new-group")) { state.drawer = { kind: "group", creating: true, draft: { id: null, name: "", directory: M.PROJECTS[0].path, members: [state.data.profiles[0]?.id].filter(Boolean), lead: state.data.profiles[0]?.id || "", autoAssign: state.data.settings.autoAssignNewGroups, archived: false } }; render(); return; }
         if (t.hasAttribute("data-trigger-import")) { document.getElementById("import-template-input")?.click(); return; }
@@ -2057,22 +2501,32 @@
         if (t.hasAttribute("data-run-routine")) { const rt = (state.data.routines[M.scopeKey(state.scope)] || []).find(r => r.id === t.getAttribute("data-run-routine")); if (rt) { rt.lastRunAt = Date.now(); rt.recent = [{ at: Date.now(), manual: true, messageId: "m-rel-1", error: null }, ...(rt.recent || [])]; render(); showToast(`已试跑「${rt.name}」`); } return; }
         if (t.hasAttribute("data-toggle-routine")) { const rt = (state.data.routines[M.scopeKey(state.scope)] || []).find(r => r.id === t.getAttribute("data-toggle-routine")); if (rt) { rt.enabled = !rt.enabled; render(); showToast(rt.enabled ? "已启用" : "已暂停"); } return; }
         if (t.hasAttribute("data-delete-routine")) { if (confirm("删除这条定时任务？")) { const k = M.scopeKey(state.scope); state.data.routines[k] = (state.data.routines[k] || []).filter(r => r.id !== t.getAttribute("data-delete-routine")); render(); showToast("已删除定时任务"); } return; }
-        if (t.hasAttribute("data-jump-msg")) { const mid = t.getAttribute("data-jump-msg"); state.drawer = null; state.taskFilter = false; render(); requestAnimationFrame(() => { const el = document.getElementById(`bot-message-${mid}`); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash-jump"); } }); return; }
+        if (t.hasAttribute("data-jump-msg")) { const mid = t.getAttribute("data-jump-msg"); state.drawer = null; render(); requestAnimationFrame(() => { const el = document.getElementById(`bot-message-${mid}`); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash-jump"); } }); return; }
         if (t.hasAttribute("data-check-github")) { const k = M.scopeKey(state.scope); if (state.data.githubBindings[k]) { state.data.githubBindings[k].result = { pullRequests: [{ number: 218, title: "feat(bots): adopt OpenBot Studio Hub fusion layout" }], workflowRuns: [{ id: 901, name: "Desktop CI / Windows & macOS", status: "completed", conclusion: "success" }] }; render(); showToast("已刷新 PR 和 CI"); } return; }
-        if (t.hasAttribute("data-unbind-github")) { delete state.data.githubBindings[M.scopeKey(state.scope)]; render(); showToast("已解除绑定"); return; }
+        if (t.hasAttribute("data-unbind-github")) { delete state.data.githubBindings[M.scopeKey(state.scope)]; state.ghWriteDraft = null; render(); showToast("已解除绑定"); return; }
         if (t.hasAttribute("data-diff-line")) { state.evidenceSelectedLine = Number(t.getAttribute("data-diff-line")); render(); return; }
         if (t.hasAttribute("data-open-evidence-file")) { showToast(`跳转到 ${t.getAttribute("data-open-evidence-file")}:${state.evidenceSelectedLine || 1}`); return; }
         if (t.hasAttribute("data-quote-diff")) { const file = state.data.evidenceSample.files.find(f => f.path === state.evidenceFile); const row = file?.rows.find(r => (r.after ?? r.before) === state.evidenceSelectedLine); if (row) { state.composerText = `${file.path}:${state.evidenceSelectedLine}\n> ${row.text}`; state.drawer = null; render(); document.getElementById("composer-input")?.focus(); showToast("已引用代码差异到对话"); } }
       });
 
+      function applyDemoMode(mode) {
+        state.modal = null; state.ghWriteDraft = null; state.memoryEditing = null;
+        if (mode === "welcome") { state.welcomeMode = true; state.drawer = null; }
+        else if (mode === "group") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = null; }
+        else if (mode === "drawer-inbox") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "inbox" }; }
+        else if (mode === "drawer-memory") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "memory" }; }
+        else if (mode === "drawer-github") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "github" }; }
+        else if (mode === "drawer-routines") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "routines" }; }
+        else if (mode === "drawer-evidence") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "evidence" }; }
+        else if (mode === "drawer-profile") { state.welcomeMode = false; state.scope = { kind: "bot", id: "bot-review" }; state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(state.data.profiles[0])) }; }
+        else if (mode === "modal-settings") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = null; state.modal = { kind: "settings" }; }
+      }
+
       window.addEventListener("message", ev => {
         if (!ev.data || typeof ev.data !== "object") return;
         if (ev.data.type === "set-theme") { document.documentElement.setAttribute("data-theme", ev.data.theme); render(); }
         else if (ev.data.type === "set-demo-mode") {
-          if (ev.data.mode === "welcome") { state.welcomeMode = true; state.drawer = null; }
-          else if (ev.data.mode === "group") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = null; }
-          else if (ev.data.mode === "drawer-profile") { state.welcomeMode = false; state.scope = { kind: "bot", id: "bot-review" }; state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(state.data.profiles[0])) }; }
-          else if (ev.data.mode === "drawer-evidence") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "evidence" }; }
+          applyDemoMode(ev.data.mode);
           render();
           requestAnimationFrame(() => {
             const tl = document.getElementById("mission-timeline");
@@ -2083,13 +2537,7 @@
 
       const params = new URLSearchParams(location.search);
       if (params.get("theme") === "light") document.documentElement.setAttribute("data-theme", "light");
-      if (params.get("mode") === "welcome") state.welcomeMode = true;
-      if (params.get("mode") === "drawer-routines") state.drawer = { kind: "routines" };
-      if (params.get("mode") === "drawer-evidence") state.drawer = { kind: "evidence" };
-      if (params.get("mode") === "drawer-profile") {
-        state.scope = { kind: "bot", id: "bot-review" };
-        state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(state.data.profiles[0])) };
-      }
+      if (params.get("mode")) applyDemoMode(params.get("mode"));
 
       render();
       if (params.get("scroll") !== "top") {

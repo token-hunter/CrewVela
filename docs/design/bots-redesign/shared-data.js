@@ -93,6 +93,13 @@
     },
   };
 
+  const BUILT_IN_SKILLS = [
+    { id: "crewvela:bot:review", name: "代码审查", builtin: true },
+    { id: "crewvela:bot:release", name: "发布检查", builtin: true },
+    { id: "crewvela:bot:brief", name: "项目简报", builtin: true },
+    { id: "crewvela:bot:diagnose", name: "问题排查", builtin: true },
+  ];
+
   const DIRECTORY_SKILLS = [
     { id: "code-review", name: "code-review" },
     { id: "release-checklist", name: "release-checklist" },
@@ -250,6 +257,10 @@
     upload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
     fileCode: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/></svg>`,
     external: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+    inbox: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`,
+    gitPr: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>`,
+    bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,
+    route: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>`,
   };
 
   function createInitialState() {
@@ -267,7 +278,7 @@
         model: "gpt-5.4",
         reasoning: "high",
         permission: "codex_auto_review",
-        skills: ["code-review", "security-audit"],
+        skills: ["crewvela:bot:review", "code-review", "security-audit"],
         mcpServers: ["mcp-github", "mcp-sentry"],
         routingKeywords: ["审查", "PR", "差异", "review"],
       },
@@ -281,7 +292,7 @@
         model: "claude-sonnet-4-6",
         reasoning: "extended",
         permission: "claude_accept_edits",
-        skills: ["release-checklist", "changelog-gen"],
+        skills: ["crewvela:bot:release", "release-checklist", "changelog-gen"],
         mcpServers: ["mcp-github", "mcp-playwright"],
         routingKeywords: ["发布", "版本", "回执", "构建"],
       },
@@ -363,38 +374,38 @@
       {
         name: "代码审查",
         avatar: "review",
-        instructions: "检查文件差异、类型回归、样式令牌与边界条件，给出可执行修改建议。",
+        instructions: "审查指定代码差异，按严重程度指出问题并附文件和行号。",
         agent: "codex",
-        skills: ["code-review"],
+        skills: ["crewvela:bot:review", "code-review"],
         mcpServers: ["mcp-github"],
-        routingKeywords: ["审查", "PR", "差异"],
+        routingKeywords: ["审查", "差异", "review"],
       },
       {
         name: "发布检查",
         avatar: "release",
-        instructions: "核对构建命令、测试回执、版本号与变更日志，汇总发布前阻塞清单。",
+        instructions: "核对发布所需的变更和测试回执，列出阻塞项及证据。",
         agent: "claude_code",
-        skills: ["release-checklist"],
+        skills: ["crewvela:bot:release", "release-checklist"],
         mcpServers: ["mcp-github"],
-        routingKeywords: ["发布", "构建", "回执"],
+        routingKeywords: ["发布", "打包", "CI"],
       },
       {
-        name: "故障排查",
+        name: "项目简报",
+        avatar: "brief",
+        instructions: "依据当前项目记录汇总进展、验证结果和下一步。",
+        agent: "deepseek_harness",
+        skills: ["crewvela:bot:brief", "changelog-gen"],
+        mcpServers: ["mcp-github"],
+        routingKeywords: ["简报", "日报", "周报"],
+      },
+      {
+        name: "问题排查",
         avatar: "diagnose",
-        instructions: "按假设驱动法定位异常根因，给出复现步骤、根因说明和最小补丁。",
+        instructions: "整理问题的复现条件和证据，逐步收敛根因。",
         agent: "antigravity",
-        skills: ["diagnosing-bugs"],
+        skills: ["crewvela:bot:diagnose", "diagnosing-bugs"],
         mcpServers: ["mcp-sentry"],
         routingKeywords: ["排查", "报错", "回归"],
-      },
-      {
-        name: "每日研发简报",
-        avatar: "brief",
-        instructions: "定时汇总开放 PR、近期 CI 失败记录与待处理任务，按优先级排序。",
-        agent: "deepseek_harness",
-        skills: ["changelog-gen"],
-        mcpServers: ["mcp-github"],
-        routingKeywords: ["简报", "日报"],
       },
     ];
 
@@ -406,11 +417,25 @@
           createdAt: now - 26 * min,
           runs: [
             {
+              id: "run-rel-1-plan",
+              botId: "bot-release",
+              botName: "发布检查",
+              threadId: "thr-rel-1-plan",
+              cancelled: false,
+              planOnly: true,
+              round: {
+                id: "r0",
+                status: "completed",
+                steps: [{ id: "s0", agent: "claude_code", status: "completed", hasChanges: false, text: "" }],
+              },
+            },
+            {
               id: "run-rel-1a",
               botId: "bot-review",
               botName: "代码审查",
               threadId: "thr-rel-1",
               cancelled: false,
+              instruction: "核对 src/styles/bots.css 与 BotsWorkspace.tsx 的样式令牌一致性与回归风险",
               round: {
                 id: "r1",
                 status: "completed",
@@ -420,7 +445,7 @@
                     agent: "codex",
                     status: "completed",
                     hasChanges: true,
-                    text: "已完成对 `src/styles/bots.css` 与 `src/components/BotsWorkspace.tsx` 的审查：\n\n1. **发现高优样式隐患**：`bots.css` 中有 11 处引用 `var(--muted)`，但 `src/styles/tokens.css` 仅定义了 `--text-dim` / `--text-faint`，导致所有副标题、时间戳与空态文案回退成主前景色，信息层级偏平。\n2. **结构与交互完整**：8 个右侧抽屉与 `RoundtableSkillDraftDialog` 的状态切换清晰，但原生 `<fieldset>` 成员勾选与 `<select>` 风格割裂。\n\n```css\n/* 建议映射至统一语义令牌 */\n--bot-text-muted: var(--text-dim, #979797);\n--bot-border-subtle: rgba(255, 255, 255, 0.06);\n```\n\n已同步生成可回溯补丁回执，点击下方 **改动与回执** 可逐行核对并引用。",
+                    text: "已完成对 `src/styles/bots.css` 与 `src/components/BotsWorkspace.tsx` 的审查：\n\n1. **发现高优样式隐患**：`bots.css` 中有 11 处引用 `var(--muted)`，但 `src/styles/tokens.css` 仅定义了 `--text-dim` / `--text-faint`，导致所有副标题、时间戳与空态文案回退成主前景色，信息层级偏平。\n2. **结构与交互完整**：新增的 `BotInbox`、`BotLearningSuggestions` 与 GitHub 事件监听 / 写入审批链路清晰，但原生 `<fieldset>` 与 `<select>` 风格割裂。\n\n```css\n/* 建议映射至统一语义令牌 */\n--bot-text-muted: var(--text-dim, #979797);\n--bot-border-subtle: rgba(255, 255, 255, 0.06);\n```\n\n已同步生成可回溯补丁回执，点击下方 **改动与回执** 可逐行核对并引用。",
                   },
                 ],
               },
@@ -431,6 +456,7 @@
               botName: "发布检查",
               threadId: "thr-rel-1",
               cancelled: false,
+              instruction: "核对 v0.1.14 构建命令与 tests/botsWorkspace.ui.mjs 回归断言回执",
               round: {
                 id: "r2",
                 status: "completed",
@@ -440,7 +466,7 @@
                     agent: "claude_code",
                     status: "completed",
                     hasChanges: false,
-                    text: "发布核对清单已完成校验（基于 `package.json` `0.1.14-beta.20261203`）：\n\n- **Windows 构建命令**：`npm run tauri -- build --no-bundle` 配置无误\n- **UI 回归脚本**：`tests/botsWorkspace.ui.mjs` 8 项断言全部通过（菜单顺序、模板建 Bot、固定群聊、成员派发、记忆存源、GitHub 绑定、定时任务试跑、全局设置）\n- **待跟进项**：建议等 Bots 前端优化合入后再统一打正式标签。",
+                    text: "发布核对清单已完成校验（基于 `package.json` `0.1.14-beta.20261203`）：\n\n- **Windows 构建命令**：`npm run tauri -- build --no-bundle` 配置无误\n- **UI 回归脚本**：`tests/botsWorkspace.ui.mjs` 全部通过（内置 Skills、群聊、记忆学习建议、定时试跑、GitHub 监听与写入审批、跨会话待处理收件箱）\n- **待跟进项**：建议等 Bots 前端优化合入后再统一打正式标签。",
                   },
                 ],
               },
@@ -747,6 +773,41 @@
     const githubBindings = {
       "group:grp-release": {
         repo: "crewvela/crewvela-desktop",
+        watch: {
+          options: { pullRequest: true, ciFailure: true },
+          nextCheck: now + 4 * min,
+          baseline: true,
+          lastError: null,
+        },
+        writes: [
+          {
+            id: "ghw-1",
+            scope: { kind: "group", id: "grp-release" },
+            repo: "crewvela/crewvela-desktop",
+            action: {
+              kind: "comment",
+              pull: 218,
+              body: "发布检查：v0.1.14-beta 核对通过，Windows EXE 默认打包命令与 Playwright UI 回归全部绿灯，可进入最终合入阶段。",
+            },
+            phase: "pending",
+            createdAt: now - 3 * min,
+            receipt: null,
+          },
+          {
+            id: "ghw-2",
+            scope: { kind: "group", id: "grp-release" },
+            repo: "crewvela/crewvela-desktop",
+            action: {
+              kind: "status",
+              sha: "a8f31c90e41b77d92c01f4e81234abcd5678ef90",
+              state: "success",
+              description: "CrewVela Bots 发布前回归检查全部通过",
+            },
+            phase: "sent",
+            createdAt: now - 21 * min,
+            receipt: "201 Created · statuses/a8f31c90e41b",
+          },
+        ],
         result: {
           pullRequests: [
             { number: 218, title: "feat(bots): adopt OpenBot neutral surfaces and avatar clusters" },
@@ -759,6 +820,33 @@
           ],
         },
       },
+    };
+
+    const suggestions = {
+      "group:grp-release": [
+        {
+          id: "bot-release:sug-release-check",
+          bot: "发布检查",
+          title: "核对这次发布的测试结果与打包回执",
+          samples: [
+            {
+              request: "请分别核对 v0.1.14 发布前的 Bots 前端变更与测试回执，重点看阻塞项。",
+              reply: "发布核对清单已完成校验：Windows 构建命令与 tests/botsWorkspace.ui.mjs 回归全部通过。",
+              location: { threadId: "thr-rel-1", roundId: "r2", stepId: "s2", preview: "发布核对清单已完成校验：Windows 构建命令 `npm run tauri -- build --no-bundle` 配置无误，UI 回归全部通过。" },
+            },
+            {
+              request: "核对 v0.1.13 Beta 发布前的测试回执和安装包清单。",
+              reply: "已核对版本号、变更日志与 Playwright UI 测试，全部通过，无阻塞项。",
+              location: { threadId: "thr-rel-0", roundId: "r-prev-1", stepId: "s-prev-1", preview: "已核对 v0.1.13 Beta 版本号、变更日志与 Playwright UI 测试，全部通过。" },
+            },
+            {
+              request: "核对 v0.1.12 热修复的测试结果与构建状态。",
+              reply: "32 项自动化测试与安装包校验通过，已生成归档快照。",
+              location: { threadId: "thr-arc-1", roundId: "ra1", stepId: "sa1", preview: "已记录归档快照。所有 32 项自动化测试与安装包校验通过。" },
+            },
+          ],
+        },
+      ],
     };
 
     const evidenceSample = {
@@ -794,6 +882,7 @@
       profiles,
       groups,
       templates,
+      builtInSkills: BUILT_IN_SKILLS.slice(),
       settings: {
         defaultAgent: "codex",
         defaultPermission: "codex_auto_review",
@@ -801,6 +890,7 @@
       },
       conversations,
       memories,
+      suggestions,
       routines,
       githubBindings,
       evidenceSample,
@@ -888,19 +978,82 @@
     let waiting = 0, running = 0, failed = 0;
     for (const m of msgs) {
       for (const r of m.runs) {
+        if (r.planOnly && r.round?.status === "completed") continue;
         const st = runStatus(r);
         if (st === "等待审批" || st === "等待回答") waiting++;
         else if (st === "执行中" || st === "排队中") running++;
-        else if (st === "失败") failed++;
+        else if (st === "失败" || st === "已中断") failed++;
       }
     }
-    return { waiting, running, failed, pending: waiting + running + failed };
+    const gh = state.githubBindings[scopeKey(scope)];
+    const ghWaiting = (gh?.writes || []).filter(w => w.phase === "pending" || w.phase === "unconfirmed").length;
+    return { waiting, running, failed, ghWaiting, pending: waiting + running + failed + ghWaiting };
+  }
+
+  function getInboxData(state) {
+    const tasks = [];
+    const github = [];
+    const scopes = [
+      ...state.profiles.map(p => ({ scope: { kind: "bot", id: p.id }, name: p.name })),
+      ...state.groups.filter(g => !g.archived).map(g => ({ scope: { kind: "group", id: g.id }, name: g.name })),
+    ];
+    for (const { scope, name } of scopes) {
+      const key = scopeKey(scope);
+      const gh = state.githubBindings[key];
+      if (gh?.writes?.length) {
+        for (const w of gh.writes) {
+          if (w.phase === "pending" || w.phase === "unconfirmed") github.push(w);
+        }
+      }
+      const msgs = state.conversations[key] || [];
+      for (const msg of msgs) {
+        msg.runs.forEach((run, idx) => {
+          if (run.cancelled) return;
+          if (run.planOnly && run.round?.status === "completed") return;
+          if (msg.runs.slice(idx + 1).some(later => later.supersedes === run.id)) return;
+          const st = runStatus(run);
+          const map = { "等待回答": "question", "等待审批": "approval", "执行中": "running", "排队中": "queued", "失败": "failed", "已中断": "interrupted" };
+          const code = map[st];
+          if (!code) return;
+          tasks.push({
+            scope,
+            name,
+            id: msg.id,
+            at: msg.createdAt,
+            text: (run.instruction || msg.text).slice(0, 170),
+            bot: run.botName,
+            state: code,
+          });
+        });
+      }
+    }
+    const rank = { approval: 0, question: 0, failed: 1, interrupted: 1, running: 2, queued: 2 };
+    tasks.sort((a, b) => (rank[a.state] - rank[b.state]) || (b.at - a.at));
+    return { tasks, github };
+  }
+
+  function getManagementRows(state) {
+    const scopes = [
+      ...state.profiles.map(p => ({ scope: { kind: "bot", id: p.id }, name: p.name })),
+      ...state.groups.filter(g => !g.archived).map(g => ({ scope: { kind: "group", id: g.id }, name: g.name })),
+    ];
+    return scopes.map(({ scope, name }) => {
+      const key = scopeKey(scope);
+      return {
+        scope,
+        name,
+        repository: state.githubBindings[key]?.repo || null,
+        memories: (state.memories[key] || []).length,
+        routines: state.routines[key] || [],
+      };
+    });
   }
 
   window.CREWVELA_BOTS_MOCK = {
     BOT_AGENT_NAMES,
     PERMISSION_CHOICES,
     MODEL_OPTIONS,
+    BUILT_IN_SKILLS,
     DIRECTORY_SKILLS,
     MCP_SERVICES,
     PROJECTS,
@@ -917,5 +1070,7 @@
     renderGroupClusterHtml,
     renderSimpleMarkdown,
     getScopeStatusSummary,
+    getInboxData,
+    getManagementRows,
   };
 })();
