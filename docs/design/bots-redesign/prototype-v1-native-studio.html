@@ -1,0 +1,3073 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrewVela Bots — 版本 A：OpenBot Native Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ob-frame: #121212;
+      --ob-canvas: #1a1a1a;
+      --ob-sidebar: #161616;
+      --ob-surface: #212121;
+      --ob-surface-raised: #262626;
+      --ob-control: #212121;
+      --ob-control-hover: #292929;
+      --ob-control-active: #303030;
+      --ob-hover: rgba(255, 255, 255, 0.055);
+      --ob-border: rgba(255, 255, 255, 0.065);
+      --ob-border-strong: rgba(255, 255, 255, 0.11);
+      --ob-border-focus: rgba(255, 255, 255, 0.34);
+
+      --ob-text: #ffffff;
+      --ob-text-secondary: #dcdcdc;
+      --ob-text-muted: #979797;
+      --ob-text-dim: #6a6a6a;
+
+      --ob-action: #f0f0f0;
+      --ob-action-hover: #dcdcdc;
+      --ob-action-fg: #141414;
+
+      --ob-accent: #007cf7;
+      --ob-accent-text: #42a0ff;
+      --ob-accent-soft: rgba(0, 124, 247, 0.16);
+      --ob-accent-strong: rgba(0, 124, 247, 0.36);
+
+      --ob-success: #31cf76;
+      --ob-success-soft: rgba(49, 207, 118, 0.13);
+      --ob-warning: #ff9412;
+      --ob-warning-soft: rgba(255, 148, 18, 0.14);
+      --ob-info: #6bc7d9;
+      --ob-info-soft: rgba(107, 199, 217, 0.15);
+      --ob-danger: #fd2f3b;
+      --ob-danger-text: #ff6069;
+      --ob-danger-soft: rgba(253, 47, 59, 0.15);
+
+      --ob-user-bubble: #292c33;
+      --ob-user-bubble-border: rgba(255, 255, 255, 0.08);
+      --ob-code-bg: #131314;
+      --ob-shadow-overlay: 0 14px 40px rgba(0, 0, 0, 0.52);
+
+      --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+
+      --radius-xs: 5px;
+      --radius-sm: 7px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-xl: 20px;
+      --radius-pill: 999px;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --ob-frame: #e8e8eb;
+      --ob-canvas: #ffffff;
+      --ob-sidebar: #f5f5f6;
+      --ob-surface: #ffffff;
+      --ob-surface-raised: #f5f5f7;
+      --ob-control: #ffffff;
+      --ob-control-hover: #efeff2;
+      --ob-control-active: #e6e6ea;
+      --ob-hover: rgba(20, 20, 20, 0.045);
+      --ob-border: rgba(20, 20, 20, 0.085);
+      --ob-border-strong: rgba(20, 20, 20, 0.14);
+      --ob-border-focus: rgba(20, 20, 20, 0.36);
+
+      --ob-text: #141414;
+      --ob-text-secondary: #3a3a3c;
+      --ob-text-muted: #6b6b70;
+      --ob-text-dim: #8e8e93;
+
+      --ob-action: #141414;
+      --ob-action-hover: #2d2d30;
+      --ob-action-fg: #ffffff;
+
+      --ob-accent: #007cf7;
+      --ob-accent-text: #0064c8;
+      --ob-accent-soft: rgba(0, 124, 247, 0.11);
+      --ob-accent-strong: rgba(0, 124, 247, 0.28);
+
+      --ob-success: #1fa85a;
+      --ob-success-soft: rgba(31, 168, 90, 0.11);
+      --ob-warning: #d97706;
+      --ob-warning-soft: rgba(217, 119, 6, 0.12);
+      --ob-info: #0f7a8f;
+      --ob-info-soft: rgba(15, 122, 143, 0.12);
+      --ob-danger: #e02424;
+      --ob-danger-text: #c0141d;
+      --ob-danger-soft: rgba(224, 36, 36, 0.1);
+
+      --ob-user-bubble: #eef2f8;
+      --ob-user-bubble-border: rgba(0, 100, 200, 0.12);
+      --ob-code-bg: #f4f4f6;
+      --ob-shadow-overlay: 0 12px 32px rgba(20, 20, 20, 0.12);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; background: var(--ob-canvas); color: var(--ob-text); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.42; }
+    :is(button, input, textarea, select):focus-visible { outline: 2px solid var(--ob-accent); outline-offset: 1px; }
+    svg { display: block; flex-shrink: 0; }
+    svg:not(.bloub-svg) { width: 16px; height: 16px; }
+
+    /* Scrollbar subtlety */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--ob-border-strong); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--ob-text-dim); }
+
+    /* App Shell */
+    .studio-shell {
+      display: grid;
+      grid-template-columns: 296px minmax(0, 1fr) auto;
+      width: 100%;
+      height: 100dvh;
+      background: var(--ob-canvas);
+      overflow: hidden;
+    }
+
+    /* Bloub Avatar + 2x2 Group Cluster */
+    .ob-avatar {
+      position: relative;
+      display: inline-grid;
+      place-items: center;
+      width: var(--av-size, 36px);
+      height: var(--av-size, 36px);
+      flex: 0 0 auto;
+    }
+    .ob-avatar .bloub-svg { width: 100%; height: 100%; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.18)); }
+    .ob-avatar-cluster {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      place-items: center;
+      width: var(--cluster-size, 40px);
+      height: var(--cluster-size, 40px);
+      flex: 0 0 auto;
+      padding: 2px;
+      border-radius: 12px;
+      background: var(--ob-hover);
+      box-shadow: inset 0 0 0 1px var(--ob-border);
+    }
+    .ob-cluster-cell {
+      width: var(--face-size, 20px);
+      height: var(--face-size, 20px);
+      display: grid;
+      place-items: center;
+      margin: -2px;
+    }
+    .ob-cluster-cell .bloub-svg { width: 100%; height: 100%; }
+    .ob-cluster-count {
+      display: grid;
+      place-items: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ob-control-active);
+      color: var(--ob-text-secondary);
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid var(--ob-border-strong);
+    }
+
+    /* Shared Buttons */
+    .ob-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ob-text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 100ms var(--ease-out);
+    }
+    .ob-btn svg { width: 15px; height: 15px; }
+    .ob-btn:active:not(:disabled) { transform: scale(0.97); }
+    .ob-btn-primary { background: var(--ob-action); color: var(--ob-action-fg); font-weight: 600; }
+    .ob-btn-primary:hover:not(:disabled) { background: var(--ob-action-hover); }
+    .ob-btn-secondary { background: var(--ob-surface-raised); border-color: var(--ob-border); color: var(--ob-text); }
+    .ob-btn-secondary:hover:not(:disabled) { background: var(--ob-control-active); border-color: var(--ob-border-strong); }
+    .ob-btn-ghost:hover:not(:disabled) { background: var(--ob-hover); color: var(--ob-text); }
+    .ob-btn-ghost[aria-pressed="true"], .ob-btn-icon[aria-pressed="true"] { background: var(--ob-accent-soft); color: var(--ob-accent-text); border-color: color-mix(in srgb, var(--ob-accent) 28%, transparent); }
+    .ob-btn-danger { background: var(--ob-danger-soft); color: var(--ob-danger-text); }
+    .ob-btn-danger:hover:not(:disabled) { background: rgba(253, 47, 59, 0.24); }
+    .ob-btn-sm { height: 27px; padding: 0 9px; font-size: 12px; border-radius: var(--radius-sm); }
+    .ob-btn-sm svg { width: 13px; height: 13px; }
+    .ob-btn-icon { width: 32px; height: 32px; padding: 0; border-radius: var(--radius-sm); }
+    .ob-btn-icon svg { width: 16px; height: 16px; }
+
+    /* LEFT SIDEBAR */
+    .studio-sidebar {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--ob-sidebar);
+      border-right: 1px solid var(--ob-border);
+      user-select: none;
+    }
+    .sidebar-topbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 48px;
+      padding: 0 10px 0 8px;
+      flex-shrink: 0;
+    }
+    .sidebar-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      min-width: 0;
+    }
+    .sidebar-brand h1 {
+      font-size: 15px;
+      font-weight: 640;
+      letter-spacing: -0.015em;
+    }
+    .sidebar-brand-pill {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ob-text-muted);
+      background: var(--ob-hover);
+      border: 1px solid var(--ob-border);
+      padding: 1px 6px;
+      border-radius: var(--radius-pill);
+    }
+
+    .sidebar-search-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 2px 10px 10px;
+      flex-shrink: 0;
+    }
+    .sidebar-search {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      min-width: 0;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      background: var(--ob-control);
+      border: 1px solid var(--ob-border);
+      color: var(--ob-text-muted);
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .sidebar-search:focus-within { border-color: var(--ob-border-focus); background: var(--ob-surface-raised); }
+    .sidebar-search svg { width: 14px; height: 14px; }
+    .sidebar-search input {
+      width: 100%;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ob-text);
+      font-size: 13px;
+    }
+    .sidebar-search input::placeholder { color: var(--ob-text-muted); }
+    .sidebar-create-btn {
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      border: 0;
+      border-radius: var(--radius-pill);
+      display: grid;
+      place-items: center;
+      background: var(--ob-action);
+      color: var(--ob-action-fg);
+      transition: transform 120ms var(--ease-out), background 140ms ease;
+    }
+    .sidebar-create-btn svg { width: 17px; height: 17px; }
+    .sidebar-create-btn:hover { background: var(--ob-action-hover); }
+    .sidebar-create-btn:active { transform: scale(0.94); }
+
+    /* OpenBot Sliding Pill Filter Tabs */
+    .sidebar-tabs-wrap { padding: 0 10px 10px; flex-shrink: 0; }
+    .sliding-tabs {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--radius-md);
+      background: var(--ob-control);
+      box-shadow: inset 0 0 0 1px var(--ob-border);
+    }
+    .sliding-tab {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 26px;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--ob-text-muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: color 180ms ease;
+    }
+    .sliding-tab:hover { color: var(--ob-text-secondary); }
+    .sliding-tab[aria-pressed="true"] { color: var(--ob-text); background: var(--ob-control-active); box-shadow: 0 1px 2px rgba(0,0,0,0.16); }
+    .sliding-tab-count {
+      font-size: 10.5px;
+      color: var(--ob-text-dim);
+    }
+    .sliding-tab[aria-pressed="true"] .sliding-tab-count { color: var(--ob-text-muted); }
+
+    /* Attention Strip */
+    .sidebar-attention {
+      margin: 0 10px 8px;
+      padding: 7px 10px;
+      border-radius: var(--radius-md);
+      background: var(--ob-warning-soft);
+      border: 1px solid color-mix(in srgb, var(--ob-warning) 26%, transparent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ob-warning);
+      font-size: 12px;
+      font-weight: 550;
+      text-align: left;
+      transition: background 140ms ease;
+    }
+    .sidebar-attention:hover { background: color-mix(in srgb, var(--ob-warning) 22%, transparent); }
+    .sidebar-attention-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--ob-warning); flex-shrink: 0; animation: pulseDot 1.8s ease-in-out infinite; }
+    .sidebar-attention span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sidebar-attention svg { width: 14px; height: 14px; opacity: 0.8; }
+    @keyframes pulseDot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
+
+    /* Pinned Strip (OpenBot signature) */
+    .sidebar-pinned {
+      padding: 2px 10px 10px;
+      border-bottom: 1px solid var(--ob-border);
+      margin-bottom: 6px;
+    }
+    .sidebar-pinned-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .pinned-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 7px 4px 6px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: transparent;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+    }
+    .pinned-tile:hover { background: var(--ob-hover); }
+    .pinned-tile[aria-current="true"] { background: var(--ob-surface); border-color: var(--ob-border-strong); }
+    .pinned-tile:active { transform: scale(0.96); }
+    .pinned-tile-name {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ob-text-secondary);
+    }
+    .pinned-tile[aria-current="true"] .pinned-tile-name { color: var(--ob-text); }
+
+    /* Scrollable List */
+    .sidebar-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 2px 8px 12px;
+    }
+    .sidebar-section { margin-bottom: 10px; }
+    .sidebar-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px 4px;
+      color: var(--ob-text-muted);
+      font-size: 11.5px;
+      font-weight: 550;
+    }
+    .session-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 60px;
+      padding: 8px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: transparent;
+      text-align: left;
+      transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
+    }
+    .session-row + .session-row { margin-top: 2px; }
+    .session-row:hover { background: var(--ob-hover); }
+    .session-row:active { transform: scale(0.99); }
+    .session-row[aria-current="true"] {
+      background: var(--ob-surface);
+      border-color: var(--ob-border-strong);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+    .session-row-av { position: relative; flex-shrink: 0; }
+    .row-status-dot {
+      position: absolute;
+      right: -3px;
+      bottom: -2px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 3px;
+      border-radius: 99px;
+      border: 2px solid var(--ob-sidebar);
+      font-size: 9px;
+      font-weight: 700;
+    }
+    .session-row[aria-current="true"] .row-status-dot { border-color: var(--ob-surface); }
+    .row-status-dot.waiting { background: var(--ob-warning); color: #141414; }
+    .row-status-dot.running { background: var(--ob-accent); color: #ffffff; }
+    .row-status-dot.running .dots { display: inline-flex; gap: 1.5px; }
+    .row-status-dot.running .dots i { width: 2.5px; height: 2.5px; border-radius: 99px; background: #fff; animation: bounceDot 0.9s infinite ease-in-out; }
+    .row-status-dot.running .dots i:nth-child(2) { animation-delay: 0.14s; }
+    .row-status-dot.running .dots i:nth-child(3) { animation-delay: 0.28s; }
+    @keyframes bounceDot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-2px); opacity: 1; } }
+
+    .session-row-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .session-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .session-row-title-wrap { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .session-row-title { font-size: 13.5px; font-weight: 560; color: var(--ob-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-row-badge {
+      flex-shrink: 0;
+      font-size: 10.5px;
+      padding: 0 5px;
+      height: 17px;
+      line-height: 17px;
+      border-radius: 4px;
+      background: var(--ob-hover);
+      color: var(--ob-text-muted);
+      border: 1px solid var(--ob-border);
+    }
+    .session-row-time { flex-shrink: 0; font-size: 11px; color: var(--ob-text-dim); }
+    .session-row-preview { font-size: 12px; color: var(--ob-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .sidebar-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-top: 1px solid var(--ob-border);
+      flex-shrink: 0;
+    }
+    .sidebar-footer .ob-btn { width: 100%; justify-content: flex-start; color: var(--ob-text-muted); }
+    .sidebar-footer .ob-btn:hover { color: var(--ob-text); }
+
+    /* MAIN CONVERSATION AREA */
+    .studio-main {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--ob-canvas);
+      overflow: hidden;
+    }
+
+    .conv-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      height: 52px;
+      padding: 0 14px 0 16px;
+      border-bottom: 1px solid var(--ob-border);
+      flex-shrink: 0;
+    }
+    .conv-identity {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      padding: 4px 8px 4px 4px;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: transparent;
+      text-align: left;
+      transition: background 140ms ease;
+    }
+    .conv-identity:hover { background: var(--ob-hover); }
+    .conv-identity-text { min-width: 0; display: grid; gap: 1px; }
+    .conv-identity-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .conv-identity h2 { font-size: 14.5px; font-weight: 620; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conv-agent-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--radius-pill);
+      background: var(--ob-surface-raised);
+      border: 1px solid var(--ob-border);
+      color: var(--ob-text-muted);
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .conv-identity-sub { font-size: 12px; color: var(--ob-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .conv-nav { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .conv-nav-divider { width: 1px; height: 18px; background: var(--ob-border-strong); margin: 0 3px; }
+    .nav-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 5px;
+      border-radius: 99px;
+      font-size: 10.5px;
+      font-weight: 650;
+      background: var(--ob-warning-soft);
+      color: var(--ob-warning);
+    }
+    .ob-btn[aria-pressed="true"] .nav-badge { background: var(--ob-accent); color: #fff; }
+    .dot-online {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--ob-success);
+      box-shadow: 0 0 0 2px var(--ob-canvas);
+    }
+
+    /* Timeline */
+    .conv-timeline {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px max(24px, calc((100% - 820px) / 2)) 16px;
+      scroll-behavior: smooth;
+    }
+    .msg-group { margin-bottom: 26px; }
+    .msg-group.flash-jump { animation: jumpFlash 1.5s var(--ease-out); border-radius: var(--radius-lg); }
+    @keyframes jumpFlash { 0%, 40% { background: var(--ob-accent-soft); } 100% { background: transparent; } }
+
+    .user-msg-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-bottom: 14px; }
+    .user-bubble {
+      max-width: min(620px, 86%);
+      padding: 10px 15px;
+      border-radius: 20px 20px 6px 20px;
+      background: var(--ob-user-bubble);
+      border: 1px solid var(--ob-user-bubble-border);
+      color: var(--ob-text);
+      font-size: 14px;
+      line-height: 1.58;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .user-msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ob-text-dim);
+      font-size: 11.5px;
+      padding-right: 4px;
+    }
+    .user-msg-meta .ob-btn-sm { height: 22px; padding: 0 7px; font-size: 11.5px; color: var(--ob-text-muted); }
+
+    /* Bot Run Card */
+    .bot-run {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: 11px;
+      margin-top: 14px;
+    }
+    .bot-run-col { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+    .bot-run-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }
+    .bot-run-author { font-size: 13.5px; font-weight: 600; color: var(--ob-text); }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 8px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 560;
+      background: var(--ob-surface-raised);
+      color: var(--ob-text-muted);
+      border: 1px solid var(--ob-border);
+    }
+    .status-pill .s-dot { width: 5.5px; height: 5.5px; border-radius: 99px; background: currentColor; }
+    .status-pill[data-tone="running"] { background: var(--ob-accent-soft); color: var(--ob-accent-text); border-color: transparent; }
+    .status-pill[data-tone="running"] .s-dot { animation: pulseDot 1.2s infinite; }
+    .status-pill[data-tone="waiting"] { background: var(--ob-warning-soft); color: var(--ob-warning); border-color: transparent; }
+    .status-pill[data-tone="question"] { background: var(--ob-info-soft); color: var(--ob-info); border-color: transparent; }
+    .status-pill[data-tone="done"] { background: var(--ob-success-soft); color: var(--ob-success); border-color: transparent; }
+    .status-pill[data-tone="failed"] { background: var(--ob-danger-soft); color: var(--ob-danger-text); border-color: transparent; }
+
+    .bot-reply-surface {
+      padding: 12px 15px;
+      border-radius: 6px 18px 18px 18px;
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border);
+      color: var(--ob-text-secondary);
+      font-size: 13.8px;
+      line-height: 1.66;
+    }
+    .bot-reply-surface p + p { margin-top: 8px; }
+    .bot-reply-surface strong { color: var(--ob-text); font-weight: 600; }
+    .ob-inline-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--ob-hover);
+      border: 1px solid var(--ob-border);
+      color: var(--ob-text);
+    }
+    .ob-file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      margin: 0 2px;
+      border-radius: 6px;
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-surface-raised);
+      color: var(--ob-accent-text);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      vertical-align: baseline;
+    }
+    .ob-file-chip svg { width: 12px; height: 12px; }
+    .ob-file-chip:hover { background: var(--ob-accent-soft); border-color: var(--ob-accent-strong); }
+
+    .ob-code-block {
+      margin: 10px 0;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ob-border);
+      background: var(--ob-code-bg);
+      overflow: hidden;
+    }
+    .ob-code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 11px;
+      border-bottom: 1px solid var(--ob-border);
+      font-size: 11px;
+      color: var(--ob-text-muted);
+      font-family: var(--font-mono);
+    }
+    .ob-copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border: 0;
+      background: transparent;
+      color: var(--ob-text-muted);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .ob-copy-btn svg { width: 12px; height: 12px; }
+    .ob-copy-btn:hover { background: var(--ob-hover); color: var(--ob-text); }
+    .ob-code-block pre { padding: 10px 12px; overflow-x: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; color: var(--ob-text-secondary); }
+
+    .bot-live-preview {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 14px;
+      border-radius: var(--radius-lg);
+      background: var(--ob-surface);
+      border: 1px dashed var(--ob-border-strong);
+      color: var(--ob-text-muted);
+      font-size: 13px;
+    }
+    .bot-error-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 13px;
+      border-radius: var(--radius-md);
+      background: var(--ob-danger-soft);
+      border: 1px solid color-mix(in srgb, var(--ob-danger) 30%, transparent);
+      color: var(--ob-danger-text);
+      font-size: 13px;
+    }
+    .bot-error-callout svg { width: 16px; height: 16px; margin-top: 2px; }
+
+    /* Approval & Question Card (OpenBot Interaction Card Style) */
+    .approval-card {
+      padding: 14px 16px;
+      border-radius: var(--radius-lg);
+      background: var(--ob-surface);
+      border: 1px solid color-mix(in srgb, var(--ob-warning) 35%, var(--ob-border));
+      display: grid;
+      gap: 11px;
+    }
+    .approval-card[data-kind="question"] {
+      border-color: color-mix(in srgb, var(--ob-info) 38%, var(--ob-border));
+    }
+    .approval-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .approval-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--ob-text); }
+    .approval-title code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--ob-warning-soft);
+      color: var(--ob-warning);
+    }
+    .approval-cmd {
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      background: var(--ob-code-bg);
+      border: 1px solid var(--ob-border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ob-text-secondary);
+      overflow-x: auto;
+    }
+    .question-fieldset { border: 0; display: grid; gap: 7px; }
+    .question-fieldset legend { font-size: 13px; font-weight: 550; color: var(--ob-text); margin-bottom: 4px; }
+    .question-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 9px 11px;
+      border-radius: var(--radius-md);
+      background: var(--ob-surface-raised);
+      border: 1px solid var(--ob-border);
+      cursor: pointer;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .question-option:hover { border-color: var(--ob-border-strong); background: var(--ob-control-hover); }
+    .question-option:has(input:checked) { border-color: var(--ob-info); background: var(--ob-info-soft); }
+    .question-option input { margin-top: 3px; accent-color: var(--ob-accent); }
+    .question-option span { display: grid; gap: 2px; font-size: 13px; font-weight: 500; color: var(--ob-text); }
+    .question-option small { font-size: 12px; font-weight: 400; color: var(--ob-text-muted); }
+    .question-custom {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-canvas);
+      color: var(--ob-text);
+      font-size: 12.5px;
+    }
+    .approval-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+    /* Run Action Bar */
+    .run-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .run-actions select {
+      height: 27px;
+      padding: 0 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-surface);
+      color: var(--ob-text-secondary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .run-actions .ob-btn-evidence {
+      background: var(--ob-surface-raised);
+      border-color: var(--ob-border-strong);
+      color: var(--ob-text);
+    }
+    .run-actions .ob-btn-evidence:hover { background: var(--ob-control-active); }
+
+    /* Empty & Welcome State */
+    .empty-state {
+      margin: auto;
+      max-width: 440px;
+      padding: 36px 24px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .empty-state h2, .empty-state h3 { font-size: 20px; font-weight: 620; letter-spacing: -0.02em; color: var(--ob-text); margin-top: 4px; }
+    .empty-state p { font-size: 13.5px; color: var(--ob-text-muted); line-height: 1.6; max-width: 360px; }
+    .empty-welcome-badge {
+      display: grid;
+      place-items: center;
+      width: 68px;
+      height: 68px;
+      border-radius: 22px;
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border-strong);
+      margin-bottom: 4px;
+    }
+
+    /* Composer Stack (OpenBot style) */
+    .composer-wrap {
+      padding: 6px max(24px, calc((100% - 820px) / 2)) 18px;
+      flex-shrink: 0;
+    }
+    .composer-quote {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0 8px 6px;
+      padding: 7px 10px 7px 12px;
+      border-radius: var(--radius-md);
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border);
+      font-size: 12px;
+      color: var(--ob-text-secondary);
+    }
+    .composer-quote-body { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .composer-quote-body svg { width: 14px; height: 14px; color: var(--ob-accent-text); }
+    .composer-quote-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .composer-dispatch {
+      margin: 0 4px 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-lg);
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border-strong);
+      display: grid;
+      gap: 8px;
+    }
+    .dispatch-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ob-text-muted); }
+    .dispatch-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .member-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px 0 5px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-surface-raised);
+      color: var(--ob-text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+    .member-chip input { display: none; }
+    .member-chip:hover { border-color: var(--ob-border-focus); color: var(--ob-text); }
+    .member-chip:has(input:checked) { background: var(--ob-accent-soft); border-color: var(--ob-accent); color: var(--ob-accent-text); }
+    .dispatch-report-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ob-text-secondary); cursor: pointer; }
+    .dispatch-report-check input { accent-color: var(--ob-accent); }
+
+    .composer-box {
+      display: grid;
+      gap: 6px;
+      padding: 10px 12px 9px;
+      border-radius: 18px;
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border-strong);
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .composer-box:focus-within { border-color: var(--ob-border-focus); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.14); }
+    .composer-box textarea {
+      width: 100%;
+      min-height: 44px;
+      max-height: 180px;
+      resize: vertical;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ob-text);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .composer-box textarea::placeholder { color: var(--ob-text-muted); }
+    .composer-tools { display: flex; align-items: center; gap: 6px; }
+    .composer-skill-select {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-surface-raised);
+      color: var(--ob-text-secondary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .composer-hint { margin-left: auto; font-size: 11.5px; color: var(--ob-text-dim); margin-right: 4px; }
+    .composer-send {
+      width: 32px;
+      height: 32px;
+      border: 0;
+      border-radius: var(--radius-pill);
+      display: grid;
+      place-items: center;
+      background: var(--ob-action);
+      color: var(--ob-action-fg);
+      transition: transform 110ms var(--ease-out), background 140ms ease;
+    }
+    .composer-send svg { width: 16px; height: 16px; }
+    .composer-send:hover:not(:disabled) { background: var(--ob-action-hover); }
+    .composer-send:active:not(:disabled) { transform: scale(0.93); }
+
+    /* Error Toast */
+    .error-banner {
+      position: absolute;
+      left: 20px;
+      right: 20px;
+      bottom: 18px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px 9px 14px;
+      border-radius: var(--radius-md);
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-danger);
+      box-shadow: var(--ob-shadow-overlay);
+      color: var(--ob-danger-text);
+      font-size: 13px;
+    }
+
+    /* DOCKED RIGHT INSPECTOR (OpenBot Side Panel Style) */
+    .studio-inspector {
+      width: 396px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--ob-sidebar);
+      border-left: 1px solid var(--ob-border);
+      animation: panelSlideIn 190ms var(--ease-out);
+    }
+    .studio-inspector.wide { width: 464px; }
+    .studio-inspector[hidden] { display: none; }
+    @keyframes panelSlideIn { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: translateX(0); } }
+
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      height: 52px;
+      padding: 0 12px 0 14px;
+      border-bottom: 1px solid var(--ob-border);
+      flex-shrink: 0;
+    }
+    .inspector-head h3 { font-size: 14px; font-weight: 620; }
+    .inspector-tabs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
+    .inspector-tab {
+      height: 28px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--ob-text-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .inspector-tab:hover { background: var(--ob-hover); color: var(--ob-text); }
+    .inspector-tab[aria-selected="true"] { background: var(--ob-control-active); color: var(--ob-text); }
+
+    .inspector-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Form Controls inside Inspector */
+    .ob-card {
+      padding: 12px 13px;
+      border-radius: var(--radius-lg);
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border);
+      display: grid;
+      gap: 8px;
+    }
+    .ob-field { display: grid; gap: 5px; }
+    .ob-field-label { font-size: 12px; font-weight: 550; color: var(--ob-text-secondary); padding-left: 2px; }
+    .ob-input, .ob-textarea, .ob-select {
+      width: 100%;
+      min-width: 0;
+      padding: 8px 11px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-canvas);
+      color: var(--ob-text);
+      font-size: 13px;
+      transition: border-color 140ms ease;
+    }
+    .ob-input, .ob-select { height: 36px; }
+    .ob-textarea { resize: vertical; line-height: 1.55; }
+    .ob-input:focus, .ob-textarea:focus, .ob-select:focus { outline: none; border-color: var(--ob-border-focus); }
+    .ob-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .ob-dir-row { display: flex; gap: 6px; align-items: flex-end; }
+    .ob-dir-row .ob-field { flex: 1; min-width: 0; }
+    .ob-section-title { font-size: 11.5px; font-weight: 600; color: var(--ob-text-muted); letter-spacing: 0.02em; margin-top: 2px; }
+    .ob-check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--ob-text-secondary);
+      cursor: pointer;
+    }
+    .ob-check-row:hover { background: var(--ob-hover); color: var(--ob-text); }
+    .ob-check-row input { accent-color: var(--ob-accent); }
+    .ob-chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ob-toggle-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-canvas);
+      color: var(--ob-text-secondary);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .ob-toggle-chip input { display: none; }
+    .ob-toggle-chip:has(input:checked) { background: var(--ob-accent-soft); border-color: var(--ob-accent); color: var(--ob-accent-text); }
+
+    .avatar-picker-bar { display: flex; justify-content: center; gap: 8px; padding: 6px 0 2px; }
+    .avatar-choice {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 6px 8px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ob-text-muted);
+      font-size: 11px;
+    }
+    .avatar-choice:hover { background: var(--ob-hover); }
+    .avatar-choice[aria-pressed="true"] { border-color: var(--ob-accent); background: var(--ob-accent-soft); color: var(--ob-text); }
+
+    .template-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      padding: 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ob-border);
+      background: var(--ob-surface);
+      text-align: left;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .template-item:hover { border-color: var(--ob-border-strong); background: var(--ob-surface-raised); }
+    .template-item-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .template-item-copy strong { font-size: 13px; font-weight: 580; color: var(--ob-text); }
+    .template-item-copy small { font-size: 12px; color: var(--ob-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .new-quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .new-quick-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 12px 6px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ob-border);
+      background: var(--ob-surface);
+      color: var(--ob-text-secondary);
+      font-size: 12px;
+      font-weight: 550;
+      transition: all 140ms ease;
+    }
+    .new-quick-btn svg { width: 18px; height: 18px; color: var(--ob-text); }
+    .new-quick-btn:hover:not(:disabled) { border-color: var(--ob-border-strong); background: var(--ob-surface-raised); color: var(--ob-text); }
+
+    .note-card {
+      padding: 12px;
+      border-radius: var(--radius-md);
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border);
+      display: grid;
+      gap: 6px;
+    }
+    .note-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .note-card strong { font-size: 13px; font-weight: 600; color: var(--ob-text); }
+    .note-card p { font-size: 12.5px; color: var(--ob-text-secondary); white-space: pre-wrap; line-height: 1.55; }
+    .note-card-meta { font-size: 11.5px; color: var(--ob-text-muted); }
+    .note-card-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; border-top: 1px solid var(--ob-border); }
+
+    .gh-bound-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: var(--radius-md);
+      background: var(--ob-success-soft);
+      border: 1px solid color-mix(in srgb, var(--ob-success) 28%, transparent);
+    }
+    .gh-bound-banner svg { width: 20px; height: 20px; color: var(--ob-success); }
+    .gh-bound-banner strong { display: block; font-size: 13px; color: var(--ob-text); }
+    .gh-bound-banner small { font-size: 11.5px; color: var(--ob-text-muted); }
+
+    /* Diff viewer */
+    .diff-viewer {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ob-border-strong);
+      background: var(--ob-code-bg);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+    .diff-line {
+      display: grid;
+      grid-template-columns: 32px 32px minmax(0, 1fr);
+      width: 100%;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      padding: 3px 8px;
+      color: var(--ob-text-secondary);
+      line-height: 1.5;
+    }
+    .diff-line span { color: var(--ob-text-dim); font-size: 10.5px; user-select: none; }
+    .diff-line code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .diff-line[data-tone="add"] { background: rgba(49, 207, 118, 0.12); color: var(--ob-success); }
+    .diff-line[data-tone="del"] { background: rgba(253, 47, 59, 0.12); color: var(--ob-danger-text); }
+    .diff-line[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--ob-accent); background: var(--ob-accent-soft); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: rgba(0, 0, 0, 0.54);
+      backdrop-filter: blur(8px);
+    }
+    .modal-backdrop[hidden] { display: none; }
+    .modal-card {
+      width: min(520px, 100%);
+      max-height: min(86dvh, 680px);
+      display: flex;
+      flex-direction: column;
+      border-radius: 20px;
+      background: var(--ob-surface);
+      border: 1px solid var(--ob-border-strong);
+      box-shadow: var(--ob-shadow-overlay);
+      overflow: hidden;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--ob-border);
+    }
+    .modal-head h3 { font-size: 15px; font-weight: 620; }
+    .modal-body { overflow-y: auto; padding: 16px 18px; display: grid; gap: 13px; }
+    .modal-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--ob-border); }
+
+    /* Toast */
+    .toast-pill {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 90;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      background: var(--ob-action);
+      color: var(--ob-action-fg);
+      font-size: 12.5px;
+      font-weight: 560;
+      box-shadow: var(--ob-shadow-overlay);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease, transform 180ms var(--ease-out);
+    }
+    .toast-pill.show { opacity: 1; transform: translateX(-50%) translateY(4px); }
+
+    @media (max-width: 960px) {
+      .studio-shell { grid-template-columns: 248px minmax(0, 1fr); }
+      .studio-inspector { position: fixed; inset: 0 0 0 auto; z-index: 40; box-shadow: var(--ob-shadow-overlay); }
+    }
+    @media (max-width: 720px) {
+      .studio-shell { grid-template-columns: 210px minmax(0, 1fr); }
+      .sidebar-pinned { display: none; }
+      .session-row-time { display: none; }
+      .ob-row-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="studio-shell"></div>
+  <div id="modal-root" class="modal-backdrop" hidden></div>
+  <div id="toast" class="toast-pill" role="status" aria-live="polite"></div>
+
+  <script src="./shared-data.js"></script>
+  <script>
+    (function () {
+      const M = window.CREWVELA_BOTS_MOCK;
+      const state = {
+        data: M.createInitialState(),
+        scope: { kind: "group", id: "grp-release" },
+        listFilter: "all",
+        query: "",
+        taskFilter: false,
+        drawer: null, // { kind: 'new'|'profile'|'group'|'memory'|'routines'|'github'|'source'|'evidence', ... }
+        replyTo: null,
+        showMembers: false,
+        recipients: [],
+        reportBack: false,
+        skill: "",
+        composerText: "",
+        error: "",
+        welcomeMode: false,
+        modal: null, // { kind: 'skill'|'settings', ... }
+        evidenceFile: "src/styles/bots.css",
+        evidenceSelectedLine: 19,
+        memoryEditing: null,
+        routineEditing: null,
+        draftDescription: "",
+        generatingDraft: false,
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+      }
+
+      function getActiveTargets() {
+        const profile = state.scope?.kind === "bot" ? state.data.profiles.find(p => p.id === state.scope.id) : null;
+        const group = state.scope?.kind === "group" ? state.data.groups.find(g => g.id === state.scope.id) : null;
+        const members = group ? state.data.profiles.filter(p => group.members.includes(p.id)) : profile ? [profile] : [];
+        const directory = profile?.directory || group?.directory || "";
+        return { profile, group, members, directory, key: M.scopeKey(state.scope) };
+      }
+
+      function chooseScope(next) {
+        state.welcomeMode = false;
+        state.scope = next;
+        state.taskFilter = false;
+        state.replyTo = null;
+        state.showMembers = false;
+        state.recipients = [];
+        state.reportBack = false;
+        state.skill = "";
+        state.error = "";
+        state.memoryEditing = null;
+        state.routineEditing = null;
+        if (state.drawer && ["profile", "group", "source", "evidence", "new"].includes(state.drawer.kind)) {
+          state.drawer = null;
+        }
+        render();
+      }
+
+      function totalAttention() {
+        let count = 0;
+        let firstScope = null;
+        for (const g of state.data.groups.filter(x => !x.archived)) {
+          const sum = M.getScopeStatusSummary(state.data, { kind: "group", id: g.id });
+          if (sum.waiting + sum.running > 0) {
+            count += sum.waiting + sum.running;
+            if (!firstScope) firstScope = { kind: "group", id: g.id };
+          }
+        }
+        for (const p of state.data.profiles) {
+          const sum = M.getScopeStatusSummary(state.data, { kind: "bot", id: p.id });
+          if (sum.waiting + sum.running > 0) {
+            count += sum.waiting + sum.running;
+            if (!firstScope) firstScope = { kind: "bot", id: p.id };
+          }
+        }
+        return { count, firstScope };
+      }
+
+      function renderSidebar() {
+        const q = state.query.trim().toLowerCase();
+        const matches = name => name.toLowerCase().includes(q);
+        const bots = state.data.profiles.filter(p => matches(p.name));
+        const activeGroups = state.data.groups.filter(g => !g.archived && matches(g.name));
+        const archivedGroups = state.data.groups.filter(g => g.archived && matches(g.name));
+        const attn = totalAttention();
+        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+
+        const counts = {
+          all: state.data.profiles.length + state.data.groups.filter(g => !g.archived).length,
+          bot: state.data.profiles.length,
+          group: state.data.groups.filter(g => !g.archived).length,
+          archived: state.data.groups.filter(g => g.archived).length,
+        };
+
+        const pinnedItems = [
+          state.data.groups[0] ? { kind: "group", item: state.data.groups[0] } : null,
+          state.data.profiles[0] ? { kind: "bot", item: state.data.profiles[0] } : null,
+          state.data.profiles[1] ? { kind: "bot", item: state.data.profiles[1] } : null,
+        ].filter(Boolean);
+
+        function renderRow(kind, item) {
+          const isSelected = !state.welcomeMode && state.scope?.kind === kind && state.scope?.id === item.id;
+          const key = `${kind}:${item.id}`;
+          const preview = state.data.previews[key];
+          const sum = M.getScopeStatusSummary(state.data, { kind, id: item.id });
+          const memberProfiles = kind === "group" ? state.data.profiles.filter(p => item.members.includes(p.id)) : [];
+          const avatarHtml = kind === "group" ? M.renderGroupClusterHtml(memberProfiles, 40) : M.renderAvatarHtml(item.avatar, 40);
+          let cornerBadge = "";
+          if (sum.waiting > 0) cornerBadge = `<span class="row-status-dot waiting" title="等待审批或回答">${sum.waiting}</span>`;
+          else if (sum.running > 0) cornerBadge = `<span class="row-status-dot running" title="执行中"><span class="dots"><i></i><i></i><i></i></span></span>`;
+
+          const subText = preview?.text || (kind === "group" ? `${item.members.length} 位 Bot` : item.instructions);
+          const roleBadge = kind === "group" ? `${item.members.length}人` : M.BOT_AGENT_NAMES[item.agent].split(" ")[0];
+
+          return `
+            <button type="button" class="session-row" aria-current="${isSelected}" data-select-kind="${kind}" data-select-id="${item.id}">
+              <span class="session-row-av">${avatarHtml}${cornerBadge}</span>
+              <span class="session-row-body">
+                <span class="session-row-top">
+                  <span class="session-row-title-wrap">
+                    <span class="session-row-title">${M.escapeHtml(item.name)}</span>
+                    <span class="session-row-badge">${M.escapeHtml(roleBadge)}</span>
+                  </span>
+                  ${preview ? `<time class="session-row-time">${M.formatHHMM(preview.createdAt)}</time>` : ""}
+                </span>
+                <span class="session-row-preview">${M.escapeHtml(subText)}</span>
+              </span>
+            </button>
+          `;
+        }
+
+        return `
+          <aside class="studio-sidebar" aria-label="Bot 和群聊">
+            <header class="sidebar-topbar">
+              <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="返回工作区" data-action="back">${M.ICONS.arrowLeft}</button>
+              <div class="sidebar-brand">
+                <h1>Bots</h1>
+                <span class="sidebar-brand-pill">Native Studio</span>
+              </div>
+              <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="预览首次欢迎空态" data-action="toggle-welcome" aria-pressed="${state.welcomeMode}">${M.ICONS.sparkles}</button>
+              <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" title="切换深浅主题" data-action="toggle-theme">${isDark ? M.ICONS.sun : M.ICONS.moon}</button>
+            </header>
+
+            <div class="sidebar-search-row">
+              <label class="sidebar-search">
+                ${M.ICONS.search}
+                <input type="search" id="sidebar-search-input" aria-label="搜索 Bot 和群聊" placeholder="搜索 Bot 和群聊…" value="${M.escapeHtml(state.query)}" />
+              </label>
+              <button type="button" class="sidebar-create-btn" title="新建 Bot 或群聊" aria-label="新建 Bot 或群聊" data-open-drawer="new">${M.ICONS.plus}</button>
+            </div>
+
+            <div class="sidebar-tabs-wrap">
+              <div class="sliding-tabs" role="tablist" aria-label="列表筛选">
+                ${[["all", "全部"], ["bot", "私聊"], ["group", "群聊"], ["archived", "归档"]].map(([k, label]) => `
+                  <button type="button" class="sliding-tab" aria-pressed="${state.listFilter === k}" data-list-filter="${k}">
+                    <span>${label}</span><span class="sliding-tab-count">${counts[k]}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+
+            ${attn.count > 0 ? `
+              <button type="button" class="sidebar-attention" data-jump-attention="${attn.firstScope.kind}:${attn.firstScope.id}">
+                <i class="sidebar-attention-dot"></i>
+                <span>${attn.count} 项任务运行中或待审批</span>
+                ${M.ICONS.chevronRight}
+              </button>
+            ` : ""}
+
+            ${!q && state.listFilter === "all" ? `
+              <div class="sidebar-pinned">
+                <div class="sidebar-pinned-grid">
+                  ${pinnedItems.map(p => {
+                    const isSel = !state.welcomeMode && state.scope?.kind === p.kind && state.scope?.id === p.item.id;
+                    const av = p.kind === "group"
+                      ? M.renderGroupClusterHtml(state.data.profiles.filter(m => p.item.members.includes(m.id)), 44)
+                      : M.renderAvatarHtml(p.item.avatar, 44);
+                    return `
+                      <button type="button" class="pinned-tile" aria-current="${isSel}" data-select-kind="${p.kind}" data-select-id="${p.item.id}">
+                        ${av}
+                        <span class="pinned-tile-name">${M.escapeHtml(p.item.name)}</span>
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            ` : ""}
+
+            <div class="sidebar-scroll">
+              ${(state.listFilter === "all" || state.listFilter === "bot") && bots.length ? `
+                <div class="sidebar-section">
+                  <div class="sidebar-section-head"><span>我的 Bots</span><span>${bots.length}</span></div>
+                  ${bots.map(b => renderRow("bot", b)).join("")}
+                </div>
+              ` : ""}
+
+              ${state.listFilter !== "bot" && (state.listFilter === "archived" ? archivedGroups : activeGroups).length ? `
+                <div class="sidebar-section">
+                  <div class="sidebar-section-head"><span>${state.listFilter === "archived" ? "已归档" : "群聊"}</span><span>${(state.listFilter === "archived" ? archivedGroups : activeGroups).length}</span></div>
+                  ${(state.listFilter === "archived" ? archivedGroups : activeGroups).map(g => renderRow("group", g)).join("")}
+                </div>
+              ` : ""}
+
+              ${((state.listFilter === "bot" && !bots.length) || (state.listFilter === "group" && !activeGroups.length) || (state.listFilter === "archived" && !archivedGroups.length) || (state.listFilter === "all" && !bots.length && !activeGroups.length)) ? `
+                <div class="empty-state" style="padding:28px 12px;">
+                  <p style="font-size:12.5px;">没有匹配的会话</p>
+                </div>
+              ` : ""}
+            </div>
+
+            <footer class="sidebar-footer">
+              <button type="button" class="ob-btn ob-btn-ghost" data-open-modal="settings">
+                ${M.ICONS.settings}
+                <span>Bots 设置</span>
+              </button>
+            </footer>
+          </aside>
+        `;
+      }
+
+      function renderApprovalCard(run, step) {
+        const req = step.pendingApproval;
+        const isQ = !!(req.questions && req.questions.length);
+        const title = isQ ? (step.agent === "codex" ? "Codex 提问" : step.agent === "claude_code" ? "Claude 提问" : "Agent 提问") : "工具授权请求";
+        return `
+          <section class="approval-card" data-kind="${isQ ? "question" : "tool"}" data-run-id="${run.id}">
+            <div class="approval-head">
+              <div class="approval-title">
+                ${M.ICONS.shieldAlert}
+                <span>${title}</span>
+                ${!isQ ? `<code>${M.escapeHtml(req.tool)}</code>` : ""}
+              </div>
+              <span class="status-pill" data-tone="${isQ ? "question" : "waiting"}"><i class="s-dot"></i>${isQ ? "等待回答" : "等待审批"}</span>
+            </div>
+            ${isQ ? req.questions.map((q, qi) => `
+              <fieldset class="question-fieldset">
+                <legend>${M.escapeHtml(q.question)}</legend>
+                ${q.options.map((opt, oi) => `
+                  <label class="question-option">
+                    <input type="${q.multiSelect ? "checkbox" : "radio"}" name="q-${run.id}-${qi}" value="${M.escapeHtml(opt.label)}" ${oi === 0 ? "checked" : ""} />
+                    <span>${M.escapeHtml(opt.label)}${opt.description ? `<small>${M.escapeHtml(opt.description)}</small>` : ""}</span>
+                  </label>
+                `).join("")}
+                <input type="text" class="question-custom" placeholder="自定义回答（可选，输入后覆盖上方选项）" data-q-custom="${run.id}" />
+              </fieldset>
+            `).join("") : `<pre class="approval-cmd">${M.escapeHtml(req.input)}</pre>`}
+            <div class="approval-actions">
+              <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-decide-run="${run.id}" data-allow="false">${isQ ? "跳过提问" : "拒绝这次"}</button>
+              <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" data-decide-run="${run.id}" data-allow="true">${isQ ? "提交回答" : "批准一次"}</button>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderRunCard(run, msg, members) {
+        const botProfile = state.data.profiles.find(p => p.id === run.botId);
+        const status = M.runStatus(run);
+        const step = run.round?.steps?.[0];
+        const text = step?.text || "";
+        const preview = step?.progress?.preview || "";
+        const retryable = ["失败", "已中断", "已取消"].includes(status);
+        const active = ["排队中", "执行中", "等待审批", "等待回答"].includes(status);
+        const tone = status === "执行中" || status === "排队中" ? "running"
+          : status === "等待审批" ? "waiting"
+          : status === "等待回答" ? "question"
+          : status === "已完成" ? "done"
+          : status === "失败" ? "failed" : "neutral";
+
+        return `
+          <article class="bot-run" data-status="${status}">
+            <div>${M.renderAvatarHtml(botProfile?.avatar || "bot", 36)}</div>
+            <div class="bot-run-col">
+              <header class="bot-run-head">
+                <span class="bot-run-author">${M.escapeHtml(run.botName)}</span>
+                <span class="status-pill" data-tone="${tone}"><i class="s-dot"></i>${status}</span>
+                ${botProfile ? `<span style="font-size:11.5px;color:var(--ob-text-dim)">${M.BOT_AGENT_NAMES[botProfile.agent]}</span>` : ""}
+              </header>
+              ${text ? `<div class="bot-reply-surface">${M.renderSimpleMarkdown(text)}</div>` : ""}
+              ${!text && preview ? `<div class="bot-live-preview"><span class="row-status-dot running" style="position:static;border:0;"><span class="dots"><i></i><i></i><i></i></span></span><span>${M.escapeHtml(preview)}</span></div>` : ""}
+              ${(run.error || step?.error) ? `<div class="bot-error-callout">${M.ICONS.shieldAlert}<span>${M.escapeHtml(run.error || step?.error)}</span></div>` : ""}
+              ${step?.pendingApproval ? renderApprovalCard(run, step) : ""}
+              <div class="run-actions">
+                ${step?.hasChanges ? `<button type="button" class="ob-btn ob-btn-sm ob-btn-evidence" data-open-drawer="evidence">${M.ICONS.diff}<span>改动与回执</span>${M.ICONS.chevronRight}</button>` : ""}
+                ${step?.status === "completed" && text ? `
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-save-memory-run="${run.id}" data-msg-id="${msg.id}">${M.ICONS.bookmark}<span>存为记忆</span></button>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-skill-draft-run="${run.id}" data-msg-id="${msg.id}">${M.ICONS.sparkles}<span>生成 Skill 草稿</span></button>
+                ` : ""}
+                ${step?.status === "completed" && members.length > 1 ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-handoff-msg="${msg.id}">${M.ICONS.share}<span>交给其他成员</span></button>` : ""}
+                ${active ? `<button type="button" class="ob-btn ob-btn-danger ob-btn-sm" data-stop-run="${run.id}">${M.ICONS.stop}<span>停止</span></button>` : ""}
+                ${retryable ? `<button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-retry-run="${run.id}">${M.ICONS.refresh}<span>重试</span></button>` : ""}
+                ${retryable && members.length > 1 ? `
+                  <select aria-label="改派成员" data-reassign-run="${run.id}">
+                    <option value="">改派给…</option>
+                    ${members.filter(m => m.id !== run.botId).map(m => `<option value="${m.id}">${M.escapeHtml(m.name)}</option>`).join("")}
+                  </select>
+                ` : ""}
+              </div>
+            </div>
+          </article>
+        `;
+      }
+
+      function renderMain() {
+        if (state.welcomeMode || !state.scope) {
+          return `
+            <main class="studio-main">
+              <div class="empty-state">
+                <div class="empty-welcome-badge">${M.renderAvatarHtml("bot", 46)}</div>
+                <h2>创建你的第一个 Bot</h2>
+                <p>给 Bot 一个明确的职责和工作目录，再和它私聊或加入已有群聊。所有任务回执、记忆与定时巡检都在这里统一协作。</p>
+                <div style="display:flex;gap:8px;margin-top:6px;">
+                  <button type="button" class="ob-btn ob-btn-primary" data-open-drawer="new"><span>从模板开始</span>${M.ICONS.chevronRight}</button>
+                  <button type="button" class="ob-btn ob-btn-secondary" data-action="toggle-welcome">返回活跃群聊</button>
+                </div>
+              </div>
+            </main>
+          `;
+        }
+
+        const { profile, group, members, directory, key } = getActiveTargets();
+        const targetName = profile?.name || group?.name || "";
+        const msgs = state.data.conversations[key] || [];
+        const visibleMsgs = state.taskFilter ? msgs.filter(m => m.runs.some(r => M.runStatus(r) !== "已完成")) : msgs;
+        const sum = M.getScopeStatusSummary(state.data, state.scope);
+        const memCount = (state.data.memories[key] || []).length;
+        const ghBound = !!state.data.githubBindings[key]?.repo;
+        const leadName = group ? (members.find(m => m.id === group.lead)?.name || "") : "";
+        const optionSkills = profile?.skills || [];
+        const headAvatar = group ? M.renderGroupClusterHtml(members, 34) : M.renderAvatarHtml(profile.avatar, 34);
+        const detailKind = group ? "group" : "profile";
+
+        return `
+          <main class="studio-main">
+            <header class="conv-header">
+              <button type="button" class="conv-identity" data-open-drawer="${detailKind}" title="打开会话详情">
+                ${headAvatar}
+                <span class="conv-identity-text">
+                  <span class="conv-identity-title-row">
+                    <h2>${M.escapeHtml(targetName)}</h2>
+                    <span class="conv-agent-pill">${group ? `${group.members.length} 位 Bot${group.archived ? " · 已归档" : ""}` : `${M.BOT_AGENT_NAMES[profile.agent]}${profile.model ? ` · ${profile.model}` : ""}`}</span>
+                  </span>
+                  <span class="conv-identity-sub">${group ? `${leadName} 负责 · ${group.directory}` : (profile.directory || "未选择工作目录")}</span>
+                </span>
+              </button>
+
+              <nav class="conv-nav" aria-label="会话工具">
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" aria-pressed="${state.taskFilter}" title="只看待处理任务" data-action="toggle-task-filter">
+                  ${M.ICONS.clipboard}
+                  <span>待处理</span>
+                  ${sum.pending > 0 ? `<span class="nav-badge">${sum.pending}</span>` : ""}
+                </button>
+                <div class="conv-nav-divider"></div>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" aria-pressed="${state.drawer?.kind === "memory"}" data-open-drawer="memory">
+                  ${M.ICONS.bookmark}
+                  <span>记忆</span>
+                  ${memCount > 0 ? `<span style="font-size:11px;opacity:0.7;">${memCount}</span>` : ""}
+                </button>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="定时任务" title="定时任务" aria-pressed="${state.drawer?.kind === "routines"}" data-open-drawer="routines">${M.ICONS.clock}</button>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" style="position:relative;" aria-label="连接器" title="GitHub 连接器" aria-pressed="${state.drawer?.kind === "github"}" data-open-drawer="github">
+                  ${M.ICONS.link}
+                  ${ghBound ? `<i class="dot-online"></i>` : ""}
+                </button>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="会话详情" title="会话详情" aria-pressed="${state.drawer?.kind === detailKind}" data-open-drawer="${detailKind}">${M.ICONS.settings}</button>
+              </nav>
+            </header>
+
+            <div class="conv-timeline" id="conv-timeline">
+              ${!visibleMsgs.length ? `
+                <div class="empty-state">
+                  ${group ? M.renderGroupClusterHtml(members, 58) : M.renderAvatarHtml(profile.avatar, 58)}
+                  <h3>${state.taskFilter ? "没有待处理任务" : group ? "开始群聊" : `和${M.escapeHtml(targetName)}聊聊`}</h3>
+                  <p>${state.taskFilter ? "运行中、等待审批和失败的任务会显示在这里。" : group ? "指定成员派发，或让负责人自动接手。所有回执与审批会留在同一条时间线上。" : M.escapeHtml(profile.instructions)}</p>
+                </div>
+              ` : visibleMsgs.map(msg => `
+                <section class="msg-group" id="bot-message-${msg.id}">
+                  <div class="user-msg-wrap">
+                    <div class="user-bubble">${M.escapeHtml(msg.text)}</div>
+                    <div class="user-msg-meta">
+                      <time title="${M.formatFullTime(msg.createdAt)}">${M.formatHHMM(msg.createdAt)}</time>
+                      <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-quote-msg="${msg.id}">${M.ICONS.quote}<span>引用</span></button>
+                    </div>
+                  </div>
+                  ${msg.runs.map(run => renderRunCard(run, msg, members)).join("")}
+                </section>
+              `).join("")}
+            </div>
+
+            <form class="composer-wrap" id="composer-form">
+              ${state.replyTo ? `
+                <div class="composer-quote">
+                  <div class="composer-quote-body">${M.ICONS.quote}<span>引用：${M.escapeHtml(state.replyTo.text)}</span></div>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" style="width:24px;height:24px;" aria-label="取消引用" data-action="clear-quote">${M.ICONS.x}</button>
+                </div>
+              ` : ""}
+
+              ${group && state.showMembers ? `
+                <div class="composer-dispatch">
+                  <div class="dispatch-top">
+                    <span>派发给群成员（不选则按规则自动分派）</span>
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-action="select-all-members">全选</button>
+                  </div>
+                  <div class="dispatch-pills">
+                    ${members.map(m => `
+                      <label class="member-chip">
+                        <input type="checkbox" data-toggle-recipient="${m.id}" ${state.recipients.includes(m.id) ? "checked" : ""} />
+                        ${M.renderAvatarHtml(m.avatar, 20)}
+                        <span>${M.escapeHtml(m.name)}</span>
+                      </label>
+                    `).join("")}
+                  </div>
+                  ${state.replyTo ? `
+                    <label class="dispatch-report-check">
+                      <input type="checkbox" id="report-back-check" ${state.reportBack ? "checked" : ""} />
+                      <span>完成后汇报给负责人（${M.escapeHtml(leadName)}）</span>
+                    </label>
+                  ` : ""}
+                </div>
+              ` : ""}
+
+              <div class="composer-box">
+                <textarea id="composer-input" aria-label="Bot 消息" maxlength="12000"
+                  placeholder="${group?.archived ? "恢复群聊后可以发送" : directory ? (group ? "发消息给群成员…（Ctrl+Enter 发送）" : `发消息给 ${targetName}…（Ctrl+Enter 发送）`) : "请在会话详情选择工作目录"}"
+                  ${(!directory || group?.archived) ? "disabled" : ""}>${M.escapeHtml(state.composerText)}</textarea>
+                <div class="composer-tools">
+                  ${group ? `
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" aria-pressed="${state.showMembers || state.recipients.length > 0}" data-action="toggle-members">
+                      ${M.ICONS.at}
+                      <span>${state.recipients.length ? `${state.recipients.length} 位成员` : "选成员"}</span>
+                    </button>
+                  ` : ""}
+                  ${optionSkills.length ? `
+                    <select class="composer-skill-select" id="composer-skill-select" aria-label="调用 Skill">
+                      <option value="">调用 Skill</option>
+                      ${optionSkills.map(s => `<option value="${s}" ${state.skill === s ? "selected" : ""}>/ ${s}</option>`).join("")}
+                    </select>
+                  ` : ""}
+                  <span class="composer-hint">${group?.archived ? "已归档只读" : "Ctrl + Enter 发送"}</span>
+                  <button type="submit" class="composer-send" aria-label="发送" title="发送（Ctrl+Enter）" ${(!directory || group?.archived || !state.composerText.trim()) ? "disabled" : ""}>${M.ICONS.arrowUp}</button>
+                </div>
+              </div>
+            </form>
+
+            ${state.error ? `
+              <div class="error-banner" role="alert">
+                <span>${M.escapeHtml(state.error)}</span>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" style="width:26px;height:26px;" data-action="clear-error">${M.ICONS.x}</button>
+              </div>
+            ` : ""}
+          </main>
+        `;
+      }
+
+      function renderInspector() {
+        if (!state.drawer) return `<aside class="studio-inspector" hidden></aside>`;
+        const { profile, group, key } = getActiveTargets();
+        const kind = state.drawer.kind;
+        const isContextTab = ["profile", "group", "memory", "routines", "github"].includes(kind) && !state.drawer.creating && state.scope;
+        const detailKind = group ? "group" : "profile";
+
+        let headerHtml = "";
+        if (isContextTab) {
+          headerHtml = `
+            <div class="inspector-tabs" role="tablist">
+              <button type="button" class="inspector-tab" aria-selected="${kind === detailKind}" data-open-drawer="${detailKind}">详情</button>
+              <button type="button" class="inspector-tab" aria-selected="${kind === "memory"}" data-open-drawer="memory">记忆</button>
+              <button type="button" class="inspector-tab" aria-selected="${kind === "routines"}" data-open-drawer="routines">定时</button>
+              <button type="button" class="inspector-tab" aria-selected="${kind === "github"}" data-open-drawer="github">GitHub</button>
+            </div>
+            <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="关闭" data-action="close-drawer">${M.ICONS.x}</button>
+          `;
+        } else {
+          const titles = {
+            new: "新建 Bot 或群聊",
+            profile: state.drawer.draft?.id ? "Bot 详情" : "创建 Bot",
+            group: state.drawer.draft?.id ? "群聊详情" : "新建群聊",
+            memory: group ? "群共享记忆" : "Bot 私有记忆",
+            routines: "定时任务",
+            github: "GitHub 连接器",
+            source: "记忆来源",
+            evidence: "任务回执 · 本轮改动",
+          };
+          headerHtml = `
+            <h3>${titles[kind] || "详情"}</h3>
+            <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" aria-label="关闭" data-action="close-drawer">${M.ICONS.x}</button>
+          `;
+        }
+
+        let bodyHtml = "";
+
+        if (kind === "new") {
+          bodyHtml = `
+            <div class="new-quick-grid">
+              <button type="button" class="new-quick-btn" data-new-blank-bot>${M.ICONS.bot}<span>空白 Bot</span></button>
+              <button type="button" class="new-quick-btn" data-new-group ${!state.data.profiles.length ? "disabled" : ""}>${M.ICONS.users}<span>新建群聊</span></button>
+              <button type="button" class="new-quick-btn" data-trigger-import>${M.ICONS.upload}<span>导入模板</span></button>
+              <input type="file" id="import-template-input" accept=".json,application/json" hidden />
+            </div>
+
+            <div class="ob-section-title">内置模板</div>
+            <div style="display:grid;gap:7px;">
+              ${state.data.templates.map((tpl, idx) => `
+                <button type="button" class="template-item" data-pick-template="${idx}">
+                  ${M.renderAvatarHtml(tpl.avatar, 38)}
+                  <span class="template-item-copy">
+                    <strong>${M.escapeHtml(tpl.name)}</strong>
+                    <small>${M.escapeHtml(tpl.instructions)}</small>
+                  </span>
+                  <span style="color:var(--ob-text-dim);">${M.ICONS.chevronRight}</span>
+                </button>
+              `).join("")}
+            </div>
+
+            <div class="ob-card">
+              <div class="ob-field">
+                <label class="ob-field-label" for="ai-draft-desc">用一句话描述角色，AI 生成草稿</label>
+                <textarea id="ai-draft-desc" class="ob-textarea" rows="3" placeholder="例如：检查发布前的测试回执并提醒缺项">${M.escapeHtml(state.draftDescription)}</textarea>
+              </div>
+              <div style="display:flex;justify-content:flex-end;">
+                <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" id="btn-gen-draft" ${state.generatingDraft ? "disabled" : ""}>
+                  ${M.ICONS.sparkles}<span>${state.generatingDraft ? "正在生成…" : "生成 Bot 草稿"}</span>
+                </button>
+              </div>
+            </div>
+          `;
+        } else if (kind === "profile") {
+          const d = state.drawer.draft;
+          const opts = M.MODEL_OPTIONS[d.agent] || { model: [], reasoning: [] };
+          const perms = M.PERMISSION_CHOICES[d.agent] || [];
+          const mcps = M.MCP_SERVICES.filter(s => s.config.enabled && s.config.agents.includes(d.agent));
+          bodyHtml = `
+            <form id="profile-form" style="display:flex;flex-direction:column;gap:13px;">
+              <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+                ${M.renderAvatarHtml(d.avatar, 62)}
+                <div class="avatar-picker-bar">
+                  ${Object.entries(M.AVATAR_META).map(([avKey, meta]) => `
+                    <button type="button" class="avatar-choice" aria-pressed="${d.avatar === avKey}" data-pick-avatar="${avKey}">
+                      ${M.renderAvatarHtml(avKey, 24)}
+                      <span>${meta.label}</span>
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-field">
+                  <label class="ob-field-label">名称</label>
+                  <input class="ob-input" name="name" required maxlength="80" value="${M.escapeHtml(d.name)}" placeholder="例如：代码审查" />
+                </div>
+                <div class="ob-field">
+                  <label class="ob-field-label">职责</label>
+                  <textarea class="ob-textarea" name="instructions" required rows="4" maxlength="12000" placeholder="描述这个 Bot 负责的边界与输出标准">${M.escapeHtml(d.instructions)}</textarea>
+                </div>
+                <div class="ob-field">
+                  <label class="ob-field-label">自动分派关键词</label>
+                  <input class="ob-input" name="routingKeywords" value="${M.escapeHtml((d.routingKeywords || []).join("、"))}" placeholder="例如：审查、PR、差异" />
+                </div>
+                <div class="ob-dir-row">
+                  <div class="ob-field">
+                    <label class="ob-field-label">工作目录</label>
+                    <input class="ob-input" name="directory" list="recent-dirs" value="${M.escapeHtml(d.directory || "")}" placeholder="选择项目目录" />
+                    <datalist id="recent-dirs">${M.PROJECTS.map(p => `<option value="${p.path}">${p.name}</option>`).join("")}</datalist>
+                  </div>
+                  <button type="button" class="ob-btn ob-btn-secondary" style="height:36px;" data-pick-dir="profile">${M.ICONS.folder}<span>浏览</span></button>
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-row-2">
+                  <div class="ob-field">
+                    <label class="ob-field-label">运行 Agent</label>
+                    <select class="ob-select" name="agent" id="profile-agent-select">
+                      ${Object.entries(M.BOT_AGENT_NAMES).map(([k, lbl]) => `<option value="${k}" ${d.agent === k ? "selected" : ""}>${lbl}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="ob-field">
+                    <label class="ob-field-label">权限</label>
+                    <select class="ob-select" name="permission" id="profile-perm-select">
+                      <option value="">跟随 Agent</option>
+                      ${perms.map(p => `<option value="${p.value}" ${d.permission === p.value ? "selected" : ""}>${p.label}</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+                <div class="ob-row-2">
+                  <div class="ob-field">
+                    <label class="ob-field-label">模型</label>
+                    <input class="ob-input" name="model" list="bot-models-list" value="${M.escapeHtml(d.model || "")}" placeholder="跟随 Agent" />
+                    <datalist id="bot-models-list">${opts.model.map(m => `<option value="${m.value}">${m.label}</option>`).join("")}</datalist>
+                  </div>
+                  <div class="ob-field">
+                    <label class="ob-field-label">推理等级</label>
+                    <input class="ob-input" name="reasoning" list="bot-reasoning-list" value="${M.escapeHtml(d.reasoning || "")}" placeholder="跟随 Agent" />
+                    <datalist id="bot-reasoning-list">${opts.reasoning.map(r => `<option value="${r.value}">${r.label}</option>`).join("")}</datalist>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-field-label">可调用的 Skills</div>
+                <div class="ob-chip-grid">
+                  ${M.DIRECTORY_SKILLS.map(s => `
+                    <label class="ob-toggle-chip">
+                      <input type="checkbox" name="skills" value="${s.id}" ${(d.skills || []).includes(s.id) ? "checked" : ""} />
+                      <span>${s.name}</span>
+                    </label>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-field-label">CrewVela 管理的 MCP</div>
+                ${mcps.length ? `<div class="ob-chip-grid">
+                  ${mcps.map(s => `
+                    <label class="ob-toggle-chip">
+                      <input type="checkbox" name="mcpServers" value="${s.id}" ${(d.mcpServers || []).includes(s.id) ? "checked" : ""} />
+                      <span>${s.config.name}</span>
+                    </label>
+                  `).join("")}
+                </div>` : `<p style="font-size:12px;color:var(--ob-text-muted);">可在「设置 → MCP」为此 Agent 添加服务。</p>`}
+              </div>
+
+              <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">
+                ${d.id ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-copy-bot="${d.id}">${M.ICONS.copy}<span>复制</span></button>` : ""}
+                ${d.id ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-export-bot="${d.id}">${M.ICONS.download}<span>导出模板</span></button>` : ""}
+                <button type="submit" class="ob-btn ob-btn-primary">保存 Bot</button>
+              </div>
+            </form>
+          `;
+        } else if (kind === "group") {
+          const g = state.drawer.draft;
+          const selectedProfiles = state.data.profiles.filter(p => g.members.includes(p.id));
+          bodyHtml = `
+            <form id="group-form" style="display:flex;flex-direction:column;gap:13px;">
+              <div class="ob-card">
+                <div class="ob-field">
+                  <label class="ob-field-label">群聊名称</label>
+                  <input class="ob-input" name="name" required maxlength="80" value="${M.escapeHtml(g.name)}" placeholder="例如：发布准备群" />
+                </div>
+                <div class="ob-dir-row">
+                  <div class="ob-field">
+                    <label class="ob-field-label">工作目录</label>
+                    <input class="ob-input" name="directory" list="recent-dirs-g" required value="${M.escapeHtml(g.directory)}" placeholder="选择项目目录" />
+                    <datalist id="recent-dirs-g">${M.PROJECTS.map(p => `<option value="${p.path}">${p.name}</option>`).join("")}</datalist>
+                  </div>
+                  <button type="button" class="ob-btn ob-btn-secondary" style="height:36px;" data-pick-dir="group">${M.ICONS.folder}<span>浏览</span></button>
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-field-label">固定成员（${g.members.length} 位已选）</div>
+                <div style="display:grid;gap:3px;">
+                  ${state.data.profiles.map(p => `
+                    <label class="ob-check-row">
+                      <input type="checkbox" data-group-member="${p.id}" ${g.members.includes(p.id) ? "checked" : ""} />
+                      ${M.renderAvatarHtml(p.avatar, 24)}
+                      <span style="flex:1;font-weight:500;">${M.escapeHtml(p.name)}</span>
+                      <span style="font-size:11px;color:var(--ob-text-dim);">${M.BOT_AGENT_NAMES[p.agent]}</span>
+                    </label>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="ob-card">
+                <div class="ob-field">
+                  <label class="ob-field-label">负责人</label>
+                  <select class="ob-select" name="lead" required>
+                    <option value="">请选择成员</option>
+                    ${selectedProfiles.map(p => `<option value="${p.id}" ${g.lead === p.id ? "selected" : ""}>${M.escapeHtml(p.name)}</option>`).join("")}
+                  </select>
+                </div>
+                <label class="ob-check-row">
+                  <input type="checkbox" name="autoAssign" ${g.autoAssign ? "checked" : ""} />
+                  <span>按 Bot 名称和关键词分派，其余交给负责人</span>
+                </label>
+                ${g.id ? `
+                  <label class="ob-check-row">
+                    <input type="checkbox" name="archived" ${g.archived ? "checked" : ""} />
+                    <span>归档群聊（只读保存历史）</span>
+                  </label>
+                ` : ""}
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;">
+                <button type="submit" class="ob-btn ob-btn-primary" ${(!g.members.length || !g.directory) ? "disabled" : ""}>保存群聊</button>
+              </div>
+            </form>
+          `;
+        } else if (kind === "memory") {
+          const list = state.data.memories[key] || [];
+          const dup = list.find((m, idx) => list.slice(idx + 1).some(o => m.title.trim().toLowerCase() === o.title.trim().toLowerCase() && m.body.trim() === o.body.trim()));
+          bodyHtml = `
+            ${dup ? `
+              <div class="approval-card" style="padding:10px 12px;gap:4px;">
+                <div style="font-size:12.5px;color:var(--ob-warning);font-weight:560;">发现重复记忆「${M.escapeHtml(dup.title)}」</div>
+                <div style="font-size:12px;color:var(--ob-text-muted);">核对来源后，可以手动删除重复条目。</div>
+              </div>
+            ` : ""}
+            ${!state.memoryEditing ? `<button type="button" class="ob-btn ob-btn-primary" style="width:100%;" data-add-memory>${M.ICONS.plus}<span>添加记忆</span></button>` : `
+              <form id="memory-form" class="ob-card">
+                <div class="ob-field">
+                  <label class="ob-field-label">标题</label>
+                  <input class="ob-input" name="title" required maxlength="120" value="${M.escapeHtml(state.memoryEditing.title)}" placeholder="简明记忆标题" />
+                </div>
+                <div class="ob-field">
+                  <label class="ob-field-label">内容</label>
+                  <textarea class="ob-textarea" name="body" required rows="5" maxlength="6000" placeholder="记录团队约定、排错结论或长期背景">${M.escapeHtml(state.memoryEditing.body)}</textarea>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:6px;">
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-cancel-memory>取消</button>
+                  <button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">保存</button>
+                </div>
+              </form>
+            `}
+            ${list.length ? list.map(mem => `
+              <article class="note-card">
+                <div class="note-card-head">
+                  <strong>${M.escapeHtml(mem.title)}</strong>
+                  ${mem.source ? `<span class="status-pill" style="font-size:10px;">含溯源</span>` : ""}
+                </div>
+                <p>${M.escapeHtml(mem.body)}</p>
+                <div class="note-card-actions">
+                  ${mem.source ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-view-source="${mem.id}">查看来源</button>` : ""}
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-edit-memory="${mem.id}">编辑</button>
+                  <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="color:var(--ob-danger-text);" data-delete-memory="${mem.id}">删除</button>
+                </div>
+              </article>
+            `).join("") : `<div class="empty-state" style="padding:28px 10px;"><p>当前会话还没有保存记忆，可从 Bot 回复点击「存为记忆」或直接添加。</p></div>`}
+          `;
+        } else if (kind === "routines") {
+          const list = state.data.routines[key] || [];
+          const ghBound = !!state.data.githubBindings[key]?.repo;
+          bodyHtml = `
+            ${!state.routineEditing ? `<button type="button" class="ob-btn ob-btn-primary" style="width:100%;" data-add-routine>${M.ICONS.plus}<span>新建定时任务</span></button>` : (() => {
+              const r = state.routineEditing;
+              return `
+                <form id="routine-form" class="ob-card">
+                  <div class="ob-field">
+                    <label class="ob-field-label">任务名称</label>
+                    <input class="ob-input" name="name" required maxlength="80" value="${M.escapeHtml(r.name)}" placeholder="例如：每日 PR 与 CI 巡检" />
+                  </div>
+                  <div class="ob-field">
+                    <label class="ob-field-label">任务要求</label>
+                    <textarea class="ob-textarea" name="prompt" required rows="3" maxlength="8000" placeholder="定时触发时发给 Bot 的提示词">${M.escapeHtml(r.prompt)}</textarea>
+                  </div>
+                  <div class="ob-row-2">
+                    <div class="ob-field">
+                      <label class="ob-field-label">频率</label>
+                      <select class="ob-select" name="triggerKind" id="routine-kind-select">
+                        <option value="interval" ${r.trigger.kind === "interval" ? "selected" : ""}>按间隔</option>
+                        <option value="daily" ${r.trigger.kind === "daily" ? "selected" : ""}>每天</option>
+                        <option value="once" ${r.trigger.kind === "once" ? "selected" : ""}>只运行一次</option>
+                      </select>
+                    </div>
+                    <div class="ob-field">
+                      ${r.trigger.kind === "interval" ? `
+                        <label class="ob-field-label">间隔（分钟）</label>
+                        <input class="ob-input" type="number" name="minutes" min="1" max="10080" required value="${r.trigger.minutes || 60}" />
+                      ` : r.trigger.kind === "daily" ? `
+                        <label class="ob-field-label">运行时间</label>
+                        <input class="ob-input" type="time" name="dailyTime" required value="${String(r.trigger.hour || 9).padStart(2, "0")}:${String(r.trigger.minute || 0).padStart(2, "0")}" />
+                      ` : `
+                        <label class="ob-field-label">运行日期</label>
+                        <input class="ob-input" type="datetime-local" name="onceAt" required value="2026-12-04T09:00" />
+                      `}
+                    </div>
+                  </div>
+                  <label class="ob-check-row" ${!ghBound ? 'style="opacity:0.5;"' : ""}>
+                    <input type="checkbox" name="github" ${r.github ? "checked" : ""} ${!ghBound ? "disabled" : ""} />
+                    <span>附上 GitHub PR 与 CI 状态${!ghBound ? "（需先绑定连接器）" : ""}</span>
+                  </label>
+                  <label class="ob-check-row">
+                    <input type="checkbox" name="quiet" ${r.quiet ? "checked" : ""} />
+                    <span>无变化时静默</span>
+                  </label>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;">
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-cancel-routine>取消</button>
+                    <button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">保存任务</button>
+                  </div>
+                </form>
+              `;
+            })()}
+
+            ${list.length ? list.map(rt => {
+              const freqLabel = rt.trigger.kind === "daily"
+                ? `每天 ${String(rt.trigger.hour).padStart(2, "0")}:${String(rt.trigger.minute).padStart(2, "0")}`
+                : rt.trigger.kind === "interval" ? `每 ${rt.trigger.minutes} 分钟` : "单次定时";
+              return `
+                <article class="note-card">
+                  <div class="note-card-head">
+                    <strong>${M.escapeHtml(rt.name)}</strong>
+                    <span class="status-pill" data-tone="${rt.enabled ? "done" : "neutral"}"><i class="s-dot"></i>${rt.enabled ? "已启用" : "已暂停"}</span>
+                  </div>
+                  <div class="note-card-meta">${freqLabel} · 下次 ${M.formatFullTime(rt.nextRunAt)} · 最近 ${M.formatFullTime(rt.lastRunAt)}</div>
+                  ${rt.lastError ? `<div style="font-size:12px;color:var(--ob-danger-text);">${M.escapeHtml(rt.lastError)}</div>` : ""}
+                  ${rt.recent?.length ? `
+                    <details style="font-size:12px;color:var(--ob-text-muted);">
+                      <summary style="cursor:pointer;padding:2px 0;">运行记录（${rt.recent.length}）</summary>
+                      <div style="display:grid;gap:4px;margin-top:6px;padding-left:6px;border-left:2px solid var(--ob-border-strong);">
+                        ${rt.recent.map(entry => `
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                            <span>${M.formatFullTime(entry.at)} · ${entry.manual ? "手动" : "定时"} · ${M.escapeHtml(entry.error || (entry.messageId ? "已派发" : "无变化"))}</span>
+                            ${entry.messageId ? `<button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="height:22px;" data-jump-msg="${entry.messageId}">查看会话</button>` : ""}
+                          </div>
+                        `).join("")}
+                      </div>
+                    </details>
+                  ` : ""}
+                  <div class="note-card-actions">
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-edit-routine="${rt.id}">编辑</button>
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-run-routine="${rt.id}">${M.ICONS.play}<span>试跑</span></button>
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" data-toggle-routine="${rt.id}">${rt.enabled ? "暂停" : "启用"}</button>
+                    <button type="button" class="ob-btn ob-btn-ghost ob-btn-sm" style="color:var(--ob-danger-text);" data-delete-routine="${rt.id}">删除</button>
+                  </div>
+                </article>
+              `;
+            }).join("") : `<div class="empty-state" style="padding:28px 10px;"><p>当前会话还没有配置定时任务。</p></div>`}
+          `;
+        } else if (kind === "github") {
+          const gh = state.data.githubBindings[key];
+          bodyHtml = `
+            <p style="font-size:12.5px;color:var(--ob-text-muted);line-height:1.55;">使用本机 GitHub CLI 登录态读取指定仓库的 PR 和 CI。绑定后可在定时任务中启用自动巡检。</p>
+            <form id="github-form" class="ob-card">
+              <div class="ob-field">
+                <label class="ob-field-label">GitHub 仓库</label>
+                <input class="ob-input" name="repo" required placeholder="owner/repo" value="${M.escapeHtml(gh?.repo || "")}" />
+              </div>
+              <div style="display:flex;justify-content:flex-end;">
+                <button type="submit" class="ob-btn ob-btn-primary ob-btn-sm">验证并绑定</button>
+              </div>
+            </form>
+            ${gh?.repo ? `
+              <div class="gh-bound-banner">
+                ${M.ICONS.github}
+                <div style="flex:1;min-width:0;">
+                  <strong>${M.escapeHtml(gh.repo)}</strong>
+                  <small>已通过本地 gh CLI 校验</small>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" style="flex:1;" data-check-github>读取 PR 和 CI</button>
+                <button type="button" class="ob-btn ob-btn-danger ob-btn-sm" data-unbind-github>解除绑定</button>
+              </div>
+            ` : ""}
+            ${gh?.result ? `
+              <div class="ob-section-title">开放的 PR（${gh.result.pullRequests.length}）</div>
+              <div class="ob-card" style="gap:6px;">
+                ${gh.result.pullRequests.length ? gh.result.pullRequests.map(pr => `
+                  <div style="font-size:12.5px;display:flex;gap:7px;">
+                    <span style="color:var(--ob-success);font-family:var(--font-mono);">#${pr.number}</span>
+                    <span style="color:var(--ob-text-secondary);">${M.escapeHtml(pr.title)}</span>
+                  </div>
+                `).join("") : `<p style="font-size:12px;color:var(--ob-text-muted);">没有开放的 PR。</p>`}
+              </div>
+              <div class="ob-section-title">近期 CI（${gh.result.workflowRuns.length}）</div>
+              <div class="ob-card" style="gap:7px;">
+                ${gh.result.workflowRuns.length ? gh.result.workflowRuns.map(run => `
+                  <div style="font-size:12.5px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span style="color:var(--ob-text-secondary);">${M.escapeHtml(run.name)}</span>
+                    <span class="status-pill" data-tone="${run.conclusion === "success" ? "done" : "running"}">${M.escapeHtml(run.conclusion || run.status)}</span>
+                  </div>
+                `).join("") : `<p style="font-size:12px;color:var(--ob-text-muted);">没有 CI 运行记录。</p>`}
+              </div>
+            ` : ""}
+          `;
+        } else if (kind === "source") {
+          bodyHtml = `
+            <div class="ob-card">
+              <div class="ob-section-title" style="margin:0;">原始消息溯源</div>
+              <p style="font-size:13px;color:var(--ob-text-secondary);white-space:pre-wrap;line-height:1.65;">${M.escapeHtml(state.drawer.source?.preview || "原始回复内容已定位。")}</p>
+            </div>
+            <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-open-drawer="memory">${M.ICONS.arrowLeft}<span>返回记忆列表</span></button>
+          `;
+        } else if (kind === "evidence") {
+          const ev = state.data.evidenceSample;
+          const file = ev.files.find(f => f.path === state.evidenceFile) || ev.files[0];
+          const selRow = file.rows.find(r => (r.after ?? r.before) === state.evidenceSelectedLine);
+          bodyHtml = `
+            <div class="ob-field">
+              <label class="ob-field-label">差异文件</label>
+              <select class="ob-select" id="evidence-file-select">
+                ${ev.files.map(f => `<option value="${f.path}" ${f.path === file.path ? "selected" : ""}>${f.path}</option>`).join("")}
+              </select>
+            </div>
+            <div class="diff-viewer">
+              ${file.rows.map(row => {
+                const ln = row.after ?? row.before;
+                const pressed = ln === state.evidenceSelectedLine;
+                return `
+                  <button type="button" class="diff-line" data-tone="${row.tone}" aria-pressed="${pressed}" data-diff-line="${ln}">
+                    <span>${row.before ?? ""}</span>
+                    <span>${row.after ?? ""}</span>
+                    <code>${M.escapeHtml(row.text)}</code>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+            <div style="display:flex;gap:7px;">
+              <button type="button" class="ob-btn ob-btn-secondary ob-btn-sm" data-open-evidence-file="${file.path}">${M.ICONS.external}<span>转到文件</span></button>
+              <button type="button" class="ob-btn ob-btn-primary ob-btn-sm" ${!selRow ? "disabled" : ""} data-quote-diff>${M.ICONS.quote}<span>引用选中行到对话</span></button>
+            </div>
+            <div class="ob-section-title">已验证命令回执</div>
+            <div class="ob-card" style="gap:7px;">
+              ${ev.checks.map(c => `
+                <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                  <span style="color:${c.exitCode === 0 ? "var(--ob-success)" : "var(--ob-danger-text)"};">${c.exitCode === 0 ? M.ICONS.check : M.ICONS.terminal}</span>
+                  <code style="flex:1;font-family:var(--font-mono);color:var(--ob-text-secondary);">${M.escapeHtml(c.command)}</code>
+                  <span class="status-pill" data-tone="${c.exitCode === 0 ? "done" : "failed"}">exit ${c.exitCode}</span>
+                </div>
+              `).join("")}
+            </div>
+          `;
+        }
+
+        return `
+          <aside class="studio-inspector ${kind === "evidence" ? "wide" : ""}" aria-label="右侧详情检查器">
+            <header class="inspector-head">${headerHtml}</header>
+            <div class="inspector-body">${bodyHtml}</div>
+          </aside>
+        `;
+      }
+
+      function renderModal() {
+        const root = document.getElementById("modal-root");
+        if (!state.modal) {
+          root.hidden = true;
+          root.innerHTML = "";
+          return;
+        }
+        root.hidden = false;
+
+        if (state.modal.kind === "settings") {
+          const s = state.data.settings;
+          const perms = M.PERMISSION_CHOICES[s.defaultAgent] || [];
+          root.innerHTML = `
+            <div class="modal-card" role="dialog" aria-label="Bots 全局设置">
+              <header class="modal-head">
+                <h3>Bots 全局设置</h3>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" data-close-modal>${M.ICONS.x}</button>
+              </header>
+              <form id="global-settings-form">
+                <div class="modal-body">
+                  <div class="ob-row-2">
+                    <div class="ob-field">
+                      <label class="ob-field-label">默认运行 Agent</label>
+                      <select class="ob-select" name="defaultAgent" id="settings-agent-select">
+                        ${Object.entries(M.BOT_AGENT_NAMES).map(([k, lbl]) => `<option value="${k}" ${s.defaultAgent === k ? "selected" : ""}>${lbl}</option>`).join("")}
+                      </select>
+                    </div>
+                    <div class="ob-field">
+                      <label class="ob-field-label">默认权限</label>
+                      <select class="ob-select" name="defaultPermission">
+                        <option value="">跟随 Agent</option>
+                        ${perms.map(p => `<option value="${p.value}" ${s.defaultPermission === p.value ? "selected" : ""}>${p.label}</option>`).join("")}
+                      </select>
+                    </div>
+                  </div>
+                  <label class="ob-check-row">
+                    <input type="checkbox" name="autoAssignNewGroups" ${s.autoAssignNewGroups ? "checked" : ""} />
+                    <span>新建群默认按 Bot 名称分派</span>
+                  </label>
+                </div>
+                <footer class="modal-foot">
+                  <button type="button" class="ob-btn ob-btn-ghost" data-close-modal>取消</button>
+                  <button type="submit" class="ob-btn ob-btn-primary">保存设置</button>
+                </footer>
+              </form>
+            </div>
+          `;
+        } else if (state.modal.kind === "skill") {
+          const m = state.modal;
+          root.innerHTML = `
+            <div class="modal-card" role="dialog" aria-label="生成 Skill 草稿">
+              <header class="modal-head">
+                <h3>生成 Skill 草稿</h3>
+                <button type="button" class="ob-btn ob-btn-ghost ob-btn-icon" data-close-modal>${M.ICONS.x}</button>
+              </header>
+              <form id="skill-draft-form">
+                <div class="modal-body">
+                  <details class="ob-card" style="padding:10px 12px;">
+                    <summary style="cursor:pointer;font-size:12.5px;color:var(--ob-text-secondary);">来源 · ${M.escapeHtml(m.title)} · ${M.BOT_AGENT_NAMES[m.agent] || "Codex"}</summary>
+                    <p style="font-size:12px;color:var(--ob-text-muted);margin-top:8px;"><strong>提问：</strong>${M.escapeHtml(m.request)}</p>
+                    <p style="font-size:12px;color:var(--ob-text-muted);margin-top:4px;"><strong>回复：</strong>${M.escapeHtml(m.reply.slice(0, 220))}…</p>
+                  </details>
+                  ${m.draft ? `
+                    <div class="ob-field">
+                      <label class="ob-field-label">Skill 名称（kebab-case）</label>
+                      <input class="ob-input" name="name" required pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${M.escapeHtml(m.draft.name)}" />
+                    </div>
+                    <div class="ob-field">
+                      <label class="ob-field-label">适用描述</label>
+                      <input class="ob-input" name="description" required value="${M.escapeHtml(m.draft.description)}" />
+                    </div>
+                    <div class="ob-field">
+                      <label class="ob-field-label">Skill 正文</label>
+                      <textarea class="ob-textarea" name="body" required rows="7" style="font-family:var(--font-mono);font-size:12px;">${M.escapeHtml(m.draft.body)}</textarea>
+                    </div>
+                  ` : `
+                    <p style="font-size:13px;color:var(--ob-text-muted);">使用本轮提问和这条回复提炼可复用 Skill 草稿。生成会调用一次模型。</p>
+                    <div class="ob-field">
+                      <label class="ob-field-label">生成 Agent</label>
+                      <select class="ob-select" name="generator">
+                        <option value="codex" ${m.agent === "codex" ? "selected" : ""}>Codex</option>
+                        <option value="claude_code" ${m.agent === "claude_code" ? "selected" : ""}>Claude Code</option>
+                        <option value="antigravity" ${m.agent === "antigravity" ? "selected" : ""}>Google Antigravity</option>
+                      </select>
+                    </div>
+                  `}
+                </div>
+                <footer class="modal-foot">
+                  <button type="button" class="ob-btn ob-btn-ghost" data-close-modal>取消</button>
+                  <button type="submit" class="ob-btn ob-btn-primary">${m.draft ? "保存到 Skills" : "生成草稿"}</button>
+                </footer>
+              </form>
+            </div>
+          `;
+        }
+      }
+
+      function render() {
+        const root = document.getElementById("app");
+        root.innerHTML = renderSidebar() + renderMain() + renderInspector();
+        renderModal();
+        bindEvents();
+      }
+
+      function bindEvents() {
+        const searchInput = document.getElementById("sidebar-search-input");
+        if (searchInput) {
+          searchInput.addEventListener("input", e => {
+            state.query = e.target.value;
+            const pos = e.target.selectionStart;
+            render();
+            const next = document.getElementById("sidebar-search-input");
+            if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+          });
+        }
+
+        const composerInput = document.getElementById("composer-input");
+        if (composerInput) {
+          composerInput.addEventListener("input", e => {
+            state.composerText = e.target.value;
+            const sendBtn = document.querySelector(".composer-send");
+            if (sendBtn) sendBtn.disabled = !state.composerText.trim();
+          });
+          composerInput.addEventListener("keydown", e => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              document.getElementById("composer-form")?.requestSubmit();
+            }
+          });
+        }
+
+        const skillSel = document.getElementById("composer-skill-select");
+        if (skillSel) skillSel.addEventListener("change", e => { state.skill = e.target.value; });
+
+        const reportBack = document.getElementById("report-back-check");
+        if (reportBack) reportBack.addEventListener("change", e => { state.reportBack = e.target.checked; });
+
+        const composerForm = document.getElementById("composer-form");
+        if (composerForm) {
+          composerForm.addEventListener("submit", e => {
+            e.preventDefault();
+            if (!state.composerText.trim() || !state.scope) return;
+            const { profile, group, members, key } = getActiveTargets();
+            const targetBots = group
+              ? (state.recipients.length ? members.filter(m => state.recipients.includes(m.id)) : [members.find(m => m.id === group.lead) || members[0]])
+              : [profile];
+            const textToSend = state.composerText.trim();
+            const msgId = "m-" + Date.now();
+            const newMsg = {
+              id: msgId,
+              text: (state.skill ? `[Skill: ${state.skill}] ` : "") + textToSend,
+              createdAt: Date.now(),
+              replyTo: state.replyTo?.id || null,
+              runs: targetBots.map((b, idx) => ({
+                id: `run-${Date.now()}-${idx}`,
+                botId: b.id,
+                botName: b.name,
+                threadId: `thr-${Date.now()}`,
+                cancelled: false,
+                round: {
+                  id: `r-${Date.now()}-${idx}`,
+                  status: "completed",
+                  steps: [{
+                    id: `s-${Date.now()}-${idx}`,
+                    agent: b.agent,
+                    status: "completed",
+                    hasChanges: false,
+                    text: `${b.name}已收到指令${state.reportBack ? "（完成后将自动向负责人汇报）" : ""}：\n\n已完成初步分析，所有前端功能与 IPC 交互契约校验无阻塞项。`,
+                  }],
+                },
+              })),
+            };
+            state.data.conversations[key] = [...(state.data.conversations[key] || []), newMsg];
+            state.data.previews[key] = { text: `${targetBots[0].name}：已完成初步分析`, createdAt: Date.now() };
+            state.composerText = "";
+            state.replyTo = null;
+            state.recipients = [];
+            state.showMembers = false;
+            state.reportBack = false;
+            render();
+            const tl = document.getElementById("conv-timeline");
+            if (tl) tl.scrollTop = tl.scrollHeight;
+          });
+        }
+
+        // Dynamic inspector forms
+        const aiDesc = document.getElementById("ai-draft-desc");
+        if (aiDesc) aiDesc.addEventListener("input", e => { state.draftDescription = e.target.value; });
+
+        const genBtn = document.getElementById("btn-gen-draft");
+        if (genBtn) {
+          genBtn.addEventListener("click", () => {
+            if (!state.draftDescription.trim()) return showToast("请先输入角色描述");
+            state.generatingDraft = true;
+            render();
+            setTimeout(() => {
+              state.generatingDraft = false;
+              state.drawer = {
+                kind: "profile",
+                creating: true,
+                draft: {
+                  id: null,
+                  name: state.draftDescription.trim().slice(0, 14),
+                  avatar: "release",
+                  instructions: state.draftDescription.trim(),
+                  directory: M.PROJECTS[0].path,
+                  agent: state.data.settings.defaultAgent,
+                  permission: state.data.settings.defaultPermission,
+                  model: "gpt-5.4",
+                  reasoning: "high",
+                  skills: ["release-checklist"],
+                  mcpServers: ["mcp-github"],
+                  routingKeywords: ["回执", "发布"],
+                },
+              };
+              render();
+              showToast("已生成 Bot 草稿");
+            }, 420);
+          });
+        }
+
+        const importInput = document.getElementById("import-template-input");
+        if (importInput) {
+          importInput.addEventListener("change", e => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            file.text().then(raw => {
+              const parsed = JSON.parse(raw);
+              state.drawer = {
+                kind: "profile",
+                creating: true,
+                draft: {
+                  id: null,
+                  name: parsed.name || "导入的 Bot",
+                  avatar: parsed.avatar || "bot",
+                  instructions: parsed.instructions || "",
+                  directory: parsed.directory || M.PROJECTS[0].path,
+                  agent: parsed.agent || "codex",
+                  skills: parsed.skills || [],
+                  mcpServers: parsed.mcpServers || [],
+                  routingKeywords: parsed.routingKeywords || [],
+                },
+              };
+              render();
+              showToast("已导入模板草稿");
+            }).catch(() => { state.error = "模板 JSON 解析失败，请检查文件格式。"; render(); });
+          });
+        }
+
+        const profileAgent = document.getElementById("profile-agent-select");
+        if (profileAgent) {
+          profileAgent.addEventListener("change", e => {
+            state.drawer.draft.agent = e.target.value;
+            state.drawer.draft.permission = null;
+            state.drawer.draft.model = null;
+            state.drawer.draft.reasoning = null;
+            render();
+          });
+        }
+
+        const profilePerm = document.getElementById("profile-perm-select");
+        if (profilePerm) {
+          profilePerm.addEventListener("change", e => {
+            const choice = (M.PERMISSION_CHOICES[state.drawer.draft.agent] || []).find(c => c.value === e.target.value);
+            if (choice?.expands && !confirm("确认扩大此 Bot 的运行权限？")) {
+              e.target.value = state.drawer.draft.permission || "";
+              return;
+            }
+            state.drawer.draft.permission = e.target.value || null;
+          });
+        }
+
+        const profileForm = document.getElementById("profile-form");
+        if (profileForm) {
+          profileForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const fd = new FormData(profileForm);
+            const d = {
+              ...state.drawer.draft,
+              name: String(fd.get("name") || "").trim(),
+              instructions: String(fd.get("instructions") || "").trim(),
+              routingKeywords: String(fd.get("routingKeywords") || "").split(/[,，、]+/).map(s => s.trim()).filter(Boolean),
+              directory: String(fd.get("directory") || "").trim() || null,
+              agent: fd.get("agent"),
+              permission: fd.get("permission") || null,
+              model: String(fd.get("model") || "").trim() || null,
+              reasoning: String(fd.get("reasoning") || "").trim() || null,
+              skills: fd.getAll("skills"),
+              mcpServers: fd.getAll("mcpServers"),
+            };
+            if (d.id) {
+              const idx = state.data.profiles.findIndex(p => p.id === d.id);
+              if (idx >= 0) state.data.profiles[idx] = d;
+            } else {
+              d.id = "bot-" + Date.now();
+              state.data.profiles.push(d);
+              state.data.conversations[`bot:${d.id}`] = [];
+            }
+            state.drawer = null;
+            chooseScope({ kind: "bot", id: d.id });
+            showToast(`已保存 Bot「${d.name}」`);
+          });
+        }
+
+        const groupForm = document.getElementById("group-form");
+        if (groupForm) {
+          groupForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const fd = new FormData(groupForm);
+            const g = {
+              ...state.drawer.draft,
+              name: String(fd.get("name") || "").trim(),
+              directory: String(fd.get("directory") || "").trim(),
+              lead: String(fd.get("lead") || ""),
+              autoAssign: !!fd.get("autoAssign"),
+              archived: !!fd.get("archived"),
+            };
+            if (g.id) {
+              const idx = state.data.groups.findIndex(x => x.id === g.id);
+              if (idx >= 0) state.data.groups[idx] = g;
+            } else {
+              g.id = "grp-" + Date.now();
+              state.data.groups.push(g);
+              state.data.conversations[`group:${g.id}`] = [];
+            }
+            state.drawer = null;
+            chooseScope({ kind: "group", id: g.id });
+            showToast(`已保存群聊「${g.name}」`);
+          });
+        }
+
+        const memoryForm = document.getElementById("memory-form");
+        if (memoryForm) {
+          memoryForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const fd = new FormData(memoryForm);
+            const key = M.scopeKey(state.scope);
+            const list = state.data.memories[key] || [];
+            const item = {
+              ...state.memoryEditing,
+              id: state.memoryEditing.id || ("mem-" + Date.now()),
+              title: String(fd.get("title") || "").trim(),
+              body: String(fd.get("body") || "").trim(),
+            };
+            const idx = list.findIndex(x => x.id === item.id);
+            if (idx >= 0) list[idx] = item; else list.unshift(item);
+            state.data.memories[key] = list;
+            state.memoryEditing = null;
+            render();
+            showToast("已保存记忆");
+          });
+        }
+
+        const routineKind = document.getElementById("routine-kind-select");
+        if (routineKind) {
+          routineKind.addEventListener("change", e => {
+            const k = e.target.value;
+            state.routineEditing.trigger = k === "daily" ? { kind: "daily", hour: 9, minute: 0 }
+              : k === "once" ? { kind: "once", at: Date.now() + 3600000 }
+              : { kind: "interval", minutes: 60 };
+            render();
+          });
+        }
+
+        const routineForm = document.getElementById("routine-form");
+        if (routineForm) {
+          routineForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const fd = new FormData(routineForm);
+            const key = M.scopeKey(state.scope);
+            const list = state.data.routines[key] || [];
+            const tKind = fd.get("triggerKind");
+            let trigger = { kind: "interval", minutes: Number(fd.get("minutes") || 60) };
+            if (tKind === "daily") {
+              const [h, m] = String(fd.get("dailyTime") || "09:00").split(":").map(Number);
+              trigger = { kind: "daily", hour: h, minute: m };
+            } else if (tKind === "once") {
+              trigger = { kind: "once", at: new Date(String(fd.get("onceAt"))).getTime() || Date.now() + 3600000 };
+            }
+            const item = {
+              ...state.routineEditing,
+              id: state.routineEditing.id || ("rt-" + Date.now()),
+              name: String(fd.get("name") || "").trim(),
+              prompt: String(fd.get("prompt") || "").trim(),
+              trigger,
+              github: !!fd.get("github"),
+              quiet: !!fd.get("quiet"),
+              nextRunAt: Date.now() + 3600000,
+              recent: state.routineEditing.recent || [],
+            };
+            const idx = list.findIndex(x => x.id === item.id);
+            if (idx >= 0) list[idx] = item; else list.unshift(item);
+            state.data.routines[key] = list;
+            state.routineEditing = null;
+            render();
+            showToast("已保存定时任务");
+          });
+        }
+
+        const githubForm = document.getElementById("github-form");
+        if (githubForm) {
+          githubForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const repo = String(new FormData(githubForm).get("repo") || "").trim();
+            const key = M.scopeKey(state.scope);
+            state.data.githubBindings[key] = { repo, result: null };
+            render();
+            showToast(`已绑定仓库 ${repo}`);
+          });
+        }
+
+        const evSelect = document.getElementById("evidence-file-select");
+        if (evSelect) {
+          evSelect.addEventListener("change", e => {
+            state.evidenceFile = e.target.value;
+            const file = state.data.evidenceSample.files.find(f => f.path === state.evidenceFile);
+            state.evidenceSelectedLine = file?.rows?.[1]?.after ?? file?.rows?.[1]?.before ?? null;
+            render();
+          });
+        }
+
+        const settingsAgent = document.getElementById("settings-agent-select");
+        if (settingsAgent) {
+          settingsAgent.addEventListener("change", e => {
+            state.data.settings.defaultAgent = e.target.value;
+            state.data.settings.defaultPermission = null;
+            renderModal();
+            bindEvents();
+          });
+        }
+
+        const settingsForm = document.getElementById("global-settings-form");
+        if (settingsForm) {
+          settingsForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const fd = new FormData(settingsForm);
+            state.data.settings = {
+              defaultAgent: fd.get("defaultAgent"),
+              defaultPermission: fd.get("defaultPermission") || null,
+              autoAssignNewGroups: !!fd.get("autoAssignNewGroups"),
+            };
+            state.modal = null;
+            render();
+            showToast("Bots 全局设置已保存");
+          });
+        }
+
+        const skillForm = document.getElementById("skill-draft-form");
+        if (skillForm) {
+          skillForm.addEventListener("submit", e => {
+            e.preventDefault();
+            if (!state.modal.draft) {
+              state.modal.draft = {
+                name: "bots-token-contrast-check",
+                description: "核对 Bots 界面样式令牌与深浅主题对比度，防止未定义 CSS 变量回退。",
+                body: "# Bots Token Contrast Check\n\n1. 扫描 src/styles/bots.css 中全部 var(--*) 引用。\n2. 核对 src/styles/tokens.css 是否存在对应定义。\n3. 在深色与浅色模式下执行 Playwright 截图验收。",
+              };
+              renderModal();
+              bindEvents();
+            } else {
+              const name = new FormData(skillForm).get("name");
+              state.modal = null;
+              render();
+              showToast(`已保存 Skill「${name}」`);
+            }
+          });
+        }
+
+        // Reassign dropdowns
+        document.querySelectorAll("[data-reassign-run]").forEach(sel => {
+          sel.addEventListener("change", e => {
+            const newBotId = e.target.value;
+            if (!newBotId) return;
+            const runId = sel.getAttribute("data-reassign-run");
+            const targetBot = state.data.profiles.find(p => p.id === newBotId);
+            const msgs = state.data.conversations[M.scopeKey(state.scope)] || [];
+            for (const msg of msgs) {
+              const run = msg.runs.find(r => r.id === runId);
+              if (run && targetBot) {
+                run.botId = targetBot.id;
+                run.botName = targetBot.name;
+                run.error = null;
+                run.cancelled = false;
+                run.round = { id: "rr-" + Date.now(), status: "completed", steps: [{ id: "sr", agent: targetBot.agent, status: "completed", hasChanges: false, text: `已接手改派任务，${targetBot.name}已完成二次差异复核，确认无回归问题。` }] };
+                showToast(`已改派给「${targetBot.name}」`);
+                render();
+                return;
+              }
+            }
+          });
+        });
+
+        // Member checkboxes in composer
+        document.querySelectorAll("[data-toggle-recipient]").forEach(cb => {
+          cb.addEventListener("change", () => {
+            const id = cb.getAttribute("data-toggle-recipient");
+            state.recipients = cb.checked ? [...new Set([...state.recipients, id])] : state.recipients.filter(x => x !== id);
+            render();
+          });
+        });
+
+        // Group form member checkboxes
+        document.querySelectorAll("[data-group-member]").forEach(cb => {
+          cb.addEventListener("change", () => {
+            const id = cb.getAttribute("data-group-member");
+            const g = state.drawer.draft;
+            g.members = cb.checked ? [...new Set([...g.members, id])] : g.members.filter(x => x !== id);
+            if (!g.members.includes(g.lead)) g.lead = g.members[0] || "";
+            render();
+          });
+        });
+      }
+
+      // Global delegated click handler
+      document.addEventListener("click", e => {
+        const target = e.target.closest("[data-action],[data-select-id],[data-list-filter],[data-open-drawer],[data-open-modal],[data-close-modal],[data-jump-attention],[data-quote-msg],[data-decide-run],[data-stop-run],[data-retry-run],[data-save-memory-run],[data-skill-draft-run],[data-handoff-msg],[data-copy-code],[data-open-file],[data-new-blank-bot],[data-new-group],[data-trigger-import],[data-pick-template],[data-pick-avatar],[data-pick-dir],[data-copy-bot],[data-export-bot],[data-add-memory],[data-cancel-memory],[data-edit-memory],[data-delete-memory],[data-view-source],[data-add-routine],[data-cancel-routine],[data-edit-routine],[data-run-routine],[data-toggle-routine],[data-delete-routine],[data-jump-msg],[data-check-github],[data-unbind-github],[data-diff-line],[data-open-evidence-file],[data-quote-diff]");
+        if (!target) return;
+
+        if (target.hasAttribute("data-select-id")) {
+          chooseScope({ kind: target.getAttribute("data-select-kind"), id: target.getAttribute("data-select-id") });
+          return;
+        }
+        if (target.hasAttribute("data-list-filter")) {
+          state.listFilter = target.getAttribute("data-list-filter");
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-jump-attention")) {
+          const [kind, id] = target.getAttribute("data-jump-attention").split(":");
+          chooseScope({ kind, id });
+          state.taskFilter = true;
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-open-drawer")) {
+          const kind = target.getAttribute("data-open-drawer");
+          const { profile, group } = getActiveTargets();
+          if (state.drawer?.kind === kind && !state.drawer.creating && ["memory", "routines", "github", "profile", "group"].includes(kind) && target.closest(".conv-nav")) {
+            state.drawer = null;
+          } else if (kind === "profile") {
+            state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(profile)) };
+          } else if (kind === "group") {
+            state.drawer = { kind: "group", draft: JSON.parse(JSON.stringify(group)) };
+          } else {
+            state.drawer = { kind };
+          }
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-open-modal")) {
+          state.modal = { kind: target.getAttribute("data-open-modal") };
+          renderModal();
+          bindEvents();
+          return;
+        }
+        if (target.hasAttribute("data-close-modal")) {
+          state.modal = null;
+          renderModal();
+          return;
+        }
+        if (target.hasAttribute("data-action")) {
+          const act = target.getAttribute("data-action");
+          if (act === "back") showToast("返回 CrewVela 主工作区");
+          else if (act === "toggle-theme") {
+            const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+            document.documentElement.setAttribute("data-theme", next);
+            render();
+          } else if (act === "toggle-welcome") {
+            state.welcomeMode = !state.welcomeMode;
+            state.drawer = null;
+            render();
+          } else if (act === "toggle-task-filter") {
+            state.taskFilter = !state.taskFilter;
+            render();
+          } else if (act === "close-drawer") {
+            state.drawer = null;
+            render();
+          } else if (act === "clear-quote") {
+            state.replyTo = null;
+            state.reportBack = false;
+            render();
+          } else if (act === "toggle-members") {
+            state.showMembers = !state.showMembers;
+            render();
+          } else if (act === "select-all-members") {
+            const { group } = getActiveTargets();
+            if (group) state.recipients = [...group.members];
+            render();
+          } else if (act === "clear-error") {
+            state.error = "";
+            render();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-quote-msg")) {
+          const msgId = target.getAttribute("data-quote-msg");
+          const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === msgId);
+          if (msg) { state.replyTo = msg; render(); document.getElementById("composer-input")?.focus(); }
+          return;
+        }
+        if (target.hasAttribute("data-handoff-msg")) {
+          const msgId = target.getAttribute("data-handoff-msg");
+          const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === msgId);
+          if (msg) { state.replyTo = msg; state.showMembers = true; state.reportBack = true; render(); }
+          return;
+        }
+        if (target.hasAttribute("data-decide-run")) {
+          const runId = target.getAttribute("data-decide-run");
+          const allow = target.getAttribute("data-allow") === "true";
+          const msgs = state.data.conversations[M.scopeKey(state.scope)] || [];
+          for (const m of msgs) {
+            const run = m.runs.find(r => r.id === runId);
+            if (run) {
+              const step = run.round.steps[0];
+              const isQ = !!step.pendingApproval?.questions?.length;
+              step.pendingApproval = null;
+              if (allow) {
+                run.round.status = "completed";
+                step.status = "completed";
+                step.text = isQ ? "已收到你的决策偏好，我将按该方案继续整理右侧检查器结构并保留全部既有功能。" : "已获授权并完成检查：深色与浅色主题的文字对比度均已满足 WCAG AA（≥ 4.5:1），无越界溢出。";
+                showToast(isQ ? "已提交回答" : "已批准并完成执行");
+              } else {
+                run.round.status = "cancelled";
+                run.cancelled = true;
+                step.status = "cancelled";
+                showToast(isQ ? "已跳过提问" : "已拒绝本次工具调用");
+              }
+              render();
+              return;
+            }
+          }
+        }
+        if (target.hasAttribute("data-stop-run")) {
+          const runId = target.getAttribute("data-stop-run");
+          for (const m of state.data.conversations[M.scopeKey(state.scope)] || []) {
+            const run = m.runs.find(r => r.id === runId);
+            if (run) { run.cancelled = true; run.round.status = "cancelled"; run.round.steps[0].pendingApproval = null; showToast(`已停止「${run.botName}」`); render(); return; }
+          }
+        }
+        if (target.hasAttribute("data-retry-run")) {
+          const runId = target.getAttribute("data-retry-run");
+          for (const m of state.data.conversations[M.scopeKey(state.scope)] || []) {
+            const run = m.runs.find(r => r.id === runId);
+            if (run) {
+              run.cancelled = false;
+              run.error = null;
+              run.round = { id: "retry-" + Date.now(), status: "completed", steps: [{ id: "sretry", agent: "codex", status: "completed", hasChanges: false, text: `${run.botName}重试成功：差异复核已通过，未发现新增回归问题。` }] };
+              showToast(`「${run.botName}」已重试完成`);
+              render();
+              return;
+            }
+          }
+        }
+        if (target.hasAttribute("data-save-memory-run")) {
+          const runId = target.getAttribute("data-save-memory-run");
+          const msgId = target.getAttribute("data-msg-id");
+          const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === msgId);
+          const run = msg?.runs.find(r => r.id === runId);
+          if (run) {
+            state.drawer = { kind: "memory" };
+            state.memoryEditing = {
+              title: run.botName,
+              body: (run.round.steps[0]?.text || "").slice(0, 600),
+              source: { threadId: run.threadId, roundId: run.round.id, stepId: run.round.steps[0].id, preview: run.round.steps[0]?.text || "" },
+            };
+            render();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-skill-draft-run")) {
+          const runId = target.getAttribute("data-skill-draft-run");
+          const msgId = target.getAttribute("data-msg-id");
+          const msg = (state.data.conversations[M.scopeKey(state.scope)] || []).find(m => m.id === msgId);
+          const run = msg?.runs.find(r => r.id === runId);
+          if (run) {
+            state.modal = { kind: "skill", title: run.botName, agent: run.round.steps[0]?.agent || "codex", request: msg.text, reply: run.round.steps[0]?.text || "", draft: null };
+            renderModal();
+            bindEvents();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-copy-code")) {
+          navigator.clipboard?.writeText(target.getAttribute("data-copy-code")).catch(() => {});
+          showToast("代码已复制");
+          return;
+        }
+        if (target.hasAttribute("data-open-file")) {
+          showToast(`在右侧辅助栏打开 ${target.getAttribute("data-open-file")}`);
+          return;
+        }
+        if (target.hasAttribute("data-new-blank-bot")) {
+          state.drawer = {
+            kind: "profile",
+            creating: true,
+            draft: { id: null, name: "", avatar: "bot", instructions: "", directory: M.PROJECTS[0].path, agent: state.data.settings.defaultAgent, permission: state.data.settings.defaultPermission, skills: [], mcpServers: [], routingKeywords: [] },
+          };
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-new-group")) {
+          state.drawer = {
+            kind: "group",
+            creating: true,
+            draft: { id: null, name: "", directory: M.PROJECTS[0].path, members: [state.data.profiles[0]?.id].filter(Boolean), lead: state.data.profiles[0]?.id || "", autoAssign: state.data.settings.autoAssignNewGroups, archived: false },
+          };
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-trigger-import")) {
+          document.getElementById("import-template-input")?.click();
+          return;
+        }
+        if (target.hasAttribute("data-pick-template")) {
+          const tpl = state.data.templates[Number(target.getAttribute("data-pick-template"))];
+          if (tpl) {
+            state.drawer = { kind: "profile", creating: true, draft: { ...JSON.parse(JSON.stringify(tpl)), id: null, directory: M.PROJECTS[0].path, permission: state.data.settings.defaultPermission } };
+            render();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-pick-avatar")) {
+          state.drawer.draft.avatar = target.getAttribute("data-pick-avatar");
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-pick-dir")) {
+          const currentIdx = M.PROJECTS.findIndex(p => p.path === state.drawer.draft.directory);
+          const nextProj = M.PROJECTS[(currentIdx + 1) % M.PROJECTS.length];
+          state.drawer.draft.directory = nextProj.path;
+          render();
+          showToast(`已切换工作目录：${nextProj.name}`);
+          return;
+        }
+        if (target.hasAttribute("data-copy-bot")) {
+          const copy = JSON.parse(JSON.stringify(state.drawer.draft));
+          copy.id = null;
+          copy.name = `${copy.name} 副本`;
+          state.drawer = { kind: "profile", creating: true, draft: copy };
+          render();
+          showToast("已生成副本草稿");
+          return;
+        }
+        if (target.hasAttribute("data-export-bot")) {
+          showToast(`已导出模板 ${state.drawer.draft.name}.bot.json`);
+          return;
+        }
+        if (target.hasAttribute("data-add-memory")) { state.memoryEditing = { title: "", body: "" }; render(); return; }
+        if (target.hasAttribute("data-cancel-memory")) { state.memoryEditing = null; render(); return; }
+        if (target.hasAttribute("data-edit-memory")) {
+          const id = target.getAttribute("data-edit-memory");
+          state.memoryEditing = JSON.parse(JSON.stringify((state.data.memories[M.scopeKey(state.scope)] || []).find(m => m.id === id)));
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-delete-memory")) {
+          const id = target.getAttribute("data-delete-memory");
+          if (confirm("删除这条记忆？")) {
+            const k = M.scopeKey(state.scope);
+            state.data.memories[k] = (state.data.memories[k] || []).filter(m => m.id !== id);
+            render();
+            showToast("记忆已删除");
+          }
+          return;
+        }
+        if (target.hasAttribute("data-view-source")) {
+          const id = target.getAttribute("data-view-source");
+          const mem = (state.data.memories[M.scopeKey(state.scope)] || []).find(m => m.id === id);
+          if (mem?.source) { state.drawer = { kind: "source", source: mem.source }; render(); }
+          return;
+        }
+        if (target.hasAttribute("data-add-routine")) {
+          state.routineEditing = { name: "", prompt: "", trigger: { kind: "interval", minutes: 60 }, enabled: true, github: false, quiet: false };
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-cancel-routine")) { state.routineEditing = null; render(); return; }
+        if (target.hasAttribute("data-edit-routine")) {
+          const id = target.getAttribute("data-edit-routine");
+          state.routineEditing = JSON.parse(JSON.stringify((state.data.routines[M.scopeKey(state.scope)] || []).find(r => r.id === id)));
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-run-routine")) {
+          const id = target.getAttribute("data-run-routine");
+          const rt = (state.data.routines[M.scopeKey(state.scope)] || []).find(r => r.id === id);
+          if (rt) {
+            rt.lastRunAt = Date.now();
+            rt.lastError = null;
+            rt.recent = [{ at: Date.now(), manual: true, messageId: "m-rel-1", error: null }, ...(rt.recent || [])];
+            render();
+            showToast(`已触发试跑「${rt.name}」`);
+          }
+          return;
+        }
+        if (target.hasAttribute("data-toggle-routine")) {
+          const id = target.getAttribute("data-toggle-routine");
+          const rt = (state.data.routines[M.scopeKey(state.scope)] || []).find(r => r.id === id);
+          if (rt) { rt.enabled = !rt.enabled; render(); showToast(rt.enabled ? "已启用定时任务" : "已暂停定时任务"); }
+          return;
+        }
+        if (target.hasAttribute("data-delete-routine")) {
+          const id = target.getAttribute("data-delete-routine");
+          if (confirm("删除这条定时任务？")) {
+            const k = M.scopeKey(state.scope);
+            state.data.routines[k] = (state.data.routines[k] || []).filter(r => r.id !== id);
+            render();
+            showToast("定时任务已删除");
+          }
+          return;
+        }
+        if (target.hasAttribute("data-jump-msg")) {
+          const msgId = target.getAttribute("data-jump-msg");
+          state.drawer = null;
+          state.taskFilter = false;
+          render();
+          requestAnimationFrame(() => {
+            const el = document.getElementById(`bot-message-${msgId}`);
+            if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash-jump"); }
+          });
+          return;
+        }
+        if (target.hasAttribute("data-check-github")) {
+          const k = M.scopeKey(state.scope);
+          if (state.data.githubBindings[k]) {
+            state.data.githubBindings[k].result = {
+              pullRequests: [
+                { number: 218, title: "feat(bots): adopt OpenBot neutral surfaces and avatar clusters" },
+                { number: 214, title: "fix(roundtable): preserve scroll anchor on approval card expansion" },
+              ],
+              workflowRuns: [
+                { id: 901, name: "Desktop CI / Windows & macOS", status: "completed", conclusion: "success" },
+                { id: 902, name: "Playwright UI Regression", status: "completed", conclusion: "success" },
+              ],
+            };
+            render();
+            showToast("已刷新 PR 与 CI 状态");
+          }
+          return;
+        }
+        if (target.hasAttribute("data-unbind-github")) {
+          delete state.data.githubBindings[M.scopeKey(state.scope)];
+          render();
+          showToast("已解除 GitHub 仓库绑定");
+          return;
+        }
+        if (target.hasAttribute("data-diff-line")) {
+          state.evidenceSelectedLine = Number(target.getAttribute("data-diff-line"));
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-open-evidence-file")) {
+          showToast(`跳转到 ${target.getAttribute("data-open-evidence-file")}:${state.evidenceSelectedLine || 1}`);
+          return;
+        }
+        if (target.hasAttribute("data-quote-diff")) {
+          const file = state.data.evidenceSample.files.find(f => f.path === state.evidenceFile);
+          const row = file?.rows.find(r => (r.after ?? r.before) === state.evidenceSelectedLine);
+          if (row) {
+            const snippet = `${file.path}:${state.evidenceSelectedLine}\n> ${row.text}`;
+            state.composerText = state.composerText ? `${state.composerText}\n${snippet}` : snippet;
+            state.drawer = null;
+            render();
+            document.getElementById("composer-input")?.focus();
+            showToast("已引用代码差异到输入框");
+          }
+        }
+      });
+
+      // Expose hook for parent comparison shell (theme / welcome / drawer preview)
+      window.addEventListener("message", ev => {
+        if (!ev.data || typeof ev.data !== "object") return;
+        if (ev.data.type === "set-theme") {
+          document.documentElement.setAttribute("data-theme", ev.data.theme);
+          render();
+        } else if (ev.data.type === "set-demo-mode") {
+          if (ev.data.mode === "welcome") { state.welcomeMode = true; state.drawer = null; }
+          else if (ev.data.mode === "group") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = null; }
+          else if (ev.data.mode === "drawer-profile") { state.welcomeMode = false; state.scope = { kind: "bot", id: "bot-review" }; state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(state.data.profiles[0])) }; }
+          else if (ev.data.mode === "drawer-evidence") { state.welcomeMode = false; state.scope = { kind: "group", id: "grp-release" }; state.drawer = { kind: "evidence" }; }
+          render();
+        }
+      });
+
+      // URL param support (?theme=light&mode=drawer-profile)
+      const params = new URLSearchParams(location.search);
+      if (params.get("theme") === "light") document.documentElement.setAttribute("data-theme", "light");
+      if (params.get("mode") === "welcome") state.welcomeMode = true;
+      if (params.get("mode") === "drawer-routines") state.drawer = { kind: "routines" };
+      if (params.get("mode") === "drawer-evidence") state.drawer = { kind: "evidence" };
+      if (params.get("mode") === "drawer-profile") {
+        state.scope = { kind: "bot", id: "bot-review" };
+        state.drawer = { kind: "profile", draft: JSON.parse(JSON.stringify(state.data.profiles[0])) };
+      }
+
+      render();
+      requestAnimationFrame(() => {
+        const tl = document.getElementById("conv-timeline");
+        if (tl) tl.scrollTop = tl.scrollHeight;
+      });
+    })();
+  </script>
+</body>
+</html>

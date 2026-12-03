@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrewVela Bots 前端优化原型对比（融合版 / A / B）</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #101012; font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", sans-serif; }
+    iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+    /* Floating Bottom Prototype Switcher (high contrast, unmistakably outside the design) */
+    .proto-switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: rgba(14, 14, 18, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(20px) saturate(160%);
+      color: #f4f4f6;
+      font-size: 12.5px;
+      user-select: none;
+    }
+    .proto-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #b4b4be;
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 140ms ease;
+    }
+    .proto-btn:hover { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+    .proto-btn.active { background: #f2f2f5; color: #121215; font-weight: 650; }
+    .proto-btn.icon { width: 30px; padding: 0; }
+    .proto-sep { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.14); margin: 0 2px; }
+    .proto-select {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e6e6ec;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .proto-select option { background: #18181c; color: #ffffff; }
+    .proto-hide-btn {
+      position: fixed;
+      right: 16px;
+      bottom: 18px;
+      z-index: 9999;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(14, 14, 18, 0.85);
+      color: #d8d8e0;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(16px);
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <iframe id="stage" src="./prototype-v3-fusion.html" title="Bots 原型预览"></iframe>
+
+  <div class="proto-switcher" id="switcher" role="toolbar" aria-label="原型版本切换器">
+    <button type="button" class="proto-btn icon" id="prev-btn" title="上一版（←）">←</button>
+    <button type="button" class="proto-btn active" data-variant="F">融合版 · Studio Hub</button>
+    <button type="button" class="proto-btn" data-variant="A">A · 静谧原生桌面</button>
+    <button type="button" class="proto-btn" data-variant="B">B · 流体毛玻璃指挥台</button>
+    <button type="button" class="proto-btn icon" id="next-btn" title="下一版（→）">→</button>
+    <span class="proto-sep"></span>
+    <button type="button" class="proto-btn" id="theme-btn">深色模式</button>
+    <select class="proto-select" id="scene-select" aria-label="快捷预览场景">
+      <option value="group">场景：活跃多 Bot 群聊</option>
+      <option value="drawer-profile">场景：Bot 详情配置</option>
+      <option value="drawer-evidence">场景：改动与回执 Diff</option>
+      <option value="drawer-routines">场景：定时任务管理</option>
+      <option value="welcome">场景：首次欢迎空态</option>
+    </select>
+    <span class="proto-sep"></span>
+    <button type="button" class="proto-btn icon" id="collapse-btn" title="暂时收起浮动切换条">×</button>
+  </div>
+  <button type="button" class="proto-hide-btn" id="expand-btn">切换原型版本</button>
+
+  <script>
+    (function () {
+      const VARIANTS = {
+        F: "./prototype-v3-fusion.html",
+        A: "./prototype-v1-native-studio.html",
+        B: "./prototype-v2-glass-command.html",
+      };
+      const ORDER = ["F", "A", "B"];
+      const params = new URLSearchParams(location.search);
+      const qv = (params.get("variant") || "F").toUpperCase();
+      let current = VARIANTS[qv] ? qv : "F";
+      let theme = params.get("theme") === "light" ? "light" : "dark";
+      let scene = params.get("mode") || "group";
+
+      const stage = document.getElementById("stage");
+      const themeBtn = document.getElementById("theme-btn");
+      const sceneSelect = document.getElementById("scene-select");
+      const switcher = document.getElementById("switcher");
+      const expandBtn = document.getElementById("expand-btn");
+
+      function updateUrl() {
+        const u = new URL(location.href);
+        u.searchParams.set("variant", current);
+        u.searchParams.set("theme", theme);
+        history.replaceState(null, "", u.toString());
+      }
+
+      function loadVariant() {
+        const src = `${VARIANTS[current]}?theme=${theme}&mode=${encodeURIComponent(scene)}`;
+        stage.src = src;
+        document.querySelectorAll("[data-variant]").forEach(btn => {
+          btn.classList.toggle("active", btn.getAttribute("data-variant") === current);
+        });
+        themeBtn.textContent = theme === "dark" ? "深色模式" : "浅色模式";
+        sceneSelect.value = scene;
+        updateUrl();
+      }
+
+      document.querySelectorAll("[data-variant]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          current = btn.getAttribute("data-variant");
+          loadVariant();
+        });
+      });
+
+      function step(delta) {
+        const idx = ORDER.indexOf(current);
+        current = ORDER[(idx + delta + ORDER.length) % ORDER.length];
+        loadVariant();
+      }
+      document.getElementById("prev-btn").addEventListener("click", () => step(-1));
+      document.getElementById("next-btn").addEventListener("click", () => step(1));
+
+      themeBtn.addEventListener("click", () => {
+        theme = theme === "dark" ? "light" : "dark";
+        themeBtn.textContent = theme === "dark" ? "深色模式" : "浅色模式";
+        stage.contentWindow?.postMessage({ type: "set-theme", theme }, "*");
+        updateUrl();
+      });
+
+      sceneSelect.addEventListener("change", () => {
+        scene = sceneSelect.value;
+        stage.contentWindow?.postMessage({ type: "set-demo-mode", mode: scene }, "*");
+      });
+
+      document.getElementById("collapse-btn").addEventListener("click", () => {
+        switcher.style.display = "none";
+        expandBtn.style.display = "inline-flex";
+      });
+      expandBtn.addEventListener("click", () => {
+        switcher.style.display = "flex";
+        expandBtn.style.display = "none";
+      });
+
+      window.addEventListener("keydown", e => {
+        if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+        if (e.key === "ArrowLeft") step(-1);
+        if (e.key === "ArrowRight") step(1);
+      });
+
+      loadVariant();
+    })();
+  </script>
+</body>
+</html>
