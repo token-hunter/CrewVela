@@ -229,16 +229,18 @@
   .mcp-service-toggle { gap: 4px; }
 }
 
-/* ---------------- 标题区模式切换器 ---------------- */
-.mcp-heading-title {
+/* ---------------- 标题栏右侧操作与模式切换器 ---------------- */
+.mcp-heading-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
+  margin-inline-start: auto;
 }
-.mcp-heading-title .cv-style-popover {
-  right: auto;
-  left: 0;
+.mcp-heading-right .mcp-heading-actions {
+  margin-inline-start: 0;
 }
 
 /* ---------------- 创意模式通用部件 ---------------- */

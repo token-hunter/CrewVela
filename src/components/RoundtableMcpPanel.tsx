@@ -277,8 +277,8 @@ export function RoundtableMcpPanel({
       : "mcp-page";
   return <section className={pageClass} aria-labelledby="settings-title">
     <div className="dialog-heading settings-heading mcp-heading">
-      <div className="mcp-heading-title">
-        <h2 id="settings-title">MCP</h2>
+      <div><h2 id="settings-title">MCP</h2></div>
+      <div className="mcp-heading-right">
         {onViewStyleChange && (
           <SettingsStyleMenu
             label={t("MCP 页面模式")}
@@ -292,20 +292,20 @@ export function RoundtableMcpPanel({
             onOpenAppearanceSettings={onOpenAppearanceSettings}
           />
         )}
-      </div>
-      <div className="mcp-heading-actions">
-        <label className="mcp-search">
-          <MagnifyingGlassIcon size={16} aria-hidden="true" />
-          <input type="search" aria-label={t("搜索 MCP 服务")} placeholder={t("搜索 MCP 服务")} value={query}
-            onChange={event => setQuery(event.target.value)} />
-        </label>
-        <button type="button" className="btn secondary mcp-add" disabled={!!busy || modalOpen || rows == null}
-          onClick={() => { setError(""); setImported(0); setImportOpen(true); }}>
-          <DownloadSimpleIcon size={16} aria-hidden="true" />{t("导入")}
-        </button>
-        <button type="button" className="btn primary mcp-add" onClick={() => openEditor()} disabled={!!busy || modalOpen || rows == null}>
-          <PlusIcon size={18} aria-hidden="true" />{t("添加服务")}
-        </button>
+        <div className="mcp-heading-actions">
+          <label className="mcp-search">
+            <MagnifyingGlassIcon size={16} aria-hidden="true" />
+            <input type="search" aria-label={t("搜索 MCP 服务")} placeholder={t("搜索 MCP 服务")} value={query}
+              onChange={event => setQuery(event.target.value)} />
+          </label>
+          <button type="button" className="btn secondary mcp-add" disabled={!!busy || modalOpen || rows == null}
+            onClick={() => { setError(""); setImported(0); setImportOpen(true); }}>
+            <DownloadSimpleIcon size={16} aria-hidden="true" />{t("导入")}
+          </button>
+          <button type="button" className="btn primary mcp-add" onClick={() => openEditor()} disabled={!!busy || modalOpen || rows == null}>
+            <PlusIcon size={18} aria-hidden="true" />{t("添加服务")}
+          </button>
+        </div>
       </div>
     </div>
     {error && <p className="error-text" role="alert">{t(error)}</p>}
