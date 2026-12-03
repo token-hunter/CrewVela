@@ -42,7 +42,7 @@ You may already use different agents for different jobs: building a feature, fin
 | Implement and review with different agents | Open standalone sessions and exchange changes and findings |
 | Try another approach when an agent gets stuck | Switch the primary agent in the same conversation, or branch a reply into a new chat |
 | Compare several approaches | Select multiple agents and use read-only parallel replies for independent analysis |
-| Give a task its own context | Open a side chat or start a manual subtask |
+| Follow up on specific text | Select text in the conversation and open a side chat in the sidebar |
 | Continue in a later session | Resume the conversation or add a project handoff brief to your draft |
 
 ## How multiple agents work together
@@ -63,7 +63,7 @@ For message flow and agent integration details, see the [technical architecture 
 | --- | --- |
 | **Multi-agent chat** | Switch the primary agent in one conversation, choose sequential or read-only parallel replies, and set permissions per agent |
 | **Cross-agent messaging and handoff** | Exchange messages between supported CLI sessions, preview a handoff, and bring the resulting progress back to the original session |
-| **Branches, side chats, and subtasks** | Branch from a reply or keep follow-up questions and separate tasks in the sidebar |
+| **Chat branches and side chats** | Start a new chat from a reply or take a follow-up question to the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
 | **Per-turn changes and verification** | Open a reply to review recorded file diffs, command and test results, and jump to the relevant file and line |
 | **Multi-agent skill management** | Create editable skill drafts from chat or import existing skills, then deploy them in batches to selected agents at global or project scope |
