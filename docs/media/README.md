@@ -13,7 +13,7 @@
 
 通用图形来源与其他素材核对范围见 [素材记录](../asset-provenance.md)。
 
-- 产品宣传片更新于 2026-11-25，公开仓库于 2026-11-26 重新上传。中英文 README 使用同一份 [GitHub 原生视频附件](https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f)，60 秒、1920×1080、30 fps，H.264/AAC。播放版为 9,695,624 字节，保留完整时长和音轨。附件 SHA-256 为 `ebc8340cffee14f596c8fe1c8d77db59fae980e86d08ef9da5f1836355393167`。
+- 产品宣传片更新于 2026-11-25，公开仓库于 2026-11-26 重新上传。中英文 README 使用同一份 [GitHub 原生视频附件](https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f)，60 秒、1920×1080、30 fps，H.264/AAC。2026-12-03 恢复 README 播放器，另提供相同字节的公开播放版 `crewvela-promo.mp4`。播放版为 9,695,624 字节，保留完整时长和音轨。SHA-256 为 `ebc8340cffee14f596c8fe1c8d77db59fae980e86d08ef9da5f1836355393167`。
 
 - `collaboration-workflow.zh.svg` / `collaboration-workflow.en.svg`：将 README 原有 Mermaid 的四个节点及实现、审查、反馈、接手连线改为静态 SVG；用于去掉 GitHub 自动附带的图表缩放、移动、重置与复制工具，属于工作方式示意。
 

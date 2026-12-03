@@ -1,27 +1,89 @@
+![CrewVela multi-agent collaboration banner](docs/media/crewvela-collaboration-banner.en.png)
+
 <div align="center">
 
 # CrewVela
 
-### A desktop workspace for local coding sessions
+### Multiple agents. One workspace.
 
-[![Version 0.1.3 Beta](https://img.shields.io/badge/version-0.1.3--beta-8B6CEF?style=flat-square)](CHANGELOG.md)
+Let Claude Code implement, Codex review, and another agent pick up the next step.
+
+[![Version 0.1.14 Beta](https://img.shields.io/badge/version-0.1.14--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.14-beta.20261203)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT license](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
 
 [![Download Windows Beta](https://img.shields.io/badge/download-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.en.md)
 
-[Get started](#get-started) · [User guide](docs/user-guide.md) · [中文](README.md)
+[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](#how-multiple-agents-work-together) · [User guide](docs/user-guide.md) · [简体中文](README.md)
 
 </div>
 
-CrewVela is a desktop workspace for local CLI terminals and Roundtable conversations, built with Tauri 2, React and Rust. Open a project directory, choose an installed runtime and resume a session alongside its files, terminal and Git changes. Each session uses its runtime’s own account and permissions.
+CrewVela is a desktop workspace built with **Tauri 2, React, and Rust**. It brings multi-agent chat, standalone terminals, project tools, and work handoffs into one window. Each agent keeps its own local installation, accounts, and permissions.
 
-This branch opens on Roundtable. Draft a task, choose a directory and a primary agent, and continue the same conversation with Claude Code, Codex or Google Antigravity. Select or mention the agents you want to reply. Each turn links to its saved changes when available. The left rail also opens standalone CLI sessions and terminals. Published installers correspond to their tagged source.
+> **The latest Windows x64 build is v0.1.14-beta.20261203.** See [Download and install](docs/downloads.en.md) for links, checksums, and setup.
+>
+> **Windows x64 supports one-click in-app updates.** If you're using an older build, run the latest installer once to upgrade. For future releases, click **Update** in the bottom-right notice.
+
+## See CrewVela in one minute
+
+Play the film below to see multiple coding agents working in one workspace.
+
+https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
+
+One minute. The film shows an earlier version of the collaboration workflow. [Play or download the MP4](https://raw.githubusercontent.com/token-hunter/CrewVela/main/docs/media/crewvela-promo.mp4)
+
+## Give your agents a shared workspace
+
+You may already use different agents for different jobs: building a feature, finding edge cases, or exploring another approach. CrewVela provides a place to organize those roles, pass messages, and hand work over.
+
+| Your workflow | How to organize it |
+| --- | --- |
+| Implement and review with different agents | Open standalone sessions and exchange changes and findings |
+| Try another approach when an agent gets stuck | Switch the primary agent in the same conversation, or branch a reply into a new chat |
+| Compare several approaches | Select multiple agents and use read-only parallel replies for independent analysis |
+| Give a task its own context | Open a side chat or start a manual subtask |
+| Continue in a later session | Resume the conversation or add a project handoff brief to your draft |
+
+## How multiple agents work together
+
+One possible division of work; you choose the roles:
+
+![From one request to a collaboration](docs/media/collaboration-workflow.en.svg)
+
+**Implement → review → send findings back → hand off.** Keep work in each agent's own session, use explicit recipients, and preview the handoff material before switching.
+
+Messaging between standalone sessions requires supported agents with the communication tools loaded. Check the receiving session for delivery. See the [user guide (Chinese)](docs/user-guide.md) for the current entry points.
+
+For message flow and agent integration details, see the [technical architecture (Chinese)](docs/architecture.md).
+
+## What is in the workspace
+
+| Capability | Purpose |
+| --- | --- |
+| **Multi-agent chat** | Switch agents in one conversation, or select multiple agents to reply sequentially or in parallel |
+| **Standalone terminals and messaging** | Keep each CLI's own interface and pass messages between supported sessions |
+| **Branches, side chats, and subtasks** | Branch from a reply or keep follow-up questions and separate tasks in the sidebar |
+| **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
+| **Project tools** | Work with files, terminals, the browser, Git changes, and optional Git worktrees |
+| **MCP and voice input** | Search, import, and assign MCP servers, or download a model for offline dictation |
 
 ## Bring the agents you already use
 
-Standalone terminals support Claude Code, Codex, Antigravity CLI, ZCode CLI, Kimi Code, OpenCode and Pi. Roundtable supports Claude Code, Codex and Antigravity. Open **Select Agent → Manage Agents** to enable, reorder or configure your CLIs and manage their installations. [CLI installation and version management (Chinese)](docs/runtime-installation.md)
+CrewVela connects to eight agent families. Availability depends on the installed CLI, adapter, account, and model configuration.
+
+| Agent | Standalone terminal | Chat |
+| --- | --- | --- |
+| Claude Code | Supported | Supported |
+| Codex | Supported | Supported |
+| Google Antigravity | Supported | Supported |
+| ZCode | ZCode CLI | — |
+| Kimi | Kimi Code CLI | — |
+| DeepSeek Harness | — | Supported |
+| OpenCode | Supported | Supported |
+| Pi | Supported | Supported |
+
+CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Select Agent → Manage Agents** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
 
 ## Get started
 
@@ -30,6 +92,7 @@ Standalone terminals support Claude Code, Codex, Antigravity CLI, ZCode CLI, Kim
 | Goal | Start here |
 | --- | --- |
 | Download the desktop app | [Download and install](docs/downloads.en.md) |
+| Ask two agents to reply | [Quick steps](#ask-two-agents-to-reply-in-three-steps) |
 | Configure sessions, models, and tools | [User guide (Chinese)](docs/user-guide.md) |
 | Build and validate on Mac | [Mac handoff guide](MACOS-CODEX-HANDOFF.md) |
 | Contribute | [Contributing guide](CONTRIBUTING.md) |
@@ -72,6 +135,12 @@ This uses an ad-hoc test signature, without Developer ID signing or notarization
 
 </details>
 
+### Ask two agents to reply in three steps
+
+1. Open a chat and choose a project directory and primary agent.
+2. Open **+** in the composer and choose two agents under **Reply members**.
+3. Send your question. Replies run sequentially by default. For independent analysis, choose read-only parallel replies.
+
 ## Platform and release status
 
 | Platform | Current validation |
@@ -84,18 +153,20 @@ Source commits and SHA-256 files for each installer are listed on the [download 
 
 ## Common questions
 
-**When should I use a terminal or Roundtable?** Open a standalone terminal to interact directly with a CLI. Use Roundtable to switch CLIs or collaborate within one conversation.
+**When should I use a terminal or chat?** Open a standalone terminal to interact directly with a CLI. Use chat to switch agents or ask several agents to reply in one conversation.
 
+**Does switching agents keep the original history?** The conversation keeps the messages you can see. The new agent receives a limited amount of relevant history. You can also prepare a project handoff brief.
 
 **Where do model requests run?** They go to the model service configured for that agent. A local desktop workspace does not imply offline inference.
 
-**Where are credentials stored?** External CLIs manage their own login state. Keep credentials and private information out of public issues, screenshots and logs.
+**Where are credentials and memory stored?** External agents manage their own login state, and project memory stays on this device. Keep credentials and private information out of public issues, screenshots, and logs.
 
 ## Help shape the workflow
 
 | Your contribution | How it helps |
 | --- | --- |
 | **Star the project** | Bookmark it for future updates and help other developers discover it |
+| **Describe a collaboration scenario** | Show which agents you want to work together and how |
 | **Report a reproducible issue** | Identify a concrete CLI, platform, or model compatibility problem |
 | **Contribute code or docs** | Improve integrations, guides, accessibility, and platform experience |
 

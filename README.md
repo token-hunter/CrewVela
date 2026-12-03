@@ -1,31 +1,89 @@
+![CrewVela 多 Agent 协作海报](docs/media/crewvela-collaboration-banner.png)
+
 <div align="center">
 
 # CrewVela
 
-### 本地多 Agent 聊天
+### 多个 Agent，一个工作台。
 
-[![版本 0.1.3 Beta](https://img.shields.io/badge/version-0.1.3--beta-8B6CEF?style=flat-square)](CHANGELOG.md)
+让 Claude Code 写代码，让 Codex 做审查，让其他 Agent 接着干。
+
+[![版本 0.1.14 Beta](https://img.shields.io/badge/version-0.1.14--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.14-beta.20261203)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React 与 TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT 许可](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
 
 [![下载 Windows Beta](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.md)
 
-[开始使用](#开始使用) · [使用手册](docs/user-guide.md) · [English](README.en.md)
+[宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](#多个-agent如何一起完成工作) · [使用手册](docs/user-guide.md) · [English](README.en.md)
 
 </div>
 
-CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本机 CLI，就能在同一窗口继续聊天或独立终端会话，查看文件与 Git 改动。每个会话沿用对应工具自己的账号和权限。
+CrewVela 是一个基于 **Tauri 2 + React + Rust** 的桌面多 Agent 工作台，把多 Agent 聊天、独立终端、项目工具和工作交接放进同一个窗口。沿用各 Agent 的本机安装、账号与权限机制，让你围绕任务组织工具。
 
-本分支默认打开聊天。先写任务、选目录和主 Agent，即可在同一段历史里切换 Claude Code、Codex 与 Google Antigravity。勾选成员或用 `@` 点名，即可让多位 Agent 分别回复。点某轮回复的「查看本轮改动」查看已保存的代码差异。左侧「独立会话与终端」保留原生工具入口。[聊天操作说明](docs/user-guide.md#聊天)
+> **Windows x64 最新版为 v0.1.14-beta.20261203。** 下载链接、校验文件和安装步骤见[下载与安装](docs/downloads.md)。
+>
+> **Windows x64 已支持应用内一键更新。** 旧版用户手动覆盖安装一次最新版后，后续可直接在右下角的更新提醒中点击「更新」。
 
-下载页的已发布安装包对应各自的发布标签。
+## 一分钟看 CrewVela
+
+点击下方播放器，看看多个 Agent 如何在一个工作台里协作。
+
+https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
+
+时长 1 分钟，展示早期版本的协作流程。[直接播放或下载 MP4](https://raw.githubusercontent.com/token-hunter/CrewVela/main/docs/media/crewvela-promo.mp4)
+
+## 让你的 Agent 成为一支队伍
+
+你可能已经在用好几个编程 Agent：一个擅长搭功能，一个适合挑问题，另一个更顺手处理某类任务。CrewVela 把它们放进同一个工作空间，让分工、沟通和交接都有对应的入口。
+
+| 你想怎么干 | 在 CrewVela 里怎么组织 |
+| --- | --- |
+| 一个实现，一个 Review | 打开不同 Agent 的独立会话，交换改动与审查结果 |
+| 当前 Agent 卡住了，换个思路 | 在原聊天切换主 Agent，或从选定回复分支到新聊天 |
+| 同时比较几个方案 | 选中多位成员，切到只读并行问答，让他们独立分析 |
+| 给任务单独留一个上下文 | 从主聊天打开侧聊，或新建手动子任务 |
+| 下次打开还能接着做 | 恢复会话，或用「接手项目」将可核对的简报带入草稿 |
+
+## 多个 Agent，如何一起完成工作
+
+下面是一种分工方式，具体角色由你决定：
+
+![从需求到协作的工作流程](docs/media/collaboration-workflow.zh.svg)
+
+**实现 → 审查 → 回传修复 → 交接继续。** 在各自会话中保留工作上下文，通过明确的目标传递消息；需要换人时，先看交接资料，再决定是否交接。
+
+独立会话通信需要受支持且已加载通信工具的 Agent。请到目标会话核对消息是否送达。当前操作见[使用手册](docs/user-guide.md)。
+
+想了解消息如何流转、不同 Agent 如何接入？[查看技术架构](docs/architecture.md)。
+
+## 工作台里有什么
+
+| 能力 | 用来做什么 |
+| --- | --- |
+| **多 Agent 聊天** | 在原聊天切换主 Agent，或指定多位 Agent 按顺序回复、并行问答 |
+| **独立终端与会话通信** | 保留各 CLI 的交互方式，在受支持的独立会话之间传递消息 |
+| **分支、侧聊与子任务** | 从一条回复分支到新聊天，也可在侧栏继续追问或处理独立任务 |
+| **工作交接与项目记忆** | 回看简报条目来源，将项目约定、验证记录和下一步带入草稿 |
+| **工作工具** | 查看文件、终端、浏览器和 Git 改动，按需使用 Git worktree |
+| **MCP 与语音输入** | 搜索、导入和分配 MCP 服务，按需下载离线语音识别模型 |
 
 ## 接入你已经在用的 Agent
 
-可在独立终端启动 Claude Code、Codex、Antigravity CLI、ZCode CLI、Kimi Code、OpenCode 和 Pi。聊天支持其中的 Claude Code、Codex 和 Antigravity。每个 CLI 沿用本机账号、订阅和模型配置。
+当前提供 8 个 Agent 系列的接入。实际可用性取决于 CLI、适配器、账号与模型配置。
 
-打开「选择 Agent → 管理 Agent」可管理七种 CLI 的启用状态、默认启动模式、排序、安装和版本。[CLI 安装与版本管理](docs/runtime-installation.md)
+| Agent | 独立终端 | 聊天 |
+| --- | --- | --- |
+| Claude Code | 支持 | 支持 |
+| Codex | 支持 | 支持 |
+| Google Antigravity | 支持 | 支持 |
+| ZCode | ZCode CLI | — |
+| Kimi | Kimi Code CLI | — |
+| DeepSeek Harness | — | 支持 |
+| OpenCode | 支持 | 支持 |
+| Pi | 支持 | 支持 |
+
+CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「选择 Agent → 管理 Agent」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
 
 ## 开始使用
 
@@ -34,6 +92,7 @@ CrewVela 使用 **Tauri 2、React 和 Rust** 构建。选择项目目录和本�
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 下载桌面应用 | [安装说明与附件状态](docs/downloads.md) |
+| 体验两个 Agent 一起回复 | [快速步骤](#三步让两个-agent-一起回复) |
 | 查配置、会话与工具的用法 | [完整使用手册](docs/user-guide.md) |
 | 在 Mac 上构建与验收 | [Mac 指南](MACOS-CODEX-HANDOFF.md) |
 | 参与开发 | [贡献指南](CONTRIBUTING.md) |
@@ -76,6 +135,12 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 </details>
 
+### 三步让两个 Agent 一起回复
+
+1. 打开聊天，选择项目目录和主 Agent。
+2. 点击输入框左下角的「＋」，在「回复成员」里勾选两位 Agent。
+3. 发送问题。默认按顺序回复，也可以在「回复方式」中选择只读并行问答。
+
 ## 当前平台与发布状态
 
 | 平台 | 当前验证范围 |
@@ -88,18 +153,20 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 ## 常见问题
 
-**何时用独立终端，何时用聊天？** 想直接操作某款 CLI 时打开独立终端。想在同一条对话里切换 CLI 或请多位 Agent 回复时打开聊天工作区。
+**何时用独立终端，何时用聊天？** 想直接操作某款 CLI 时打开独立终端。想在同一条对话里切换 Agent 或请多位 Agent 回复时打开聊天工作区。
 
+**换 Agent 后，原来的聊天记录还在吗？** 原对话保留已显示的消息。新 Agent 会收到有长度限制的相关历史，也可以通过「接手项目」为它准备简报。
 
 **模型请求在哪里运行？** 请求发送到你为对应 Agent 配置的模型服务。CrewVela 是本机桌面工作台，不代表模型离线推理。
 
-**凭据保存在哪里？** 外部 CLI 管理各自的登录状态。请勿在 Issue、截图或日志中上传凭据与私人数据。
+**凭据和记忆保存在哪里？** 外部 Agent 管理各自的登录状态，项目记忆保存在本机。请勿在 Issue、截图或日志中上传凭据与私人数据。
 
 ## 接下来，一起把工作流打磨好
 
 | 你的参与 | 对项目的帮助 |
 | --- | --- |
 | **点个 Star** | 收藏项目，方便回来跟进更新，也帮助更多人发现它 |
+| **描述一个协作场景** | 告诉我们你希望哪几个 Agent 怎样配合 |
 | **提交可复现的问题** | 帮助定位具体 CLI、平台或模型组合的兼容问题 |
 | **贡献代码或文档** | 改善接入、教程、无障碍和平台体验 |
 
