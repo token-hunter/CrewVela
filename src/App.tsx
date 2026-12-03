@@ -2333,11 +2333,13 @@ export default function App() {
               <div className="terminal-wrap">
                 {botsActive && <BotsWorkspace
                   key={`${workspace.activeTabId}:${currentBotsTarget?.serial ?? 0}`}
+                  active={!settingsOpen}
                   initialTarget={currentBotsTarget?.target}
                   projects={activeProjects}
                   initialDirectory={currentBotsTarget?.directory ?? roundtableDirectory?.path ?? workspaceProject?.path}
                   onBack={() => setSurface(previousBotsSurface.current)}
                   onSettings={() => openSettingsSection("bots")}
+                  onOpenVoiceSettings={openVoiceSettings}
                   onOpenFile={openRoundtableFile}
                 />}
                 {handoff && <TerminalHandoffDialog key={handoff.session.id} session={handoff.session} onClose={()=>setHandoff(undefined)} onRecords={setTransfers}
