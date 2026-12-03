@@ -324,7 +324,7 @@ fn run_command(
     let mut client = before_native_turn(Rpc::spawn(command, cwd, true))?;
     let result = (|| {
         let (id, session) = before_native_turn((|| {
-            let mcp = if live.parallel_read_only { McpSnapshot::default() } else { McpSnapshot::load(McpAgent::DeepSeekHarness) };
+            let mcp = if live.parallel_read_only { McpSnapshot::default() } else { McpSnapshot::scoped(McpAgent::DeepSeekHarness, live.bot_mcp.as_deref()) };
             let (id, mut session) = open(&mut client, cwd, prior, cancelled, &mcp)?;
             refresh_catalog(&mut client, &mut session, &id, cancelled)?;
             let selected = Selection {

@@ -561,8 +561,7 @@ body {
   overflow-y: auto;
 }
 
-.ews-row,
-.ews-option {
+.ews-row {
   position: relative;
   display: flex;
   align-items: center;
@@ -580,15 +579,10 @@ body {
   cursor: pointer;
 }
 
-.ews-row:hover,
-.ews-option:hover {
+.ews-row:hover {
   background: var(--bg-hover);
 }
 
-.ews-option:focus-visible {
-  outline: none;
-  background: var(--bg-hover);
-}
 
 .ews-row input {
   position: absolute;
@@ -605,7 +599,6 @@ body {
 }
 
 .ews-row > svg,
-.ews-option > svg,
 .ews-pill > svg {
   flex: none;
   color: var(--text-dim);
@@ -623,8 +616,7 @@ body {
   white-space: nowrap;
 }
 
-.ews-row.is-other,
-.ews-option.is-footer {
+.ews-row.is-other {
   color: var(--text-dim);
 }
 
@@ -634,7 +626,7 @@ body {
   background: var(--ews-line);
 }
 
-/* 底部灰色整行按钮，对应参考图的「选择环境 ▾」 */
+/* 启动按钮 */
 .ews-pill {
   display: flex;
   align-items: center;
@@ -652,103 +644,9 @@ body {
   cursor: pointer;
 }
 
-.ews-pill:hover,
-.ews-pill[aria-expanded="true"] {
+.ews-pill:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 12%, var(--bg-popover));
 }
-
-.ews-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  left: 0;
-  z-index: 2;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-popover);
-  box-shadow: var(--shadow-md);
-}
-
-.ews-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  margin: -2px 0 4px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--ews-line);
-  color: var(--text-faint);
-}
-
-.ews-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13.5px;
-}
-
-.ews-search input::placeholder {
-  color: var(--text-faint);
-}
-
-/* 搜索框是下拉的入口：焦点不画内嵌的框，改为整行下边线加深加粗（键盘焦点仍然可见）。
-   打开下拉就会聚焦这里，所以用中性色，强调色只留给品牌和发送。 */
-.ews-search input:focus-visible {
-  outline: none;
-}
-
-.ews-search:has(input:focus-visible) {
-  --ews-search-focus: color-mix(in srgb, var(--text) 35%, transparent);
-  border-bottom-color: var(--ews-search-focus);
-  box-shadow: inset 0 -1px 0 var(--ews-search-focus);
-}
-
-/* position: relative 让选项的 offsetTop 以列表为基准，用来计算截断位置 */
-.ews-popover-list {
-  position: relative;
-  overflow-y: auto;
-}
-
-.ews-group + .ews-group {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ews-line);
-}
-
-.ews-group-label {
-  margin: 6px 10px 4px;
-  color: var(--text-faint);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.ews-popover-empty {
-  padding: 12px 10px;
-  color: var(--text-faint);
-  font-size: 13px;
-}
-
-.ews-logo {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  object-fit: contain;
-}
-
-:root:not([data-theme="light"]) .ews-logo:is(
-  [data-runtime="pi"],
-  [data-runtime="opencode"]
-) {
-  filter: invert(1);
-}
-
-/* 全局透明：卡片和原生输入框一样处理；下拉保持不透明，保证可读 */
 
 :root[data-global-transparent="true"] .ews-card {
   border-color: color-mix(in srgb, var(--border-strong) 78%, transparent) !important;

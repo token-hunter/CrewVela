@@ -42,7 +42,7 @@ function harness() {
       throw new Error(`Unexpected import: ${id}`);
     },
   });
-  return { render: (props) => { hookIndex = 0; return exports.RuntimeManagementDialog({ onClose() {}, ...props }); }, toggles };
+  return { render: (props) => { hookIndex = 0; return exports.RuntimeManagementPanel(props); }, toggles };
 }
 function nodes(root) {
   if (Array.isArray(root)) return root.flatMap(nodes);
@@ -82,7 +82,7 @@ test("管理 Runtime 排序持久化，禁用的 CLI 可移动，旧聊天项被
   assert.deepEqual(h.toggles, [], "Reordering must not toggle availability");
 });
 
-test("排序保存错误在管理弹窗内展示，按钮不嵌套在开关标签中", () => {
+test("排序保存错误在 Runtime页内展示，按钮不嵌套在开关标签中", () => {
   const h = harness();
   const orderError = "保存 Runtime 排序失败：存储不可写";
   const tree = h.render({ order: ["claude_code", "codex"], onReorder() {}, orderError });

@@ -18,7 +18,7 @@ test("活动栏注册浏览器标签", () => {
 
 test("App 保活挂载浏览器面板并传递 active", () => {
   assert.match(app, /\[\.\.\.mountedRightSidebarTabs\]\.filter\(tab => sidebarTabKind\(tab\) === "browser"\)\.map/);
-  assert.match(app, /WorkspaceToolPanel tool="browser"[^>]*browserId=\{tab === "browser" \? undefined : tab\.slice\(8\)\}\s*active=\{activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen\}/);
+  assert.match(app, /WorkspaceToolPanel tool="browser"[^>]*browserId=\{tab === "browser" \? undefined : tab\.slice\(8\)\}\s*active=\{!botsActive && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen\}/);
 });
 
 test("浏览器旧宽度迁移到共享宽度，新浏览器实例复用共享值", () => {

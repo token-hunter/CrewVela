@@ -415,7 +415,7 @@ pub fn cron_next_runs(expr: &str, after_ms: u64, count: usize) -> Result<Vec<u64
 }
 
 /// 触发前的首次调度（创建/重新启用时调用）。事件型无时间调度，返回 None。
-fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
+pub(crate) fn schedule_initial(trigger: &AutomationTrigger, now: u64) -> Option<u64> {
     match trigger {
         AutomationTrigger::Once { at } => Some(*at),
         AutomationTrigger::Interval { minutes } | AutomationTrigger::OnFileChange { minutes, .. } => Some(now + u64::from(*minutes) * 60_000),

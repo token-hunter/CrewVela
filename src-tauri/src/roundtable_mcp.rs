@@ -229,6 +229,14 @@ impl Snapshot {
         Self { entries }
     }
 
+    pub(crate) fn scoped(agent: Agent, allowed: Option<&[Uuid]>) -> Self {
+        let mut snapshot = Self::load(agent);
+        if let Some(allowed) = allowed {
+            snapshot.entries.retain(|entry| allowed.contains(&entry.id));
+        }
+        snapshot
+    }
+
     pub(crate) fn active(&self) -> bool { !self.entries.is_empty() }
 
     pub(crate) fn configurations(&self, agent: Agent) -> serde_json::Map<String, Value> {

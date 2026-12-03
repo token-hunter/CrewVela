@@ -18,6 +18,7 @@ export interface SkillDraftSource extends RoundtableMessageLocation {
 
 interface Props {
   source: SkillDraftSource;
+  examples?: Pick<SkillDraftSource, "request" | "reply">[];
   availability: Partial<Record<RoundtableAgent, RoundtableAgentStatus>>;
   generate: NonNullable<RoundtableClient["generateSkillDraft"]>;
   save: NonNullable<RoundtableClient["saveSkillDraft"]>;
@@ -25,7 +26,7 @@ interface Props {
   onSaved: () => void;
 }
 
-export function RoundtableSkillDraftDialog({ source, availability, generate, save, onClose, onSaved }: Props) {
+export function RoundtableSkillDraftDialog({ source, examples, availability, generate, save, onClose, onSaved }: Props) {
   const t = useTranslation();
   const generators = SKILL_DRAFT_AGENTS.filter(agent => availability[agent]?.available !== false);
   const [selected, setSelected] = useState<SkillDraftAgent | undefined>();
@@ -70,10 +71,10 @@ export function RoundtableSkillDraftDialog({ source, availability, generate, sav
     </header>
     <details className="roundtable-skill-draft-source">
       <summary>{t("来源")} · {source.title} · {ROUNDTABLE_LABELS[source.agent]}</summary>
-      <div>
-        {source.request && <><strong>{t("提问")}</strong><p>{source.request}</p></>}
-        <strong>{t("回复")}</strong><p>{source.reply}</p>
-      </div>
+      {(examples ?? [source]).map((example, index) => <div key={index}>
+        {example.request && <><strong>{t("提问")}</strong><p>{example.request}</p></>}
+        <strong>{t("回复")}</strong><p>{example.reply}</p>
+      </div>)}
     </details>
     <form onSubmit={event => { event.preventDefault(); void run(); }}>
       {draft ? <>
@@ -84,7 +85,7 @@ export function RoundtableSkillDraftDialog({ source, availability, generate, sav
         <label>{t("Skill 正文")}<textarea required rows={10} value={draft.body} disabled={!!pending} spellCheck={false}
           onChange={event => setDraft({ ...draft, body: event.target.value })} /></label>
       </> : <>
-        <p>{t("使用本轮提问和这条回复生成草稿。生成会调用一次模型。")}</p>
+        <p>{t(examples ? "根据这些任务样本提炼共同步骤。生成会调用一次模型。" : "使用本轮提问和这条回复生成草稿。生成会调用一次模型。")}</p>
         <label>{t("生成 Agent")}<select value={generator ?? ""} disabled={!!pending || !generator}
           onChange={event => setSelected(generators.find(agent => agent === event.target.value))}>
           {!generator && <option value="">{t("没有可用的生成 Agent")}</option>}

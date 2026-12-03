@@ -55,7 +55,7 @@ impl RoundtableManager {
                  SELECT t.summary, r.value AS round, r.value ->> '$.id' AS round_id,
                      r.value ->> '$.createdAt' AS created_at
                  FROM roundtable_threads t, json_each(NULLIF(t.document, ''), '$.data.rounds') r
-                 WHERE t.directory_key = ?1 AND t.document <> ''
+                 WHERE t.directory_key = ?1 AND t.document <> '' AND t.id NOT LIKE 'bot:%'
              ), messages AS (
                  SELECT summary, round_id, created_at, NULL AS step_id, round ->> '$.text' AS body
                  FROM rounds WHERE round ->> '$.retryOf' IS NULL

@@ -2,8 +2,6 @@ import type { SettingControl } from "../settingsSearch";
 import { useTranslation } from "../useInterfaceLanguage";
 import { IS_MAC, terminalShells, shellLabel } from "../platform";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
-import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ComponentProps, ReactNode } from "react";
@@ -22,6 +20,7 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
+import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
 import { PaletteIcon } from "@phosphor-icons/react/dist/csr/Palette";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
@@ -41,7 +40,6 @@ import type {
   SessionUsage,
   TerminalShell,
 } from "../types";
-import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
 import { SessionList } from "./SessionList";
 import { AutomationIcon } from "./AutomationIcon";
 import { ProjectManagementIcon } from "./ProjectManagementIcon";
@@ -63,6 +61,8 @@ import {
 
 // 与设置页导航保持一致的图标/字重复现；key 即 sidebarShortcuts 的 option id。
 const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
+  bots: () => <RobotIcon size={17} />,
+  agentManagement: () => <UsersIcon size={17} />,
   generalSettings: () => <GearSixIcon size={17} />,
   chatVoice: () => <MicrophoneIcon size={17} />,
   git: () => <GitBranchIcon size={17} />,
@@ -101,9 +101,8 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onDeleteSession: (session: SessionRecord) => void;
   onArchiveSession: (session: SessionRecord) => void;
   onViewTranscript: (session: SessionRecord) => void;
-  onNewClaudeSession: () => void;
+  onNewCliSession: () => void;
   onNewTerminal: (shell: TerminalShell) => void;
-  onNewRuntimeSession: (runtimeKind: Exclude<NewSessionAgent, "claude_code">) => void;
   onAddProject: () => void;
   presets: LaunchPreset[];
   onLaunchPreset: (preset: LaunchPreset) => void;
@@ -124,6 +123,7 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onOpenSettings: () => void;
   onOpenRoundtable?: () => void;
   onStartRoundtable?: () => void;
+  onOpenBots?: () => void;
   workspaceRoot?: string | null;
   chatSearchDirectory?: string | null;
   chatSearch?: Pick<RoundtableClient, "searchMessages" | "messageSource">;
@@ -139,7 +139,6 @@ export function AppSidebar(props: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled } = useRuntimeAvailability();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const runtimeOrder = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<AppHelpSection | null>(null);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
@@ -252,8 +251,7 @@ export function AppSidebar(props: Props) {
         onNewSessionInProject={props.onNewSessionInProject}
         onNewSession={() => {
           if (props.onStartRoundtable) { props.onStartRoundtable(); return; }
-          if (isRuntimeEnabled("claude_code")) props.onNewClaudeSession();
-          else setNewMenuOpen(true);
+          props.onNewCliSession();
         }}
         onNewTerminal={() => {
           const shell = terminalShells()[0];
@@ -425,18 +423,20 @@ export function AppSidebar(props: Props) {
         <div className="unified-new-action">
           {newMenuOpen && (
               <div ref={newSessionMenuRef} id="sidebar-new-session-menu" className={`rail-new-menu unified-new-menu runtime-submenu${toolsMenuOpen ? "" : " direct-new-menu"}`} role="menu" aria-label={t("新建 Runtime 会话")}>
-                {runtimeOrder.order.filter(isRuntimeEnabled).map(runtime => (
-                  <button key={runtime} type="button" role="menuitem" onClick={() => runNewAction(
-                    runtime === "claude_code" ? props.onNewClaudeSession : () => props.onNewRuntimeSession(runtime)
-                  )}>
-                    <img src={RUNTIME_LOGOS[runtime]} data-runtime={runtime} alt="" aria-hidden="true" />
-                    <span><strong>{runtime === "codex" ? "Codex CLI" : runtime === "pi" ? "Pi Agent" : RUNTIME_LABELS[runtime]}</strong></span>
-                  </button>
-                ))}
+                <button type="button" role="menuitem" onClick={() => runNewAction(props.onNewCliSession)}>
+                  <TerminalWindowIcon size={20} />
+                  <span><strong>{t("CLI 终端")}</strong></span>
+                </button>
                 {props.onOpenRoundtable && (
                   <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenRoundtable!)}>
                     <ChatCircleDotsIcon size={20} />
                     <span><strong>{t("聊天")}</strong></span>
+                  </button>
+                )}
+                {props.onOpenBots && (
+                  <button type="button" role="menuitem" onClick={() => runNewAction(props.onOpenBots!)}>
+                    <RobotIcon size={20} />
+                    <span><strong>Bot</strong></span>
                   </button>
                 )}
                 {terminalShells().map(shell => <button key={shell} type="button" role="menuitem" onClick={() => runNewAction(() => props.onNewTerminal(shell))}>

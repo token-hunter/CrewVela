@@ -69,7 +69,7 @@ try {
   const nav = page.locator(".settings-nav");
   await nav.getByRole("button", { name: "项目管理", exact: true }).click();
   assert.deepEqual(await nav.locator(".settings-nav-group").filter({ has: page.getByRole("button", { name: "项目管理", exact: true }) }).locator(".settings-nav-item").allTextContents(),
-    ["项目管理", "自动化", "快捷指令"]);
+    ["Runtime", "Bots", "Agent诊断", "项目管理", "自动化", "快捷指令"]);
   const panel = page.locator(".project-management");
   const card = name => panel.locator("article", { has: page.getByRole("button", { name, exact: true }) });
   const assertCollapsed = async () => {
@@ -164,7 +164,7 @@ try {
   await assertCollapsed();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
+  await page.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
   const launcher = page.getByRole("dialog", { name: "新建会话", exact: true });
   assert.equal(await launcher.getByRole("combobox", { name: "工作目录", exact: true }).inputValue(), "fixture-project");
   await launcher.getByText("F:\\converter-moved", { exact: true }).waitFor();

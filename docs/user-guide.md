@@ -99,7 +99,7 @@ macOS 专项构建和验收见 [Mac 隔离测试步骤](macos-isolated-test.md)�
 5. 点历史入口只读已有记录。中断或失败后可检查原因、显式重连重试。重启应用不会自动重复派发。可从左侧「独立会话与终端」打开 CLI 终端。
 6. 全局搜索快捷键为 Windows 的 Ctrl+K 或 macOS 的 Cmd+K。可输入 `src/export.ts:42:7` 打开第 42 行第 7 列，或输入「字号」直接定位设置控件。文件、Git 面板的开合、顺序、选中文件及右栏宽度按工作区记忆。
 
-聊天中的 Agent 需要本机可用的运行时和有效的模型配置。可在「选择 Agent → 管理 Agent」检查本机入口。OpenCode 聊天使用独立的 2.x Server API，Pi 聊天使用官方 SDK，两者需要 Node.js 22.19 或更新版本。
+聊天中的 Agent 需要本机可用的运行时和有效的模型配置。可在「设置 → 智能体 → Runtime」检查本机入口。OpenCode 聊天使用独立的 2.x Server API，Pi 聊天使用官方 SDK，两者需要 Node.js 22.19 或更新版本。
 
 **准备 Windows 上的 OpenCode 聊天。** 在 PowerShell 将官方客户端和 2.x 服务端安装到 CrewVela 的专用目录。以下命令适用于 x64，ARM64 将包名中的 `windows-x64-baseline` 改为 `windows-arm64`。
 

@@ -35,6 +35,7 @@ const descriptions: Record<ChatPermission, RoundtableTextKey> = {
 };
 const expanded = new Set<ChatPermission>(["codex_full", "antigravity_turbo", "deepseek_full", "claude_yolo"]);
 export const permissionLabel = (t: RoundtableText, choice: ChatPermission) => t(labels[choice]);
+export const expandsChatPermission = (choice: ChatPermission) => expanded.has(choice);
 
 export function RoundtablePermissionPicker({ t, primary, value, disabled, onChange }: {
   t: RoundtableText; primary: RoundtableAgent; value: ChatPermissions; disabled: boolean;
@@ -80,7 +81,7 @@ export function RoundtablePermissionPicker({ t, primary, value, disabled, onChan
         {permissionChoices[agent].map(choice => <button type="button" key={choice}
           disabled={disabled || choice === "deepseek_auto_review"} aria-pressed={value[agent] === choice}
           onClick={() => {
-            if (expanded.has(choice) && value[agent] !== choice) { setConfirm(choice); return; }
+            if (expandsChatPermission(choice) && value[agent] !== choice) { setConfirm(choice); return; }
             setConfirm(undefined);
             onChange(agent, choice);
           }}><span>{t(labels[choice])}</span><small>{t(descriptions[choice])}</small></button>)}

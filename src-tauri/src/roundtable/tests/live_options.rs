@@ -53,6 +53,8 @@ fn live_roundtable_model_reasoning_and_skill_selection() {
                 reasoning: Some((*reasoning).into()),
                 skills: vec![skill.id],
                 permission: None,
+                bot_mcp: None,
+                bot_read_only: false,
             },
         );
     }

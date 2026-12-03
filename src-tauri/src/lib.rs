@@ -6,6 +6,7 @@ mod app_updater;
 mod approvals;
 mod automation;
 mod automation_runtime;
+mod bots;
 mod runtime_installation;
 mod browser_control;
 mod browser_panel;
@@ -3303,6 +3304,7 @@ pub fn run() {
             app.manage(roundtable::RoundtableState::with_admission(
                 &config_dir.join("roundtable.db"), runtime_admission.clone(),
             ));
+            app.manage(bots::BotStore::new(config_dir.join("bots.db")));
             app.manage(runtime_admission);
             app.manage(ApprovalAutoResponder::default());
             if !test_profile::active() { browser_control::start_panel_request_service(app.handle(), &config_dir)?; }
@@ -3423,6 +3425,39 @@ pub fn run() {
             workspace_quick_open,
             roundtable_status,
             roundtable_skills,
+            bots::list_bot_workspace,
+            bots::save_bot_profile,
+            bots::save_bot_settings,
+            bots::copy_bot_draft,
+            bots::export_bot_template,
+            bots::import_bot_template,
+            bots::save_bot_group,
+            bots::list_bot_memories,
+            bots::save_bot_memory,
+            bots::delete_bot_memory,
+            bots::send_bot_message,
+            bots::load_bot_conversation,
+            bots::change_bot_run,
+            bots::save_bot_template_as,
+            bots::generate_bot_draft,
+            bots::routines::list_bot_routines,
+            bots::routines::save_bot_routine,
+            bots::routines::run_bot_routine,
+            bots::routines::delete_bot_routine,
+            bots::routines::get_bot_github,
+            bots::routines::bind_bot_github,
+            bots::routines::check_bot_github,
+            bots::routines::bots_tick,
+            bots::inbox::list_bot_inbox,
+            bots::inbox::list_bot_management,
+            bots::github::bot_github_watch,
+            bots::github::save_bot_github_watch,
+            bots::github::list_bot_github_writes,
+            bots::github::request_bot_github_write,
+            bots::github::decide_bot_github_write,
+            bots::suggestions::list_bot_suggestions,
+            bots::suggestions::dismiss_bot_suggestion,
+            bots::suggestions::generate_bot_skill_suggestion,
             roundtable_mcp_list,
             roundtable_mcp_discover,
             roundtable_mcp_import,

@@ -4,6 +4,7 @@ import { Roundtable } from "../../src/components/Roundtable";
 import { ProjectManagementPanel } from "../../src/components/ProjectManagementPanel";
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
+import type { BotGroup, BotMemory, BotMessage, BotProfile, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
 import {
   ROUNDTABLE_AGENTS, isRoundActive, roundtableProjectKey, type RoundtableAgent, type RoundtableGoalInput, type RoundtableHandoffBrief, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
@@ -26,6 +27,19 @@ const book = approvalPreview ? "crewvela-test-roundtable-approval"
   : params.has("activity-preview") ? "crewvela-test-roundtable-activity" : "crewvela-test-roundtable";
 const fixtureError = "测试夹具：提交结果暂时无法确认";
 const stamp = Date.parse("2026-12-01T10:24:00+08:00");
+const botTemplate: BotProfile = { name: "代码审查", avatar: "review", instructions: "检查文件差异", directory: exampleDirectory,
+  agent: "codex", permission: "codex_ask", skills: ["crewvela:bot:review"], mcpServers: [] };
+const botWorkspace: BotWorkspaceData = {
+  profiles: [], groups: [], templates: [botTemplate],
+  builtInSkills: [{ id: "crewvela:bot:review", name: "代码审查" }],
+  settings: { defaultAgent: "codex", defaultPermission: "codex_ask", autoAssignNewGroups: false },
+};
+const botConversations = new Map<string, BotMessage[]>();
+const botNotes = new Map<string, BotMemory[]>();
+const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
+const botRepositories = new Map<string, string>();
+const githubWatches = new Map<string, GithubWatch>();
+const githubWrites: GithubWrite[] = [];
 const responseText: Record<RoundtableAgent, string> = {
   codex: "已在 export.ts 补上表头。",
   claude_code: "列顺序与配置一致。",
@@ -254,6 +268,93 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
+    case "list_bot_workspace": return botWorkspace;
+    case "list_bot_suggestions": {
+      const entries = botConversations.get((payload.scope as BotScope).id) ?? [];
+      const examples = entries.filter(entry => entry.text === "核对这次发布的测试结果");
+      if (examples.length < 3) return [];
+      return [{ id: "fixture-suggestion", bot: "发布检查", title: "核对这次发布的测试结果", samples: examples.map(entry => ({
+        request: entry.text, reply: entry.runs[0].round!.steps[0].text,
+        location: { threadId: entry.runs[0].threadId, roundId: entry.runs[0].round!.id, stepId: entry.runs[0].round!.steps[0].id },
+      })) }];
+    }
+    case "list_bot_inbox": {
+      const group = botWorkspace.groups[0];
+      const message = group?.id && botConversations.get(group.id)?.[0];
+      return { github: githubWrites.filter(item => item.phase === "pending"), tasks: message && group?.id ? [{
+        scope: { kind: "group", id: group.id }, name: group.name, id: message.id, at: stamp, text: message.text, bot: "代码审查", state: "failed",
+      }] : [] };
+    }
+    case "list_bot_management": return [
+      ...botWorkspace.profiles.map(profile => ({ kind: "bot", id: profile.id!, name: profile.name })),
+      ...botWorkspace.groups.map(group => ({ kind: "group", id: group.id!, name: group.name })),
+    ].map(({ kind, id, name }) => ({ scope: { kind, id }, name, repository: botRepositories.get(id), memories: botNotes.get(id)?.length ?? 0, routines: botRoutines.get(id) ?? [] }));
+    case "save_bot_profile": {
+      const profile = { ...payload.profile as BotProfile, id: (payload.profile as BotProfile).id ?? crypto.randomUUID() };
+      botWorkspace.profiles = [...botWorkspace.profiles.filter(item => item.id !== profile.id), profile];
+      return profile;
+    }
+    case "save_bot_group": {
+      const group = { ...payload.group as BotGroup, id: (payload.group as BotGroup).id ?? crypto.randomUUID() };
+      botWorkspace.groups = [...botWorkspace.groups.filter(item => item.id !== group.id), group];
+      return group;
+    }
+    case "load_bot_conversation": return botConversations.get((payload.scope as { id: string }).id) ?? [];
+    case "send_bot_message": {
+      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; recipients: string[] };
+      const group = botWorkspace.groups.find(group => group.id === input.scope.id);
+      const members = input.recipients.length ? input.recipients : [group?.lead ?? input.scope.id];
+      const runs = members.map(id => {
+        const bot = botWorkspace.profiles.find(profile => profile.id === id)!;
+        return { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
+          round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
+            steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: `${bot.name}：已完成验证。`, hasChanges: true }] } };
+      });
+      botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], { id: input.id, text: input.text, createdAt: stamp, runs }]);
+      return;
+    }
+    case "list_bot_memories": return botNotes.get((payload.scope as { id: string }).id) ?? [];
+    case "save_bot_memory": {
+      const id = (payload.scope as { id: string }).id;
+      const memory = { ...payload.memory as BotMemory, id: (payload.memory as BotMemory).id ?? crypto.randomUUID() };
+      botNotes.set(id, [...(botNotes.get(id) ?? []).filter(item => item.id !== memory.id), memory]);
+      return memory;
+    }
+    case "list_bot_routines": return botRoutines.get((payload.scope as { id: string }).id) ?? [];
+    case "save_bot_routine": {
+      const draft = payload.routine as { id?: string; scope: { id: string } };
+      const routine = { ...draft, id: draft.id ?? crypto.randomUUID() };
+      botRoutines.set(draft.scope.id, [...(botRoutines.get(draft.scope.id) ?? []).filter(item => item.id !== routine.id), routine]);
+      return routine;
+    }
+    case "run_bot_routine": return;
+    case "get_bot_github": return botRepositories.get((payload.scope as { id: string }).id) ?? null;
+    case "bind_bot_github": {
+      const id = (payload.scope as { id: string }).id;
+      if (typeof payload.repo === "string") botRepositories.set(id, payload.repo);
+      else botRepositories.delete(id);
+      return botRepositories.get(id) ?? null;
+    }
+    case "check_bot_github": return { pullRequests: [{ number: 42, title: "准备发布" }], workflowRuns: [{ id: 1, name: "Tests", status: "completed", conclusion: "success" }] };
+    case "bot_github_watch": return githubWatches.get((payload.scope as BotScope).id) ?? null;
+    case "save_bot_github_watch": {
+      const watch: GithubWatch = { options: payload.options as GithubWatchOptions, baseline: false, nextCheck: stamp };
+      githubWatches.set((payload.scope as BotScope).id, watch);
+      return watch;
+    }
+    case "list_bot_github_writes": return githubWrites.filter(item => item.scope.id === (payload.scope as BotScope).id);
+    case "request_bot_github_write": {
+      const scope = payload.scope as BotScope;
+      const item: GithubWrite = { id: crypto.randomUUID(), scope, repo: botRepositories.get(scope.id)!, action: payload.action as GithubAction, phase: "pending", createdAt: stamp };
+      githubWrites.push(item);
+      return item;
+    }
+    case "decide_bot_github_write": {
+      const item = githubWrites.find(item => item.id === payload.id)!;
+      item.phase = payload.allow ? "sent" : "denied";
+      return item;
+    }
+    case "bots_tick": return;
     case "chat_voice_start":
       if (payload.useModel && !fixture.voiceModelReady) throw "model_missing";
       return await new Promise<string>((text, error) => {
@@ -417,6 +518,9 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         { kind: "next_step", text: "验证客户下载后的文件编码", source: { ...source, stepId: "csv-1-1" } },
       ] } satisfies RoundtableHandoffBrief;
     }
+    case "generate_bot_skill_suggestion": return {
+      name: "release-check", description: "核对发布记录", body: "## 步骤\n对照发布测试结果和验证记录。",
+    };
     case "roundtable_generate_skill_draft": return {
       name: "check-csv-headers", description: "CSV 导出后确认表头", body: "## 步骤\n核对列顺序。",
     };

@@ -1,6 +1,5 @@
 // Run against Vite: node tests/emptyWorkspaceState.ui.mjs
-// 空工作区保留工作目录卡片与「选择 Agent」下拉，不展示吉祥物。
-// 勾选目录后在下拉里选一个 Agent，在新建弹窗确认该目录后开始会话。
+// 空工作区保留工作目录卡片，选择目录后在统一弹窗确认并启动。
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
@@ -43,30 +42,15 @@ try {
     const area = await empty.boundingBox();
     assert.ok(inside(await card.boundingBox(), area), `${size}: card inside the empty state`);
 
-    // 「选择 Agent」下拉：聚焦搜索框，分组列出 Agent，并完整落在空状态区域内。
-    const pill = card.getByRole("button", { name: "选择 Agent", exact: true });
-    const popover = card.getByRole("dialog", { name: "选择 Agent" });
+    const pill = card.getByRole("button", { name: "启动 CLI 终端", exact: true });
+    const launchStep = page.getByRole("dialog", { name: "新建会话", exact: true });
     await pill.click();
-    await popover.waitFor();
-    const search = popover.getByRole("textbox", { name: "搜索 Agent" });
-    assert.equal(await search.evaluate((element) => element === document.activeElement), true, `${size}: search focused`);
-    // 焦点不在输入框外再套一个框，而是整行下边线变色。
-    assert.equal(await search.evaluate((element) => getComputedStyle(element).outlineStyle), "none", `${size}: no nested focus ring`);
-    assert.notEqual(
-      await popover.locator(".ews-search").evaluate((element) => getComputedStyle(element).boxShadow),
-      "none",
-      `${size}: search row shows focus`,
-    );
-    await popover.getByRole("group", { name: "CLI 终端" }).waitFor();
-    assert.equal(await popover.getByRole("group", { name: "原生聊天" }).count(), 0);
-    assert.ok(inside(await popover.boundingBox(), area), `${size}: popover fits inside the empty state`);
-
-    // 搜索过滤；Esc 关闭并把焦点还给按钮。
-    await page.keyboard.type("codex");
-    assert.deepEqual(await popover.locator("[data-agent-option]").allInnerTexts(), ["Codex"]);
+    await launchStep.waitFor();
+    assert.equal(await launchStep.getByRole("combobox", { name: "启动 Agent" }).locator("option").count(), 7);
+    assert.equal(await card.getByRole("button", { name: "前往 Runtime" }).count(), 0);
+    assert.ok(inside(await launchStep.boundingBox(), { x: 0, y: 0, width, height }));
     await page.keyboard.press("Escape");
-    await popover.waitFor({ state: "detached" });
-    assert.equal(await pill.evaluate((element) => element === document.activeElement), true, `${size}: focus back on the pill`);
+    await launchStep.waitFor({ state: "detached" });
 
     const newSession = page.getByRole("button", { name: "新建", exact: true });
     const runtimeMenu = page.getByRole("menu", { name: "新建 Runtime 会话", exact: true });
@@ -129,8 +113,6 @@ try {
 
       // CLI 统一进入本次启动模式设置；取消后保留已选工作目录。
       await pill.click();
-      await popover.getByRole("button", { name: "Claude Code", exact: true }).click();
-      const launchStep = page.getByRole("dialog", { name: "新建会话", exact: true });
       await launchStep.waitFor();
       assert.equal(await launchStep.getByRole("combobox", { name: "启动 Agent" }).inputValue(), "claude_code");
       assert.equal(await launchStep.getByRole("combobox", { name: "本次启动模式" }).inputValue(), "cli_default");
@@ -138,18 +120,9 @@ try {
       await launchStep.waitFor({ state: "detached" });
       assert.equal(await radios.first().isChecked(), true);
 
-      // 「管理 Agent」直接打开已有管理弹窗，关闭后返回 Agent 列表。
-      await pill.click();
-      await popover.getByRole("button", { name: "管理 Agent", exact: true }).click();
-      const management = page.getByRole("dialog", { name: "管理 Runtime", exact: true });
-      await management.waitFor();
-      await management.getByRole("button", { name: "关闭", exact: true }).click();
-      await popover.waitFor();
-      await page.keyboard.press("Escape");
-
       // 从侧栏打开新会话不受上一次启动设置影响。
       await newSession.click();
-      await runtimeMenu.getByRole("menuitem").filter({ hasText: "Claude Code" }).first().click();
+      await runtimeMenu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
       const directLaunch = page.getByRole("dialog", { name: "新建会话", exact: true });
       await directLaunch.waitFor();
       assert.equal(await directLaunch.getByRole("combobox", { name: "启动 Agent" }).inputValue(), "claude_code");
@@ -161,19 +134,16 @@ try {
       await directLaunch.waitFor({ state: "detached" });
       await page.getByText(`Codex CLI · ${projectName}`, { exact: true }).first().waitFor();
     } else {
-      // 回车选择第一个匹配的 Agent，再确认启动到勾选的项目。
       await pill.click();
-      await popover.waitFor();
-      await page.keyboard.type("codex");
-      await page.keyboard.press("Enter");
-      await page.getByRole("dialog", { name: "新建会话", exact: true }).getByRole("button", { name: "启动", exact: true }).click();
+      await launchStep.getByRole("combobox", { name: "启动 Agent", exact: true }).selectOption("codex");
+      await launchStep.getByRole("button", { name: "启动", exact: true }).click();
       await page.locator(".main-terminal-host:not([hidden]) .pane:not(.pane-hidden)").first().waitFor();
       await page.getByText(`Codex CLI · ${projectName}`).first().waitFor();
     }
     assert.deepEqual(pageErrors.filter((message) => !/transformCallback|__TAURI/.test(message)), []);
     await page.close();
   }
-  console.log("PASS: empty workspace shows the directory card without a mascot, picks a directory, filters and launches an Agent there");
+  console.log("PASS: empty workspace retains its directory card and launches through the shared CLI dialog");
 } finally {
   await browser.close();
 }

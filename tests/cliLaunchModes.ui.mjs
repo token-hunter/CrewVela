@@ -9,12 +9,10 @@ const errors = [];
 const currentWorkspace = () => JSON.parse(localStorage.getItem('crewvela-workspace-tabs'));
 async function choose(page, kind) {
   await page.getByRole('button', {name:'新建',exact:true}).first().click();
-  const labels = {
-    claude_code:'Claude Code', codex:'Codex CLI', kimi_code:'Kimi Code', opencode:'OpenCode', pi:'Pi Agent', zcode_cli:'ZCode CLI', antigravity:'Antigravity CLI',
-  };
-  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:labels[kind],exact:true}).click();
+  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:'CLI 终端',exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'新建会话',exact:true});
-  await dialog.waitFor(); return dialog;
+  await dialog.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption(kind);
+  return dialog;
 }
 try {
   for (const kind of ['claude_code', 'codex', 'antigravity']) {
@@ -103,14 +101,12 @@ try {
   assert.equal(saved.activeTabId, 'b');
   assert.equal(saved.assignments[launched.id], 'b', 'the running session remains reachable');
   assert.equal(saved.tabs[0].surface, 'roundtable', 'the reply does not replace the remaining workspace view');
-  await closedOwner.getByRole('button', { name: '独立会话与终端', exact: true }).click();
   await closedOwner.locator('.session-item').filter({ hasText: 'codex' }).click();
   await closedOwner.locator('.main-terminal-host .pane:not(.pane-hidden) .pane-id').filter({ hasText: 'codex' }).waitFor();
   await closedOwner.close();
 
   const panelCover = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await panelCover.goto(`${base}/?ui-preview=1&sessions=empty`);
-  await panelCover.getByRole('button', { name: '独立会话与终端', exact: true }).click();
   await panelCover.getByRole('button', { name: '切换右侧栏', exact: true }).click();
   await panelCover.locator('.right-sidebar-start-tools > button').filter({ hasText: 'Git' }).click();
   await panelCover.getByRole('button', { name: '最大化工作面板' }).click();
@@ -255,9 +251,10 @@ try {
     assert.equal(await reasoning.count(),0);
     await dialog.getByRole('button',{name:'取消',exact:true}).click();
     await dialog.waitFor({state:'detached'});
-    dialog=await choose(page,'claude_code');
-    await dialog.getByRole('button',{name:'管理 Agent'}).click();
-    const management=page.getByRole('dialog',{name:'管理 Runtime',exact:true});
+    await page.getByRole('button',{name:'设置',exact:true}).click();
+    const settings=page.getByRole('dialog',{name:'设置',exact:true});
+    await settings.getByRole('button',{name:'Runtime',exact:true}).click();
+    const management=settings.locator('.runtime-management-content');
     assert.equal(await management.locator('.runtime-default-mode').count(),7);
     await management.getByRole('combobox',{name:'默认启动模式 · Claude Code'}).selectOption('manual');
     await page.waitForFunction(()=>window.appSessionMock.cliLaunch.defaults.claude_code==='manual');
@@ -272,11 +269,12 @@ try {
     await management.getByRole('alert').filter({hasText:'写入失败'}).waitFor();
     assert.equal(await page.evaluate(()=>window.appSessionMock.cliLaunch.defaults.claude_code),'manual');
     await page.evaluate(()=>window.appSessionMock.cliLaunch.failSave=false);
-    await management.getByRole('button',{name:'关闭',exact:true}).click();
+    await settings.getByRole('button',{name:'关闭设置',exact:true}).click();
+    dialog=await choose(page,'claude_code');
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).inputValue(),'manual');
     assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(), 7);
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('pi');
-    assert.equal(await dialog.getByRole('button',{name:'管理 Agent'}).isVisible(),true);
+    assert.equal(await dialog.getByRole('button',{name:'前往 Runtime'}).count(),0);
     assert.equal(await dialog.locator('option[value="yolo"]').count(),0);
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('kimi_code');
     await dialog.getByRole('combobox',{name:'本次启动模式'}).selectOption('yolo');
@@ -324,12 +322,11 @@ try {
     await page.evaluate(()=>window.appSessionMock.cliLaunch.failLaunch=false);
     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
     await page.getByRole('button',{name:'新增页签',exact:true}).click();
-    await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
     await page.locator('.ews-card').waitFor();
     await page.locator('.ews-card .ews-row').filter({hasText:'Fixture project'}).click();
-    await page.getByRole('button',{name:'选择 Agent',exact:true}).click();
-    await page.getByRole('button',{name:'Codex',exact:true}).click();
+    await page.getByRole('button',{name:'启动 CLI 终端',exact:true}).click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true});
+    await dialog.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption('codex');
     await dialog.getByRole('button',{name:'启动',exact:true}).click();await dialog.waitFor({state:'detached'});
     const projectLaunch=await page.evaluate(()=>window.appSessionMock.cliLaunch.calls.filter(item=>item.command==='launch_runtime_session').at(-1).args);
     assert.equal(projectLaunch.projectId,'fixture-project');assert.equal(projectLaunch.cwd,'C:\\fixture');assert.equal(projectLaunch.launchMode,'read_only');

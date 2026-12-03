@@ -1,0 +1,127 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { RoundtableAgent, RoundtableMessageLocation, RoundtableRound } from "./roundtableModel";
+import type { ChatPermission } from "./roundtablePermissions";
+
+export const BOT_AGENT_NAMES: Record<RoundtableAgent, string> = {
+  codex: "Codex", claude_code: "Claude Code", antigravity: "Google Antigravity",
+  deepseek_harness: "DeepSeek Harness", opencode: "OpenCode", pi: "Pi",
+};
+
+export interface BotProfile {
+  id?: string | null;
+  name: string;
+  avatar: string;
+  instructions: string;
+  directory?: string | null;
+  agent: RoundtableAgent;
+  model?: string | null;
+  reasoning?: string | null;
+  permission?: ChatPermission | null;
+  skills: string[];
+  mcpServers: string[];
+  routingKeywords?: string[];
+}
+
+export interface BotGroup {
+  id?: string | null;
+  name: string;
+  directory: string;
+  members: string[];
+  lead: string;
+  autoAssign: boolean;
+  archived: boolean;
+}
+
+export interface BotSettings {
+  defaultAgent: RoundtableAgent;
+  defaultPermission?: ChatPermission | null;
+  autoAssignNewGroups: boolean;
+}
+
+export interface BotWorkspaceData {
+  profiles: BotProfile[];
+  groups: BotGroup[];
+  templates: BotProfile[];
+  settings: BotSettings;
+  previews?: Record<string, { text: string; createdAt: number }>;
+  builtInSkills?: { id: string; name: string }[];
+}
+
+export type BotScope = { kind: "bot" | "group"; id: string };
+export interface BotMemory {
+  id?: string | null;
+  title: string;
+  body: string;
+  source?: RoundtableMessageLocation | null;
+}
+
+export interface BotRun {
+  id: string;
+  botId: string;
+  botName: string;
+  threadId: string;
+  round?: RoundtableRound | null;
+  error?: string | null;
+  cancelled: boolean;
+  planOnly?: boolean;
+  instruction?: string;
+  supersedes?: string;
+}
+
+export interface BotMessage {
+  id: string;
+  text: string;
+  createdAt: number;
+  replyTo?: string | null;
+  runs: BotRun[];
+}
+
+export type BotTarget = { scope?: BotScope; panel?: "github" | "routines" | "memory" | "inbox" | "new"; messageId?: string };
+export interface BotInboxItem {
+  scope: BotScope; name: string; id: string; at: number; text: string; bot: string;
+  state: "question" | "approval" | "running" | "queued" | "failed" | "interrupted";
+}
+export type GithubAction =
+  | { kind: "comment"; pull: number; body: string }
+  | { kind: "status"; sha: string; state: "pending" | "success" | "failure" | "error"; description: string };
+export interface GithubWrite {
+  id: string; scope: BotScope; repo: string; action: GithubAction; phase: "pending" | "denied" | "sending" | "sent" | "unconfirmed";
+  createdAt: number; receipt?: string;
+}
+export interface GithubWatchOptions { pullRequest: boolean; ciFailure: boolean }
+export interface GithubWatch { options: GithubWatchOptions; nextCheck: number; baseline: boolean; lastError?: string }
+export interface BotManagementRow {
+  scope: BotScope; name: string; repository?: string; memories: number;
+  routines: { name: string; enabled: boolean; lastError?: string; nextRunAt?: number }[];
+}
+export interface BotSuggestion {
+  id: string; bot: string; title: string;
+  samples: { request: string; reply: string; location: RoundtableMessageLocation }[];
+}
+
+export const botsClient = {
+  workspace: () => invoke<BotWorkspaceData>("list_bot_workspace"),
+  saveSettings: (settings: BotSettings) => invoke<BotSettings>("save_bot_settings", { settings }),
+  saveProfile: (profile: BotProfile) => invoke<BotProfile>("save_bot_profile", { profile }),
+  copy: (id: string) => invoke<BotProfile>("copy_bot_draft", { id }),
+  exportTemplate: (id: string) => invoke<string>("export_bot_template", { id }),
+  importTemplate: (source: string) => invoke<BotProfile>("import_bot_template", { source }),
+  saveGroup: (group: BotGroup) => invoke<BotGroup>("save_bot_group", { group }),
+  load: (scope: BotScope) => invoke<BotMessage[]>("load_bot_conversation", { scope }),
+  send: (input: { id: string; scope: BotScope; text: string; recipients: string[]; replyTo?: string; skill?: string; reportBack?: boolean }) =>
+    invoke<void>("send_bot_message", { input }),
+  changeRun: (scope: BotScope, id: string, retry: boolean, assignee?: string) =>
+    invoke<void>("change_bot_run", { scope, id, retry, assignee }),
+  memories: (scope: BotScope) => invoke<BotMemory[]>("list_bot_memories", { scope }),
+  saveMemory: (scope: BotScope, memory: BotMemory) => invoke<BotMemory>("save_bot_memory", { scope, memory }),
+  deleteMemory: (scope: BotScope, id: string) => invoke<void>("delete_bot_memory", { scope, id }),
+  inbox: () => invoke<{ tasks: BotInboxItem[]; github: GithubWrite[] }>("list_bot_inbox"),
+  management: () => invoke<BotManagementRow[]>("list_bot_management"),
+  githubWatch: (scope: BotScope) => invoke<GithubWatch | null>("bot_github_watch", { scope }),
+  saveGithubWatch: (scope: BotScope, options: GithubWatchOptions) => invoke<GithubWatch | null>("save_bot_github_watch", { scope, options }),
+  githubWrites: (scope: BotScope) => invoke<GithubWrite[]>("list_bot_github_writes", { scope }),
+  requestGithubWrite: (scope: BotScope, action: GithubAction) => invoke<GithubWrite>("request_bot_github_write", { scope, action }),
+  decideGithubWrite: (scope: BotScope, id: string, allow: boolean) => invoke<GithubWrite>("decide_bot_github_write", { scope, id, allow }),
+  suggestions: (scope: BotScope) => invoke<BotSuggestion[]>("list_bot_suggestions", { scope }),
+  dismissSuggestion: (scope: BotScope, id: string) => invoke<void>("dismiss_bot_suggestion", { scope, id }),
+};

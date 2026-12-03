@@ -478,6 +478,8 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             reasoning: Some("high".into()),
             skills: Vec::new(),
             permission: None,
+            bot_mcp: None,
+            bot_read_only: false,
         },
     );
     next.per_agent.insert(
@@ -487,6 +489,8 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             reasoning: Some("medium".into()),
             skills: Vec::new(),
             permission: None,
+            bot_mcp: None,
+            bot_read_only: false,
         },
     );
     next.per_agent.insert(

@@ -84,7 +84,7 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 | OpenCode | 支持 | 支持 |
 | Pi | 支持 | 支持 |
 
-CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「选择 Agent → 管理 Agent」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
+CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「设置 → 智能体 → Runtime」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
 
 ## 开始使用
 

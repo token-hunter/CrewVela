@@ -534,11 +534,53 @@ struct AgentOptions {
     skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     permission: Option<roundtable_runtime::permission::ChatPermission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bot_mcp: Option<Vec<Uuid>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bot_read_only: bool,
+}
+
+pub(crate) struct BotTurnRequest {
+    pub request_id: String,
+    pub message: String,
+    pub agent: Agent,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub skill: Option<String>,
+    pub permission: Option<roundtable_runtime::permission::ChatPermission>,
+    pub mcp: Vec<Uuid>,
+    pub read_only: bool,
+}
+
+impl From<BotTurnRequest> for SendRequest {
+    fn from(value: BotTurnRequest) -> Self {
+        Self {
+            request_id: value.request_id,
+            thread_id: None,
+            directory: None,
+            worktree: None,
+            text: value.message,
+            primary: value.agent,
+            recipients: Vec::new(),
+            mode: Mode::Reply,
+            parallel: false,
+            test_command: None,
+            per_agent: BTreeMap::from([(value.agent, AgentOptions {
+                model: value.model,
+                reasoning: value.reasoning,
+                skills: if value.read_only { Vec::new() } else { value.skill.into_iter().collect() },
+                permission: if value.read_only { None } else { value.permission },
+                bot_mcp: Some(if value.read_only { Vec::new() } else { value.mcp }),
+                bot_read_only: value.read_only,
+            })]),
+            project_memory: Vec::new(),
+        }
+    }
 }
 
 impl AgentOptions {
     fn is_empty(&self) -> bool {
-        self.model.is_none() && self.reasoning.is_none() && self.skills.is_empty() && self.permission.is_none()
+        self.model.is_none() && self.reasoning.is_none() && self.skills.is_empty() && self.permission.is_none() && self.bot_mcp.is_none() && !self.bot_read_only
     }
 
     fn model_selection(&self) -> Selection {
@@ -555,6 +597,8 @@ impl SendRequest {
             self.mode == Mode::Reply && self.test_command.is_none(),
             "分工协作已停用，请选择回复成员重新发送"
         );
+        ensure!(self.thread_id.as_deref().is_none_or(|id| !id.starts_with("bot:")), "请在 Bots 工作台发送消息");
+        ensure!(self.per_agent.values().all(|options| options.bot_mcp.is_none() && !options.bot_read_only), "普通聊天不接受 Bot 工具配置");
         Ok(())
     }
 
@@ -854,7 +898,7 @@ fn overlap(first: &str, second: &str) -> bool {
     under(first, second) || under(second, first)
 }
 
-fn selected_directory(value: &str) -> Result<PathBuf> {
+pub(crate) fn selected_directory(value: &str) -> Result<PathBuf> {
     let path = Path::new(value);
     ensure!(path.is_absolute(), "请选择绝对项目目录");
     let directory = path
@@ -1004,7 +1048,7 @@ impl RoundtableManager {
     }
 
     #[cfg(test)]
-    fn with_runner(path: &Path, run_turn: Arc<Runner>) -> Result<Self> {
+    pub(crate) fn with_runner(path: &Path, run_turn: Arc<Runner>) -> Result<Self> {
         Self::with_runner_and_admission(
             path,
             Arc::new(move |kind, cwd, prompt, session, mode, cancelled, _, _| {
@@ -1115,7 +1159,7 @@ impl RoundtableManager {
         let key = directory.map(Self::directory_lookup_key);
         let inner = self.lock()?;
         let mut statement = inner.connection.prepare(
-            "SELECT summary FROM roundtable_threads WHERE summary <> '' AND (?1 IS NULL OR directory_key = ?1)
+            "SELECT summary FROM roundtable_threads WHERE summary <> '' AND id NOT LIKE 'bot:%' AND (?1 IS NULL OR directory_key = ?1)
              ORDER BY updated_at DESC, id",
         )?;
         let rows = statement.query_map([key], |row| row.get::<_, String>(0))?;
@@ -1382,8 +1426,53 @@ impl RoundtableManager {
         request: SendRequest,
         sessions: SessionManager,
     ) -> Result<Thread> {
+        ensure!(request.thread_id.as_deref().is_none_or(|id| !id.starts_with("bot:")), "请在 Bots 工作台发送消息");
+        ensure!(request.per_agent.values().all(|options| options.bot_mcp.is_none() && !options.bot_read_only), "普通聊天不接受 Bot 工具配置");
         self.send_with_goal(request, sessions, None)
     }
+
+    pub(crate) fn bot_turn(
+        &self,
+        thread_id: &str,
+        name: &str,
+        directory: PathBuf,
+        request: BotTurnRequest,
+        sessions: SessionManager,
+    ) -> Result<Thread> {
+        validate_request_id(&request.request_id)?;
+        let mut request = SendRequest::from(request);
+        request.normalize_agent_options()?;
+        let fingerprint = queue::request_digest(&serde_json::to_string(&(thread_id, &request))?);
+        let mut message = queue::PendingMessage::new(&request)?;
+        message.project_memory = self.memory.snapshot(&directory, &[])?;
+        let round = message.into_round();
+        let exists = self.lock()?.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM roundtable_threads WHERE id = ?1)", [thread_id], |row| row.get::<_, bool>(0),
+        )?;
+        if exists {
+            return self.enqueue(Some(thread_id), directory, round, &fingerprint, sessions);
+        }
+        let mut stored = StoredThread::new(directory.to_string_lossy().into_owned(), request.primary, name);
+        stored.data.summary.id = thread_id.to_owned();
+        let (execution, thread) = self.register_round(None, directory, round, &fingerprint, Some(stored))?;
+        match execution {
+            Some(execution) => self.start_worker(execution, sessions, thread),
+            None => Ok(thread),
+        }
+    }
+
+    pub(crate) fn bot_round_snapshot(&self, thread_id: &str, request_id: &str) -> Result<Option<serde_json::Value>> {
+        let exists = self.lock()?.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM roundtable_requests WHERE id = ?1 AND thread_id = ?2)",
+            params![request_id, thread_id], |row| row.get::<_, bool>(0),
+        )?;
+        if !exists { return Ok(None); }
+        let thread = self.thread(thread_id)?;
+        let round = thread.rounds.iter().find(|round| round.request_id == request_id)
+            .context("找不到 Bot 执行记录")?;
+        Ok(Some(serde_json::to_value(round)?))
+    }
+
 
     fn send_with_goal(
         &self, mut request: SendRequest, sessions: SessionManager, goal: Option<Goal>,
@@ -1918,7 +2007,8 @@ impl RoundtableManager {
         let PreparedStep { step, mut prompt, native_session, options } = prepared;
         let live = Arc::new(LiveTurn {
             permission: if execution.parallel { None } else { options.permission },
-            parallel_read_only: execution.parallel,
+            bot_mcp: options.bot_mcp.clone(),
+            parallel_read_only: execution.parallel || options.bot_read_only,
             goal: execution.goal.clone().map(|initial| {
                 let manager = self.clone();
                 let thread_id = execution.thread_id.clone();
@@ -1932,7 +2022,7 @@ impl RoundtableManager {
         if let Some(active) = self.lock()?.active.get_mut(&execution.round_id) {
             active.live.insert(step.id.clone(), live.clone());
         }
-        let evidence = (!execution.parallel).then(|| capture_before(execution, sessions));
+        let evidence = (!live.parallel_read_only).then(|| capture_before(execution, sessions));
         let mut checks = Vec::new();
         let mut result = (|| -> Result<TurnOutput> {
             let kind = step.agent.kind();

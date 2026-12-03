@@ -18,21 +18,25 @@ try {
  };
  await page.addInitScript(setup);
  await page.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty',{waitUntil:'domcontentloaded',timeout:60000});
-  await page.getByRole('button',{name:'独立会话与终端',exact:true}).click();
  await page.locator('.ews-card').waitFor({timeout:60000});
 
  const card=page.locator('.ews-card');
  await card.getByRole('button',{name:'选择其他目录…',exact:true}).click();
  const custom='G:\\agent-test';
  await page.evaluate(value=>window.directoryMock.resolve(value),custom);
- await card.getByRole('button',{name:'选择 Agent',exact:true}).click();
- await card.getByRole('button',{name:'管理 Agent',exact:true}).click();
- const management=page.getByRole('dialog',{name:'管理 Runtime',exact:true});
- await management.waitFor();
+ const management=page.getByRole('dialog',{name:'设置',exact:true});
+ const openManagement=async()=>{
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await management.getByRole('button',{name:'Runtime',exact:true}).click();
+ };
+ const closeManagement=()=>management.getByRole('button',{name:'关闭设置',exact:true}).click();
+ const start=card.getByRole('button',{name:'启动 CLI 终端',exact:true});
+ const cliLaunch=page.getByRole('dialog',{name:'新建会话',exact:true});
+ const agent=cliLaunch.getByRole('combobox',{name:'启动 Agent',exact:true});
+ await openManagement();
  assert.equal(await management.getByRole('button',{name:'安装与版本',exact:true}).count(),7);
  assert.equal(await management.getByText(/原生聊天 Agent/).count(),0);
  assert.equal(await page.getByRole('heading',{name:'模型设置',exact:true}).count(),0);
- const popover=card.getByRole('dialog',{name:'选择 Agent',exact:true});
  const codex=management.getByRole('checkbox',{name:'启用 Codex',exact:true});
  const assertDirectory=async()=>assert.equal(await card.locator('label:has(input:checked)').getAttribute('title'),custom);
  await assertDirectory();
@@ -40,22 +44,26 @@ try {
  await page.screenshot({path:'output/playwright/empty-workspace-agent-management.png',fullPage:true});
  await codex.uncheck();
  assert.equal(await codex.isChecked(),false);
- await management.getByRole('button',{name:'关闭',exact:true}).click();
- await popover.waitFor();
- assert.equal(await popover.getByRole('button',{name:'Codex',exact:true}).count(),0,'disabled Agent disappears immediately');
+ // Disable every CLI to verify the empty workspace fallback opens the same settings page.
+ const enabled=management.locator('.runtime-toggle input:checked');
+ while(await enabled.count()) await enabled.first().uncheck();
+ await closeManagement();
+ await card.getByRole('button',{name:'前往 Runtime',exact:true}).waitFor();
+ assert.equal(await start.isDisabled(),true);
  await assertDirectory();
- assert.equal(await popover.getByRole('textbox',{name:'搜索 Agent'}).evaluate(el=>el===document.activeElement),true);
- await popover.getByRole('button',{name:'管理 Agent',exact:true}).click();
+ await card.getByRole('button',{name:'前往 Runtime',exact:true}).click();
+ await management.getByRole('heading',{name:'Runtime',exact:true}).waitFor();
  await codex.check();
  await management.getByRole('button',{name:'上移 Codex',exact:true}).click();
+ await closeManagement();
+ await start.click();
+ assert.equal(await agent.inputValue(),'codex','re-enabled Agent is the default');
+ assert.equal(await agent.locator('option[value="claude_code"]').evaluate(option=>option.disabled),true);
  await page.keyboard.press('Escape');
- await popover.waitFor();
- const terminal=popover.getByRole('group',{name:'CLI 终端',exact:true});
- assert.equal(await terminal.locator('[data-agent-option]').first().innerText(),'Codex','management order applies to launcher');
- assert.equal(await popover.getByRole('button',{name:'Codex',exact:true}).isVisible(),true,'re-enabled Agent returns immediately');
+ await cliLaunch.waitFor({state:'detached'});
  await assertDirectory();
  // A rejected settings write reports an error, retains persisted settings, and supports recovery.
- await popover.getByRole('button',{name:'管理 Agent',exact:true}).click();
+ await openManagement();
  await page.evaluate(()=>{
   const original=Storage.prototype.setItem;
   Storage.prototype.setItem=function(key,value){
@@ -70,22 +78,17 @@ try {
  await management.getByRole('button',{name:'重新加载配置',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('input[aria-label="启用 Codex"]')?.checked===true);
  assert.equal(await codex.isChecked(),true,'reload restores last saved state');
- await management.getByRole('button',{name:'关闭',exact:true}).click();
- await popover.waitFor();
- assert.equal(await popover.getByRole('button',{name:'Codex',exact:true}).isVisible(),true);
+ await closeManagement();
+ assert.equal(await start.isEnabled(),true);
  await assertDirectory();
  await page.screenshot({path:'output/playwright/empty-workspace-agent-list.png',fullPage:true});
  // Retain the chosen directory when launching after management.
  const calls=await page.evaluate(()=>window.directoryMock.calls.length);
- await popover.getByRole('button',{name:'Codex',exact:true}).click();
- const cliLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
+ await start.click();
  await cliLaunch.getByRole('button',{name:'启动',exact:true}).click();
  await page.locator('.main-terminal-host:not([hidden]) .pane:not(.pane-hidden)').first().waitFor();
  assert.ok(await page.getByText('Codex CLI · agent-test',{exact:true}).count());
  assert.equal(await page.evaluate(()=>window.directoryMock.calls.length),calls);
  console.log('PASS: direct management, directory retention, disable/enable sync, reorder, Escape, failure handling and Agent launch');
  await page.close();
- process.env.CREWVELA_UI_URL='http://127.0.0.1:1489';
- process.env.CREWVELA_UI_ENTRY='/tests/fixtures/empty-workspace-directory-ui.html';
- await import('./emptyWorkspaceState.ui.mjs');
 } finally {await browser.close();server.kill()}

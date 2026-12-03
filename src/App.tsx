@@ -1,6 +1,8 @@
 import { Roundtable, RoundtableSidePanel } from "./components/Roundtable";
 import { RoundtableNativeChildPanel } from "./components/RoundtableRelated";
 import { manageRoundtableThread, nativeRoundtableClient } from "./roundtableClient";
+import { BotsWorkspace } from "./components/BotsWorkspace";
+import type { BotTarget } from "./botsClient";
 import { directoryKey, emptyDraft, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableNativeChildRef, type RoundtableOrigin, type RoundtableSidebarAction, type RoundtableSummary, type RoundtableThread, type RoundtableThreadAction } from "./roundtableModel";
 import { nativeChildTab, readNativeChildTab } from "./roundtableRelated";
 import { useRoundtableText } from "./roundtableText";
@@ -376,6 +378,9 @@ export default function App() {
     useState<WorkspaceTabState>(loadWorkspaceTabs);
   const workspaceTab = workspace.tabs.find(item => item.id === workspace.activeTabId);
   const chatActive = workspaceTab?.surface === "roundtable";
+  const botsActive = workspaceTab?.surface === "bots";
+  const previousBotsSurface = useRef<"roundtable" | "sessions">("roundtable");
+  const [botsTarget, setBotsTarget] = useState<{ workspaceId: string; serial: number; target: BotTarget }>();
   const [mainNativeChild, setMainNativeChild] = useState<{ workspaceId: string; reference: RoundtableNativeChildRef }>();
   const [nativeChildTitles, setNativeChildTitles] = useState<Record<string, string>>({});
   const rememberNativeChildTitle = useCallback((reference: RoundtableNativeChildRef, title: string) => {
@@ -564,6 +569,21 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [showError, testProfile]);
 
+  useEffect(() => {
+    if (UI_PREVIEW || testProfile) return;
+    let pending = false, lastFailure = "";
+    const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void invoke("bots_tick").then(() => { lastFailure = ""; }).catch(error => {
+        const message = String(error);
+        if (message !== lastFailure) showError(`Bot 调度失败：${message}`);
+        lastFailure = message;
+      }).finally(() => { pending = false; });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [showError, testProfile]);
+
 
   useEffect(() => {
     try { saveNotificationSettings(notificationSettings); }
@@ -580,7 +600,7 @@ export default function App() {
   );
   // 项目下新建会话流程：记录目标项目，目录选择随之锁定为项目路径。
   const [launchProject, setLaunchProject] = useState<SessionDirectory | null>(null);
-  const [cliLaunchRequest, setCliLaunchRequest] = useState<{ runtime: NewSessionAgent; project?: SessionDirectory } | null>(null);
+  const [cliLaunchRequest, setCliLaunchRequest] = useState<{ runtime?: NewSessionAgent; project?: SessionDirectory } | null>(null);
   const [dirPromptFor, setDirPromptFor] = useState<{
     provider: ProviderConfig;
     count: number;
@@ -591,7 +611,7 @@ export default function App() {
   } | null>(null);
   const activeProjects = useMemo(() => projects.filter(project => project.archivedAt == null), [projects]);
   const workspaceProjectId = workspaceTab?.projectId;
-  const setSurface = useCallback((surface: "roundtable" | "sessions") => {
+  const setSurface = useCallback((surface: "roundtable" | "sessions" | "bots") => {
     setWorkspace(current => ({
       ...current, tabs: current.tabs.map(tab => tab.id === current.activeTabId ? { ...tab, surface } : tab),
     }));
@@ -895,6 +915,7 @@ export default function App() {
     const p: ProviderConfig = { ...PREVIEW_PROVIDERS[0], id: "local", name: "Claude Code", baseUrl: "", env: {}, hidden: false };
     setCountPromptFor(p);
   };
+  const botFileSidebarActive = botsActive && sidebarTabKind(activeRightSidebarTab ?? "") === "files";
 
   const handleCountConfirm = (
     count: number,
@@ -1440,13 +1461,6 @@ export default function App() {
   }, [isRuntimeEnabled, refreshSessions, selectedSessionId, sessions, showError, showLaunchedTerminal]);
 
   // 侧栏和空工作区共用新建会话弹窗，由用户确认最终工作目录。
-  const startAgentSession = useCallback(
-    (runtime: NewSessionAgent, project?: SessionDirectory) => {
-      setCliLaunchRequest({ runtime, project });
-    },
-    [],
-  );
-
   const handleSessionSnapshot = useCallback((snapshot: SessionRecord[]) => {
     setSessions(snapshot);
     setSelectedSessionId(current => snapshot.some(session => session.id === current) ? current : null);
@@ -1964,25 +1978,8 @@ export default function App() {
     setSurface("sessions");
     void selectSession(current.id);
   }, [sessions, selectSession, markCliCompletionRead, setSurface]);
-  const openNewSessionDialog = useCallback(
-    () => setCliLaunchRequest({ runtime: "claude_code" }),
-    [],
-  );
+  const openNewCliSession = useCallback(() => setCliLaunchRequest({}), []);
   const openAddProjectDialog = useCallback(() => setAddProjectOpen(true), []);
-  const launchRuntime = useCallback(
-    (
-      runtimeKind: Extract<
-        AgentRuntimeKind,
-        | "codex"
-        | "kimi_code"
-          | "pi"
-        | "opencode"
-        | "antigravity"
-        | "zcode_cli"
-      >,
-    ) => setCliLaunchRequest({ runtime: runtimeKind }),
-    [],
-  );
   const launchPreset = useCallback(
     (preset: LaunchPreset) => void handleLaunchPreset(preset),
     [handleLaunchPreset],
@@ -2176,9 +2173,21 @@ export default function App() {
     onMenuChange: setAppToolsMenuOpen,
   };
 
+  const openBotsWorkspace = (target?: BotTarget) => {
+    if (!botsActive) previousBotsSurface.current = chatActive ? "roundtable" : "sessions";
+    if (target) {
+      setBotsTarget(current => ({ workspaceId: workspace.activeTabId, serial: (current?.serial ?? 0) + 1, target }));
+      setSettingsOpen(false);
+    } else if (!botsActive) {
+      setBotsTarget(undefined);
+    }
+    setSurface("bots");
+  };
+  const currentBotsTarget = botsTarget?.workspaceId === workspace.activeTabId ? botsTarget : undefined;
+
   return (
     <div
-      className={`app-shell session-desk-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
+      className={`app-shell session-desk-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${botsActive ? " bots-surface" : ""}`}
       style={appShellStyle}
     >
       <MemoAppSidebar
@@ -2196,6 +2205,7 @@ export default function App() {
         onOpenFileLocation={openTerminalFile}
         onOpenSettingControl={control => openSettingsSection(control.section, control)}
         onOpenRoundtable={openNewChat}
+        onOpenBots={() => openBotsWorkspace()}
         onStartRoundtable={chatActive ? openNewChat : undefined}
         chatThreads={chatThreads}
         activeChatThreadId={activeChatThreadId}
@@ -2213,9 +2223,8 @@ export default function App() {
         onDeleteSession={deleteSession}
         onArchiveSession={archiveSession}
         onViewTranscript={setTranscriptFor}
-        onNewClaudeSession={openNewSessionDialog}
+        onNewCliSession={openNewCliSession}
         onNewTerminal={shell => { setSurface("sessions"); void launchTerminal(shell); }}
-        onNewRuntimeSession={launchRuntime}
         onAddProject={openAddProjectDialog}
         presets={presets}
         onLaunchPreset={launchPreset}
@@ -2258,7 +2267,7 @@ export default function App() {
         unreadCliCompletions={unreadCliCompletions}
         viewMenu={viewMenu}
       />
-      {!sidebarCollapsed && (
+      {!sidebarCollapsed && !botsActive && (
         <div
           className="left-sidebar-resizer"
           role="separator"
@@ -2309,14 +2318,23 @@ export default function App() {
           className={[
             "app",
             sidebarCollapsed ? "sidebar-collapsed" : "",
-            rightSidebarOpen ? "right-sidebar-expanded" : "",
+            rightSidebarOpen && (!botsActive || botFileSidebarActive) ? "right-sidebar-expanded" : "",
           ]
             .filter(Boolean)
             .join(" ")}
         >
           <div className="main">
-            <div className="main-workspace" style={rightSidebarStyle}>
+            <div className={`main-workspace${botFileSidebarActive ? " bots-with-files" : ""}`} style={rightSidebarStyle}>
               <div className="terminal-wrap">
+                {botsActive && <BotsWorkspace
+                  key={`${workspace.activeTabId}:${currentBotsTarget?.serial ?? 0}`}
+                  initialTarget={currentBotsTarget?.target}
+                  projects={activeProjects}
+                  initialDirectory={roundtableDirectory?.path ?? workspaceProject?.path}
+                  onBack={() => setSurface(previousBotsSurface.current)}
+                  onSettings={() => openSettingsSection("bots")}
+                  onOpenFile={openRoundtableFile}
+                />}
                 {handoff && <TerminalHandoffDialog key={handoff.session.id} session={handoff.session} onClose={()=>setHandoff(undefined)} onRecords={setTransfers}
                   onTarget={async id=>{
                     const all=await invoke<SessionRecord[]>("list_sessions");
@@ -2349,7 +2367,7 @@ export default function App() {
                   onSource={thread => openChatThread(thread, viewedNativeChild)}
                   onClose={() => setMainNativeChild(undefined)} />}
                 {anyLivePtySessions && (
-                  <div className="main-terminal-host" hidden={chatActive || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
+                  <div className="main-terminal-host" hidden={chatActive || botsActive || Boolean(selectedSession && isReadOnlySession(selectedSession))}>
                     <MemoMultiTerminal
                       communicationMotion={!chatActive && !settingsOpen && appearance.communicationMotion === true}
                       sessions={sessions.filter(item => !sidebarTerminalIds.includes(item.id))}
@@ -2370,7 +2388,7 @@ export default function App() {
                     />
                   </div>
                 )}
-                {!chatActive && selectedSession &&
+                {!chatActive && !botsActive && selectedSession &&
                 (isReadOnlySession(selectedSession) || selectedSession.ptyId === null) ? (
                   <div className="session-placeholder">
                     <h2>{selectedSession.title}</h2>
@@ -2392,17 +2410,15 @@ export default function App() {
                       </pre>
                     )}
                   </div>
-                ) : !chatActive && !selectedSession &&
+                ) : !chatActive && !botsActive && !selectedSession &&
                   !tabHasWorkspaceTerminal ? (
                   <EmptyWorkspaceLauncher
                     key={workspace.activeTabId}
                     projects={activeProjects}
                     directory={emptyDirectory}
                     onDirectoryChange={(directory) => setEmptyDirectories(current => ({ ...current, [workspace.activeTabId]: directory }))}
-                    onLaunch={(runtime, project) => {
-                      if (!isRuntimeEnabled(runtime)) return;
-                      startAgentSession(runtime, project ?? undefined);
-                    }}
+                    onLaunch={project => setCliLaunchRequest({ project })}
+                    onManageAgents={() => openSettingsSection("agentManagement")}
                   />
                 ) : null}
               </div>
@@ -2500,13 +2516,13 @@ export default function App() {
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <WorkspaceToolPanel tool="browser" root={null} browserId={tab === "browser" ? undefined : tab.slice(8)}
-                          active={activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
+                          active={!botsActive && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("sidechat:")).map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <RoundtableSidePanel threadId={tab.slice(9)} workspaceId={workspace.activeTabId} client={chatClient}
-                          active={activeRightSidebarTab === tab && !settingsOpen && (!chatActive || activeChatThreadId !== tab.slice(9))}
+                          active={!botsActive && activeRightSidebarTab === tab && !settingsOpen && (!chatActive || activeChatThreadId !== tab.slice(9))}
                           onOpenVoiceSettings={openVoiceSettings}
                           onOpenFile={openRoundtableFile} onOpenReferenceTerminal={openReferenceTerminal}
                           onOpenRelated={openRelatedChat} onOpenNativeChild={openNativeChild}
@@ -2518,7 +2534,7 @@ export default function App() {
                     {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("subagent:")).map(tab => {
                       const reference = readNativeChildTab(tab);
                       return <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
-                        <RoundtableNativeChildPanel reference={reference} client={chatClient} active={activeRightSidebarTab === tab && !settingsOpen}
+                        <RoundtableNativeChildPanel reference={reference} client={chatClient} active={!botsActive && activeRightSidebarTab === tab && !settingsOpen}
                           onTitle={rememberNativeChildTitle}
                           onMove={() => openNativeChild(reference, true)} onSource={thread => {
                             openChatThread(thread, reference);
@@ -2552,6 +2568,10 @@ export default function App() {
           {cliLaunchRequest && <CliLaunchDialog initialRuntime={cliLaunchRequest.runtime}
             projects={activeProjects}
             initialDirectory={cliLaunchRequest.project ?? workspaceProject ?? (activeWorkspaceRoot ? resolveSessionDirectory(activeWorkspaceRoot, activeProjects, activeProjectId) : emptyDirectory)}
+            onManageAgents={() => {
+              setCliLaunchRequest(null);
+              openSettingsSection("agentManagement");
+            }}
             onClose={() => setCliLaunchRequest(null)} onLaunch={async (kind, selection, directory) => {
             const started = await launchRuntimeSession(kind, directory, selection);
             if (started) setCliLaunchRequest(null);
@@ -2565,6 +2585,7 @@ export default function App() {
           )}
           {settingsOpen && (
             <SettingsDialog
+              onOpenBots={openBotsWorkspace}
               quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
               onSessionsChange={handleSessionSnapshot}
               sessions={sessions}

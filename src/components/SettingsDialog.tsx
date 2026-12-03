@@ -17,6 +17,7 @@ import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
 import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type {
   AppAppearance,
@@ -60,6 +61,10 @@ import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { RoundtableMcpPanel } from "./RoundtableMcpPanel";
 import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
+import { BotsSettingsPanel } from "./BotConfiguration";
+import type { BotTarget } from "../botsClient";
+import { RuntimeManagementSettings } from "./RuntimeManagementDialog";
+import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { AgentDiagnosticsPanel } from "./AgentDiagnosticsPanel";
@@ -95,6 +100,7 @@ interface Props {
   onDeleteArchivedSession: (session: SessionRecord) => void | Promise<void>;
   onViewArchivedTranscript: (session: SessionRecord) => void;
   onClose: () => void;
+  onOpenBots?: (target: BotTarget) => void;
   initialSection?: SettingsSection;
   initialControl?: SettingControl | null;
 }
@@ -103,6 +109,8 @@ export type SettingsSection =
   | "generalSettings"
   | "chatVoice"
   | "agentDiagnostics"
+  | "agentManagement"
+  | "bots"
   | "projectManagement"
   | "automation"
   | "quickCommands"
@@ -138,6 +146,7 @@ export function SettingsDialog({
   onDeleteArchivedSession,
   onViewArchivedTranscript,
   onClose,
+  onOpenBots,
   initialSection = "generalSettings",
   initialControl,
 }: Props) {
@@ -258,6 +267,8 @@ export function SettingsDialog({
     {
       label: "智能体",
       items: [
+        { id: "agentManagement" as const, label: "Runtime", keywords: "Agent 管理 管理 Agent CLI 运行时 安装 版本 更新 启用 禁用 排序 默认启动模式", icon: <UsersIcon size={16} /> },
+        { id: "bots" as const, label: "Bots", keywords: "机器人 群聊 默认 权限 bots", icon: <RobotIcon size={16} /> },
         {
           id: "agentDiagnostics" as const,
           label: "Agent诊断",
@@ -323,6 +334,8 @@ export function SettingsDialog({
     },
     chatVoice: { eyebrow: "", title: "语音", description: "管理聊天语音输入和离线转写模型。", note: "" },
     agentDiagnostics: { eyebrow: "", title: "Agent诊断", description: "", note: "" },
+    agentManagement: { eyebrow: "", title: "Runtime", description: "", note: "" },
+    bots: { eyebrow: "", title: "Bots", description: "", note: "" },
     projectManagement: { eyebrow: "PROJECTS", title: "项目管理", description: "", note: "" },
     quickCommands: { eyebrow: "设置 / 智能体", title: "快捷指令", description: "常用操作，选定目标后执行。", note: "" },
     automation: {
@@ -643,6 +656,8 @@ export function SettingsDialog({
                 viewStyle={resolvePrivacySettingsStyle(appearance)}
                 onNavigate={destination => { privacyNavigationTarget.current = destination; setNavQuery(""); setActiveSection(destination); }}
               />
+            ) : activeSection === "agentManagement" ? (
+              <RuntimeManagementSettings />
             ) : activeSection === "agentDiagnostics" ? (
               <AgentDiagnosticsPanel
                 viewStyle={resolveAgentDiagnosticsSettingsStyle(appearance)}
@@ -654,6 +669,8 @@ export function SettingsDialog({
                 }
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
+            ) : activeSection === "bots" ? (
+              <BotsSettingsPanel onOpen={onOpenBots} />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}

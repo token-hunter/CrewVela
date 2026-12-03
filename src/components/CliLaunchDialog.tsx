@@ -10,7 +10,6 @@ import { resolveSessionDirectory } from "../sessionDirectory";
 import type { Project, SessionDirectory } from "../types";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder } from "../runtimePreferences";
-import { RuntimeManagementDialog } from "./RuntimeManagementDialog";
 import { Modal } from "./ui/Modal";
 import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/cli-launch.css";
@@ -20,21 +19,21 @@ interface SessionModelOptions { model: ModelChoice[]; reasoning: ModelChoice[] }
 
 const FOLLOW_AGENT = { model: null, reasoning: null };
 
-export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, onLaunch, onClose }: {
-  initialRuntime: NewSessionAgent;
+export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, onLaunch, onClose, onManageAgents }: {
+  initialRuntime?: NewSessionAgent;
   initialDirectory?: SessionDirectory | null;
   projects: Project[];
   onLaunch: (kind: NewSessionAgent, selection: RuntimeLaunchSelection, directory: SessionDirectory) => Promise<boolean>;
   onClose: () => void;
+  onManageAgents?: () => void;
 }) {
   const t = useTranslation();
   const availability = useRuntimeAvailability();
-  const [kind, setKind] = useState(initialRuntime);
+  const [selectedRuntime, setKind] = useState(initialRuntime);
   const [override, setOverride] = useState<string | null>(null);
   const [saveAsDefault, setSaveAsDefault] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [managing, setManaging] = useState(false);
   const [selectedDirectory, setSelectedDirectory] = useState(initialDirectory ?? null);
   const [picking, setPicking] = useState(false);
   const pickingRef = useRef(false);
@@ -44,6 +43,9 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
     return () => { mounted.current = false; };
   }, []);
   const order = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
+  const firstEnabled = order.order.find(availability.isRuntimeEnabled);
+  const kind = selectedRuntime ?? firstEnabled ?? TERMINAL_AGENTS[0];
+  const hasEnabledAgent = availability.ready && firstEnabled !== undefined;
   const submitting = useRef(false);
   const directory = selectedDirectory ? resolveSessionDirectory(selectedDirectory.path, projects, selectedDirectory.id) : null;
   const [isolated, setIsolated] = useState(false);
@@ -117,12 +119,13 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
       } catch (reason) { if (mounted.current) setError(`启动失败：${String(reason)}`); }
       finally { submitting.current = false; if (mounted.current) setPending(false); }
     }}>
-      <label>Agent<span className={IS_MAC ? "cli-launch-agent-field cli-launch-agent-field-mac" : "cli-launch-agent-field"}><img src={RUNTIME_LOGOS[kind]} data-runtime={kind} alt="" /><select aria-label="启动 Agent" value={kind} disabled={busy} onChange={event => {
+      <label>Agent<span className={IS_MAC ? "cli-launch-agent-field cli-launch-agent-field-mac" : "cli-launch-agent-field"}>{hasEnabledAgent && <img src={RUNTIME_LOGOS[kind]} data-runtime={kind} alt="" />}<select aria-label="启动 Agent" value={hasEnabledAgent ? kind : ""} disabled={busy || !hasEnabledAgent} onChange={event => {
         setKind(event.target.value as NewSessionAgent);
         setOverride(null); setSaveAsDefault(false); setError(null);
         setModels(FOLLOW_AGENT); setModelOptions(undefined); setModelStatus("loading");
       }}>
-        {order.order.map(runtime => <option key={runtime} value={runtime} disabled={!availability.isRuntimeEnabled(runtime)}>{RUNTIME_LABELS[runtime]}</option>)}
+        {!hasEnabledAgent && <option value="">{t(availability.ready ? "没有已启用的 Agent" : "正在加载 Agent 配置…")}</option>}
+        {hasEnabledAgent && order.order.map(runtime => <option key={runtime} value={runtime} disabled={!availability.isRuntimeEnabled(runtime)}>{RUNTIME_LABELS[runtime]}</option>)}
       </select></span></label>
       {canChooseModels && runtimeEnabled && <div className="cli-launch-models">
         <div className="cli-launch-model-fields">
@@ -189,11 +192,10 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
       {(error || availability.error) && <p className="cli-launch-error" role="alert">{error || availability.error}</p>}
       {!availability.ready && <button type="button" className="btn secondary" onClick={() => void availability.refresh()}>重新读取配置</button>}
       <footer>
-        <button type="button" className="cli-launch-manage" disabled={busy} onClick={() => setManaging(true)}>{t("管理 Agent")}</button>
+        {availability.ready && !hasEnabledAgent && onManageAgents && <button type="button" className="cli-launch-manage" disabled={busy} onClick={onManageAgents}>{t("前往 Runtime")}</button>}
         <button type="button" className="btn secondary" disabled={busy} onClick={close}>取消</button>
         <button type="submit" className="btn" disabled={!directory || !worktreeReady || !modelsReady || !choice || busy || !runtimeEnabled}>{pending ? "正在启动…" : "启动"}</button>
       </footer>
     </form>
-    {managing && <RuntimeManagementDialog order={order.order} orderError={order.error} onClose={() => setManaging(false)} onReorder={order.reorder} />}
   </Modal>;
 }

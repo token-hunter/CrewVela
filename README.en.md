@@ -84,7 +84,7 @@ CrewVela connects to eight agent families. Availability depends on the installed
 | OpenCode | Supported | Supported |
 | Pi | Supported | Supported |
 
-CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Select Agent → Manage Agents** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
+CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Settings → Agents → Runtime** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
 
 ## Get started
 

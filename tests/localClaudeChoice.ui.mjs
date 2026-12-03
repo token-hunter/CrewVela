@@ -9,7 +9,7 @@ const errors = [];
 const custom = 'D:\\临时任务\\一个很长的目录名称用于检查窄屏布局\\demo';
 async function choose(page) {
   await page.getByRole('button',{name:'新建',exact:true}).click();
-  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem').filter({has:page.getByText('Claude Code',{exact:true})}).click();
+  await page.getByRole('menu',{name:'新建 Runtime 会话'}).getByRole('menuitem',{name:'CLI 终端',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
   assert.equal(await page.locator('.new-session-dialog').count(),0,'no repeated Agent picker');
   assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).inputValue(),'claude_code');

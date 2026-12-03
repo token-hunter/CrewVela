@@ -5,7 +5,7 @@ export interface WorkspaceTab {
   title: string;
   projectId?: string;
   lastSessionId?: string;
-  surface?: "roundtable" | "sessions";
+  surface?: "roundtable" | "sessions" | "bots";
   directory?: { id?: string; name: string; path: string };
   terminalLayout?: AppliedTerminalLayout;
 }
@@ -56,7 +56,7 @@ export function loadWorkspaceTabs(): WorkspaceTabState {
     if (tabs.length === 0) return defaultState();
     for (const tab of tabs) {
       if (tab.directory && (typeof tab.directory.path !== "string" || typeof tab.directory.name !== "string")) delete tab.directory;
-      if (tab.surface !== "sessions" && tab.surface !== "roundtable") delete tab.surface;
+      if (tab.surface !== "sessions" && tab.surface !== "roundtable" && tab.surface !== "bots") delete tab.surface;
       const layout = tab.terminalLayout;
       if (layout && (!Array.isArray(layout.sessionIds) || layout.sessionIds.some(id => typeof id !== "string")
         || !Number.isInteger(layout.columns) || layout.columns < 1 || layout.columns > 4 || typeof layout.wideLast !== "boolean")) delete tab.terminalLayout;

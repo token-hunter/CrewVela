@@ -76,21 +76,29 @@ impl RoundtableManager {
         location: &MessageLocation,
         generator: Agent,
     ) -> Result<SkillDraft> {
+        self.generate_skill_draft_from(&[location.clone()], generator)
+    }
+
+    pub(crate) fn generate_skill_draft_from(&self, locations: &[MessageLocation], generator: Agent) -> Result<SkillDraft> {
         ensure!(
             matches!(generator, Agent::Codex | Agent::ClaudeCode | Agent::Pi),
             "请选择支持生成 Skill 草稿的 Agent"
         );
+        ensure!((1..=4).contains(&locations.len()), "请选择一到四条来源回复");
         let _start = self.admission.admit()?;
-        let (request, reply) = self.skill_source(location)?;
-        ensure!(
-            !crate::handoff_privacy::contains_secret(&reply),
-            "来源回复可能含有凭据，请选用另一条已完成的回复"
-        );
-        let prompt = serde_json::json!({
-            "userRequest": source_excerpt(crate::handoff_privacy::safe_context(&request), 1400),
-            "agentReply": source_excerpt(&reply, 4200),
-        })
-        .to_string();
+        let items = locations.iter().map(|location| {
+            let (request, reply) = self.skill_source(location)?;
+            ensure!(
+                !crate::handoff_privacy::contains_secret(&reply),
+                "来源回复可能含有凭据，请选用另一条已完成的回复"
+            );
+            Ok(serde_json::json!({
+                "userRequest": source_excerpt(crate::handoff_privacy::safe_context(&request), 1400),
+                "agentReply": source_excerpt(&reply, 4200),
+            }))
+        }).collect::<Result<Vec<_>>>()?;
+        let prompt = if items.len() == 1 { items[0].to_string() }
+            else { serde_json::json!({"examples":items, "goal":"提炼多个成功样本中共同且可验证的步骤"}).to_string() };
         let text = if generator == Agent::Codex {
             crate::codex_title_summary::draft_text(
                 &prompt,

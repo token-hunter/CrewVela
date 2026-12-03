@@ -72,18 +72,11 @@ try {
     const menu = page.getByRole("menu", { name: "新建 Runtime 会话" });
     await menu.waitFor();
     const directItems = await menu.getByRole("menuitem").allTextContents();
-    for (const runtime of ["pi", "opencode"]) {
-      const filter = await menu.locator(`img[data-runtime="${runtime}"]`).evaluate(el => getComputedStyle(el).filter);
-      assert.equal(filter, size.theme === "light" ? "none" : "invert(1)", `${size.name}: ${runtime} logo contrast follows the theme`);
-    }
+    assert.equal(await menu.locator("img[data-runtime]").count(), 0);
     assert.doesNotMatch(directItems.join(" "), /Hermes|Chat|ZCode Desktop|DeepSeek Harness/);
     assert.equal(directItems.includes("管理 Agent"), false, `${size.name}: 管理 Agent removed from sidebar new menu`);
     assert.ok(directItems.includes("聊天"), `${size.name}: 聊天 added to sidebar new menu`);
-    assert.equal(
-      directItems.indexOf("聊天"),
-      directItems.findIndex(item => /PowerShell|CMD|Terminal|zsh|bash/i.test(item)) - 1,
-      `${size.name}: 聊天 sits right below the runtime agents (${directItems.join(", ")})`,
-    );
+    assert.deepEqual(directItems.slice(0, 3), ["CLI 终端", "聊天", "Bot"]);
     assert.equal(await page.locator(".roundtable-home-button").count(), 0, `${size.name}: top sidebar roundtable button removed`);
     if (size.name === "1440-dark") await page.screenshot({ path: `${output}/${size.name}-new-session-menu.png` });
     const bounds = await menu.boundingBox();
@@ -152,7 +145,10 @@ try {
     await page.getByRole("heading", { name: "常规", exact: true }).waitFor();
     await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-settings.png` });
     const settingsNav = page.locator(".settings-nav");
-    assert.doesNotMatch(await settingsNav.innerText(), /语音|赛博女友|Benchmark|工作台|工作流画布|运行环境/);
+    assert.doesNotMatch(await settingsNav.innerText(), /赛博女友|Benchmark|工作台|工作流画布|运行环境/);
+    assert.equal(await settingsNav.getByRole("button", { name: "语音", exact: true }).count(), 1);
+    await settingsNav.getByRole("button", { name: "Runtime", exact: true }).click();
+    assert.equal(await page.locator(".runtime-management-content").getByRole("combobox").count(), 7);
     await settingsNav.getByRole("button", { name: "陪伴", exact: true }).click();
     await page.locator(".pet-settings-panel").waitFor();
     assert.equal(await page.getByText("赛博女友", { exact: true }).count(), 0);
@@ -160,18 +156,15 @@ try {
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
 
     await direct.click();
-    await menu.getByRole("menuitem", { name: "Codex CLI", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
     const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
-    await launch.getByRole("button", { name: "管理 Agent", exact: true }).click();
-    const manage = page.getByRole("dialog", { name: "管理 Runtime", exact: true });
-    assert.equal(await manage.getByRole("combobox").count(), 7);
-    await manage.getByRole("button", { name: "关闭", exact: true }).click();
     assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 7);
+    await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).selectOption("codex");
     await launch.getByRole("button", { name: "启动", exact: true }).click();
     await page.locator(".main-terminal-host:not([hidden]) .pane.pane-maximized").waitFor();
     await page.screenshot({ animations: "disabled", path: `${output}/${size.name}-cli.png` });
     assert.equal(await menu.count(), 0);
-    console.log(`PASS ${size.name}: menus, settings without runtime tab, retained pet settings, CLI management and startup`);
+    console.log(`PASS ${size.name}: menus, Agent management, retained pet settings and CLI startup`);
     await context.close();
   }
 } finally { await browser.close(); }

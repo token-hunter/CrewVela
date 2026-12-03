@@ -141,7 +141,7 @@ function labelText(children: ReactNode): string {
   }).join("");
 }
 
-function ReplyMarkdown({ t, text, directory, onOpenFile, onOpenReferenceTerminal, bodyRef }: {
+export function ReplyMarkdown({ t, text, directory, onOpenFile, onOpenReferenceTerminal, bodyRef }: {
   t: RoundtableText; text: string; directory?: string; onOpenFile?: RoundtableOpenFile; bodyRef: RefObject<HTMLDivElement>;
   onOpenReferenceTerminal?: (directory: string) => Promise<void>;
 }) {
@@ -316,7 +316,7 @@ function RoundtableProgress({ t, step, createdAt }: { t: RoundtableText; step: R
   </details>;
 }
 
-function ApprovalCard({ request, agent, t, onDecide }: {
+export function ApprovalCard({ request, agent, t, onDecide }: {
   request: RoundtableApproval;
   agent: RoundtableStep["agent"];
   t: RoundtableText;

@@ -2,12 +2,13 @@ import { LocalizedErrorText } from "./LocalizedErrorText";
 import { useTranslation } from "../useInterfaceLanguage";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { ArrowDown, ArrowUp, CaretDown, CaretRight, DotsSixVertical, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowUp, CaretDown, CaretRight, DotsSixVertical } from "@phosphor-icons/react";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
 import { isSessionActive } from "../sessionCapabilities";
 import type { AgentRuntimeKind, RuntimeProbe, RuntimeUpgradeReceipt, SessionRecord } from "../types";
-import type { RuntimeDropPosition } from "../runtimePreferences";
+import { NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY, useRuntimeOrder, type RuntimeDropPosition } from "../runtimePreferences";
+import { TERMINAL_AGENTS } from "../newSessionAgents";
 import { Modal } from "./ui/Modal";
 import "../styles/runtime-management.css";
 import "../styles/cli-launch.css";
@@ -22,10 +23,22 @@ interface RuntimeManagementProps {
   order: readonly CliRuntime[];
   onReorder: (kind: CliRuntime, target: CliRuntime, position: RuntimeDropPosition) => void;
   orderError?: string | null;
-  onClose: () => void;
 }
 
-export function RuntimeManagementDialog({ order, onReorder, orderError, onClose }: RuntimeManagementProps) {
+export function RuntimeManagementSettings() {
+  const { order, reorder, error } = useRuntimeOrder(TERMINAL_AGENTS, NEW_SESSION_TERMINAL_ORDER_STORAGE_KEY);
+  return <RuntimeManagementPanel order={order} onReorder={reorder} orderError={error} />;
+}
+
+export function RuntimeManagementDialog({ onClose, ...props }: RuntimeManagementProps & { onClose: () => void }) {
+  const t = useTranslation();
+  return <Modal className="runtime-management" ariaLabel={t("管理 Runtime")} onClose={onClose}>
+    <header><h3>{t("管理 Runtime")}</h3><button type="button" className="btn secondary" onClick={onClose}>{t("关闭")}</button></header>
+    <RuntimeManagementPanel {...props} />
+  </Modal>;
+}
+
+export function RuntimeManagementPanel({ order, onReorder, orderError }: RuntimeManagementProps) {
   const t = useTranslation();
   const availability = useRuntimeAvailability();
   const [pending, setPending] = useState<AgentRuntimeKind | null>(null);
@@ -183,7 +196,7 @@ export function RuntimeManagementDialog({ order, onReorder, orderError, onClose 
     <span className="runtime-drag-handle" aria-hidden="true" title={t("按住拖动，调整上下顺序")}><DotsSixVertical size={17} /></span>
     <label className="runtime-toggle">
       <img src={RUNTIME_LOGOS[kind]} data-runtime={kind} alt="" draggable={false} />
-      <span>{RUNTIME_LABELS[kind]}</span>
+      <span title={RUNTIME_LABELS[kind]}>{RUNTIME_LABELS[kind]}</span>
       <small>{pending === kind ? t("保存中…") : availability.ready ? availability.isRuntimeEnabled(kind) ? t("已启用") : t("已禁用") : t("加载中…")}</small>
       <input type="checkbox" id={`settings-runtime-${kind}`} aria-label={t("启用 {runtime}", { runtime: RUNTIME_LABELS[kind] })} checked={availability.ready && availability.isRuntimeEnabled(kind)} disabled={!availability.ready || pending !== null} onChange={(event) => void toggle(kind, event.target.checked)} />
     </label>
@@ -197,8 +210,7 @@ export function RuntimeManagementDialog({ order, onReorder, orderError, onClose 
       <button type="button" aria-label={t("下移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("下移")} disabled={index === managed.length - 1} onClick={() => onReorder(kind, managed[index + 1], "after")}><ArrowDown size={14} aria-hidden="true" /></button>
     </div>
   </div>;
-  return <Modal className={`runtime-management${installing ? " runtime-installation-modal" : ""}`} ariaLabel={t("管理 Runtime")} onClose={onClose}>
-    <header><h3>{t("管理 Runtime")}</h3><button type="button" className="btn secondary" aria-label={t("关闭")} onClick={onClose}>{installing ? <X size={21} /> : t("关闭")}</button></header>
+  return <div className={`runtime-management-content${installing ? " runtime-installation-modal" : ""}`}>
     {installing ? <RuntimeInstallWizard key={installing} kind={installing} onBack={() => setInstalling(null)} /> : <>
     {(error || availability.error) && <p role="alert" className="runtime-settings-error"><LocalizedErrorText source={error || availability.error || ""} /></p>}
     {orderError && <p role="alert" className="runtime-settings-error"><LocalizedErrorText source={orderError} /></p>}
@@ -231,5 +243,5 @@ export function RuntimeManagementDialog({ order, onReorder, orderError, onClose 
     </div>
     <p className="runtime-launch-footnote">{t("默认模式用于之后新建的 CLI 会话；已打开的会话保持原设置。")}</p>
     </>}
-  </Modal>;
+  </div>;
 }

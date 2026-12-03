@@ -16,6 +16,8 @@
 }
 .runtime-management h3 { margin: 0; }
 .runtime-management > p { color: var(--text-secondary, #aaa); line-height: 1.6; }
+.runtime-management-content { min-width: 0; container-type: inline-size; }
+.settings-content .runtime-management-content .runtime-installer { padding-inline: 0; }
 .runtime-management-list { display: grid; gap: 8px; }
 .runtime-management-row {
   display: flex;

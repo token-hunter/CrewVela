@@ -120,6 +120,10 @@ async function main() {
         tools: readOnlyTools, strictMcpConfig: true,
         settings: { disableAllHooks: true, enableAllProjectMcpServers: false },
       } : {}),
+      ...(config.isolatedMcp ? {
+        strictMcpConfig: true,
+        settings: { enableAllProjectMcpServers: false },
+      } : {}),
       ...(config.permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
       includePartialMessages: true,
       ...(config.resume ? { resume: config.resume } : {}),

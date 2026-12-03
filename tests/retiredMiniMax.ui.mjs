@@ -28,10 +28,13 @@ try {
   await page.goto(new URL("/?ui-preview=1", url).href);
   await page.locator(".sidebar-new-session-button").waitFor();
   await page.locator(".sidebar-new-session-button").click();
-  const menu = page.getByRole("menu").filter({ has: page.getByRole("menuitem", { name: /Kimi Code/ }) });
+  const menu = page.getByRole("menu", { name: "新建 Runtime 会话" });
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: /MiniMax|MCode/ }).count(), 0);
   await page.screenshot({ path: ".scratch/minimax-retirement/new-menu.png" });
+  await menu.getByRole("menuitem", { name: "CLI 终端", exact: true }).click();
+  const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
+  assert.equal(await launch.getByRole("option", { name: /MiniMax|MCode/ }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS: stale runtime order is filtered in management and new-session menus");
 } finally { await browser.close(); }
