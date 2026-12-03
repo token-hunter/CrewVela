@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-variant="a" data-scene="group">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CrewVela Bots 对话渲染重设计 — 2 版原型对比（参考 Grok Bot）</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+    /* CrewVela Dark Theme */
+    --bg: #0f1014;
+    --sidebar: #121318;
+    --surface: #17181f;
+    --surface-raised: #1e2029;
+    --hover: rgba(255, 255, 255, 0.06);
+    --border: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.13);
+    --text: #eceef4;
+    --text-sec: #b4b9c7;
+    --text-muted: #7d8396;
+    --text-dim: #5e6475;
+    --accent: #6e8efb;
+    --accent-soft: rgba(110, 142, 251, 0.14);
+    --accent-text: #9db4ff;
+    --success: #34d399;
+    --warning: #f59e0b;
+    --warning-soft: rgba(245, 158, 11, 0.12);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+
+    /* Variant A (Grok Bot Bubbles) — Dark */
+    --va-user-bg: #2a2e3b;
+    --va-user-fg: #f3f5fa;
+    --va-bot-bg: #181a22;
+    --va-bot-fg: #e4e7ef;
+    --va-card-bg: #171921;
+
+    /* Variant B (Editorial Minimal Stream) — Dark */
+    --vb-user-bg: #242733;
+    --vb-user-fg: #f0f2f8;
+    --vb-user-border: rgba(255, 255, 255, 0.09);
+  }
+
+  :root[data-theme="light"] {
+    --bg: #f7f8fa;
+    --sidebar: #ffffff;
+    --surface: #ffffff;
+    --surface-raised: #f2f3f6;
+    --hover: rgba(17, 24, 39, 0.05);
+    --border: rgba(17, 24, 39, 0.08);
+    --border-strong: rgba(17, 24, 39, 0.13);
+    --text: #141519;
+    --text-sec: #3e4350;
+    --text-muted: #6e7585;
+    --text-dim: #8f96a6;
+    --accent: #3b63f6;
+    --accent-soft: rgba(59, 99, 246, 0.1);
+    --accent-text: #2a50df;
+    --success: #059669;
+    --warning: #d97706;
+    --warning-soft: rgba(217, 119, 6, 0.1);
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.08);
+
+    /* Variant A (Grok Bot Bubbles) — Light (Direct match to grok.com/product/bot) */
+    --va-user-bg: #141519;
+    --va-user-fg: #ffffff;
+    --va-bot-bg: #f1f2f5;
+    --va-bot-fg: #181a20;
+    --va-card-bg: #ffffff;
+
+    /* Variant B (Editorial Minimal Stream) — Light */
+    --vb-user-bg: #141519;
+    --vb-user-fg: #ffffff;
+    --vb-user-border: transparent;
+  }
+
+  html, body {
+    height: 100%;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Preview Control Switcher Bar (for prototype viewing only) */
+  .proto-bar {
+    height: 44px;
+    padding: 0 16px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .proto-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .proto-badge {
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .proto-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+  }
+  .proto-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .proto-seg button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.16);
+  }
+
+  /* Main CrewVela Bots App Frame (Preserved 100%) */
+  .app-shell {
+    height: calc(100vh - 44px);
+    display: grid;
+    grid-template-columns: 268px minmax(0, 1fr) 284px;
+  }
+  .sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 12px 10px;
+    gap: 10px;
+  }
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 4px;
+    font-size: 15px;
+    font-weight: 660;
+  }
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .search-box {
+    flex: 1;
+    height: 33px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .plus-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 99px;
+    display: grid;
+    place-items: center;
+    color: var(--text-sec);
+    font-size: 18px;
+    line-height: 1;
+  }
+  .filter-pills {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+  .filter-pills span { padding: 4px 0; border-radius: 7px; }
+  .filter-pills span.active { background: var(--surface-raised); color: var(--text); font-weight: 560; }
+
+  .avatar-sq {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 700;
+    flex: none;
+  }
+  .av-code { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
+  .av-brief { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+  .av-group { background: rgba(110, 142, 251, 0.16); color: var(--accent-text); }
+
+  .sb-section { font-size: 11px; color: var(--text-muted); padding: 4px 6px 0; display: flex; justify-content: space-between; }
+  .sb-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    border-radius: 11px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .sb-item.active { background: var(--surface); border-color: var(--border-strong); }
+  .sb-item-meta { min-width: 0; flex: 1; }
+  .sb-item-top { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 580; }
+  .sb-item-tag { font-size: 10.5px; color: var(--text-muted); padding: 1px 5px; border-radius: 5px; background: var(--hover); font-weight: 500; }
+  .sb-item-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+  /* Center Conversation Column */
+  .center {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+    --col-max: 740px;
+  }
+  .island-wrap { padding: 10px 18px 4px; }
+  .island {
+    height: 50px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .island-left { display: flex; align-items: center; gap: 9px; }
+  .island-title h2 { font-size: 14px; font-weight: 620; }
+  .island-title p { font-size: 11.5px; color: var(--text-muted); }
+  .island-pills { display: flex; gap: 6px; }
+  .island-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .island-tools { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-muted); }
+
+  /* Timeline Container */
+  .timeline {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .turn-block {
+    width: min(100%, var(--col-max));
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .time-divider {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+    margin: 2px 0 -2px;
+  }
+
+  /* =========================================================================
+     VARIANT A — GROK BOT PURE BUBBLE STREAM (iMessage Minimalism)
+     ========================================================================= */
+  [data-variant="a"] .user-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  [data-variant="a"] .user-bubble {
+    max-width: min(560px, 80%);
+    padding: 10px 16px;
+    border-radius: 20px 20px 6px 20px;
+    background: var(--va-user-bg);
+    color: var(--va-user-fg);
+    font-size: 14px;
+    line-height: 1.55;
+    font-weight: 450;
+  }
+  [data-variant="a"] .user-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-right: 4px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  [data-variant="a"] .user-meta button {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 5px;
+  }
+  [data-variant="a"] .user-meta button:hover { color: var(--text-sec); background: var(--hover); }
+
+  [data-variant="a"] .bot-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  [data-variant="a"] .bot-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  [data-variant="a"] .bot-sender {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 2px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  [data-variant="a"] .bot-sender strong {
+    color: var(--text-sec);
+    font-weight: 560;
+  }
+  [data-variant="a"] .bot-sender .engine-txt {
+    display: none;
+  }
+  [data-variant="a"] .bot-bubble {
+    max-width: min(620px, 86%);
+    padding: 11px 16px;
+    border-radius: 18px 18px 18px 6px;
+    background: var(--va-bot-bg);
+    color: var(--va-bot-fg);
+    font-size: 14px;
+    line-height: 1.62;
+  }
+  [data-variant="a"] .bot-bubble.is-running {
+    background: transparent;
+    padding: 4px 2px;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  [data-variant="a"] .bot-bubble.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  }
+  [data-variant="a"] .bot-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding-left: 4px;
+    opacity: 0.62;
+    transition: opacity 150ms ease;
+  }
+  [data-variant="a"] .bot-entry:hover .bot-actions,
+  [data-variant="a"] .bot-entry.show-actions .bot-actions {
+    opacity: 1;
+  }
+  [data-variant="a"] .bot-action-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11.5px;
+    padding: 3px 5px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  [data-variant="a"] .bot-action-btn:hover { background: var(--hover); color: var(--text); }
+  [data-variant="a"] .bot-action-btn.primary-chip {
+    background: var(--surface-raised);
+    border: 1px solid var(--border-strong);
+    color: var(--text-sec);
+    padding: 3px 9px;
+    border-radius: 99px;
+  }
+
+  /* Grok-style Clean Action/Approval Card (Both Variants, styled cleanly like top of Image 1) */
+  .approval-card {
+    width: min(440px, 100%);
+    padding: 13px 15px;
+    border-radius: 16px;
+    background: var(--va-card-bg);
+    border: 1px solid var(--border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  }
+  .approval-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .approval-top strong { color: var(--text); font-weight: 580; }
+  .approval-code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-sec);
+  }
+  .approval-btns { display: flex; gap: 8px; }
+  .pill-solid {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 99px;
+    border: 0;
+    background: var(--va-user-bg);
+    color: var(--va-user-fg);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 560;
+    cursor: pointer;
+  }
+  .pill-outline {
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 99px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-sec);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  /* =========================================================================
+     VARIANT B — EDITORIAL MINIMAL STREAM (Clean Bubble User + Borderless Bot Prose)
+     ========================================================================= */
+  [data-variant="b"] .user-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  [data-variant="b"] .user-bubble {
+    max-width: min(560px, 80%);
+    padding: 9px 15px;
+    border-radius: 18px 18px 5px 18px;
+    background: var(--vb-user-bg);
+    color: var(--vb-user-fg);
+    border: 1px solid var(--vb-user-border);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  [data-variant="b"] .user-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  [data-variant="b"] .user-meta button {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 5px;
+  }
+  [data-variant="b"] .user-meta button:hover { color: var(--text-sec); background: var(--hover); }
+
+  [data-variant="b"] .bot-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  [data-variant="b"] .bot-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  [data-variant="b"] .bot-sender {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  [data-variant="b"] .bot-sender strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  [data-variant="b"] .bot-sender .engine-txt {
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  [data-variant="b"] .bot-bubble {
+    padding: 0 0 0 30px;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.68;
+  }
+  [data-variant="b"] .bot-bubble.is-running {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  [data-variant="b"] .bot-bubble.is-error {
+    margin-left: 30px;
+    padding: 9px 13px;
+    border-radius: 10px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 13px;
+  }
+  [data-variant="b"] .bot-entry .approval-card {
+    margin-left: 30px;
+  }
+  [data-variant="b"] .bot-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding-left: 30px;
+    margin-top: 2px;
+  }
+  [data-variant="b"] .bot-action-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: color 120ms ease, background 120ms ease;
+  }
+  [data-variant="b"] .bot-action-btn:hover { background: var(--hover); color: var(--text); }
+  [data-variant="b"] .bot-action-btn.primary-chip {
+    border: 1px solid var(--border-strong);
+    color: var(--text-sec);
+    padding: 3px 10px;
+    border-radius: 8px;
+  }
+
+  /* Markdown Typography Inside Replies */
+  .md p + p { margin-top: 8px; }
+  .md ul { margin: 6px 0 0 18px; display: grid; gap: 3px; }
+  .md code {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--hover);
+  }
+  .md a {
+    color: var(--accent-text);
+    text-decoration: none;
+  }
+  .md a:hover { text-decoration: underline; }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    background: var(--accent);
+    display: inline-block;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  /* Scene visibility */
+  [data-scene="private"] .only-group { display: none !important; }
+  [data-scene="group"] .only-private { display: none !important; }
+  [data-scene="private"][data-variant="a"] .bot-sender.hide-in-private { display: none; }
+
+  /* Bottom Composer (Exact CrewVela Chat-Unified Composer — 740px) */
+  .composer-wrap {
+    width: 100%;
+    padding: 6px 22px 16px;
+  }
+  .composer {
+    width: min(100%, var(--col-max));
+    margin-inline: auto;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 10px 12px 8px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+  }
+  .composer-placeholder {
+    min-height: 34px;
+    padding: 2px 4px 6px;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .composer-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    height: 30px;
+  }
+  .composer-right { display: flex; align-items: center; gap: 10px; color: var(--text); }
+
+  /* Right Context Glance Rail (Preserved 100%) */
+  .glance {
+    background: var(--sidebar);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .glance-card {
+    padding: 11px 12px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: grid;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .glance-head { display: flex; justify-content: space-between; font-weight: 600; color: var(--text); }
+  .glance-head span:last-child { color: var(--accent-text); font-weight: 500; }
+  .glance-row { display: flex; justify-content: space-between; color: var(--text-muted); }
+  .glance-row strong { color: var(--text-sec); font-weight: 540; }
+</style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="proto-bar-left">
+      <span class="proto-badge">对话渲染原型对比</span>
+      <div class="proto-seg" id="variant-seg">
+        <button class="active" data-set-variant="a">方案 A · Grok Bot 纯净气泡流</button>
+        <button data-set-variant="b">方案 B · 极简无框编辑流</button>
+      </div>
+      <div class="proto-seg" id="scene-seg">
+        <button class="active" data-set-scene="group">群聊（含多状态）</button>
+        <button data-set-scene="private">私聊（极简）</button>
+      </div>
+    </div>
+    <div class="proto-seg" id="theme-seg">
+      <button class="active" data-set-theme="dark">深色主题</button>
+      <button data-set-theme="light">浅色主题</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Left Sidebar (Unchanged) -->
+    <aside class="sidebar">
+      <div class="sidebar-head">← Bots</div>
+      <div class="search-row">
+        <div class="search-box">⌕ 搜索 Bot 和群聊…</div>
+        <div class="plus-btn">+</div>
+      </div>
+      <div class="filter-pills">
+        <span class="active">全部 3</span><span>私聊 2</span><span>群聊 1</span><span>归档 0</span>
+      </div>
+      <div class="sb-section"><span>我的 Bots</span><span>2</span></div>
+      <div class="sb-item">
+        <div class="avatar-sq av-code">&lt;&gt;</div>
+        <div class="sb-item-meta">
+          <div class="sb-item-top">代码审查 <span class="sb-item-tag">Codex</span></div>
+          <div class="sb-item-sub">hi</div>
+        </div>
+      </div>
+      <div class="sb-item">
+        <div class="avatar-sq av-brief">≡</div>
+        <div class="sb-item-meta">
+          <div class="sb-item-top">项目简报 <span class="sb-item-tag">Codex</span></div>
+          <div class="sb-item-sub">hello</div>
+        </div>
+      </div>
+      <div class="sb-section"><span>群聊</span><span>1</span></div>
+      <div class="sb-item active">
+        <div class="avatar-sq av-group">群</div>
+        <div class="sb-item-meta">
+          <div class="sb-item-top">开发群 <span class="sb-item-tag">2人</span></div>
+          <div class="sb-item-sub">你们两个搜索一下claude code的最新版本发给我</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Conversation -->
+    <main class="center">
+      <div class="island-wrap">
+        <header class="island">
+          <div class="island-left">
+            <div class="avatar-sq av-group only-group">群</div>
+            <div class="avatar-sq av-code only-private">&lt;&gt;</div>
+            <div class="island-title">
+              <h2 class="only-group">开发群</h2>
+              <p class="only-group">2 位 Bot · 代码审查 负责</p>
+              <h2 class="only-private">代码审查</h2>
+              <p class="only-private">Codex</p>
+            </div>
+          </div>
+          <div class="island-pills only-group">
+            <span class="island-chip">代码审查</span>
+            <span class="island-chip">项目简报</span>
+          </div>
+          <div class="island-tools">
+            <span>待处理</span><span>记忆</span><span>⏱</span><span>🔗</span><span>⚙</span>
+          </div>
+        </header>
+      </div>
+
+      <section class="timeline">
+        <!-- Turn 1: Real conversation from User's screenshot -->
+        <div class="turn-block">
+          <div class="time-divider">今天 05:29</div>
+
+          <div class="user-row">
+            <div class="user-bubble">你们两个搜索一下 claude code 的最新版本发给我</div>
+            <div class="user-meta">
+              <button type="button">引用</button>
+            </div>
+          </div>
+
+          <div class="bot-stack">
+            <!-- Reply 1: 代码审查 -->
+            <div class="bot-entry show-actions">
+              <div class="bot-sender hide-in-private">
+                <div class="avatar-sq av-code" style="width:20px;height:20px;border-radius:6px;font-size:10px">&lt;&gt;</div>
+                <strong>代码审查</strong>
+                <span class="engine-txt">Codex</span>
+              </div>
+              <div class="bot-bubble md">
+                <p>截至今天（12月4日），Claude Code 最新版本是 <strong>v2.1.336</strong>，已核实官方 GitHub 的 Latest 发布页。</p>
+                <p><a href="#">查看官方发布说明 ↗</a></p>
+              </div>
+              <div class="bot-actions">
+                <button class="bot-action-btn" type="button">存为记忆</button>
+                <button class="bot-action-btn" type="button">生成 Skill 草稿</button>
+                <button class="bot-action-btn" type="button">拟为 PR 评论</button>
+                <button class="bot-action-btn only-group" type="button">交给其他成员</button>
+              </div>
+            </div>
+
+            <!-- Reply 2: 项目简报 (Group only) -->
+            <div class="bot-entry only-group">
+              <div class="bot-sender">
+                <div class="avatar-sq av-brief" style="width:20px;height:20px;border-radius:6px;font-size:10px">≡</div>
+                <strong>项目简报</strong>
+                <span class="engine-txt">Codex</span>
+              </div>
+              <div class="bot-bubble md">
+                <p>查到了：截至 <strong>2026 年 12 月 4 日</strong>，Claude Code 最新正式版为 <strong>v2.1.336</strong>，官方 GitHub 已标记为 Latest。<a href="#">查看官方发布说明 ↗</a></p>
+                <p>这版主要更新：</p>
+                <ul>
+                  <li><code>/help</code> 命令列表支持搜索。</li>
+                  <li>Remote Control 支持处理子 Agent 的权限请求。</li>
+                  <li>修复大文件编辑卡死、慢 Git 环境下子 Agent 启动延迟。</li>
+                  <li>修复 Windows 停止 Bash 命令后子进程仍继续运行的问题。</li>
+                </ul>
+              </div>
+              <div class="bot-actions">
+                <button class="bot-action-btn primary-chip" type="button">改动与回执 ›</button>
+                <button class="bot-action-btn" type="button">存为记忆</button>
+                <button class="bot-action-btn" type="button">生成 Skill 草稿</button>
+                <button class="bot-action-btn" type="button">拟为 PR 评论</button>
+                <button class="bot-action-btn" type="button">交给其他成员</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Turn 2: Active States (Approval + Running — Clean Grok style) -->
+        <div class="turn-block">
+          <div class="time-divider">今天 05:31</div>
+
+          <div class="user-row">
+            <div class="user-bubble">帮我检查下当前仓库的 UI 回归并同步发份摘要</div>
+            <div class="user-meta">
+              <button type="button">引用</button>
+            </div>
+          </div>
+
+          <div class="bot-stack">
+            <!-- Waiting Approval Card -->
+            <div class="bot-entry">
+              <div class="bot-sender hide-in-private">
+                <div class="avatar-sq av-code" style="width:20px;height:20px;border-radius:6px;font-size:10px">&lt;&gt;</div>
+                <strong>代码审查</strong>
+                <span class="engine-txt">等待确认</span>
+              </div>
+              <div class="approval-card">
+                <div class="approval-top">
+                  <strong>需要批准运行命令</strong>
+                  <span>PowerShell</span>
+                </div>
+                <div class="approval-code">node tests/botsWorkspace.ui.mjs</div>
+                <div class="approval-btns">
+                  <button class="pill-solid" type="button">批准一次</button>
+                  <button class="pill-outline" type="button">拒绝</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Running State -->
+            <div class="bot-entry only-group">
+              <div class="bot-sender">
+                <div class="avatar-sq av-brief" style="width:20px;height:20px;border-radius:6px;font-size:10px">≡</div>
+                <strong>项目简报</strong>
+              </div>
+              <div class="bot-bubble is-running">
+                <span class="pulse-dot"></span>
+                <span>正在整理近期提交与构建回执…</span>
+                <button class="bot-action-btn" style="color:var(--danger);margin-left:4px" type="button">停止</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Composer (Exact CrewVela Chat-Unified Style) -->
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="composer-placeholder">发消息给群成员…</div>
+          <div class="composer-toolbar">
+            <span>@ 选成员</span>
+            <div class="composer-right">
+              <span style="font-size:12px;color:var(--text-sec)">代码审查 <small style="color:var(--text-muted)">负责</small></span>
+              <span>🎤</span>
+              <span>↵</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Context Glance Rail (Unchanged) -->
+    <aside class="glance">
+      <div class="glance-card">
+        <div class="glance-head"><span>群聊概况</span><span>编辑</span></div>
+        <div class="glance-row"><span>负责人</span><strong>代码审查</strong></div>
+        <div class="glance-row"><span>分派模式</span><strong>手动指定 / 负责人</strong></div>
+        <div class="glance-row"><span>工作目录</span><strong>tmp</strong></div>
+      </div>
+      <div class="glance-card">
+        <div class="glance-head"><span>成员阵容 (2)</span><span>调整</span></div>
+        <div class="glance-row"><strong>代码审查 · 负责</strong><span>Codex</span></div>
+        <div class="glance-row"><strong>项目简报</strong><span>Codex</span></div>
+      </div>
+      <div class="glance-card">
+        <div class="glance-head"><span>GitHub 连接器</span><span>绑定</span></div>
+        <div style="color:var(--text-muted);line-height:1.5">未绑定仓库，绑定后可接入 PR / CI 事件触发与写入审批。</div>
+      </div>
+    </aside>
+  </div>
+
+<script>
+  document.querySelectorAll("[data-set-variant]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.variant = btn.dataset.setVariant;
+      document.querySelectorAll("[data-set-variant]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+  document.querySelectorAll("[data-set-scene]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.scene = btn.dataset.setScene;
+      document.querySelectorAll("[data-set-scene]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+  document.querySelectorAll("[data-set-theme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.theme = btn.dataset.setTheme;
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+</script>
+</body>
+</html>

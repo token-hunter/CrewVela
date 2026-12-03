@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-density="rich">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CrewVela Bots 左侧栏重设计原型（参考 Grok Bot）</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+    /* CrewVela Dark Theme */
+    --bg: #121317;
+    --sidebar: #14151a;
+    --surface: #191a20;
+    --surface-raised: #21232b;
+    --hover: rgba(255, 255, 255, 0.055);
+    --hover-strong: rgba(255, 255, 255, 0.095);
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.13);
+    --text: #f0f1f5;
+    --text-sec: #c3c7d3;
+    --text-muted: #828799;
+    --text-dim: #5f6475;
+    --accent: #5b94ff;
+    --accent-soft: rgba(91, 148, 255, 0.14);
+    --accent-text: #8bb4ff;
+    --warning: #e8a427;
+
+    --user-bubble: #282c38;
+    --user-bubble-fg: #f3f5fa;
+    --bot-bubble: #1b1d24;
+    --bot-bubble-fg: #e7e9f0;
+  }
+
+  :root[data-theme="light"] {
+    --bg: #f8f9fc;
+    --sidebar: #ffffff;
+    --surface: #ffffff;
+    --surface-raised: #f2f4f7;
+    --hover: rgba(15, 23, 42, 0.045);
+    --hover-strong: rgba(15, 23, 42, 0.075);
+    --border: rgba(15, 23, 42, 0.075);
+    --border-strong: rgba(15, 23, 42, 0.13);
+    --text: #111318;
+    --text-sec: #343844;
+    --text-muted: #6c7280;
+    --text-dim: #9298a6;
+    --accent: #3e63dd;
+    --accent-soft: rgba(62, 99, 221, 0.1);
+    --accent-text: #2e4ec2;
+    --warning: #d97706;
+
+    --user-bubble: #141519;
+    --user-bubble-fg: #ffffff;
+    --bot-bubble: #eef0f4;
+    --bot-bubble-fg: #181a20;
+  }
+
+  html, body {
+    height: 100%;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Prototype Switcher Topbar */
+  .proto-bar {
+    height: 44px;
+    padding: 0 16px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .proto-bar-left { display: flex; align-items: center; gap: 10px; }
+  .proto-badge {
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .proto-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+  }
+  .proto-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .proto-seg button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.14);
+  }
+
+  /* Main Workspace Shell */
+  .app-shell {
+    height: calc(100vh - 44px);
+    display: grid;
+    grid-template-columns: 276px minmax(0, 1fr) 284px;
+  }
+
+  /* =========================================================================
+     NEW GROK-BOT INSPIRED LEFT SIDEBAR
+     ========================================================================= */
+  .sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px 12px 14px;
+    gap: 0;
+    user-select: none;
+  }
+
+  /* Row 1: Single airy header — Back + Title on left, circular Search + Add on right (exact Grok Bot rhythm) */
+  .sb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 36px;
+    padding: 0 2px;
+    margin-bottom: 12px;
+  }
+  .sb-head-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sb-back {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 99px;
+    background: transparent;
+    color: var(--text-muted);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .sb-back:hover { background: var(--hover); color: var(--text); }
+  .sb-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .sb-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sb-circle-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-sec);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .sb-circle-btn:hover,
+  .sb-circle-btn.active {
+    background: var(--hover-strong);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  /* Expandable Inline Search Bar (Hidden by default for pure Grok calm; opens on 🔍 click) */
+  .sb-search-wrap {
+    display: none;
+    margin-bottom: 12px;
+  }
+  .sb-search-wrap.open { display: block; }
+  .sb-search-box {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border-strong);
+    color: var(--text-muted);
+  }
+  .sb-search-box input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+  .sb-search-box input::placeholder { color: var(--text-muted); }
+  .sb-search-clear {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px;
+  }
+
+  /* Row 2: Grok Bot Signature 3-Up Pinned Hero Grid (Borderless resting tiles, soft wash ONLY on active) */
+  .sb-pinned {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding-bottom: 14px;
+  }
+  .sb-pin-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 11px 6px 9px;
+    border: 0;
+    border-radius: 16px;
+    background: transparent;
+    color: var(--text-sec);
+    font: inherit;
+    cursor: pointer;
+    transition: background 140ms ease, transform 120ms ease;
+  }
+  .sb-pin-tile:hover { background: var(--hover); }
+  .sb-pin-tile.active {
+    background: var(--hover-strong);
+    color: var(--text);
+  }
+  .sb-pin-tile span {
+    font-size: 11.5px;
+    font-weight: 540;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-pin-tile.active span { font-weight: 600; }
+
+  /* Subtle avatar wrappers */
+  .av-img {
+    display: block;
+    object-fit: contain;
+    image-rendering: pixelated;
+    flex: none;
+  }
+  .av-group-cluster {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    place-items: center;
+    padding: 3px;
+    border-radius: 13px;
+    background: var(--hover);
+    flex: none;
+  }
+  .av-group-cluster.sm {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    padding: 2px;
+  }
+  .av-group-cluster.lg {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    padding: 4px;
+  }
+  .av-dot-badge {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    background: var(--warning);
+    box-shadow: 0 0 0 2px var(--sidebar);
+  }
+
+  /* Row 3: Whisper-Quiet Inline Filter Bar (Zero box border, zero visual clutter) */
+  .sb-filters {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 6px 8px;
+    border-top: 1px solid var(--border);
+  }
+  .sb-filters button {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 2px 0;
+    cursor: pointer;
+    transition: color 120ms ease;
+  }
+  .sb-filters button:hover { color: var(--text-sec); }
+  .sb-filters button.active {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Row 4: Pure Minimalist Conversation List (Exact Grok Bot: generous avatar + crisp name + 1-line preview, zero boxes) */
+  .sb-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 2px;
+  }
+  .sb-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    padding: 9px 8px;
+    border: 0;
+    border-radius: 13px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+  .sb-row:hover { background: var(--hover); }
+  .sb-row.active { background: var(--hover-strong); }
+  .sb-row-av {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .sb-row-av .row-dot {
+    position: absolute;
+    top: -1px;
+    right: -1px;
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    background: var(--warning);
+    box-shadow: 0 0 0 2px var(--sidebar);
+  }
+  .sb-row-body {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sb-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sb-row-name {
+    font-size: 13.5px;
+    font-weight: 560;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-row-kind {
+    font-size: 11px;
+    font-weight: 450;
+    color: var(--text-dim);
+    margin-left: 5px;
+  }
+  .sb-row-time {
+    font-size: 11px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .sb-row-preview {
+    font-size: 12.2px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.35;
+  }
+
+  [data-density="compact"] .only-rich { display: none !important; }
+
+  /* =========================================================================
+     CENTER + RIGHT (Current Production Grok-Style Bubble Stream + Chat Composer)
+     ========================================================================= */
+  .center {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+    --col-max: 740px;
+  }
+  .island-wrap { padding: 10px 18px 4px; }
+  .island {
+    height: 50px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .island-left { display: flex; align-items: center; gap: 9px; }
+  .island-title h2 { font-size: 14px; font-weight: 620; }
+  .island-title p { font-size: 11.5px; color: var(--text-muted); }
+  .island-pills { display: flex; gap: 6px; }
+  .island-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .island-tools { display: flex; align-items: center; gap: 11px; font-size: 12.5px; color: var(--text-muted); }
+
+  .timeline {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .turn {
+    width: min(100%, var(--col-max));
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .turn-time { text-align: center; font-size: 11.5px; color: var(--text-dim); }
+  .user-row { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .user-bubble {
+    max-width: min(560px, 82%);
+    padding: 10px 16px;
+    border-radius: 20px 20px 6px 20px;
+    background: var(--user-bubble);
+    color: var(--user-bubble-fg);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .user-meta { font-size: 11.5px; color: var(--text-dim); padding-right: 4px; opacity: 0.6; }
+  .bot-stack { display: flex; flex-direction: column; gap: 14px; }
+  .bot-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .bot-sender { display: inline-flex; align-items: center; gap: 6px; padding-left: 2px; font-size: 12.5px; font-weight: 580; color: var(--text-sec); }
+  .bot-bubble {
+    max-width: min(620px, 88%);
+    padding: 11px 16px;
+    border-radius: 18px 18px 18px 6px;
+    background: var(--bot-bubble);
+    color: var(--bot-bubble-fg);
+    font-size: 14px;
+    line-height: 1.62;
+  }
+  .bot-bubble ul { margin: 6px 0 0 18px; display: grid; gap: 3px; }
+  .bot-bubble code { font-family: var(--font-mono); font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--hover); }
+  .bot-bubble a { color: var(--accent-text); text-decoration: none; }
+  .bot-actions { display: flex; gap: 10px; padding-left: 4px; font-size: 11.5px; color: var(--text-muted); opacity: 0.6; }
+
+  .composer-wrap { width: 100%; padding: 6px 22px 16px; }
+  .composer {
+    width: min(100%, var(--col-max));
+    margin-inline: auto;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 10px 12px 8px;
+  }
+  .composer-ph { min-height: 34px; padding: 2px 4px 6px; font-size: 14px; color: var(--text-muted); }
+  .composer-tb { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--text-muted); height: 30px; }
+  .composer-r { display: flex; align-items: center; gap: 10px; color: var(--text); }
+
+  .glance {
+    background: var(--sidebar);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .glance-card {
+    padding: 11px 12px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: grid;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .glance-head { display: flex; justify-content: space-between; font-weight: 600; color: var(--text); }
+  .glance-head span:last-child { color: var(--accent-text); font-weight: 500; }
+  .glance-row { display: flex; justify-content: space-between; color: var(--text-muted); }
+  .glance-row strong { color: var(--text-sec); font-weight: 540; }
+</style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="proto-bar-left">
+      <span class="proto-badge">左侧栏 Grok Bot 极简风格原型</span>
+      <div class="proto-seg">
+        <button class="active" data-set-density="rich">多 Bot 场景（6 项）</button>
+        <button data-set-density="compact">你当前场景（3 项）</button>
+      </div>
+      <button id="toggle-search-demo" style="border:1px solid var(--border-strong);background:var(--surface);color:var(--text-sec);border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer">
+        演示：点击 🔍 展开搜索
+      </button>
+    </div>
+    <div class="proto-seg">
+      <button class="active" data-set-theme="dark">深色主题</button>
+      <button data-set-theme="light">浅色主题</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- NEW GROK-BOT INSPIRED LEFT SIDEBAR -->
+    <aside class="sidebar">
+      <header class="sb-head">
+        <div class="sb-head-left">
+          <button class="sb-back" type="button" title="返回工作区" aria-label="返回工作区">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+          </button>
+          <span class="sb-title">Bots</span>
+        </div>
+        <div class="sb-head-actions">
+          <button class="sb-circle-btn" id="sb-search-trigger" type="button" title="搜索 Bot 和群聊" aria-label="搜索 Bot 和群聊">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+          </button>
+          <button class="sb-circle-btn" type="button" title="新建 Bot 或群聊" aria-label="新建 Bot 或群聊">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Expandable Search Bar -->
+      <div class="sb-search-wrap" id="sb-search-wrap">
+        <div class="sb-search-box">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+          <input id="sb-search-input" type="search" placeholder="搜索 Bot 或群聊…" />
+          <button class="sb-search-clear" id="sb-search-close" type="button" aria-label="关闭搜索">×</button>
+        </div>
+      </div>
+
+      <!-- Grok Bot Signature 3-Up Pinned Hero Tiles -->
+      <div class="sb-pinned">
+        <button class="sb-pin-tile active" type="button">
+          <div class="av-group-cluster lg">
+            <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="19" height="19" alt="" />
+            <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="19" height="19" alt="" />
+            <img class="av-img" src="../../../src/assets/bots/pixel/release.png" width="19" height="19" alt="" />
+            <img class="av-img" src="../../../src/assets/bots/pixel/diagnose.png" width="19" height="19" alt="" />
+          </div>
+          <span>开发群</span>
+        </button>
+
+        <button class="sb-pin-tile" type="button">
+          <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="46" height="46" alt="" />
+          <span>代码审查</span>
+        </button>
+
+        <button class="sb-pin-tile" type="button">
+          <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="46" height="46" alt="" />
+          <span>项目简报</span>
+        </button>
+      </div>
+
+      <!-- Whisper-Quiet Inline Filter Bar -->
+      <div class="sb-filters">
+        <button class="active" type="button" data-filter="all">全部</button>
+        <button type="button" data-filter="bot">私聊</button>
+        <button type="button" data-filter="group">群聊</button>
+        <button type="button" data-filter="archived">归档</button>
+      </div>
+
+      <!-- Clean Minimalist Conversation List -->
+      <div class="sb-scroll" id="sb-list">
+        <button class="sb-row active" type="button" data-kind="group">
+          <div class="sb-row-av">
+            <div class="av-group-cluster sm">
+              <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="14" height="14" alt="" />
+              <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="14" height="14" alt="" />
+            </div>
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">开发群<span class="sb-row-kind">2人</span></span>
+              <span class="sb-row-time">05:29</span>
+            </div>
+            <div class="sb-row-preview">你们两个搜索一下 claude code 的最新版本发给我</div>
+          </div>
+        </button>
+
+        <button class="sb-row" type="button" data-kind="bot">
+          <div class="sb-row-av">
+            <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="34" height="34" alt="" />
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">代码审查</span>
+              <span class="sb-row-time">22:35</span>
+            </div>
+            <div class="sb-row-preview">已核实官方 GitHub 的 Latest 发布页</div>
+          </div>
+        </button>
+
+        <button class="sb-row" type="button" data-kind="bot">
+          <div class="sb-row-av">
+            <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="34" height="34" alt="" />
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">项目简报</span>
+              <span class="sb-row-time">05:30</span>
+            </div>
+            <div class="sb-row-preview">依据当前项目记录汇总进展、验证结果和下一步</div>
+          </div>
+        </button>
+
+        <button class="sb-row only-rich" type="button" data-kind="bot">
+          <div class="sb-row-av">
+            <img class="av-img" src="../../../src/assets/bots/pixel/release.png" width="34" height="34" alt="" />
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">发布检查</span>
+              <span class="sb-row-time">昨天</span>
+            </div>
+            <div class="sb-row-preview">Windows EXE 构建与 Playwright 回归均已通过</div>
+          </div>
+        </button>
+
+        <button class="sb-row only-rich" type="button" data-kind="bot">
+          <div class="sb-row-av">
+            <img class="av-img" src="../../../src/assets/bots/pixel/diagnose.png" width="34" height="34" alt="" />
+            <i class="row-dot" title="有 1 项待审批"></i>
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">故障排查</span>
+              <span class="sb-row-time">昨天</span>
+            </div>
+            <div class="sb-row-preview">请求批准运行只读 UI 对比度巡检脚本</div>
+          </div>
+        </button>
+
+        <button class="sb-row only-rich" type="button" data-kind="bot">
+          <div class="sb-row-av">
+            <img class="av-img" src="../../../src/assets/bots/pixel/bot.png" width="34" height="34" alt="" />
+          </div>
+          <div class="sb-row-body">
+            <div class="sb-row-top">
+              <span class="sb-row-name">架构顾问</span>
+              <span class="sb-row-time">周一</span>
+            </div>
+            <div class="sb-row-preview">维护领域术语与 ADR 决策边界，评估模块耦合</div>
+          </div>
+        </button>
+      </div>
+    </aside>
+
+    <!-- CENTER CONVERSATION (Matches current production Grok-style bubble stream) -->
+    <main class="center">
+      <div class="island-wrap">
+        <header class="island">
+          <div class="island-left">
+            <div class="av-group-cluster sm">
+              <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="14" height="14" alt="" />
+              <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="14" height="14" alt="" />
+            </div>
+            <div class="island-title">
+              <h2>开发群</h2>
+              <p>2 位 Bot · 代码审查 负责</p>
+            </div>
+          </div>
+          <div class="island-pills">
+            <span class="island-chip"><img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="16" height="16" alt="" /> 代码审查</span>
+            <span class="island-chip"><img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="16" height="16" alt="" /> 项目简报</span>
+          </div>
+          <div class="island-tools">
+            <span>待处理</span><span>记忆</span><span>⏱</span><span>🔗</span><span>⚙</span>
+          </div>
+        </header>
+      </div>
+
+      <section class="timeline">
+        <div class="turn">
+          <div class="turn-time">今天 05:29</div>
+          <div class="user-row">
+            <div class="user-bubble">你们两个搜索一下 claude code 的最新版本发给我</div>
+            <div class="user-meta">引用</div>
+          </div>
+          <div class="bot-stack">
+            <div class="bot-entry">
+              <div class="bot-sender">
+                <img class="av-img" src="../../../src/assets/bots/pixel/review.png" width="20" height="20" alt="" />
+                <span>代码审查</span>
+              </div>
+              <div class="bot-bubble">
+                截至今天（12月4日），Claude Code 最新版本是 <strong>v2.1.336</strong>，已核实官方 GitHub 的 Latest 发布页。<br />
+                <a href="#">查看官方发布说明 ↗</a>
+              </div>
+              <div class="bot-actions">
+                <span>存为记忆</span><span>生成 Skill 草稿</span><span>拟为 PR 评论</span><span>交给其他成员</span>
+              </div>
+            </div>
+
+            <div class="bot-entry">
+              <div class="bot-sender">
+                <img class="av-img" src="../../../src/assets/bots/pixel/brief.png" width="20" height="20" alt="" />
+                <span>项目简报</span>
+              </div>
+              <div class="bot-bubble">
+                查到了：截至 <strong>2026 年 12 月 4 日</strong>，Claude Code 最新正式版为 <strong>v2.1.336</strong>，官方 GitHub 已标记为 Latest。<a href="#">查看官方发布说明 ↗</a>
+                <ul>
+                  <li><code>/help</code> 命令列表支持搜索。</li>
+                  <li>Remote Control 支持处理子 Agent 的权限请求。</li>
+                  <li>修复大文件编辑卡死与 Windows 子进程残留问题。</li>
+                </ul>
+              </div>
+              <div class="bot-actions">
+                <span>存为记忆</span><span>生成 Skill 草稿</span><span>拟为 PR 评论</span><span>交给其他成员</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <div class="composer-ph">发消息给群成员…</div>
+          <div class="composer-tb">
+            <span>@ 选成员</span>
+            <div class="composer-r">
+              <span style="font-size:12px;color:var(--text-sec)">代码审查 <small style="color:var(--text-muted)">负责</small></span>
+              <span>🎤</span>
+              <span>↵</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- RIGHT GLANCE RAIL -->
+    <aside class="glance">
+      <div class="glance-card">
+        <div class="glance-head"><span>群聊概况</span><span>编辑</span></div>
+        <div class="glance-row"><span>负责人</span><strong>代码审查</strong></div>
+        <div class="glance-row"><span>分派模式</span><strong>手动指定 / 负责人</strong></div>
+        <div class="glance-row"><span>工作目录</span><strong>tmp</strong></div>
+      </div>
+      <div class="glance-card">
+        <div class="glance-head"><span>成员阵容 (2)</span><span>调整</span></div>
+        <div class="glance-row"><strong>代码审查 · 负责</strong><span>Codex</span></div>
+        <div class="glance-row"><strong>项目简报</strong><span>Codex</span></div>
+      </div>
+      <div class="glance-card">
+        <div class="glance-head"><span>GitHub 连接器</span><span>绑定</span></div>
+        <div style="color:var(--text-muted);line-height:1.5">未绑定仓库，绑定后可接入 PR / CI 事件触发与写入审批。</div>
+      </div>
+    </aside>
+  </div>
+
+<script>
+  const searchWrap = document.getElementById("sb-search-wrap");
+  const searchTrigger = document.getElementById("sb-search-trigger");
+  const searchInput = document.getElementById("sb-search-input");
+  const searchClose = document.getElementById("sb-search-close");
+  const toggleSearch = () => {
+    const next = !searchWrap.classList.contains("open");
+    searchWrap.classList.toggle("open", next);
+    searchTrigger.classList.toggle("active", next);
+    if (next) searchInput.focus();
+    else searchInput.value = "";
+  };
+  searchTrigger.addEventListener("click", toggleSearch);
+  document.getElementById("toggle-search-demo").addEventListener("click", toggleSearch);
+  searchClose.addEventListener("click", () => {
+    searchWrap.classList.remove("open");
+    searchTrigger.classList.remove("active");
+    searchInput.value = "";
+  });
+
+  document.querySelectorAll("[data-set-theme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.theme = btn.dataset.setTheme;
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+  document.querySelectorAll("[data-set-density]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.density = btn.dataset.setDensity;
+      document.querySelectorAll("[data-set-density]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+  document.querySelectorAll("[data-filter]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === btn));
+      const f = btn.dataset.filter;
+      document.querySelectorAll(".sb-row").forEach(row => {
+        row.style.display = f === "all" || row.dataset.kind === f ? "" : "none";
+      });
+    });
+  });
+</script>
+</body>
+</html>
