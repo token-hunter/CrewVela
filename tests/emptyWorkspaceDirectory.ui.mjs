@@ -28,7 +28,7 @@ try {
   const count=await page.evaluate(()=>window.directoryMock.calls.length);
   await picker.click();
   assert.equal(await page.evaluate(()=>window.directoryMock.calls.length),count+1,'click opens picker immediately');
-  assert.equal(await card.getByRole('button',{name:'启动 CLI 终端',exact:true}).isDisabled(),true);
+  assert.equal(await card.getByRole('button',{name:'新建CLI会话',exact:true}).isDisabled(),true);
   await page.evaluate(value=>window.directoryMock.resolve(value),value);
   await picker.waitFor();
  };
@@ -61,7 +61,7 @@ try {
  mkdirSync('output/playwright',{recursive:true});
  await page.screenshot({path:'output/playwright/empty-workspace-directory.png',fullPage:true});
  const dialogCalls=await page.evaluate(()=>window.directoryMock.calls.length);
- await card.getByRole('button',{name:'启动 CLI 终端',exact:true}).click();
+ await card.getByRole('button',{name:'新建CLI会话',exact:true}).click();
  const cliLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
  await cliLaunch.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption('codex');
  assert.equal(await cliLaunch.locator('.cli-launch-directory-path').innerText(),custom);
@@ -79,7 +79,7 @@ try {
   await cliPage.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty');
   await cliPage.getByRole('button',{name:'选择其他目录…',exact:true}).click();
   await cliPage.evaluate(value=>window.directoryMock.resolve(value),custom);
-  await cliPage.getByRole('button',{name:'启动 CLI 终端',exact:true}).click();
+  await cliPage.getByRole('button',{name:'新建CLI会话',exact:true}).click();
   await cliPage.getByRole('dialog',{name:'新建会话',exact:true}).getByRole('combobox',{name:'启动 Agent',exact:true})
     .selectOption(agent==='Codex CLI'?'codex':'claude_code');
   await cliPage.getByRole('dialog',{name:'新建会话',exact:true}).getByRole('button',{name:'启动',exact:true}).click();

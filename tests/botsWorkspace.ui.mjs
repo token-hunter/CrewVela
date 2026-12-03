@@ -106,6 +106,36 @@ try {
   await bots.getByText("请分别检查发布准备情况", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   process.stdout.write("PASS: Bot templates and Skills, group chat, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
+
+  const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const directory = "F:/fixture/临时项目";
+  await emptyPage.addInitScript(() => {
+    localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
+      tabs: [{ id: "app-a", title: "空工作区", surface: "sessions", directory: { name: "旧聊天目录", path: "F:/fixture/旧聊天目录" } }],
+      activeTabId: "app-a", assignments: {},
+    }));
+  });
+  await emptyPage.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
+  const empty = emptyPage.getByRole("region", { name: "新建会话", exact: true });
+  await empty.getByRole("radio", { name: "销售报表", exact: true }).waitFor();
+  await emptyPage.evaluate(value => { window.roundtableFixture.directoryToPick = value; }, directory);
+  await empty.getByRole("button", { name: "选择其他目录…", exact: true }).click();
+  await empty.getByRole("radio", { name: "临时项目", exact: true }).waitFor();
+  assert.deepEqual(await empty.locator(".ews-actions button").allTextContents(), ["新建聊天", "新建CLI会话", "打开Bots"]);
+  if (process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT) await emptyPage.screenshot({ path: process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT });
+  await empty.getByRole("button", { name: "打开Bots", exact: true }).click();
+  const emptyBots = emptyPage.getByRole("region", { name: "Bots 工作台" });
+  await emptyBots.getByRole("heading", { name: "创建你的第一个 Bot" }).waitFor();
+  assert.equal(await emptyPage.evaluate(() => window.roundtableFixture.calls.some(call => call.command === "save_bot_profile")), false);
+  await emptyBots.getByRole("button", { name: "新建 Bot 或群聊" }).click();
+  await emptyBots.getByRole("button", { name: "空白 Bot", exact: true }).click();
+  assert.equal(await emptyBots.getByLabel("工作目录", { exact: true }).inputValue(), directory);
+  await emptyBots.getByRole("button", { name: "关闭", exact: true }).click();
+  await emptyBots.getByRole("button", { name: "返回工作区" }).click();
+  await empty.getByRole("button", { name: "新建聊天", exact: true }).click();
+  await emptyPage.getByRole("textbox", { name: "消息", exact: true }).waitFor();
+  assert.equal(await emptyPage.getByRole("button", { name: "选择目录", exact: true }).getAttribute("title"), directory);
+  process.stdout.write("PASS: empty workspace starts chat and opens Bots with the selected directory\n");
 } finally {
   await browser.close();
 }

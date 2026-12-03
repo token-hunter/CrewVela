@@ -2,9 +2,11 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
 import { FolderSimplePlusIcon } from "@phosphor-icons/react/dist/csr/FolderSimplePlus";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
+import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { useRuntimeAvailability } from "../runtimeAvailability";
 import type { Project, SessionDirectory } from "../types";
@@ -15,11 +17,13 @@ interface Props {
   projects: Project[];
   directory: SessionDirectory | null;
   onDirectoryChange: (directory: SessionDirectory) => void;
+  onNewChat: (directory: SessionDirectory) => void;
+  onOpenBots: (directory?: SessionDirectory) => void;
   onLaunch: (directory: SessionDirectory) => void;
   onManageAgents: () => void;
 }
 
-export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange, onLaunch, onManageAgents }: Props) {
+export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange, onNewChat, onOpenBots, onLaunch, onManageAgents }: Props) {
   const t = useTranslation();
   const { isRuntimeEnabled, ready, error, refresh } = useRuntimeAvailability();
   const hasEnabledAgent = ready && TERMINAL_AGENTS.some(isRuntimeEnabled);
@@ -82,11 +86,23 @@ export function EmptyWorkspaceLauncher({ projects, directory, onDirectoryChange,
         </div>
         {directoryError && <div role="alert">{directoryError}</div>}
         <div className="ews-divider" />
-        <button type="button" className="ews-pill" disabled={picking || !directory || !hasEnabledAgent}
-          aria-haspopup="dialog" onClick={() => { if (directory && !pickingRef.current) onLaunch(directory); }}>
-          <TerminalWindowIcon size={16} aria-hidden="true" />
-          <span>{t("启动 CLI 终端")}</span>
-        </button>
+        <div className="ews-actions">
+          <button type="button" className="ews-pill" disabled={picking || !directory}
+            onClick={() => { if (directory && !pickingRef.current) onNewChat(directory); }}>
+            <ChatCircleDotsIcon size={16} aria-hidden="true" />
+            <span>{t("新建聊天")}</span>
+          </button>
+          <button type="button" className="ews-pill" disabled={picking || !directory || !hasEnabledAgent}
+            aria-haspopup="dialog" onClick={() => { if (directory && !pickingRef.current) onLaunch(directory); }}>
+            <TerminalWindowIcon size={16} aria-hidden="true" />
+            <span>{t("新建CLI会话")}</span>
+          </button>
+          <button type="button" className="ews-pill" disabled={picking}
+            onClick={() => { if (!pickingRef.current) onOpenBots(directory ?? undefined); }}>
+            <RobotIcon size={16} aria-hidden="true" />
+            <span>{t("打开Bots")}</span>
+          </button>
+        </div>
         {ready && !hasEnabledAgent && <button type="button" className="ews-row is-other" onClick={onManageAgents}>
           <GearSixIcon size={16} aria-hidden="true" />
           <span className="ews-row-label">{t("前往 Runtime")}</span>

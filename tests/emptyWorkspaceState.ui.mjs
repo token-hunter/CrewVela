@@ -42,7 +42,7 @@ try {
     const area = await empty.boundingBox();
     assert.ok(inside(await card.boundingBox(), area), `${size}: card inside the empty state`);
 
-    const pill = card.getByRole("button", { name: "启动 CLI 终端", exact: true });
+    const pill = card.getByRole("button", { name: "新建CLI会话", exact: true });
     const launchStep = page.getByRole("dialog", { name: "新建会话", exact: true });
     await pill.click();
     await launchStep.waitFor();
