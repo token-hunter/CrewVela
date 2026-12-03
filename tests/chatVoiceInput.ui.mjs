@@ -90,9 +90,12 @@ try {
   assert.ok(!(await calls()).includes("chat_voice_model_download"));
   await closeSettings.click();
 
-  await page.getByLabel("添加内容", { exact: true }).filter({ visible: true }).first().click();
-  await page.getByRole("menuitem", { name: "语音输入设置" }).click();
-  await voicePage.getByRole("heading", { name: "语音", exact: true }).waitFor();
+  const addContent = page.getByTitle("添加内容", { exact: true }).filter({ visible: true }).first();
+  await addContent.click();
+  await page.getByRole("menuitem", { name: "上传或添加文件" }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: "语音输入设置" }).count(), 0);
+  await addContent.press("Escape");
+  await openVoiceSettings();
   assert.equal(await recognition.inputValue(), "system");
   const download = voicePage.getByRole("button", { name: "下载并启用" });
   await download.click();
@@ -126,16 +129,21 @@ try {
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "roundtable_send"));
 
-  await page.getByLabel("添加内容", { exact: true }).filter({ visible: true }).first().click();
+  await addContent.click();
   await page.getByRole("menuitem", { name: "新建侧聊" }).click();
   const side = page.locator('[data-side-chat="true"]:visible');
   const sideDraft = side.getByRole("textbox", { name: "消息" });
   await sideDraft.fill("保留侧聊草稿");
-  await side.getByTitle("添加内容", { exact: true }).click();
-  await side.getByRole("menuitem", { name: "语音输入设置" }).click();
-  await voicePage.getByText("已下载", { exact: true }).waitFor();
-  assert.equal(await recognition.inputValue(), "system");
-  await closeSettings.click();
+  const sideAddContent = side.getByTitle("添加内容", { exact: true });
+  await sideAddContent.click();
+  await side.getByRole("menuitem", { name: "上传或添加文件" }).waitFor();
+  assert.equal(await side.getByRole("menuitem", { name: "语音输入设置" }).count(), 0);
+  await sideAddContent.press("Escape");
+  const sideMic = side.getByRole("button", { name: "语音输入", exact: true });
+  await sideMic.click();
+  await side.getByRole("button", { name: "停止录音" }).waitFor();
+  await sideDraft.press("Escape");
+  await sideMic.waitFor();
   assert.equal(await sideDraft.inputValue(), "保留侧聊草稿");
 
   const mac = await browser.newPage({
@@ -156,7 +164,7 @@ try {
   assert.equal(await macSettings.locator(".settings-content").evaluate(content => content.scrollWidth <= content.clientWidth + 1), true);
   await macSettings.getByRole("button", { name: "关闭设置" }).click();
   assert.equal(await mac.getByRole("textbox", { name: "消息" }).inputValue(), "安装模型前的草稿");
-  console.log("PASS: settings navigation, main and side-chat shortcuts, missing-model redirect, download progress across sections, retry, engine switching and dictation");
+  console.log("PASS: voice settings are absent from both add menus, with settings navigation, missing-model redirect, download, engine switching and dictation intact");
 } finally {
   await browser.close();
 }

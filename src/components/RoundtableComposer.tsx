@@ -560,10 +560,6 @@ export function RoundtableComposer({
               <Paperclip size={16} aria-hidden="true" />
               <span>{t("上传或添加文件")}</span>
             </button>
-            {voice.supported && onOpenVoiceSettings && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
-              if (attachMenu.current) attachMenu.current.open = false;
-              onOpenVoiceSettings();
-            }}><Microphone size={16} aria-hidden="true" /><span>{t("语音输入设置")}</span></button>}
             {onProjectMemory && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
               if (attachMenu.current) attachMenu.current.open = false;
               onProjectMemory();

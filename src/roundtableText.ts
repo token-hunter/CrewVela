@@ -21,7 +21,6 @@ const en = {
   "带入草稿": "Add to draft",
   "分支到新聊天": "Branch in new chat",
   "语音输入": "Voice input",
-  "语音输入设置": "Voice input settings",
   "正在启动语音输入…": "Starting voice input…",
   "停止录音": "Stop recording",
   "正在转写…": "Transcribing…",
