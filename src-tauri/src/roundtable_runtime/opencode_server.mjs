@@ -8,30 +8,42 @@ import { isDeepStrictEqual } from "node:util";
 
 const request = () => ({ signal: AbortSignal.timeout(6_000) });
 const permissionKey = "crewvelaOriginalPermissions";
+const readOnlyKey = "crewvelaReadOnlyPermissions";
 const restrictedActions = ["edit", "shell", "subagent"].map(action => ({ action, resource: "*", effect: "deny" }));
+const readOnlyActions = new Set(["read", "glob", "grep", "list", "webfetch", "websearch", "question"]);
+const readOnlyRules = [{ action: "*", resource: "*", effect: "deny" },
+  ...Array.from(readOnlyActions, action => ({ action, resource: "*", effect: "allow" }))];
 
-async function applyPermissions(client, session, permission) {
-  const restrict = permission === "opencode_restrict_changes";
+async function applyPermissions(client, session, config) {
+  const requested = config.readOnly ? readOnlyRules : config.permission === "opencode_restrict_changes" ? restrictedActions : [];
   const saved = session.metadata?.[permissionKey];
-  if (!restrict && saved == null) return;
+  if (!requested.length && saved == null) return;
 
   // Keep the original native rules alongside the preset so a stopped worker
   // can restore them on the next turn that uses the default.
   const current = session.permissions ?? [];
-  if (saved != null && (!Array.isArray(saved) || !isDeepStrictEqual(current, [...saved, ...restrictedActions]))) {
+  const wasReadOnly = session.metadata?.[readOnlyKey] === true;
+  const previous = wasReadOnly ? readOnlyRules : restrictedActions;
+  const apply = (original, rules) => rules === readOnlyRules
+    ? [...original, ...rules, ...original.filter(rule => rule.effect === "deny" || rule.effect === "ask")]
+    : [...original, ...rules];
+  if (saved != null && (!Array.isArray(saved) || !isDeepStrictEqual(current, apply(saved, previous)))) {
     fail("OpenCode 会话权限已在其他地方修改，请检查原生会话设置");
   }
-  if (restrict && saved != null) return;
+  if (requested === previous && saved != null) return;
   const original = saved ?? current;
-  const rules = restrict ? [...original, ...restrictedActions] : original;
+  const rules = apply(original, requested);
+  const metadata = { ...session.metadata, [permissionKey]: requested.length ? original : null,
+    [readOnlyKey]: config.readOnly ? true : null };
   try {
     await client.session.update({
       sessionID: session.id, permissions: rules,
-      metadata: { ...session.metadata, [permissionKey]: restrict ? original : null },
+      metadata,
     }, request());
     const updated = await client.session.get({ sessionID: session.id }, request());
     if (isDeepStrictEqual(updated.permissions ?? [], rules) &&
-        isDeepStrictEqual(updated.metadata?.[permissionKey] ?? null, restrict ? original : null)) return;
+        isDeepStrictEqual(updated.metadata?.[permissionKey] ?? null, metadata[permissionKey]) &&
+        (updated.metadata?.[readOnlyKey] === true) === !!config.readOnly) return;
   } catch { /* Do not submit a turn whose permissions could not be verified. */ }
   fail("无法应用 OpenCode 会话权限，请检查聊天运行时版本");
 }
@@ -49,7 +61,7 @@ async function startServer(config, sdk) {
   delete env.OPENCODE_CONFIG_CONTENT;
   delete env.OPENCODE_CONFIG_DIR;
   delete env.OPENCODE_PASSWORD;
-  if (config.action === "catalog") env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
+  if (config.action === "catalog" || config.readOnly) env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
   const child = spawn(config.server, ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
     stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
     env,
@@ -105,6 +117,7 @@ async function sameDirectory(directory) {
 }
 
 async function answerPermission(client, sessionID, item, config, signal, decisions) {
+  if (config.readOnly && !readOnlyActions.has(item.action)) decisions.set(item.id, false);
   if (!decisions.has(item.id)) {
     const decision = await askDesktop(config.approval, {
       tool_name: "OpenCode.Permission", tool_use_id: item.id,
@@ -255,8 +268,8 @@ async function turn(client, config) {
   if (config.prior && model) await client.session.switchModel({ sessionID, model }, request());
   const active = await client.session.active(request());
   if (active[sessionID]) fail("OpenCode 原生会话仍有执行中的任务");
-  await applyPermissions(client, session, config.permission);
-  await attachMcp(client, location, config.mcpServers);
+  await applyPermissions(client, session, config);
+  if (!config.readOnly) await attachMcp(client, location, config.mcpServers);
 
   const events = new AbortController();
   let lastSnapshot = "";

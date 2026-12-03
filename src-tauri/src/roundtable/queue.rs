@@ -45,6 +45,8 @@ pub(super) struct PendingMessage {
     primary: Agent,
     recipients: Vec<Agent>,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     test_command: Option<TestCommand>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -84,6 +86,7 @@ impl PendingMessage {
             primary: request.primary,
             recipients: request.recipients.clone(),
             mode: request.mode,
+            parallel: request.parallel,
             test_command: request.test_command,
             per_agent: request.per_agent.clone(),
             project_memory: Vec::new(),
@@ -97,6 +100,7 @@ impl PendingMessage {
             text: self.text,
             primary: self.primary,
             mode: self.mode,
+            parallel: self.parallel,
             test_command: self.test_command,
             status: Status::Queued,
             created_at: now(),

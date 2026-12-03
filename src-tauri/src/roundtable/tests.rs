@@ -290,6 +290,7 @@ impl Fixture {
             primary,
             recipients: Vec::new(),
             mode: Mode::Reply,
+            parallel: false,
             test_command: None,
             per_agent: BTreeMap::new(),
             project_memory: Vec::new(),
@@ -352,7 +353,7 @@ fn scoped_message_search_reads_existing_and_archived_messages() {
     };
     stored.data.rounds.push(Round {
         id: location.round_id.clone(), request_id: new_id(), text: "处理导出句柄异常".into(),
-        primary: Agent::Codex, mode: Mode::Reply, status: Status::Completed, created_at: now(),
+        primary: Agent::Codex, mode: Mode::Reply, parallel: false, status: Status::Completed, created_at: now(),
         steps: vec![step], test_command: None, handoff: None, retry_of: None,
         per_agent: BTreeMap::new(), project_memory: Vec::new(), goal: None,
     });
@@ -402,7 +403,7 @@ fn skill_draft_live_roundtrip() {
     };
     stored.data.rounds.push(Round {
         id: location.round_id.clone(), request_id: new_id(), text: "验证 CSV 导出的列顺序。".into(),
-        primary: Agent::Codex, mode: Mode::Reply, status: Status::Completed, created_at: now(),
+        primary: Agent::Codex, mode: Mode::Reply, parallel: false, status: Status::Completed, created_at: now(),
         steps: vec![step], test_command: None, handoff: None, retry_of: None,
         per_agent: BTreeMap::new(), project_memory: Vec::new(), goal: None,
     });
@@ -1198,6 +1199,7 @@ fn reopening_an_interrupted_round_keeps_completed_outputs_without_replaying() {
         text: "初始任务".into(),
         primary: Agent::Codex,
         mode: Mode::Collaborate,
+        parallel: false,
         test_command: None,
         status: Status::Running,
         created_at: now(),

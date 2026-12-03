@@ -1,4 +1,98 @@
 use super::*;
+use std::collections::HashSet;
+
+#[test]
+fn parallel_replies_start_all_members_and_isolate_approval_failure_and_retry() {
+    let fixture = Fixture::new(false);
+    let (started, starts) = mpsc::channel();
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |kind, _, prompt, _, _, cancelled, _, live| {
+        assert!(live.parallel_read_only);
+        assert!(live.permission.is_none());
+        assert!(prompt.contains("比较实现方案"));
+        started.send(kind)?;
+        if kind == AgentRuntimeKind::ClaudeCode {
+            let answer = live.approvals.request(&serde_json::json!({"tool_name":"WebSearch", "input":{}}),
+                || cancelled.load(Ordering::Acquire), true)?;
+            ensure!(answer.approved, "fixture approval denied");
+        }
+        if kind == AgentRuntimeKind::Pi && !prompt.contains("独立回执") {
+            return Err(anyhow!("fixture Pi failure"));
+        }
+        Ok(output("独立回执", NATIVE_CLAUDE))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(&fixture.db(), runner, RuntimeAdmission::default()).unwrap();
+    let mut request = fixture.request("parallel-three", Agent::ClaudeCode, "比较实现方案");
+    request.parallel = true;
+    request.recipients = vec![Agent::ClaudeCode, Agent::Codex, Agent::Pi];
+    request.per_agent.insert(Agent::ClaudeCode, AgentOptions {
+        permission: Some(crate::roundtable_runtime::permission::ChatPermission::ClaudeYolo), ..Default::default()
+    });
+    let thread = manager.send(request, fixture.sessions()).unwrap();
+    let id = &thread.summary.id;
+    let round_id = &thread.rounds[0].id;
+    let agents = (0..3).map(|_| starts.recv_timeout(Duration::from_secs(5)).unwrap().as_str()).collect::<HashSet<_>>();
+    assert_eq!(agents, HashSet::from([AgentRuntimeKind::ClaudeCode.as_str(), AgentRuntimeKind::Codex.as_str(), AgentRuntimeKind::Pi.as_str()]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (claude, codex, approval) = loop {
+        let state = manager.thread(id).unwrap();
+        let round = &state.rounds[0];
+        assert_eq!(round.status, Status::Running);
+        if let Some(approval) = &round.steps[0].pending_approval {
+            if round.steps[1].status == Status::Completed && round.steps[2].status == Status::Failed {
+                break (round.steps[0].id.clone(), round.steps[1].id.clone(), approval.id.clone());
+            }
+        }
+        assert!(Instant::now() < deadline, "peer replies did not settle while Claude waited");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(manager.decide_approval(id, round_id, &codex, &approval, true, None).is_err());
+    manager.decide_approval(id, round_id, &claude, &approval, true, None).unwrap();
+    let completed = await_round(&manager, id);
+    assert_eq!(completed.rounds[0].status, Status::Failed);
+    assert_eq!(completed.rounds[0].steps[0].status, Status::Completed);
+    assert!(completed.rounds[0].per_agent.is_empty());
+    let retried = manager.retry(id, round_id, "parallel-retry", None, fixture.sessions()).unwrap();
+    assert!(retried.rounds[1].parallel);
+    assert_eq!(retried.rounds[1].steps.len(), 1);
+    assert_eq!(starts.recv_timeout(Duration::from_secs(5)).unwrap(), AgentRuntimeKind::Pi);
+    assert_eq!(await_round(&manager, id).rounds[1].steps[0].agent, Agent::Pi);
+}
+
+#[test]
+fn stopping_parallel_replies_cancels_every_member_and_retains_the_queue_mode() {
+    let fixture = Fixture::new(false);
+    let (started, starts) = mpsc::channel();
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |kind, _, _, _, _, cancelled, _, live| {
+        assert!(live.parallel_read_only);
+        started.send(kind)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cancelled.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancelled.load(Ordering::Acquire));
+        Err(anyhow!("fixture cancelled"))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(&fixture.db(), runner, RuntimeAdmission::default()).unwrap();
+    let mut request = fixture.request("parallel-stop", Agent::Codex, "compare options");
+    request.parallel = true;
+    request.recipients = vec![Agent::Codex, Agent::Pi];
+    let mut next = request.clone();
+    next.request_id = "parallel-next".into();
+    let thread = manager.send(request, fixture.sessions()).unwrap();
+    let id = &thread.summary.id;
+    for _ in 0..2 { starts.recv_timeout(Duration::from_secs(5)).unwrap(); }
+    next.thread_id = Some(id.clone());
+    next.directory = None;
+    let queued = manager.queue_message(next).unwrap();
+    assert_eq!(serde_json::to_value(&queued.pending_messages[0]).unwrap()["parallel"], true);
+    manager.stop(id, &thread.rounds[0].id).unwrap();
+    let stopped = await_round(&manager, id);
+    assert_eq!(stopped.rounds[0].status, Status::Cancelled);
+    assert!(stopped.rounds[0].steps.iter().all(|step| step.status == Status::Cancelled));
+    assert_eq!(stopped.pending_messages.len(), 1);
+    assert!(stopped.queue_paused);
+    assert!(starts.try_recv().is_err());
+}
 
 #[test]
 fn reply_retry_uses_current_claude_permission_and_keeps_original_history() {
@@ -316,7 +410,7 @@ fn skill_identifiers_stay_in_the_target_step_and_out_of_shared_handoff_text() {
     );
     save_thread(&manager.lock().unwrap().connection, &stored).unwrap();
 
-    let implementer = manager.prepare_step(&execution, &[]).unwrap().unwrap();
+    let implementer = manager.prepare_step(&execution, &[], None).unwrap().unwrap();
     assert_eq!(implementer.options.skills, [skill_id]);
     assert!(!implementer.prompt.contains(skill_id));
     assert!(implementer.prompt.ends_with(&request.text));
@@ -330,7 +424,7 @@ fn skill_identifiers_stay_in_the_target_step_and_out_of_shared_handoff_text() {
             None,
         )
         .unwrap());
-    let reviewer = manager.prepare_step(&execution, &[]).unwrap().unwrap();
+    let reviewer = manager.prepare_step(&execution, &[], None).unwrap().unwrap();
     assert_eq!(reviewer.step.agent, Agent::Codex);
     assert!(reviewer.options.skills.is_empty());
     assert!(!reviewer.prompt.contains(skill_id));

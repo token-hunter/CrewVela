@@ -498,7 +498,7 @@ function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, o
     </details>}
     {round.steps.length > 1 && <div className="roundtable-reply-group-label">
       <UsersThree size={15} />
-      {round.mode === "collaborate" ? t("分工协作") : t("回复成员")} <span>{round.steps.length}</span>
+      {round.mode === "collaborate" ? t("分工协作") : round.parallel ? t("并行问答") : t("回复成员")} <span>{round.steps.length}</span>
     </div>}
     {round.testCommand && <span className="roundtable-test-permission" title={thread.directory}>
       <Terminal size={16} />{t("本轮由 CrewVela 在本机运行")} <code>{round.testCommand}</code>

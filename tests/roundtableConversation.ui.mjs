@@ -222,7 +222,39 @@ try {
   await oldQueue.getByRole("listitem").filter({ hasText: "旧分工待发" }).getByRole("button", { name: "撤回待发送消息" }).click();
   await oldQueue.getByRole("button", { name: "继续队列" }).click();
   await history.getByRole("article", { name: "普通待发" }).waitFor();
-  console.log("PASS: multi-agent replies, stop/retry, saved roles and evidence, retired queue entries, draft recovery, and navigation");
+
+  const parallel = await browser.newPage({ viewport: { width: 1024, height: 650 } });
+  await parallel.goto(new URL("/tests/fixtures/roundtable.html?sample&app&deepseek-test", base).href);
+  const plus = parallel.getByTitle("添加内容", { exact: true });
+  await plus.click();
+  const menu = parallel.locator(".roundtable-attach-popup");
+  await menu.getByRole("checkbox", { name: "Codex", exact: true }).check();
+  assert.equal(await menu.getByRole("radio", { name: "并行问答" }).count(), 0);
+  for (const agent of ["Claude Code", "Google Antigravity", "DeepSeek Harness", "OpenCode", "Pi"]) {
+    await menu.getByRole("checkbox", { name: agent, exact: true }).check();
+  }
+  const inOrder = menu.getByRole("radio", { name: "按顺序回复" });
+  const together = menu.getByRole("radio", { name: "并行问答" });
+  assert.equal(await inOrder.isChecked(), true);
+  assert.equal(await menu.getByText("只读", { exact: true }).count(), 0);
+  await together.check();
+  assert.equal(await together.isChecked(), true);
+  assert.equal(await inOrder.isChecked(), false);
+  await parallel.keyboard.press("Escape");
+  await parallel.getByRole("button", { name: "6 位成员 · 并行" }).waitFor();
+  const parallelMessage = "请六位成员分别比较这个方案";
+  await parallel.getByRole("textbox", { name: "消息" }).fill(parallelMessage);
+  await parallel.evaluate(() => { window.roundtableFixture.holdRuns = true; });
+  await parallel.getByRole("button", { name: "发送", exact: true }).click();
+  const parallelRound = parallel.getByRole("article", { name: parallelMessage });
+  await parallelRound.getByText("并行问答", { exact: false }).first().waitFor();
+  assert.equal(await parallelRound.getByText("执行中", { exact: true }).count(), 6);
+  const parallelRequest = await parallel.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "roundtable_send").payload.request);
+  assert.equal(parallelRequest.parallel, true);
+  assert.deepEqual(parallelRequest.recipients, ["codex", "claude_code", "antigravity", "deepseek_harness", "opencode", "pi"]);
+  await parallelRound.getByRole("button", { name: "停止本轮" }).click();
+  await parallelRound.getByText("已停止", { exact: true }).first().waitFor();
+  console.log("PASS: serial and parallel replies, stop/retry, saved roles and evidence, retired queue entries, draft recovery, and navigation");
 } finally {
   await browser.close();
 }

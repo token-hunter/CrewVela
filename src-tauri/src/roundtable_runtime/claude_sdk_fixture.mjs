@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-export async function* query({ prompt, options }) {
+export function query(input) {
+  const stream = simulate(input);
+  stream.setPermissionMode = async mode => assert.equal(mode, "plan");
+  return stream;
+}
+
+async function* simulate({ prompt, options }) {
   const messages = [];
   for await (const message of prompt) messages.push(message);
   const prior = "173c0542-60d0-4d88-aecb-507faef5f042";
@@ -22,6 +28,15 @@ export async function* query({ prompt, options }) {
   const approval = await options.canUseTool("Bash", toolInput, {
     signal: new AbortController().signal, toolUseID: "one",
   });
+  if (content.includes("Parallel")) {
+    assert.deepEqual(options.tools, ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUserQuestion"]);
+    assert.equal(options.strictMcpConfig, true);
+    assert.equal(options.settings.disableAllHooks, true);
+    const unknown = await options.canUseTool("mcp__fixture__write", {}, {
+      signal: new AbortController().signal, toolUseID: "external-write",
+    });
+    assert.equal(unknown.behavior, "deny");
+  }
   if (review || content.includes("Deny")) assert.equal(approval.behavior, "deny");
   else assert.deepEqual(approval, { behavior: "allow", updatedInput: toolInput });
   if (!review && !content.includes("Deny")) {

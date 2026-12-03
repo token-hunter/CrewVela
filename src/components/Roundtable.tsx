@@ -86,6 +86,7 @@ function editableDraftSignature(draft: RoundtableDraft, mode: RoundtableMode = "
   const files = draft.attachments?.map(file => file.path) ?? [];
   const notes = draft.projectMemory?.map(({ id, revision }) => [id, revision]) ?? [];
   return JSON.stringify([draft.text, draft.primary, draft.members, mode, ...(files.length ? [files] : []), ...(config.length ? [config] : []),
+    ...(draft.parallel ? [{ parallel: true }] : []),
     ...(draft.quote ? [{ quote: draft.quote }] : []),
     ...(notes.length ? [{ notes }] : []),
     ...(draft.worktreeBaseRef ? [{ worktreeBaseRef: draft.worktreeBaseRef }] : [])]);
@@ -288,12 +289,13 @@ function RoundtableWorkspace({
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const responders = roundtableResponders(draft, primary);
+  const parallel = draft.parallel === true && responders.length > 1;
   const permissionKey = selected ? `thread:${selected}` : `draft:${scope}`;
   const permissions = useChatPermissions(permissionKey);
   const message = roundtableMessage(draft, responders);
   const permissionSnapshot = ROUNDTABLE_AGENTS.flatMap(agent => {
     const choice = permissions[agent];
-    return choice && responders.includes(agent) ? [[agent, choice] as const] : [];
+    return !parallel && choice && responders.includes(agent) ? [[agent, choice] as const] : [];
   });
   const perAgent = { ...message.perAgent };
   for (const [agent, permission] of permissionSnapshot) perAgent[agent] = { ...perAgent[agent], permission };
@@ -301,6 +303,7 @@ function RoundtableWorkspace({
   const deepSeekBlocked = hasDeepSeek && !!current?.rounds.some(round => round.steps.some(step => step.submissionUncertain));
   const requestWithoutId: Omit<RoundtableRequest, "requestId"> = {
     ...(current ? { threadId: current.id } : { directory }), ...message, primary, recipients: responders, mode: "reply",
+    ...(parallel && { parallel: true }),
     ...(permissionSnapshot.length ? { perAgent } : {}),
     ...(baseRef && { worktree: { baseRef } }),
     ...(draft.projectMemory?.length ? { projectMemory: draft.projectMemory.map(({ id, revision }) => ({ id, revision })) } : {}),
@@ -628,7 +631,7 @@ function RoundtableWorkspace({
     const retry = workspaceStore.snapshot().view.retryRequests?.[roundId];
     const retryPermissions: ChatPermissions = {};
     for (const step of original.steps) {
-      const choice = permissions[step.agent];
+      const choice = original.parallel ? undefined : permissions[step.agent];
       if (step.status !== "completed" && choice) retryPermissions[step.agent] = choice;
     }
     // Reuse the original snapshot if a retry has already been sent without a receipt.
@@ -650,7 +653,7 @@ function RoundtableWorkspace({
     if (!run || goalUnavailable || workspaceStore.snapshot().busy) return;
     const settings = draft.perAgent?.codex;
     const permission = permissions.codex;
-    const { perAgent: _, ...base } = requestWithoutId;
+    const { perAgent: _, parallel: _parallel, ...base } = requestWithoutId;
     const request: Omit<RoundtableRequest, "requestId"> = {
       ...base, primary: "codex", recipients: ["codex"], text: goal.objective,
       ...((settings || permission) && { perAgent: { codex: { model: settings?.model, reasoning: settings?.reasoning, permission } } }),

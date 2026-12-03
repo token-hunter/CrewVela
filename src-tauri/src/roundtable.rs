@@ -217,6 +217,8 @@ struct Round {
     text: String,
     primary: Agent,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     test_command: Option<TestCommand>,
     status: Status,
@@ -460,18 +462,16 @@ impl StoredThread {
                 to: round.primary,
             });
         }
-        if let Some(agent) = round
+        let uncertain_agents: Vec<_> = round
             .retry_of
             .as_ref()
             .and_then(|id| self.round(id).ok())
-            .and_then(|old| {
-                old.steps
-                    .iter()
-                    .find(|step| step.status != Status::Completed)
-            })
+            .into_iter()
+            .flat_map(|old| old.steps.iter().filter(|step| step.status != Status::Completed))
+            .take(if round.parallel { Agent::ALL.len() } else { 1 })
             .filter(|step| round.goal.is_none() && !step.native_turn_not_started)
-            .map(|step| step.agent)
-        {
+            .map(|step| step.agent).collect();
+        for agent in uncertain_agents {
             // An incomplete native turn may have advanced its local history
             // without returning a usable receipt. Rebuild from known history.
             self.native.remove(&agent);
@@ -484,6 +484,7 @@ impl StoredThread {
             directory: project.directory,
             git_root: project.git_root,
             test_command: round.test_command,
+            parallel: round.parallel,
             cancelled: Arc::new(AtomicBool::new(false)),
             goal: round.goal.clone(),
             goal_end: Arc::new(AtomicBool::new(false)),
@@ -506,6 +507,8 @@ pub(crate) struct SendRequest {
     #[serde(default)]
     recipients: Vec<Agent>,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     test_command: Option<TestCommand>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -562,6 +565,15 @@ impl SendRequest {
         );
         ensure!(self.mode != Mode::Collaborate || (self.primary != Agent::DeepSeekHarness
             && !self.recipients.contains(&Agent::DeepSeekHarness)), "DeepSeek Harness 当前仅支持独立回复");
+        if self.parallel {
+            ensure!(self.mode == Mode::Reply && self.test_command.is_none(), "并行问答仅支持独立回复");
+            ensure!(plan_steps(self.mode, self.primary, &self.recipients).len() > 1, "并行问答至少需要两位回复成员");
+            ensure!(!self.text.trim().is_empty(), "请输入并行问答的问题");
+            for options in self.per_agent.values_mut() {
+                options.permission = None;
+                options.skills.clear();
+            }
+        }
         if self.per_agent.is_empty() {
             return Ok(());
         }
@@ -634,13 +646,24 @@ struct ActiveRound {
     scope: String,
     cancelled: Arc<AtomicBool>,
     goal_end: Arc<AtomicBool>,
-    live: Option<(String, Arc<LiveTurn>)>,
+    live: BTreeMap<String, Arc<LiveTurn>>,
 }
 
 struct PendingStop {
     round: ActiveRound,
-    process: Option<Arc<crate::title_summary::CliStopPending>>,
+    processes: Option<Vec<Arc<crate::title_summary::CliStopPending>>>,
 }
+
+#[derive(Debug)]
+struct ParallelStopPending(Option<Vec<crate::title_summary::CliStopPending>>);
+
+impl std::fmt::Display for ParallelStopPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("尚不能确认所有并行回复的原生进程已停止")
+    }
+}
+
+impl std::error::Error for ParallelStopPending {}
 
 struct State {
     connection: Connection,
@@ -718,6 +741,7 @@ struct Execution {
     directory: PathBuf,
     git_root: Option<PathBuf>,
     test_command: Option<TestCommand>,
+    parallel: bool,
     cancelled: Arc<AtomicBool>,
     goal: Option<Goal>,
     goal_end: Arc<AtomicBool>,
@@ -782,7 +806,7 @@ impl State {
                 scope,
                 cancelled: execution.cancelled.clone(),
                 goal_end: execution.goal_end.clone(),
-                live: None,
+                live: BTreeMap::new(),
             },
         );
     }
@@ -1110,8 +1134,9 @@ impl RoundtableManager {
         let mut stored = read_thread(&inner.connection, thread_id)?;
         stored.ensure_open()?;
         for round in stored.data.rounds.iter_mut().filter(|round| round.status.active()) {
-            if let Some((step_id, live)) = inner.active.get(&round.id).and_then(|round| round.live.as_ref()) {
-                if let Some(step) = round.steps.iter_mut().find(|step| &step.id == step_id && step.status == Status::Running) {
+            if let Some(active) = inner.active.get(&round.id) {
+                for step in round.steps.iter_mut().filter(|step| step.status == Status::Running) {
+                    let Some(live) = active.live.get(&step.id) else { continue };
                     if let Ok(progress) = live.progress.lock() { step.progress = progress.clone(); }
                     step.pending_approval = live.approvals.pending();
                 }
@@ -1125,7 +1150,7 @@ impl RoundtableManager {
         let job = inner.active.get(round_id)
             .filter(|job| job.thread_id == thread_id && !job.cancelled.load(Ordering::Acquire))
             .context("没有正在等待审批的对话轮次")?;
-        let (_, live) = job.live.as_ref().filter(|(current, _)| current == step_id).context("工具审批步骤已结束")?;
+        let live = job.live.get(step_id).context("工具审批步骤已结束")?;
         live.approvals.decide(id, allow, answers)
     }
 
@@ -1541,7 +1566,7 @@ impl RoundtableManager {
             .filter(|(agent, _)| steps.iter().any(|step| step.agent == **agent))
             .map(|(&agent, options)| (agent, options.clone()))
             .collect();
-        if let Some(permissions) = permissions {
+        if let Some(permissions) = permissions.filter(|_| !original.parallel) {
             for step in &steps {
                 let permission = permissions.get(&step.agent).copied();
                 if let Some(permission) = permission {
@@ -1558,6 +1583,7 @@ impl RoundtableManager {
             text: original.text.clone(),
             primary: original.primary,
             mode: original.mode,
+            parallel: original.parallel,
             test_command,
             status: Status::Queued,
             created_at: now(),
@@ -1706,17 +1732,17 @@ impl RoundtableManager {
     }
 
     fn confirm_pending_stop(&self, thread_id: &str, round_id: &str) -> Result<()> {
-        let process = {
+        let processes = {
             let inner = self.lock()?;
             let Some(pending) = inner.pending_stops.get(round_id) else {
                 return Ok(());
             };
             ensure!(pending.round.thread_id == thread_id, "这一轮不属于当前对话");
-            pending.process.clone()
+            pending.processes.clone()
         };
-        let process =
-            process.context("缺少可用于确认的原生进程句柄，请核对原生运行时已停止再恢复应用")?;
-        process.confirm_stop()?;
+        for process in processes.context("缺少可用于确认的原生进程句柄，请核对原生运行时已停止再恢复应用")? {
+            process.confirm_stop()?;
+        }
         self.lock()?.pending_stops.remove(round_id);
         Ok(())
     }
@@ -1796,7 +1822,7 @@ impl RoundtableManager {
         let result = (|| -> Result<()> {
             let mut stored = read_thread(&inner.connection, thread_id)?;
             let round = stored.round_mut(round_id)?;
-            if let Some((step_id, live)) = active.live.take() {
+            for (step_id, live) in std::mem::take(&mut active.live) {
                 if let Some(step) = round.steps.iter_mut().find(|step| step.id == step_id && step.status.active()) {
                     if let Ok(progress) = live.progress.lock() { step.progress = progress.clone(); }
                     step.progress.finish(false);
@@ -1820,15 +1846,15 @@ impl RoundtableManager {
             save_thread(&inner.connection, &stored)
         })();
         if stop_unverified(&error) {
-            let process = error
-                .downcast::<crate::title_summary::CliStopPending>()
-                .ok()
-                .map(Arc::new);
+            let processes = match error.downcast::<ParallelStopPending>() {
+                Ok(group) => group.0.map(|processes| processes.into_iter().map(Arc::new).collect()),
+                Err(error) => error.downcast::<crate::title_summary::CliStopPending>().ok().map(|process| vec![Arc::new(process)]),
+            };
             inner.pending_stops.insert(
                 round_id.to_owned(),
                 PendingStop {
                     round: active,
-                    process,
+                    processes,
                 },
             );
         }
@@ -1841,101 +1867,136 @@ impl RoundtableManager {
     fn execute(&self, execution: &Execution, sessions: &SessionManager) -> Result<()> {
         let memory = self.automatic_memory(execution);
         let recalled = memory.as_ref().map_or(&[][..], |(_, notes)| notes.as_slice());
-        loop {
-            let Some(PreparedStep {
-                step,
-                mut prompt,
-                native_session,
-                options,
-            }) = self.prepare_step(execution, recalled)?
-            else {
-                return Ok(());
-            };
-            let live = Arc::new(LiveTurn {
-                permission: options.permission,
-                goal: execution.goal.clone().map(|initial| {
-                    let manager = self.clone();
-                    let thread_id = execution.thread_id.clone();
-                    let round_id = execution.round_id.clone();
-                    LiveGoal { initial, end: execution.goal_end.clone(), publish: Box::new(move |goal| {
-                        manager.publish_goal(&thread_id, &round_id, goal)
-                    }) }
-                }),
-                ..LiveTurn::default()
-            });
-            if let Some(active) = self.lock()?.active.get_mut(&execution.round_id) {
-                active.live = Some((step.id.clone(), live.clone()));
-            }
-            let evidence = capture_before(execution, sessions);
-            let mut checks = Vec::new();
-            let mut result = (|| -> Result<TurnOutput> {
-                let kind = step.agent.kind();
-                let selection = options.model_selection();
-                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
-                if !options.skills.is_empty() {
-                    let directory = execution.directory.clone();
-                    let skills = options.skills;
-                    let invocation =
-                        roundtable_runtime::wait_preflight(&execution.cancelled, move || {
-                            crate::roundtable_skills::invocation(kind, &directory, &skills)
-                        })?;
-                    if !invocation.is_empty() {
-                        prompt.insert_str(0, &format!("{invocation}\n\n"));
-                    }
-                }
-                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
-                if let TurnMode::Test(Some(command)) = step.role.mode(execution.test_command) {
-                    let receipt = match roundtable_runtime::run_project_test(
-                        &execution.directory,
-                        command,
-                        &execution.cancelled,
-                    ) {
-                        Err(error) if stop_unverified(&error) => return Err(error),
-                        result => roundtable_runtime::before_native_turn(result)?,
-                    };
-                    roundtable_runtime::before_native_turn(
-                        self.record_project_test(execution, &step.id, &receipt),
-                    )?;
-                    // An actual exit must survive a later native response failure.
-                    prompt.push('\n');
-                    prompt.push_str(&roundtable_runtime::project_test_context(&receipt));
-                    checks.push(receipt);
-                }
-                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
-                if let Some(context) = &step.handoff_context {
-                    roundtable_runtime::before_native_turn(
-                        self.record_handoff_context(execution, &step.id, context),
-                    )?;
-                }
-                roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
-                (self.run_turn)(
-                    kind,
-                    &execution.directory,
-                    &prompt,
-                    native_session.as_deref(),
-                    step.role.mode(execution.test_command),
-                    &execution.cancelled,
-                    &selection,
-                    live,
-                )
-            })();
-            let cancelled = execution.cancelled.load(Ordering::Acquire);
-            if result.as_ref().is_err_and(stop_unverified) {
-                return result.map(|_| ());
-            }
-            if let Ok(output) = &mut result {
-                checks.append(&mut output.checks);
-            }
-            let (changes, note) = finish_evidence(execution, sessions, evidence, checks);
-            if !self.complete_step(execution, &step.id, result, cancelled, changes, note)? {
-                if !cancelled {
-                    if let Some((scope, _)) = &memory {
-                        self.capture_automatic_memory(execution, scope);
-                    }
-                }
-                return Ok(());
+        if execution.parallel {
+            self.execute_parallel(execution, sessions, recalled)?;
+        } else {
+            while let Some(step) = self.prepare_step(execution, recalled, None)? {
+                if !self.execute_step(execution, sessions, step)? { break; }
             }
         }
+        if !execution.cancelled.load(Ordering::Acquire) {
+            if let Some((scope, _)) = &memory { self.capture_automatic_memory(execution, scope); }
+        }
+        Ok(())
+    }
+
+    fn execute_parallel(&self, execution: &Execution, sessions: &SessionManager, recalled: &[project_memory::Recalled]) -> Result<()> {
+        let ids: Vec<_> = {
+            let inner = self.lock()?;
+            read_thread(&inner.connection, &execution.thread_id)?.round(&execution.round_id)?
+                .steps.iter().map(|step| step.id.clone()).collect()
+        };
+        let results = std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            let mut results = Vec::new();
+            for id in &ids {
+                let worker = std::thread::Builder::new().name("crewvela-reply".into()).spawn_scoped(scope, move || {
+                    match self.prepare_step(execution, recalled, Some(id)) {
+                        Ok(Some(step)) => self.execute_step(execution, sessions, step).map(|_| ()),
+                        Ok(None) => Ok(()),
+                        Err(error) => self.complete_step(execution, id, Err(error), execution.cancelled.load(Ordering::Acquire), None, None).map(|_| ()),
+                    }
+                });
+                match worker {
+                    Ok(handle) => workers.push(handle),
+                    Err(error) => results.push(self.complete_step(execution, id,
+                        roundtable_runtime::before_native_turn(Err(anyhow!("启动成员回复失败：{error}"))), false, None, None).map(|_| ())),
+                }
+            }
+            results.extend(workers.into_iter().map(|worker| worker.join().unwrap_or_else(|_| Err(anyhow!("成员回复线程异常退出")))));
+            results
+        });
+        let (unverified, failures): (Vec<_>, Vec<_>) = results.into_iter().filter_map(Result::err).partition(stop_unverified);
+        if !unverified.is_empty() {
+            return Err(ParallelStopPending(unverified.into_iter()
+                .map(|error| error.downcast::<crate::title_summary::CliStopPending>().ok()).collect()).into());
+        }
+        failures.into_iter().next().map_or(Ok(()), Err)
+    }
+
+    fn execute_step(&self, execution: &Execution, sessions: &SessionManager, prepared: PreparedStep) -> Result<bool> {
+        let PreparedStep { step, mut prompt, native_session, options } = prepared;
+        let live = Arc::new(LiveTurn {
+            permission: if execution.parallel { None } else { options.permission },
+            parallel_read_only: execution.parallel,
+            goal: execution.goal.clone().map(|initial| {
+                let manager = self.clone();
+                let thread_id = execution.thread_id.clone();
+                let round_id = execution.round_id.clone();
+                LiveGoal { initial, end: execution.goal_end.clone(), publish: Box::new(move |goal| {
+                    manager.publish_goal(&thread_id, &round_id, goal)
+                }) }
+            }),
+            ..LiveTurn::default()
+        });
+        if let Some(active) = self.lock()?.active.get_mut(&execution.round_id) {
+            active.live.insert(step.id.clone(), live.clone());
+        }
+        let evidence = (!execution.parallel).then(|| capture_before(execution, sessions));
+        let mut checks = Vec::new();
+        let mut result = (|| -> Result<TurnOutput> {
+            let kind = step.agent.kind();
+            let selection = options.model_selection();
+            roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
+            if execution.parallel {
+                prompt.insert_str(0, "本轮为并行问答。仅查阅资料并回答，不要修改工作区文件、运行技能或执行需要写入的操作。\n\n");
+            }
+            if !execution.parallel && !options.skills.is_empty() {
+                let directory = execution.directory.clone();
+                let skills = options.skills;
+                let invocation =
+                    roundtable_runtime::wait_preflight(&execution.cancelled, move || {
+                        crate::roundtable_skills::invocation(kind, &directory, &skills)
+                    })?;
+                if !invocation.is_empty() {
+                    prompt.insert_str(0, &format!("{invocation}\n\n"));
+                }
+            }
+            roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
+            if let TurnMode::Test(Some(command)) = step.role.mode(execution.test_command) {
+                let receipt = match roundtable_runtime::run_project_test(
+                    &execution.directory,
+                    command,
+                    &execution.cancelled,
+                ) {
+                    Err(error) if stop_unverified(&error) => return Err(error),
+                    result => roundtable_runtime::before_native_turn(result)?,
+                };
+                roundtable_runtime::before_native_turn(
+                    self.record_project_test(execution, &step.id, &receipt),
+                )?;
+                // An actual exit must survive a later native response failure.
+                prompt.push('\n');
+                prompt.push_str(&roundtable_runtime::project_test_context(&receipt));
+                checks.push(receipt);
+            }
+            roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
+            if let Some(context) = &step.handoff_context {
+                roundtable_runtime::before_native_turn(
+                    self.record_handoff_context(execution, &step.id, context),
+                )?;
+            }
+            roundtable_runtime::check_before_native_turn(&execution.cancelled)?;
+            (self.run_turn)(
+                kind,
+                &execution.directory,
+                &prompt,
+                native_session.as_deref(),
+                step.role.mode(execution.test_command),
+                &execution.cancelled,
+                &selection,
+                live,
+            )
+        })();
+        let cancelled = execution.cancelled.load(Ordering::Acquire);
+        if result.as_ref().is_err_and(stop_unverified) {
+            return result.map(|_| false);
+        }
+        if let Ok(output) = &mut result {
+            checks.append(&mut output.checks);
+        }
+        let (changes, note) = evidence.map_or((None, None), |evidence| finish_evidence(execution, sessions, evidence, checks));
+        self.complete_step(execution, &step.id, result, cancelled, changes, note)
     }
 
     fn record_handoff_context(
@@ -1980,10 +2041,10 @@ impl RoundtableManager {
         save_thread(&inner.connection, &stored)
     }
 
-    fn prepare_step(&self, execution: &Execution, recalled: &[project_memory::Recalled]) -> Result<Option<PreparedStep>> {
+    fn prepare_step(&self, execution: &Execution, recalled: &[project_memory::Recalled], step_id: Option<&str>) -> Result<Option<PreparedStep>> {
         let inner = self.lock()?;
         let mut stored = read_thread(&inner.connection, &execution.thread_id)?;
-        if execution.cancelled.load(Ordering::Acquire) {
+        if step_id.is_none() && execution.cancelled.load(Ordering::Acquire) {
             let round = stored.round_mut(&execution.round_id)?;
             if let Some(step) = round
                 .steps
@@ -2006,8 +2067,9 @@ impl RoundtableManager {
             let Some(step) = round
                 .steps
                 .iter_mut()
-                .find(|step| step.status == Status::Queued)
+                .find(|step| step.status == Status::Queued && step_id.is_none_or(|id| step.id == id))
             else {
+                if step_id.is_some() { return Ok(None); }
                 round.status = Status::Completed;
                 save_thread(&inner.connection, &stored)?;
                 return Ok(None);
@@ -2032,7 +2094,8 @@ impl RoundtableManager {
             .unwrap_or_default();
         let previous = if execution.goal.is_none() {
             stored.native.get(&step.agent).filter(|native| {
-                step.agent != Agent::DeepSeekHarness || same_deepseek_permission(native.permission, options.permission)
+                step.agent != Agent::DeepSeekHarness || same_deepseek_permission(native.permission,
+                    roundtable_runtime::deepseek_acp::effective_permission(execution.parallel, options.permission))
             })
         } else { None };
         let (prompt, context) = build_prompt(
@@ -2078,14 +2141,15 @@ impl RoundtableManager {
         step.has_changes = changes.is_some();
         step.changes_note = changes_note;
         step.finished_at = Some(now());
-        if let Some((id, live)) = inner.active.get_mut(&execution.round_id).and_then(|round| round.live.take()) {
-            if id == step_id {
+        if let Some(live) = inner.active.get_mut(&execution.round_id).and_then(|round| round.live.remove(step_id)) {
                 if let Ok(progress) = live.progress.lock() { step.progress = progress.clone(); }
                 step.progress.finish(result.is_ok());
-            }
         }
         let mut native = None;
-        let permission = round.per_agent.get(&step.agent).and_then(|options| options.permission);
+        let requested_permission = round.per_agent.get(&step.agent).and_then(|options| options.permission);
+        let permission = if step.agent == Agent::DeepSeekHarness {
+            roundtable_runtime::deepseek_acp::effective_permission(execution.parallel, requested_permission)
+        } else if execution.parallel { None } else { requested_permission };
         match result {
             Ok(output) => {
                 step.status = Status::Completed;
@@ -2139,7 +2203,7 @@ impl RoundtableManager {
         let stopped_early = cancelled && (stopped || queued);
         // A collaboration step consumes the previous artifact. Reply steps
         // remain independent when another recipient cannot complete its turn.
-        if stopped_early || (failed && round.mode == Mode::Collaborate) {
+        if !execution.parallel && (stopped_early || (failed && round.mode == Mode::Collaborate)) {
             round.status = if stopped_early {
                 Status::Cancelled
             } else {
@@ -2153,8 +2217,10 @@ impl RoundtableManager {
                 pending.status = Status::Skipped;
             }
         }
-        if round.status.active() && !queued {
-            round.status = if round.steps.iter().any(|step| step.status == Status::Failed) {
+        if round.status.active() && !round.steps.iter().any(|step| step.status.active()) {
+            round.status = if round.steps.iter().any(|step| step.status == Status::Cancelled) {
+                Status::Cancelled
+            } else if round.steps.iter().any(|step| step.status == Status::Failed) {
                 Status::Failed
             } else {
                 Status::Completed
@@ -2184,8 +2250,9 @@ impl RoundtableManager {
 }
 
 fn stop_unverified(error: &anyhow::Error) -> bool {
-    error.is::<crate::title_summary::CliStopPending>() || error.is::<crate::acp::UnverifiedStop>()
+    error.is::<crate::title_summary::CliStopPending>() || error.is::<crate::acp::UnverifiedStop>() || error.is::<ParallelStopPending>()
 }
+
 
 fn append_saved_evidence(
     prompt: &mut String,

@@ -33,6 +33,7 @@ pub(crate) struct LiveTurn {
     pub(crate) approvals: Arc<ApprovalInbox>,
     pub(crate) goal: Option<goal::LiveGoal>,
     pub(crate) permission: Option<permission::ChatPermission>,
+    pub(crate) parallel_read_only: bool,
 }
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -355,6 +356,7 @@ pub(crate) fn run_turn_with_options(
         supported(kind)?;
         if let Some(permission) = live.permission { permission.validate(kind)?; }
         ensure!(live.permission.is_none() || matches!(mode, TurnMode::Development), "此轮由历史职责限定权限");
+        ensure!(!live.parallel_read_only || (live.permission.is_none() && live.goal.is_none()), "并行问答无法覆盖只读权限");
         ensure!(!prompt.trim().is_empty(), "请输入一条消息");
         ensure!(
             prompt.len() <= MAX_INPUT,
@@ -390,6 +392,7 @@ pub(crate) fn run_turn_with_options(
         };
         Ok((command, sdk))
     })?;
+    let mode = if live.parallel_read_only { TurnMode::Review } else { mode };
     if let Some(sdk) = sdk {
         return claude_sdk::run_turn(
             sdk, cwd, prompt, prior_session, mode, cancelled, TURN_TIMEOUT, selection, live,
@@ -415,6 +418,7 @@ pub(crate) fn run_turn_with_options(
     if let Some(output) = native { return Ok(output); }
     before_native_turn((|| {
         ensure!(live.permission.is_none(), "当前运行时无法确认所选权限，本轮未发送");
+        ensure!(!live.parallel_read_only, "当前运行时无法确认并行问答的只读权限，本轮未发送");
         Ok(())
     })())?;
     ensure!(live.goal.is_none(), "本机 Codex App Server 未能启动目标");

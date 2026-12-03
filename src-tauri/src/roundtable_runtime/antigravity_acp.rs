@@ -15,6 +15,7 @@ pub(super) fn run(
     live: &LiveTurn,
 ) -> Result<Option<TurnOutput>> {
     let tool_policy = match live.permission {
+        _ if live.parallel_read_only => Some("request-review"),
         Some(ChatPermission::AntigravityReview) => Some("request-review"),
         Some(ChatPermission::AntigravityDefault | ChatPermission::AntigravityAuto) => Some("proceed-in-sandbox"),
         Some(ChatPermission::AntigravityTurbo) => Some("always-proceed"),
@@ -43,7 +44,7 @@ pub(super) fn run(
         live,
         &mcp,
     );
-    if live.permission.is_some() || mcp.active() { client.finish_explicit(result) } else { client.finish(result) }
+    if live.permission.is_some() || live.parallel_read_only || mcp.active() { client.finish_explicit(result) } else { client.finish(result) }
 }
 
 fn turn(
@@ -114,7 +115,16 @@ fn turn(
             None => "accept-edits",
         }
     };
-    if live.permission.is_some() {
+    if live.parallel_read_only {
+        before_native_turn((|| {
+            ensure!(session["modes"]["availableModes"].as_array().is_some_and(|entries|
+                entries.iter().any(|entry| entry["id"] == "plan")), "Antigravity 未公布并行问答所需的计划模式");
+            if session["modes"]["currentModeId"] != "plan" {
+                client.request("session/set_mode", json!({"sessionId":id,"modeId":"plan"}), cancelled)?;
+            }
+            Ok(())
+        })())?;
+    } else if live.permission.is_some() {
         ensure!(session["modes"]["availableModes"].as_array().is_some_and(|entries|
             entries.iter().any(|entry| entry["id"] == expected_mode)), "Antigravity 当前版本或账号未提供所选权限模式");
         ensure!(config_current(&session, "mode").is_some(), "Antigravity 未返回可验证的当前权限模式");

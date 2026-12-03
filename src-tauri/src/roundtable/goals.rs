@@ -25,7 +25,7 @@ impl RoundtableManager {
     ) -> Result<Thread> {
         request.ensure_reply()?;
         ensure!(
-            request.primary == Agent::Codex
+            !request.parallel && request.primary == Agent::Codex
                 && request
                     .recipients
                     .iter()
@@ -154,6 +154,7 @@ impl RoundtableManager {
             text: previous.text.clone(),
             primary: Agent::Codex,
             mode: Mode::Reply,
+            parallel: false,
             test_command: None,
             status: Status::Queued,
             created_at: now(),

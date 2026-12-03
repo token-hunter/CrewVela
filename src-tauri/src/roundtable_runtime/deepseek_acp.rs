@@ -269,6 +269,7 @@ pub(super) fn run(
     selection: &Selection,
     live: &LiveTurn,
 ) -> Result<TurnOutput> {
+    let permission = effective_permission(live.parallel_read_only, live.permission);
     let preparation = || {
         ensure!(
             matches!(mode, TurnMode::Development),
@@ -281,7 +282,7 @@ pub(super) fn run(
         let mut sessions = crate::providers::config_dir()?
             .join("deepseek-roundtable")
             .join("sessions");
-        match live.permission {
+        match permission {
             Some(ChatPermission::DeepseekReadOnly) => sessions.set_file_name("sessions-read-only"),
             Some(ChatPermission::DeepseekFull) => sessions.set_file_name("sessions-full"),
             _ => {}
@@ -289,11 +290,15 @@ pub(super) fn run(
         std::fs::create_dir_all(&sessions)?;
         let scratch = Scratch::new()?;
         let mut command = command()?;
-        scratch.configure_permission(&mut command, &sessions, cwd, live.permission)?;
+        scratch.configure_permission(&mut command, &sessions, cwd, permission)?;
         Ok((scratch, command))
     };
     let (_scratch, command) = before_native_turn(preparation())?;
     run_command(command, cwd, prompt, prior, cancelled, selection, live)
+}
+
+pub(crate) fn effective_permission(parallel: bool, requested: Option<ChatPermission>) -> Option<ChatPermission> {
+    if parallel { Some(ChatPermission::DeepseekReadOnly) } else { requested }
 }
 
 fn close(client: &mut Rpc, id: &str) -> Result<()> {
@@ -319,7 +324,8 @@ fn run_command(
     let mut client = before_native_turn(Rpc::spawn(command, cwd, true))?;
     let result = (|| {
         let (id, session) = before_native_turn((|| {
-            let (id, mut session) = open(&mut client, cwd, prior, cancelled, &McpSnapshot::load(McpAgent::DeepSeekHarness))?;
+            let mcp = if live.parallel_read_only { McpSnapshot::default() } else { McpSnapshot::load(McpAgent::DeepSeekHarness) };
+            let (id, mut session) = open(&mut client, cwd, prior, cancelled, &mcp)?;
             refresh_catalog(&mut client, &mut session, &id, cancelled)?;
             let selected = Selection {
                 model: preferred_model(&session, selection.model.as_deref()),
@@ -414,7 +420,7 @@ fn wait(
                 turn.observe(&frame["params"]["update"], live)
             }
             Some("session/request_permission") if frame.get("id").is_some() => {
-                if same_session && !stopping && live.permission != Some(ChatPermission::DeepseekReadOnly) {
+                if same_session && !stopping && !live.parallel_read_only && live.permission != Some(ChatPermission::DeepseekReadOnly) {
                     turn.approve(client, &frame, live, cancelled)?;
                 } else {
                     client.answer(&frame["id"], cancelled_outcome())?;

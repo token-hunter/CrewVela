@@ -45,6 +45,7 @@ pub(super) fn run(
         client.reap()?;
         return result.map(Some);
     }
+    if live.parallel_read_only { command.args(["--disable", "hooks", "--disable", "plugins"]); }
     command.arg("app-server");
     let Some(mut client) = rpc::begin(command, cwd, false, cancelled)? else {
         Snapshot::load(McpAgent::Codex).unavailable(McpAgent::Codex);
@@ -60,7 +61,7 @@ pub(super) fn run(
         selection,
         live,
     );
-    if live.permission.is_some() { client.finish_explicit(result) } else { client.finish(result) }
+    if live.permission.is_some() || live.parallel_read_only { client.finish_explicit(result) } else { client.finish(result) }
 }
 
 fn configure_mcp(client: &mut Rpc, config: &mut Value, cwd: &Path, mcp: &Snapshot, cancelled: &AtomicBool) -> Vec<String> {
@@ -145,9 +146,26 @@ fn turn(
     };
     let mcp = if read_only { Snapshot::default() } else { Snapshot::load(McpAgent::Codex) };
     let expected = config.clone();
+    if live.parallel_read_only {
+        let native = before_native_turn(client.request("config/read", json!({"cwd":runtime::external_command_path(cwd)}), cancelled))?;
+        before_native_turn((|| {
+            ensure!(native["config"].is_object(), "无法核对 Codex 原生工具配置");
+            if let Some(servers) = native["config"]["mcp_servers"].as_object() {
+                let disabled = servers.keys().map(|name| (name.clone(), json!({"enabled": false}))).collect();
+                config["config"]["mcp_servers"] = Value::Object(disabled);
+            }
+            Ok(())
+        })())?;
+    }
     let names = configure_mcp(client, &mut config, cwd, &mcp, cancelled);
     let thread = client.request(method, config, cancelled)?;
     confirm_codex_policy(&expected, &thread)?;
+    if live.parallel_read_only {
+        before_native_turn((|| {
+            ensure!(thread["approvalPolicy"] == "never" && thread["sandbox"]["type"] == "readOnly", "Codex 未确认并行问答的只读沙盒");
+            Ok(())
+        })())?;
+    }
     let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
     ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
     observe_mcp(client, &id, &mcp, &names, cancelled);

@@ -1350,6 +1350,42 @@
 .roundtable-members input { accent-color: var(--rt-action); }
 .roundtable-members label:has(input:disabled) { opacity: .65; }
 .roundtable-members label:hover { background: var(--rt-wash); }
+.roundtable-reply-mode label { position: relative; }
+.roundtable-reply-mode label > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.roundtable-reply-mode-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--rt-muted);
+  border-radius: 3px;
+  color: transparent;
+}
+.roundtable-reply-mode input:checked + .roundtable-reply-mode-mark {
+  background: var(--rt-action);
+  border-color: var(--rt-action);
+  color: var(--rt-action-ink, white);
+}
+.roundtable-reply-mode input:focus-visible + .roundtable-reply-mode-mark {
+  outline: 2px solid var(--rt-accent);
+  outline-offset: 2px;
+}
+.roundtable-reply-mode label > svg { flex: none; color: var(--rt-muted); }
+@media (max-height: 700px) {
+  .roundtable-attach-popup:has(.roundtable-reply-mode) {
+    max-height: max(156px, calc(100dvh - 175px));
+    overflow-y: auto;
+  }
+}
 .roundtable-member-option small { color: var(--rt-muted); }
 .roundtable-mention-menu { width: min(250px, 95%); margin: 0; padding-block: 5px; list-style: none; }
 .roundtable-mention-menu li { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 7px; cursor: pointer; }

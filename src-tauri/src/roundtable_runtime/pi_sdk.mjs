@@ -136,7 +136,7 @@ await main(async (config, sdk) => {
     const projectTrusted = !isCatalog && (new sdk.ProjectTrustStore(agentDir).get(cwd) ?? !sdk.hasTrustRequiringProjectResources(cwd));
     const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted });
     const interaction = !isCatalog ? desktopInteraction(config) : null;
-    const readOnly = config.permission === "pi_read_only";
+    const readOnly = config.readOnly || config.permission === "pi_read_only";
     const askEachTool = config.permission === "pi_ask_each_tool";
     mcp = readOnly ? {} : await managedMcp(config, sdk, agentDir, cwd, projectTrusted);
     let denied = false;

@@ -11,6 +11,7 @@ fn round(text: &str, primary: Agent, mode: Mode, steps: Vec<Step>) -> Round {
         text: text.into(),
         primary,
         mode,
+        parallel: false,
         test_command: None,
         status: Status::Running,
         created_at: 0,

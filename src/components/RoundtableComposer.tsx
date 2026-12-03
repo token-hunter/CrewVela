@@ -1,5 +1,5 @@
 import {
-  ArrowsLeftRight, BookmarkSimple, ChatCircleText, CircleNotch, FileCode, FileText, Image as ImageIcon, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
+  ArrowsLeftRight, BookmarkSimple, ChatCircleText, Check, CircleNotch, FileCode, FileText, Image as ImageIcon, ListBullets, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
 } from "@phosphor-icons/react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -109,6 +109,8 @@ export function RoundtableComposer({
   }, [membersRequest]);
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
+  const canReplyInParallel = participants.length > 1;
+  const parallel = canReplyInParallel && draft.parallel === true;
   const configAgent = preferredAgent && participants.includes(preferredAgent) ? preferredAgent
     : participants.includes(primary) ? primary : participants[0];
   const modelConfigAgent = participants.length > 1 ? configAgent : primary;
@@ -590,10 +592,33 @@ export function RoundtableComposer({
                   <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
                 </label>)}
               </fieldset>
+              {canReplyInParallel && <>
+                <div className="roundtable-attach-divider" role="separator" />
+                <fieldset className="roundtable-reply-mode">
+                  <legend>{t("回复方式")}</legend>
+                  <label>
+                    <input type="radio" name="reply-mode" checked={!parallel}
+                      onChange={() => onChange({ ...draft, parallel: undefined })} />
+                    <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+                    <ListBullets size={16} aria-hidden="true" />
+                    <span>{t("按顺序回复")}</span>
+                  </label>
+                  <label title={t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}>
+                    <input type="radio" name="reply-mode" checked={parallel}
+                      onChange={() => onChange({ ...draft, parallel: true })} />
+                    <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                      strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M8 2v12M3 5l5 4 5-4" />
+                    </svg>
+                    <span>{t("并行问答")}</span>
+                  </label>
+                </fieldset>
+              </>}
             </div>
           </div>
         </details>
-        {draft.members.length > 0 && (
+        {(draft.members.length > 0 || parallel) && (
           <button
             type="button"
             className="roundtable-attach-status"
@@ -604,10 +629,10 @@ export function RoundtableComposer({
             }}
           >
             <UsersThree size={14} aria-hidden="true" />
-            <span>{participants.length} {t("位成员")}</span>
+            <span>{participants.length} {t("位成员")}{parallel && ` · ${t("并行")}`}</span>
           </button>
         )}
-        <RoundtablePermissionPicker t={t} primary={primary} value={permissions} disabled={sending} onChange={onPermissionChange} />
+        <RoundtablePermissionPicker t={t} primary={primary} value={parallel ? {} : permissions} disabled={sending || parallel} onChange={onPermissionChange} />
       </div>
       <div className="roundtable-composer-right">
         <RoundtableTelemetryPopover

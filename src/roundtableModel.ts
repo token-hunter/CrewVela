@@ -179,6 +179,7 @@ export interface RoundtableRound {
   text: string;
   primary: RoundtableAgent;
   mode: RoundtableMode;
+  parallel?: boolean;
   status: RoundtableStatus;
   createdAt: number;
   retryOf?: string | null;
@@ -213,11 +214,12 @@ export interface RoundtableRequest {
   primary: RoundtableAgent;
   recipients: RoundtableAgent[];
   mode: "reply";
+  parallel?: boolean;
   perAgent?: RoundtableAgentOptions;
   projectMemory?: ProjectMemoryReference[];
 }
 
-export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "perAgent"> & {
+export type RoundtablePendingMessage = Pick<RoundtableRequest, "text" | "primary" | "recipients" | "perAgent" | "parallel"> & {
   id: string;
   mode: RoundtableMode;
   testCommand?: RoundtableTestCommand;
@@ -300,6 +302,7 @@ export interface RoundtableDraft {
   quote?: string;
   primary: RoundtableAgent | null;
   members: RoundtableAgent[];
+  parallel?: boolean;
   worktreeBaseRef?: string;
   attachments?: RoundtableAttachment[];
   projectMemory?: ProjectMemorySelection[];
@@ -400,14 +403,16 @@ export function completedSlashQuery(previous: string, text: string, cursor: numb
 }
 
 export function roundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]) {
+  const parallel = draft.parallel === true && agents.length > 1;
   const perAgent: RoundtableAgentOptions = {};
   for (const agent of ROUNDTABLE_AGENTS) {
     const config = agents.includes(agent) ? draft.perAgent?.[agent] : undefined;
-    if (!config || (!config.model && !config.reasoning && !config.skills?.length)) continue;
+    const skills = parallel ? undefined : config?.skills;
+    if (!config || (!config.model && !config.reasoning && !skills?.length)) continue;
     perAgent[agent] = {
       ...(config.model && { model: config.model }),
       ...(config.reasoning && { reasoning: config.reasoning }),
-      ...(config.skills?.length && { skills: config.skills.map(skill => skill.id) }),
+      ...(skills?.length && { skills: skills.map(skill => skill.id) }),
     };
   }
   const attachmentLines = draft.attachments?.length
@@ -426,8 +431,8 @@ export function roundtableMessage(draft: RoundtableDraft, agents: readonly Round
 }
 
 export function hasRoundtableMessage(draft: RoundtableDraft, agents: readonly RoundtableAgent[]): boolean {
-  return !!draft.text.trim() || !!draft.attachments?.length || agents
-    .every(agent => !!draft.perAgent?.[agent]?.skills?.length);
+  return !!draft.text.trim() || !!draft.attachments?.length || (!(draft.parallel && agents.length > 1)
+    && agents.every(agent => !!draft.perAgent?.[agent]?.skills?.length));
 }
 
 export function clearRoundtableSkills(draft: RoundtableDraft): RoundtableDraft {
@@ -486,6 +491,7 @@ export function draftFromStored(value: unknown): RoundtableDraft {
     ...(typeof draft.quote === "string" && draft.quote && { quote: Array.from(draft.quote).slice(0, 1500).join("") }),
     primary: isAgent(draft.primary) ? draft.primary : null,
     members: Array.isArray(draft.members) ? [...new Set(draft.members.filter(isAgent))] : [],
+    ...(draft.parallel === true && { parallel: true }),
     ...(typeof draft.worktreeBaseRef === "string" && draft.worktreeBaseRef && { worktreeBaseRef: draft.worktreeBaseRef }),
     ...(attachments.length > 0 && { attachments }),
     ...(projectMemory.size > 0 && { projectMemory: [...projectMemory.values()] }),

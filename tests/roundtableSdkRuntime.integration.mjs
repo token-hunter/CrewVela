@@ -210,6 +210,21 @@ try {
     const target = join(cwd, "approval.txt");
     await assert.rejects(readFile(target), { code: "ENOENT" });
 
+    writeRequested = false;
+    const parallel = await run(kind, {
+      action: "turn", model, prompt: "WRITE_PROBE PARALLEL_PROBE", prior: initial.session,
+      readOnly: true, mcpServers,
+    });
+    assert.equal(parallel.find(frame => frame.type === "final").session, initial.session, kind);
+    const parallelRequest = requests.find(request => JSON.stringify(request.messages).includes("PARALLEL_PROBE"));
+    const parallelTools = parallelRequest.tools.map(tool => tool.function.name);
+    assert.ok(parallelTools.includes("read"), kind + " can read in parallel mode");
+    assert.ok(parallelTools.every(tool => ["read", "find", "ls", "grep", "glob", "list", "webfetch", "websearch", "question"].includes(tool)),
+      kind + " exposed tools outside the parallel read-only policy: " + parallelTools.join(", "));
+    assert.ok(!parallel.some(frame => frame.type === "mcp_status"), kind + " must not attach MCP in parallel mode");
+    assert.equal(approvals.length, beforeRestriction, kind + " cannot ask to override parallel read-only mode");
+    await assert.rejects(readFile(target), { code: "ENOENT" });
+
     const restored = await run(kind, { action: "turn", model, prompt: "WRITE_PROBE RESTORED_PROBE", prior: initial.session });
     assert.equal(restored.find(frame => frame.type === "final").session, initial.session, kind);
     assert.ok(approvals.length > beforeRestriction, kind + " restores the default write approval: "

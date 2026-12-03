@@ -162,7 +162,8 @@ fn run_with_module(
         "resume": prior_session,
         "permissionMode": live.permission.and_then(permission::ChatPermission::claude_mode)
             .unwrap_or(if matches!(mode, TurnMode::Review | TurnMode::Test(Some(_))) { "plan" } else { "acceptEdits" }),
-        "explicitPermission": live.permission.is_some(),
+        "explicitPermission": live.permission.is_some() || live.parallel_read_only,
+        "readOnly": live.parallel_read_only,
         "model": selection.model,
         "effort": selection.reasoning,
         "approval": bridge.sdk_connection(),
@@ -261,6 +262,15 @@ mod tests {
             assert!(Instant::now() < deadline, "没有收到 SDK 请求");
             std::thread::sleep(Duration::from_millis(15));
         }
+    }
+
+    #[test]
+    fn parallel_claude_disables_writes_hooks_and_external_tools() {
+        let cancel = AtomicBool::new(false);
+        let live = Arc::new(LiveTurn { parallel_read_only: true, ..LiveTurn::default() });
+        let turn = fixture_turn(TurnMode::Review, "Review Parallel", &cancel, live.clone()).unwrap();
+        assert_eq!(turn.text, "SDK 确认完成");
+        assert!(live.approvals.pending().is_none());
     }
 
     #[test]

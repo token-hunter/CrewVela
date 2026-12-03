@@ -50,31 +50,22 @@ impl RoundtableManager {
             });
         }
         for (round_id, active) in &state.active {
-            let Some((step_id, live)) = &active.live else {
-                continue;
-            };
-            let Some(at) = live.approvals.pending_since() else {
-                continue;
-            };
+            if active.live.is_empty() { continue; }
             let stored = read_thread(&state.connection, &active.thread_id)?;
             if stored.data.summary.archived_at.is_some() {
                 continue;
             }
-            let Some(step) = stored
-                .round(round_id)?
-                .steps
-                .iter()
-                .find(|step| step.id == *step_id)
-            else {
-                continue;
-            };
-            incidents.push(Incident {
-                agent: step.agent.kind(),
-                surface: SessionSurface::Roundtable,
-                kind: IncidentKind::WaitingApproval,
-                at: Some(at),
-                exit_code: None,
-            });
+            for step in &stored.round(round_id)?.steps {
+                if let Some(at) = active.live.get(&step.id).and_then(|live| live.approvals.pending_since()) {
+                    incidents.push(Incident {
+                        agent: step.agent.kind(),
+                        surface: SessionSurface::Roundtable,
+                        kind: IncidentKind::WaitingApproval,
+                        at: Some(at),
+                        exit_code: None,
+                    });
+                }
+            }
         }
         newest_first(&mut incidents);
         Ok(incidents)
@@ -116,6 +107,7 @@ mod tests {
                 text: "confidential".into(),
                 primary: Agent::ClaudeCode,
                 mode: Mode::Reply,
+                parallel: false,
                 test_command: None,
                 status: Status::Failed,
                 created_at: 20,

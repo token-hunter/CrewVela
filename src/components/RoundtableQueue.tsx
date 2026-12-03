@@ -45,7 +45,7 @@ export function RoundtableQueue({ t, messages, paused, pauseReason, working, bus
             <p className="roundtable-queued-text">{text}</p>
           </details>
           <p className="roundtable-queued-targets">
-            {t(message.mode === "collaborate" ? "分工协作" : "独立回复")} · {agents.map(agent => {
+            {t(message.mode === "collaborate" ? "分工协作" : message.parallel ? "并行问答" : "独立回复")} · {agents.map(agent => {
               const options = message.perAgent?.[agent];
               const details = [options?.skills?.length ? t("技能调用") : undefined,
                 options?.permission ? permissionLabel(t, options.permission) : undefined].filter(Boolean);

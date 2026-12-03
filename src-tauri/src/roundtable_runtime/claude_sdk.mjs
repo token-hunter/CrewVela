@@ -106,6 +106,7 @@ async function main() {
     };
   }
 
+  const readOnlyTools = ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUserQuestion"];
   let lastDecision = Promise.resolve(null);
   const stream = query({
     prompt: prompt(),
@@ -115,13 +116,17 @@ async function main() {
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code" },
       permissionMode: config.permissionMode,
+      ...(config.readOnly ? {
+        tools: readOnlyTools, strictMcpConfig: true,
+        settings: { disableAllHooks: true, enableAllProjectMcpServers: false },
+      } : {}),
       ...(config.permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
       includePartialMessages: true,
       ...(config.resume ? { resume: config.resume } : {}),
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { extraArgs: { effort: config.effort } } : {}),
       async canUseTool(tool, input, { signal, toolUseID }) {
-        if (config.permissionMode === "plan" && tool !== "AskUserQuestion") {
+        if (config.readOnly ? !readOnlyTools.includes(tool) : config.permissionMode === "plan" && tool !== "AskUserQuestion") {
           return deny("This CrewVela step is read-only.");
         }
         const request = { tool_name: tool, input, tool_use_id: toolUseID };

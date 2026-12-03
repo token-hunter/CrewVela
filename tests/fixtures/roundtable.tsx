@@ -198,18 +198,18 @@ const fixture = {
   },
 };
 
-function makeRound(request: Pick<RoundtableRequest, "requestId" | "text" | "primary" | "recipients" | "perAgent">, thread: RoundtableThread, projectMemory?: RoundtableRound["projectMemory"]): RoundtableRound {
+function makeRound(request: Pick<RoundtableRequest, "requestId" | "text" | "primary" | "recipients" | "perAgent" | "parallel">, thread: RoundtableThread, projectMemory?: RoundtableRound["projectMemory"]): RoundtableRound {
   const { primary, recipients, text, requestId } = request;
   const id = String(thread.rounds.length + 1);
   return {
-    id, requestId, primary, mode: "reply", text, perAgent: request.perAgent, projectMemory,
+    id, requestId, primary, mode: "reply", text, perAgent: request.perAgent, projectMemory, parallel: request.parallel,
     createdAt: stamp + thread.rounds.length * 120_000,
     status: fixture.holdRuns ? "running" : "completed",
     handoff: thread.primary !== primary ? { from: thread.primary, to: primary } : undefined,
     steps: recipients.map((agent, index) => ({
-      id: `${id}:${index}`, agent, status: fixture.holdRuns ? index === 0 ? "running" : "queued" : "completed",
+      id: `${id}:${index}`, agent, status: fixture.holdRuns ? request.parallel || index === 0 ? "running" : "queued" : "completed",
       role: "reply",
-      text: fixture.holdRuns ? undefined : responseText[agent], hasChanges: !fixture.holdRuns && index === 0,
+      text: fixture.holdRuns ? undefined : responseText[agent], hasChanges: !fixture.holdRuns && !request.parallel && index === 0,
     })),
   };
 }
