@@ -39,6 +39,7 @@ export interface RoundtableProps {
   workspaceId: string;
   onProjectChange?: (project: SessionDirectory) => void;
   onOpenFile?: RoundtableOpenFile;
+  onOpenReferenceTerminal?: (directory: string) => Promise<void>;
   onHistory?: () => void;
   embedded?: boolean;
   onThreadsChange?: (threads: RoundtableSummary[]) => void;
@@ -194,7 +195,7 @@ type WorkspaceProps = RoundtableProps & {
 };
 
 function RoundtableWorkspace({
-  scope, project, directoryNotice, sourceJump, onSourceJump, onDirectoryPicked, onHistoricalProject, onOpenFile, onHistory,
+  scope, project, directoryNotice, sourceJump, onSourceJump, onDirectoryPicked, onHistoricalProject, onOpenFile, onOpenReferenceTerminal, onHistory,
   embedded = false, onThreadsChange, onSelectedThreadChange, active = true, threadListRevision,
   client = nativeRoundtableClient, fixedThreadId, onOpenRelated, onOpenNativeChild, onRelatedCreated, onOpenOrigin, onOpenVoiceSettings,
 }: WorkspaceProps) {
@@ -888,7 +889,7 @@ function RoundtableWorkspace({
             </div>}
             {current && <RoundtableTimeline t={t} thread={current} evidence={evidence} busy={busy}
               onFork={client.forkChat && onOpenRelated ? forkChat : undefined} forking={forking}
-              directory={executionDirectory} onOpenFile={onOpenFile} foundRoundId={focusedResult}
+              directory={executionDirectory} onOpenFile={onOpenFile} onOpenReferenceTerminal={onOpenReferenceTerminal} foundRoundId={focusedResult}
               onOpenMemorySource={openMemorySource}
               onOpenNativeChild={onOpenNativeChild}
               onBringBack={current.origin && onOpenOrigin ? text => void openOrigin(text) : undefined}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
@@ -17,13 +17,14 @@ import {
 } from "../roundtableModel";
 import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
-import { roundtableFileReference } from "../roundtableFiles";
+import { roundtableFileReference, type WorkspaceReferenceInfo } from "../roundtableFiles";
 import { knownFilePreviewKind } from "../fileTypes";
 import type { ProjectMemorySource } from "../projectMemory";
 import type { RoundtableOpenFile } from "./RoundtableEvidence";
 import { RelatedOpenButton, nativeChildStatus } from "./RoundtableRelated";
 import { permissionLabel } from "./RoundtablePermissionPicker";
 import { ReplyWebReference, replyWebUrl } from "./ReplyWebReference";
+import { ReplyFileMenu, type ReplyFileMenuTarget } from "./ReplyFileMenu";
 import "../styles/reply-references.css";
 
 async function copyMessageText(text: string): Promise<boolean> {
@@ -109,6 +110,7 @@ interface Props {
   forking?: boolean;
   directory?: string;
   onOpenFile?: RoundtableOpenFile;
+  onOpenReferenceTerminal?: (directory: string) => Promise<void>;
   foundRoundId?: string;
   onDiff: (selection: RoundtableEvidenceSelection) => void;
   onStop: (roundId: string) => void;
@@ -139,20 +141,48 @@ function labelText(children: ReactNode): string {
   }).join("");
 }
 
-function ReplyMarkdown({ t, text, directory, onOpenFile, bodyRef }: {
+function ReplyMarkdown({ t, text, directory, onOpenFile, onOpenReferenceTerminal, bodyRef }: {
   t: RoundtableText; text: string; directory?: string; onOpenFile?: RoundtableOpenFile; bodyRef: RefObject<HTMLDivElement>;
+  onOpenReferenceTerminal?: (directory: string) => Promise<void>;
 }) {
   const [error, setError] = useState("");
-  const fileChip = (value: string, label: string, showImage = false) => {
-    const target = roundtableFileReference(value);
+  const [fileMenu, setFileMenu] = useState<(ReplyFileMenuTarget & { id: number })>();
+  const menuId = useRef(0);
+  const fileChip = useCallback((value: string, label: string, showImage = false, explicitLink = false) => {
+    const existing = roundtableFileReference(value);
+    const target = existing ?? (explicitLink ? roundtableFileReference(value, true) : null);
     if (!target || !directory || !onOpenFile) return null;
     const kind = referenceKind(target.path);
-    const Icon = referenceIcons[kind];
+    const Icon = /[\\/]$/.test(target.path) ? FolderOpen : referenceIcons[kind];
+    const showMenu = (trigger: HTMLButtonElement, x: number, y: number) => {
+      setError("");
+      setFileMenu({ id: ++menuId.current, root: directory, location: target, trigger, x, y });
+    };
+    const open = async () => {
+      if (existing) return onOpenFile(directory, target.path, target.line, target.column);
+      const entry = await invoke<WorkspaceReferenceInfo>("workspace_reference_info", { root: directory, path: target.path });
+      if (entry.directory) {
+        return invoke("workspace_open_path", { root: directory, relativePath: entry.relativePath });
+      }
+      return onOpenFile(directory, entry.relativePath, target.line, target.column);
+    };
     const chip = <button type="button" className="roundtable-file-reference" data-reference-kind={kind}
-      title={`${t("在右侧辅助栏打开")} · ${target.path}`}
+      title={existing ? `${t("在右侧辅助栏打开")} · ${target.path}` : target.path}
+      aria-haspopup="menu"
+      onContextMenu={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        showMenu(event.currentTarget, event.clientX, event.clientY);
+      }}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        showMenu(event.currentTarget, bounds.left, bounds.bottom);
+      }}
       onClick={() => {
         setError("");
-        void Promise.resolve(onOpenFile(directory, target.path, target.line, target.column)).catch(reason => setError(String(reason)));
+        void open().catch(reason => setError(String(reason)));
       }}>
       <Icon size={15} aria-hidden="true" /><span>{label || target.path}</span><ArrowRight size={13} aria-hidden="true" />
     </button>;
@@ -160,16 +190,16 @@ function ReplyMarkdown({ t, text, directory, onOpenFile, bodyRef }: {
       {chip}
       <WorkspaceMarkdownImage key={JSON.stringify([directory, target.path])} root={directory} path={target.path} alt={label || target.path} />
     </span> : chip;
-  };
-  const webLink = (href: string, label: string) => {
+  }, [directory, onOpenFile, t]);
+  const webLink = useCallback((href: string, label: string) => {
     const url = replyWebUrl(href);
     if (!url) return null;
     const kind = referenceKind(url.pathname, "web");
     const Icon = referenceIcons[kind];
     return <ReplyWebReference t={t} url={url} kind={kind} icon={<Icon size={15} aria-hidden="true" />} onError={setError}>{label}</ReplyWebReference>;
-  };
-  const components: Components = {
-    a: ({ href, children }) => href ? fileChip(href, labelText(children)) ?? webLink(href, labelText(children)) ?? <span>{children}</span> : <span>{children}</span>,
+  }, [t]);
+  const components = useMemo<Components>(() => ({
+    a: ({ href, children }) => href ? fileChip(href, labelText(children), false, true) ?? webLink(href, labelText(children)) ?? <span>{children}</span> : <span>{children}</span>,
     img: ({ alt = "", src }) => src ? fileChip(src, alt, true) ?? webLink(src, alt) ?? <span>{alt}</span> : <span>{alt}</span>,
     code: ({ children }) => typeof children === "string" ? fileChip(children, children) ?? <code>{children}</code> : <code>{children}</code>,
     pre: ({ node, children }) => {
@@ -183,9 +213,12 @@ function ReplyMarkdown({ t, text, directory, onOpenFile, bodyRef }: {
         <pre><code>{source}</code></pre>
       </div>;
     },
-  };
+  }), [fileChip, webLink, t]);
   return <div className="roundtable-markdown" ref={bodyRef}>
-    <MarkdownBody components={components} urlTransform={url => roundtableFileReference(url) ? url : defaultUrlTransform(url)}>{text}</MarkdownBody>
+    <MarkdownBody components={components} urlTransform={url => roundtableFileReference(url, true) ? url : defaultUrlTransform(url)}>{text}</MarkdownBody>
+    {fileMenu && fileMenu.root === directory && onOpenFile && <ReplyFileMenu key={fileMenu.id}
+      t={t} target={fileMenu} onOpenFile={onOpenFile} onOpenTerminal={onOpenReferenceTerminal}
+      onClose={() => setFileMenu(undefined)} onError={setError} copyText={copyMessageText} />}
     {error && <p className="roundtable-error" role="alert">{error}</p>}
   </div>;
 }
@@ -339,7 +372,7 @@ function ApprovalCard({ request, agent, t, onDecide }: {
   </section>;
 }
 
-function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, createdAt, onDecide, onSaveMemory, onGenerateSkill, onOpenMemorySource, onChild, onBringBack, onFork, forking }: {
+function RoundtableReply({ t, step, config, collaborate, selected, onDiff, directory, onOpenFile, onOpenReferenceTerminal, createdAt, onDecide, onSaveMemory, onGenerateSkill, onOpenMemorySource, onChild, onBringBack, onFork, forking }: {
   t: RoundtableText;
   step: RoundtableStep;
   onFork?: () => void;
@@ -350,6 +383,7 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   onDiff: () => void;
   directory?: string;
   onOpenFile?: RoundtableOpenFile;
+  onOpenReferenceTerminal?: Props["onOpenReferenceTerminal"];
   createdAt: number;
   onDecide?: (requestId: string, allow: boolean, answers?: RoundtableQuestionAnswers) => Promise<void>;
   onSaveMemory?: (excerpt?: string) => void;
@@ -425,7 +459,8 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
         </div>)}
         {memorySourceError && <p role="alert">{t("记忆来源已不可用。")}</p>}
       </details>}
-      {step.text ? <ReplyMarkdown t={t} text={step.text} directory={directory} onOpenFile={onOpenFile} bodyRef={replyBody} />
+      {step.text ? <ReplyMarkdown t={t} text={step.text} directory={directory} onOpenFile={onOpenFile}
+        onOpenReferenceTerminal={onOpenReferenceTerminal} bodyRef={replyBody} />
         : step.progress?.preview && <div className="roundtable-live-reply" aria-busy={step.status === "running"}>
           {step.status !== "running" && <small>{t("未完成的回复")}</small>}
           <div>{step.progress.preview}</div>
@@ -453,7 +488,7 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   </div>;
 }
 
-function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, foundRoundId, onDecideApproval, onSaveMemory, onGenerateSkill, onOpenMemorySource, onOpenNativeChild, onBringBack, onFork, forking }: Props & { round: RoundtableRound; inherited: boolean }) {
+function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, onOpenReferenceTerminal, foundRoundId, onDecideApproval, onSaveMemory, onGenerateSkill, onOpenMemorySource, onOpenNativeChild, onBringBack, onFork, forking }: Props & { round: RoundtableRound; inherited: boolean }) {
   const active = isRoundActive(round.status);
   const retryable = !inherited && !round.goal && round.mode === "reply" && ["failed", "cancelled", "interrupted"].includes(round.status)
     && !round.steps.some(step => step.submissionUncertain)
@@ -513,7 +548,7 @@ function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, o
         onFork={onFork ? () => onFork(round.id, step.id) : undefined} forking={forking}
         createdAt={round.createdAt}
         onDecide={onDecideApproval ? (requestId, allow, answers) => onDecideApproval(round.id, step.id, requestId, allow, answers) : undefined}
-        directory={directory} onOpenFile={onOpenFile}
+        directory={directory} onOpenFile={onOpenFile} onOpenReferenceTerminal={onOpenReferenceTerminal}
         selected={evidence?.threadId === thread.id && evidence.roundId === round.id && evidence.stepId === step.id}
         onDiff={() => onDiff({ threadId: thread.id, roundId: round.id, stepId: step.id })} />)}
     </div>

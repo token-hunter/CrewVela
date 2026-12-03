@@ -13,6 +13,24 @@ const MAX_SEARCH_RESULTS: usize = 200;
 const MAX_SEARCH_ENTRIES: usize = 50_000;
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReference {
+    pub relative_path: String,
+    pub absolute_path: String,
+    pub terminal_directory: String,
+    pub directory: bool,
+    pub copyable_text: bool,
+    pub wsl: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferenceApplication {
+    VsCode,
+    Wsl,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceFileEntry {
@@ -83,16 +101,20 @@ fn relative_string(root: &Path, path: &Path) -> Result<String> {
         .replace('\\', "/"))
 }
 
-pub fn resolve_terminal_file(root: &str, candidate: &str) -> Result<WorkspaceFileEntry> {
-    let relative = if Path::new(candidate).is_absolute() {
+fn reference_relative(root: &str, candidate: &str) -> Result<PathBuf> {
+    if Path::new(candidate).is_absolute() {
         // Check the lexical workspace boundary before touching the candidate.
         // resolve_path validates the canonical target, including symlinks.
         let matched = absolute_relative(Path::new(root), Path::new(candidate))
             .or_else(|| canonical_root(root).ok().and_then(|root| absolute_relative(&root, Path::new(candidate))));
-        matched.ok_or_else(|| anyhow!("文件路径不能超出当前工作区"))?
+        matched.ok_or_else(|| anyhow!("文件路径不能超出当前工作区"))
     } else {
-        safe_relative_path(candidate)?
-    };
+        safe_relative_path(candidate)
+    }
+}
+
+pub fn resolve_terminal_file(root: &str, candidate: &str) -> Result<WorkspaceFileEntry> {
+    let relative = reference_relative(root, candidate)?;
     let relative_path = relative_string(Path::new(""), &relative)?;
     let path = resolve_path(root, &relative_path)?;
     let metadata = path.metadata()?;
@@ -108,6 +130,105 @@ pub fn resolve_terminal_file(root: &str, candidate: &str) -> Result<WorkspaceFil
         modified_at: metadata.modified().ok().and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis() as u64),
     })
+}
+
+fn desktop_path(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        if let Some(disk) = value.strip_prefix(r"\\?\").filter(|part| part.as_bytes().get(1) == Some(&b':')) {
+            return disk.to_owned();
+        }
+    }
+    value.into_owned()
+}
+
+pub fn resolve_reference(root: &str, candidate: &str, menu: bool) -> Result<WorkspaceReference> {
+    let relative_path = relative_string(Path::new(""), &reference_relative(root, candidate)?)?;
+    let path = resolve_path(root, &relative_path)?;
+    let metadata = path.metadata()?;
+    let directory = metadata.is_dir();
+    anyhow::ensure!(directory || metadata.is_file(), "目标不是普通文件或文件夹");
+    let terminal_directory = desktop_path(if directory { &path } else {
+        path.parent().ok_or_else(|| anyhow!("无法确定文件所在目录"))?
+    });
+    let copyable_text = menu && !directory && metadata.len() <= MAX_TEXT_BYTES
+        && read_text(root, &relative_path).is_ok_and(|text| !text.contains('\0'));
+    Ok(WorkspaceReference {
+        absolute_path: desktop_path(&path),
+        wsl: menu && wsl_available(&terminal_directory),
+        relative_path,
+        terminal_directory,
+        directory,
+        copyable_text,
+    })
+}
+
+pub fn open_reference(root: &str, relative_path: &str, application: ReferenceApplication, line: Option<u32>, column: Option<u32>) -> Result<()> {
+    let path = resolve_path(root, relative_path)?;
+    match application {
+        ReferenceApplication::VsCode => {
+            let url = vscode_reference_url(&path, line, column)?;
+            tauri_plugin_opener::open_url(url.as_str(), None::<&str>)?;
+            Ok(())
+        }
+        ReferenceApplication::Wsl => {
+            let directory = if path.is_dir() { path.as_path() } else {
+                path.parent().ok_or_else(|| anyhow!("无法确定文件所在目录"))?
+            };
+            open_wsl(&desktop_path(directory))
+        }
+    }
+}
+
+fn vscode_reference_url(path: &Path, line: Option<u32>, column: Option<u32>) -> Result<tauri::Url> {
+    let mut target = desktop_path(path).replace('\\', "/");
+    if path.is_dir() {
+        if !target.ends_with('/') {
+            target.push('/');
+        }
+    } else if let Some(line) = line.filter(|line| *line > 0) {
+        target.push_str(&format!(":{line}:{}", column.unwrap_or(1).max(1)));
+    }
+    let mut url = tauri::Url::parse("vscode://file/")?;
+    url.set_path(&target.replace('%', "%25"));
+    Ok(url)
+}
+
+#[cfg(windows)]
+fn wsl_executable() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join("wsl.exe");
+    path.is_file().then_some(path)
+}
+
+#[cfg(windows)]
+fn wsl_available(directory: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    directory.as_bytes().get(1) == Some(&b':') && *INSTALLED.get_or_init(|| {
+        wsl_executable().and_then(|path| std::process::Command::new(path)
+            .args(["--list", "--quiet"]).creation_flags(0x0800_0000).output().ok())
+            .is_some_and(|output| output.status.success()
+                && output.stdout.iter().any(|&byte| !matches!(byte, 0 | 0xfe | 0xff) && !byte.is_ascii_whitespace()))
+    })
+}
+
+#[cfg(not(windows))]
+fn wsl_available(_: &str) -> bool { false }
+
+fn open_wsl(directory: &str) -> Result<()> {
+    anyhow::ensure!(wsl_available(directory), "当前目录无法在 WSL 中打开");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let executable = wsl_executable().ok_or_else(|| anyhow!("未找到 WSL"))?;
+        std::process::Command::new(executable).arg("--cd").arg(directory)
+            .creation_flags(0x0000_0010).spawn().context("打开 WSL 失败")?;
+    }
+    Ok(())
 }
 
 fn absolute_relative(root: &Path, candidate: &Path) -> Option<PathBuf> {
@@ -386,6 +507,29 @@ mod tests {
         assert!(resolve_path(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
         assert!(read_text(root.to_string_lossy().as_ref(), "../secret.txt").is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn chat_references_distinguish_directories_and_copyable_text_inside_the_workspace() {
+        let root = workspace();
+        let root_str = root.to_str().unwrap();
+        let directory = resolve_reference(root_str, root.join("src").to_str().unwrap(), false).unwrap();
+        assert!(directory.directory);
+        assert_eq!(directory.relative_path, "src");
+        assert_eq!(directory.absolute_path, directory.terminal_directory);
+
+        let file = resolve_reference(root_str, "src/main.rs", true).unwrap();
+        assert!(!file.directory);
+        assert!(file.copyable_text);
+        assert_eq!(file.terminal_directory, directory.absolute_path);
+        fs::write(root.join("binary"), [0, 31, 1]).unwrap();
+        assert!(!resolve_reference(root_str, "binary", true).unwrap().copyable_text);
+        assert!(resolve_reference(root_str, "../secret.txt", true).is_err());
+        assert!(resolve_reference(root_str, "missing", false).is_err());
+        let uri = vscode_reference_url(&root.join("100%23 #.rs"), Some(42), Some(3)).unwrap();
+        assert!(uri.path().ends_with("/100%2523%20%23.rs:42:3"));
+        assert!(uri.fragment().is_none());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

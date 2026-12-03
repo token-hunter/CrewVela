@@ -111,6 +111,7 @@ const previewThread: RoundtableThread = {
       "参考 [论文实验](https://arxiv.org/pdf/2611.16223#page=6) · [无效链接](javascript:alert%281%29) · [目录外文件](../secret.txt)", "",
       "![图片引用](<导出预览.png>)", "",
       "[视频引用](<操作演示.webm>) · [音频引用](<语音记录.wav>) · [Excel 报价表](<报价汇总.xlsx>)",
+      "[文件夹引用](src/) · [不存在的文件](missing.txt)",
     ].join("\n") }],
   }, sample.rounds[1]],
 };
@@ -305,6 +306,13 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       if (payload.root !== previewDirectory || !demoFiles.includes(path)) throw new Error("文件不属于当前工作区");
       return { name: path.split("/").pop(), relativePath: path, extension: path.split(".").pop(), size: 1024, directory: false };
     }
+    case "workspace_reference_info": {
+      const path = String(payload.path).replace(/\/$/, "");
+      const directory = path === "src";
+      if (payload.root !== previewDirectory || (!directory && !demoFiles.includes(path))) throw new Error("文件不存在或不属于当前工作区");
+      return { relativePath: path, absolutePath: `${previewDirectory}/${path}`,
+        terminalDirectory: `${previewDirectory}/src`, directory, copyableText: path === "src/export.ts", wsl: directory };
+    }
     case "workspace_read_text": return payload.relativePath === "验证报告.md"
       ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
     case "workspace_media_path": {
@@ -334,7 +342,13 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       limited: false,
     };
     case "plugin:opener|open_url": return null;
-    case "workspace_reveal_path": case "workspace_save_file_copy": case "plugin:clipboard-manager|write_text": return null;
+    case "workspace_reveal_path": case "workspace_save_file_copy": case "workspace_open_path": case "workspace_open_reference":
+    case "plugin:clipboard-manager|write_text": return null;
+    case "launch_terminal": return {
+      id: "reference-terminal", cwd: payload.cwd, kind: "terminal", shell: payload.shell,
+      providerName: "PowerShell", title: "PowerShell", status: "running", ptyId: 42,
+      createdAt: stamp, updatedAt: stamp,
+    };
     case "roundtable_worktree_options":
       return payload.directory === otherDirectory ? null : {
         branch: "main", hasHead: true, hasChanges: true, refs: ["refs/heads/main", "refs/heads/review"],
@@ -611,6 +625,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
           return [{ id: "fixture-csv", name: "销售报表", path: exampleDirectory, createdAt: stamp, updatedAt: stamp }];
         }
         if (["list_sessions", "list_archived_sessions", "list_launch_presets", "session_snapshot"].includes(command)) return [];
+        if (command === "session_usages") return {};
         if (command === "get_runtime_preferences") return { disabledRuntimes: [] };
         if (command === "test_profile_info") return null;
         if (command === "get_agent_health") return [];

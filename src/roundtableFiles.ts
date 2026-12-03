@@ -3,7 +3,16 @@ import { parseFileLocation } from "./projectQuickOpen";
 
 const sourceOrText = /^(?:txt|log|csv|tsv|jsonc?|ya?ml|toml|ini|sql|m?[jt]sx?|cjs|css|scss|rs|py|rb|go|java|kt|swift|c|cpp|h|hpp|cs|sh|ps1|bat|cmd|xml|vue|svelte)$/i;
 
-export function roundtableFileReference(value: string) {
+export interface WorkspaceReferenceInfo {
+  relativePath: string;
+  absolutePath: string;
+  terminalDirectory: string;
+  directory: boolean;
+  copyableText: boolean;
+  wsl: boolean;
+}
+
+export function roundtableFileReference(value: string, explicitLink = false) {
   let target = value.trim();
   if (/^file:\/\//i.test(target)) {
     try {
@@ -16,13 +25,15 @@ export function roundtableFileReference(value: string) {
     if (!/^[-\w.]+:[1-9]\d*(?::[1-9]\d*)?$/.test(target)) return null;
   }
   try { target = decodeURIComponent(target); } catch { /* Literal percent in a path. */ }
-  if (!target || target.length > 4096 || /[\u0000-\u001f<>|?*]/.test(target)) return null;
+  if (!target || target.length > 4096 || /^(?:#|[\\/]{2})/.test(target) || /[\u0000-\u001f<>|?*]/.test(target)) return null;
   const lineAnchor = /#L([1-9]\d*)(?:-L[1-9]\d*)?$/i.exec(target);
   if (lineAnchor) target = target.slice(0, lineAnchor.index) + `:${lineAnchor[1]}`;
   const location = parseFileLocation(target);
   const extension = /\.([a-z0-9]+)$/i.exec(location.path)?.[1] ?? "";
   const kind = knownFilePreviewKind(extension);
-  if (!location.line && !kind && !sourceOrText.test(extension)) return null;
-  if (!extension || location.path.split(/[\\/]/).includes("..") || (location.path.includes(":") && !/^[a-z]:[\\/]/i.test(location.path))) return null;
+  const existingFile = !!extension && (!!location.line || !!kind || sourceOrText.test(extension));
+  if (!existingFile && !explicitLink) return null;
+  const pathWithoutDrive = location.path.replace(/^[a-z]:(?=[\\/])/i, "");
+  if (!location.path || location.path.split(/[\\/]/).includes("..") || pathWithoutDrive.includes(":")) return null;
   return { ...location, kind };
 }

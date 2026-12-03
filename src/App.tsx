@@ -1864,6 +1864,10 @@ export default function App() {
       sidebarTerminalLaunchRef.current = false;
     }
   };
+  const openReferenceTerminal = async (directory: string) => {
+    const launched = await launchWorkspaceTerminal(terminalShells()[0], directory);
+    if (launched) await selectRightSidebarTab(`terminal:${launched.id}`);
+  };
   const openSidebarTool = async (tool: SidebarTool) => {
     if (!isTerminalShell(tool)) {
       await selectRightSidebarTab(tool === "changes" ? tool : `${tool}:${crypto.randomUUID()}`);
@@ -2327,6 +2331,7 @@ export default function App() {
                   workspaceId={workspace.activeTabId}
                   onProjectChange={chooseRoundtableDirectory}
                   onOpenFile={openRoundtableFile}
+                  onOpenReferenceTerminal={openReferenceTerminal}
                   onThreadsChange={syncChatThreads}
                   threadListRevision={chatListRevision}
                   onSelectedThreadChange={selectActiveChat}
@@ -2503,7 +2508,8 @@ export default function App() {
                         <RoundtableSidePanel threadId={tab.slice(9)} workspaceId={workspace.activeTabId} client={chatClient}
                           active={activeRightSidebarTab === tab && !settingsOpen && (!chatActive || activeChatThreadId !== tab.slice(9))}
                           onOpenVoiceSettings={openVoiceSettings}
-                          onOpenFile={openRoundtableFile} onOpenRelated={openRelatedChat} onOpenNativeChild={openNativeChild}
+                          onOpenFile={openRoundtableFile} onOpenReferenceTerminal={openReferenceTerminal}
+                          onOpenRelated={openRelatedChat} onOpenNativeChild={openNativeChild}
                           onOpenOrigin={(thread, origin, quote) => openRelatedOrigin(thread, origin, quote, tab)}
                           onRelatedCreated={() => setChatListRevision(value => value + 1)}
                           threadListRevision={chatListRevision} />

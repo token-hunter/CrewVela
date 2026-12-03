@@ -795,6 +795,19 @@ async fn workspace_resolve_terminal_file(
 }
 
 #[tauri::command]
+async fn workspace_reference_info(root: String, path: String, menu: Option<bool>) -> Result<workspace_files::WorkspaceReference, String> {
+    blocking_command(move || workspace_files::resolve_reference(&root, &path, menu.unwrap_or(false)).map_err(to_err)).await
+}
+
+#[tauri::command]
+async fn workspace_open_reference(
+    root: String, relative_path: String, application: workspace_files::ReferenceApplication,
+    line: Option<u32>, column: Option<u32>,
+) -> Result<(), String> {
+    blocking_command(move || workspace_files::open_reference(&root, &relative_path, application, line, column).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn workspace_save_file_copy(window: tauri::WebviewWindow, root: String, path: String) -> Result<(), String> {
     use tauri_plugin_dialog::DialogExt;
 
@@ -3403,6 +3416,8 @@ pub fn run() {
             workspace_list_directory,
             workspace_read_text,
             workspace_resolve_terminal_file,
+            workspace_reference_info,
+            workspace_open_reference,
             workspace_save_file_copy,
             workspace_search_files,
             workspace_quick_open,

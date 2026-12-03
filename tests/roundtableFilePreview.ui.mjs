@@ -65,8 +65,59 @@ try {
     ["workspace_resolve_terminal_file", "workspace_reveal_path", "workspace_save_file_copy", "workspace_spreadsheet_preview"].includes(call.command)).map(call => call.payload.root));
   assert.equal(paths.length, 10);
   assert.ok(paths.every(path => path === "F:/fixture/worktrees/preview"));
+
+  const menu = page.getByRole("menu", { name: "文件链接操作" });
+  const fileLink = chat.getByRole("button", { name: "src/export.ts:42:3", exact: true });
+  const folderLink = chat.getByRole("button", { name: "文件夹引用", exact: true });
+  const openMenu = async (link, name) => {
+    await link.click({ button: "right" });
+    await menu.getByRole("menuitem", { name, exact: true }).waitFor();
+  };
+  await openMenu(fileLink, "在文件管理器中定位");
+  await menu.getByRole("menuitem", { name: "在 VS Code 中打开", exact: true }).click();
+  const vscode = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "workspace_open_reference").payload);
+  assert.deepEqual(vscode, { root: "F:/fixture/worktrees/preview", relativePath: "src/export.ts", application: "vs_code", line: 42, column: 3 });
+  await openMenu(fileLink, "在文件管理器中定位");
+  await menu.getByRole("menuitem", { name: "在文件管理器中定位", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "workspace_reveal_path").at(-1).payload.relativePath), "src/export.ts");
+  await openMenu(fileLink, "复制文件内容");
+  await menu.getByRole("menuitem", { name: "复制文件内容", exact: true }).click();
+  await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "plugin:clipboard-manager|write_text" && call.payload.text.includes("// line 42")));
+  await openMenu(fileLink, "复制路径");
+  await menu.getByRole("menuitem", { name: "复制路径", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "plugin:clipboard-manager|write_text").at(-1).payload.text), "F:/fixture/worktrees/preview/src/export.ts");
+
+  await image.press("Shift+F10");
+  await menu.getByRole("menuitem", { name: "另存为", exact: true }).waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "复制文件内容", exact: true }).count(), 0);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await menu.getByRole("menuitem", { name: "在右侧辅助栏打开", exact: true }).evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await image.evaluate(element => element === document.activeElement), true);
+  await openMenu(image, "另存为");
+  await menu.getByRole("menuitem", { name: "另存为", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "workspace_save_file_copy").at(-1).payload.path), "导出预览.png");
+
+  await openMenu(folderLink, "打开文件夹");
+  assert.equal(await menu.getByRole("menuitem", { name: "另存为", exact: true }).count(), 0);
+  await menu.getByRole("menuitem", { name: "在 WSL 中打开所在目录", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "workspace_open_reference").at(-1).payload.application), "wsl");
+  await openMenu(folderLink, "在所在目录打开终端");
+  await menu.getByRole("menuitem", { name: "在所在目录打开终端", exact: true }).click();
+  await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "launch_terminal" && call.payload.cwd === "F:/fixture/worktrees/preview/src"));
+  await openMenu(folderLink, "打开文件夹");
+  await menu.getByRole("menuitem", { name: "打开文件夹", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "workspace_open_path").payload),
+    { root: "F:/fixture/worktrees/preview", relativePath: "src" });
+  await chat.getByRole("button", { name: "不存在的文件", exact: true }).click({ button: "right" });
+  await menu.getByText(/文件不存在/).waitFor();
+  await page.keyboard.press("Escape");
+  await article.hover();
+  await webCard.getByText("arxiv.org", { exact: true }).waitFor();
+
   assert.deepEqual(errors, []);
-  process.stdout.write("PASS: hover link opening, safe URLs, file links, inline image, video/audio players, Excel tabs and workspace scoping\n");
+  process.stdout.write("PASS: file and folder context menus, hover link opening, safe URLs, file links, media previews, Excel tabs and workspace scoping\n");
 } finally {
   await browser.close();
 }
