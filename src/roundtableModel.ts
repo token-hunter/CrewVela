@@ -97,6 +97,18 @@ export interface RoundtableMessageSource {
   agent: RoundtableAgent | null;
 }
 
+export interface RoundtableHandoffItem {
+  kind: "agreement" | "verification" | "next_step";
+  text: string;
+  exitCode?: number;
+  source: RoundtableMessageLocation;
+}
+
+export interface RoundtableHandoffBrief {
+  items: RoundtableHandoffItem[];
+  matched: boolean;
+}
+
 export interface RoundtableSkillDraft {
   name: string;
   description: string;
@@ -255,6 +267,7 @@ export interface RoundtableClient {
   thread(threadId: string): Promise<RoundtableThread>;
   searchMessages?(directory: string, query: string): Promise<RoundtableSearchHit[]>;
   messageSource?(location: RoundtableMessageLocation): Promise<RoundtableMessageSource>;
+  handoffBrief?(directory: string, query: string): Promise<RoundtableHandoffBrief>;
   generateSkillDraft?(location: RoundtableMessageLocation, generator: SkillDraftAgent): Promise<RoundtableSkillDraft>;
   saveSkillDraft?(location: RoundtableMessageLocation, draft: RoundtableSkillDraft): Promise<unknown>;
   createRelated?(origin: RoundtableOrigin, primary: RoundtableAgent): Promise<RoundtableThread>;

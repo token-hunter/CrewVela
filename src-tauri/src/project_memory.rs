@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod automatic;
-pub(crate) use automatic::{recall_prompt, Recalled};
+pub(crate) use automatic::{private as memory_text_is_private, recall_prompt, QueryTerms, Recalled};
 
 pub(crate) const MAX_REFERENCES: usize = 3;
 const MAX_BODY: usize = 4 * 1024;
@@ -16,7 +16,7 @@ const MAX_BODY: usize = 4 * 1024;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Scope {
     pub project_id: String,
-    root: String,
+    pub(crate) root: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -59,8 +59,8 @@ pub(crate) struct Source {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Note {
     #[serde(flatten)]
-    item: Snapshot,
-    source: Option<Source>,
+    pub(crate) item: Snapshot,
+    pub(crate) source: Option<Source>,
     updated_at: i64,
 }
 

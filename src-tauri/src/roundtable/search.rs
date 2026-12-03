@@ -27,7 +27,7 @@ pub(crate) struct MessageSource {
 }
 
 impl RoundtableManager {
-    fn history_connection(&self) -> Result<Connection> {
+    pub(super) fn history_connection(&self) -> Result<Connection> {
         let connection = Connection::open_with_flags(
             &self.database_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,

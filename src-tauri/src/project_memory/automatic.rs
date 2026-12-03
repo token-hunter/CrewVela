@@ -145,7 +145,7 @@ pub(crate) fn recall_prompt(notes: &[Recalled]) -> Result<String> {
     ))
 }
 
-fn private(text: &str) -> bool {
+pub(crate) fn private(text: &str) -> bool {
     contains_secret(text)
         || [
             "密码",
@@ -279,7 +279,7 @@ fn durable_statement(message: &str) -> Option<&str> {
 }
 
 #[derive(Default)]
-struct QueryTerms {
+pub(crate) struct QueryTerms {
     han: BTreeSet<String>,
     words: BTreeSet<String>,
 }
@@ -295,7 +295,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl QueryTerms {
-    fn new(query: &str) -> Self {
+    pub(crate) fn new(query: &str) -> Self {
         let query = query.trim();
         let mut terms = Self::default();
         for run in query.split(|ch: char| !han(ch)) {
@@ -339,7 +339,7 @@ impl QueryTerms {
         terms
     }
 
-    fn score(&self, text: &str) -> usize {
+    pub(crate) fn score(&self, text: &str) -> usize {
         let shared_han = self
             .han
             .iter()

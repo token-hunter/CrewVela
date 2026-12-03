@@ -1,0 +1,88 @@
+.project-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(350px, 36vh);
+  margin-block-end: 10px;
+  padding: 15px 18px;
+  border: 1px solid var(--rt-line);
+  border-radius: 13px;
+  background: var(--rt-surface);
+  color: var(--rt-text);
+  overflow: auto;
+  font-size: 14px;
+}
+
+.project-handoff-heading, .project-handoff-row, .project-handoff-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.project-handoff-heading { align-items: flex-start; }
+.project-handoff-heading h2 { margin: 0; font-size: 19px; line-height: 1.3; }
+.project-handoff-heading p, .project-handoff-note { margin: 4px 0 0; color: var(--rt-muted); }
+.project-handoff-items { padding: 0; margin: 0; list-style: none; border-block: 1px solid var(--rt-line); }
+.project-handoff-items > li + li { border-block-start: 1px solid var(--rt-line); }
+.project-handoff-row { padding-block: 10px; }
+
+.project-handoff-row label {
+  display: grid;
+  grid-template-columns: 16px minmax(68px, max-content) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.project-handoff-row input { margin: 2px 0 0; accent-color: var(--rt-accent); }
+.project-handoff-row strong { font-weight: 600; }
+.roundtable .project-handoff-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--rt-accent);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.project-handoff-source:hover { text-decoration: underline; }
+.project-handoff-source-preview {
+  margin: 0 0 10px 28px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--rt-line);
+  color: var(--rt-muted);
+  overflow-wrap: anywhere;
+}
+.project-handoff-source-preview p { margin: 3px 0 0; white-space: pre-wrap; }
+.project-handoff-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.project-handoff-actions button {
+  min-height: 34px;
+  border: 1px solid var(--rt-line);
+  border-radius: 7px;
+  padding: 4px 12px;
+  background: transparent;
+  color: var(--rt-text);
+  font: inherit;
+  cursor: pointer;
+}
+.project-handoff-actions button:hover:not(:disabled) { background: var(--rt-wash); }
+.project-handoff-actions .project-handoff-apply {
+  background: var(--rt-accent);
+  border-color: var(--rt-accent);
+  color: var(--rt-on-accent, var(--bg-elev));
+}
+.project-handoff-actions .project-handoff-apply:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rt-accent) 90%, var(--rt-text));
+}
+.project-handoff-actions button:disabled { opacity: .45; cursor: default; }
+
+@container (max-width: 475px) {
+  .project-handoff { padding-inline: 10px; }
+  .project-handoff-row label { grid-template-columns: 16px minmax(0, 1fr); gap: 3px 8px; }
+  .project-handoff-row label > span { grid-column: 2; }
+}

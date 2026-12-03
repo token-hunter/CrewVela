@@ -5,7 +5,7 @@ import { ProjectManagementPanel } from "../../src/components/ProjectManagementPa
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
 import {
-  ROUNDTABLE_AGENTS, isRoundActive, type RoundtableAgent, type RoundtableGoalInput, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
+  ROUNDTABLE_AGENTS, isRoundActive, roundtableProjectKey, type RoundtableAgent, type RoundtableGoalInput, type RoundtableHandoffBrief, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
 import type { SessionDirectory } from "../../src/types";
 import "../../src/styles.css";
@@ -17,10 +17,12 @@ const otherDirectory = "F:/fixture/客户管理";
 const approvalPreview = params.has("approval-preview");
 const memoryTest = params.has("memory-test");
 const automaticMemoryTest = params.has("automatic-memory");
+const handoffTest = params.has("handoff-proof");
 const memoryScope = { projectId: "sales", root: exampleDirectory.toLowerCase() };
-let memoryEnabled = automaticMemoryTest;
+let memoryEnabled = automaticMemoryTest || handoffTest;
 let memoryNotes: ProjectMemoryNote[] = [];
 const book = approvalPreview ? "crewvela-test-roundtable-approval"
+  : handoffTest ? "crewvela-test-roundtable-handoff"
   : params.has("activity-preview") ? "crewvela-test-roundtable-activity" : "crewvela-test-roundtable";
 const fixtureError = "测试夹具：提交结果暂时无法确认";
 const stamp = Date.parse("2026-12-01T10:24:00+08:00");
@@ -124,6 +126,7 @@ const archivedSearchThread: RoundtableThread = { ...sample, id: "archive-handle"
 const manualSubtask: RoundtableThread = { ...sample, id: "legacy-subtask", title: `子任务 · ${sample.title}`,
   origin: { kind: "subtask", threadId: sample.id }, rounds: [] };
 const seed = approvalPreview || params.has("activity-preview") ? [activityThread] : params.has("file-preview") ? [previewThread]
+  : handoffTest ? [sample]
   : params.has("search-and-skill") ? [sample, secondary, archivedSearchThread, ungrouped]
   : params.has("related-proof") ? [sample, manualSubtask]
   : params.has("legacy-collaboration") ? [legacyThread] : params.has("session-management") ? [sample, secondary, ungrouped]
@@ -268,7 +271,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         };
       });
     case "project_memory_status":
-      return memoryTest && (payload.directory === exampleDirectory || payload.projectId === "sales")
+      return (memoryTest || handoffTest) && (payload.directory === exampleDirectory || payload.projectId === "sales")
         ? { scope: memoryScope, enabled: memoryEnabled } : null;
     case "project_memory_enable":
       memoryEnabled = Boolean(payload.enabled);
@@ -363,6 +366,15 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const round = rounds.find(round => round.id === roundId)!;
       const step = round.steps.find(step => step.id === stepId);
       return { thread, request: round.text, reply: step?.text ?? null, agent: step?.agent ?? null };
+    }
+    case "roundtable_handoff_brief": {
+      if (!handoffTest || payload.directory !== exampleDirectory) return { items: [], matched: false };
+      const source = { threadId: "csv", roundId: "csv-1" };
+      return { matched: String(payload.query).includes("乱码"), items: [
+        { kind: "agreement", text: "报价 CSV 统一使用 UTF-8 BOM", source },
+        { kind: "verification", text: "npm test", exitCode: 0, source: { ...source, stepId: "csv-1-1" } },
+        { kind: "next_step", text: "验证客户下载后的文件编码", source: { ...source, stepId: "csv-1-1" } },
+      ] } satisfies RoundtableHandoffBrief;
     }
     case "roundtable_generate_skill_draft": return {
       name: "check-csv-headers", description: "CSV 导出后确认表头", body: "## 步骤\n核对列顺序。",
@@ -630,6 +642,12 @@ if (params.has("app")) {
   localStorage.setItem("crewvela-appearance", JSON.stringify({
     theme: params.get("theme") === "dark" ? "dark" : "light", accent: "purple", background: "solid",
   }));
+  if (handoffTest) {
+    const scope = "crewvela-roundtable:v1:" + roundtableProjectKey("app-a", exampleDirectory);
+    if (!localStorage.getItem(scope)) localStorage.setItem(scope, JSON.stringify({
+      selected: null, drafts: { new: { text: "继续处理客户下载后的乱码" } },
+    }));
+  }
   if (!localStorage.getItem("crewvela-workspace-tabs")) {
     const tabs = [{ id: "app-a", title: "销售报表工作区", surface: "roundtable", directory: { name: "销售报表", path: exampleDirectory } }];
     if (params.has("scope-race")) tabs.push({ id: "app-b", title: "新建项目工作区", surface: "roundtable" } as typeof tabs[number]);

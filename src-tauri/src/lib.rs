@@ -1003,6 +1003,16 @@ async fn roundtable_message_source(
 }
 
 #[tauri::command]
+async fn roundtable_handoff_brief(
+    directory: String,
+    query: String,
+    state: State<'_, roundtable::RoundtableState>,
+) -> Result<roundtable::HandoffBrief, String> {
+    let manager = state.manager()?.clone();
+    blocking_command(move || manager.handoff_brief(&directory, &query).map_err(to_err)).await
+}
+
+#[tauri::command]
 async fn roundtable_generate_skill_draft(
     location: roundtable::MessageLocation,
     generator: roundtable::Agent,
@@ -3399,6 +3409,7 @@ pub fn run() {
             voice_input::chat_voice_model_download,
             roundtable_search_messages,
             roundtable_message_source,
+            roundtable_handoff_brief,
             roundtable_generate_skill_draft,
             roundtable_save_skill_draft,
             agent_diagnostic_incidents,

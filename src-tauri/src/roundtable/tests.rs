@@ -486,6 +486,44 @@ fn fork_chat_copies_the_visible_prefix_and_starts_a_fresh_native_session() {
 }
 
 #[test]
+fn handoff_brief_finds_linked_evidence_and_keeps_projects_separate() {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.root.join("projects.json"), serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "projects": [{ "id": "sales", "name": "销售报表", "path": fixture.work, "badgeColor": "#a38cf3", "createdAt": 1, "updatedAt": 1 }]
+    })).unwrap()).unwrap();
+    let manager = RoundtableManager::with_runner(&fixture.db(), Arc::new(|_, _, _, _, _, _|
+        Ok(verified_output("导出正常。\n**下一步：** 验证下载后的文件编码", Some(0))),
+    )).unwrap();
+    let sent = manager.send(fixture.request("handoff-source", Agent::ClaudeCode, "复核列顺序"), fixture.sessions()).unwrap();
+    let thread = await_round(&manager, &sent.summary.id);
+    let round = &thread.rounds[0];
+    let scope = manager.memory.for_directory(&fixture.work).unwrap().unwrap();
+    manager.memory.set_enabled(scope.clone(), true).unwrap();
+    manager.memory.save(&scope, None, "下载乱码", "客户下载乱码时，报价 CSV 统一使用 UTF-8 BOM", Some(crate::project_memory::Source {
+        target: crate::project_memory::SourceRef { thread_id: thread.summary.id.clone(), round_id: round.id.clone(), step_id: None },
+        thread_title: thread.summary.title.clone(), agent: None, created_at: round.created_at,
+    })).unwrap();
+    let brief = serde_json::to_value(manager.handoff_brief(fixture.work.to_str().unwrap(), "继续处理客户下载乱码").unwrap()).unwrap();
+    assert_eq!(brief["matched"], true);
+    let items = brief["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["kind"], "agreement");
+    assert_eq!(items[1]["kind"], "verification");
+    assert_eq!(items[1]["exitCode"], 0);
+    assert_eq!(items[2]["text"], "验证下载后的文件编码");
+    assert!(items.iter().all(|item| item["source"]["roundId"] == round.id));
+
+    let other = fixture.root.join("别的项目");
+    fs::create_dir(&other).unwrap();
+    let empty = serde_json::to_value(manager.handoff_brief(other.to_str().unwrap(), "下载乱码").unwrap()).unwrap();
+    assert_eq!(empty["items"], serde_json::json!([]));
+    manager.manage_thread(&thread.summary.id, ThreadAction::Archive).unwrap();
+    let archived = serde_json::to_value(manager.handoff_brief(fixture.work.to_str().unwrap(), "").unwrap()).unwrap();
+    assert_eq!(archived["items"], serde_json::json!([]));
+}
+
+#[test]
 fn related_chat_inherits_only_its_source_and_uses_an_independent_session_for_each_agent() {
     let fixture = Fixture::new(false);
     let events = Arc::new(Mutex::new(Vec::new()));

@@ -9,6 +9,7 @@ export const nativeRoundtableClient: RoundtableClient = {
   thread: threadId => invoke("roundtable_thread", { threadId }),
   searchMessages: (directory, query) => invoke("roundtable_search_messages", { directory, query }),
   messageSource: location => invoke("roundtable_message_source", { location }),
+  handoffBrief: (directory, query) => invoke("roundtable_handoff_brief", { directory, query }),
   generateSkillDraft: (location, generator) => invoke("roundtable_generate_skill_draft", { location, generator }),
   saveSkillDraft: (location, draft) => invoke("roundtable_save_skill_draft", { location, draft }),
   createRelated: (origin, primary) => invoke("roundtable_create_related", { request: { origin, primary } }),

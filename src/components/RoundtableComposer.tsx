@@ -1,5 +1,5 @@
 import {
-  BookmarkSimple, ChatCircleText, CircleNotch, FileCode, FileText, Image as ImageIcon, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
+  ArrowsLeftRight, BookmarkSimple, ChatCircleText, CircleNotch, FileCode, FileText, Image as ImageIcon, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
 } from "@phosphor-icons/react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -61,6 +61,7 @@ interface Props {
   onChange: (draft: RoundtableDraft) => void;
   onSend: () => void;
   onProjectMemory?: () => void;
+  onProjectHandoff?: () => void;
   onOpenVoiceSettings?: () => void;
   onGoal?: (objective?: string) => void;
   onCreateSideChat?: (main: boolean) => void;
@@ -81,7 +82,7 @@ interface Props {
 
 export function RoundtableComposer({
   t, client, active, draft, primary, onChange, onSend, available, sending, blocked, queued, directory, threadId, telemetryRevision, inputRef, membersRequest,
-  onProjectMemory, onOpenVoiceSettings, onGoal, onCreateSideChat, relatedBusy, sidePanel, permissions, onPermissionChange,
+  onProjectMemory, onProjectHandoff, onOpenVoiceSettings, onGoal, onCreateSideChat, relatedBusy, sidePanel, permissions, onPermissionChange,
 }: Props) {
   const listId = useId();
   const attachTitleId = useId();
@@ -567,6 +568,10 @@ export function RoundtableComposer({
               if (attachMenu.current) attachMenu.current.open = false;
               onProjectMemory();
             }}><BookmarkSimple size={16} aria-hidden="true" /><span>{t("记忆")}</span></button>}
+            {onProjectHandoff && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
+              if (attachMenu.current) attachMenu.current.open = false;
+              onProjectHandoff();
+            }}><ArrowsLeftRight size={16} aria-hidden="true" /><span>{t("接手项目")}</span></button>}
             {onGoal && <button type="button" role="menuitem" className="roundtable-attach-option" onClick={() => {
               if (attachMenu.current) attachMenu.current.open = false;
               onGoal();

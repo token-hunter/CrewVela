@@ -2,6 +2,21 @@ import { useInterfaceLanguage } from "./useInterfaceLanguage";
 
 // Standalone roundtable labels use the same locale selection as the shell.
 const en = {
+  "接手项目": "Pick up project",
+  "当前项目": "Current project",
+  "当前约定": "Project agreement",
+  "验证记录": "Verification",
+  "下一步": "Next step",
+  "退出码": "Exit code",
+  "查看原消息": "View original message",
+  "查看验证": "View verification",
+  "正在整理项目记录…": "Preparing project records…",
+  "无法读取项目记录。": "Could not read project records.",
+  "当前项目还没有可引用的记录。": "This project has no records to include yet.",
+  "未匹配到草稿主题，可选用项目近期记录。": "No records matched the draft. You can select recent project records.",
+  "来源记录已不可用。": "Source record is unavailable.",
+  "项目接手简报（历史参考）": "Project handoff brief (historical context)",
+  "带入草稿": "Add to draft",
   "分支到新聊天": "Branch in new chat",
   "语音输入": "Voice input",
   "语音输入设置": "Voice input settings",

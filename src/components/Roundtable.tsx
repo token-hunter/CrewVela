@@ -25,6 +25,7 @@ import {
 import { useRoundtableText, type RoundtableTextKey } from "../roundtableText";
 import type { SessionDirectory } from "../types";
 import { ProjectMemoryDialog, type MemoryDraft } from "./ProjectMemoryDialog";
+import { ProjectHandoffPanel } from "./ProjectHandoffPanel";
 import { RoundtableAgentMark, RoundtableComposer } from "./RoundtableComposer";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableQueue } from "./RoundtableQueue";
@@ -240,6 +241,7 @@ function RoundtableWorkspace({
   const [searchIndex, setSearchIndex] = useState(0);
   const [memory, setMemory] = useState<{ directory: string; status: ProjectMemoryStatus | null }>();
   const [memoryDialog, setMemoryDialog] = useState<{ directory: string; draftKey: string; initialDraft?: MemoryDraft }>();
+  const [projectHandoff, setProjectHandoff] = useState<{ directory: string; draftKey: string; query: string }>();
   const [goalDialog, setGoalDialog] = useState<{ draftKey: string; initial: string }>();
   const [memorySaved, setMemorySaved] = useState(false);
   const appliedSourceJump = useRef<MemoryJump>();
@@ -259,6 +261,13 @@ function RoundtableWorkspace({
   const working = current?.rounds.some(round => isRoundActive(round.status)) ?? false;
   const pendingMessages = current?.pendingMessages ?? [];
   const directory = current?.directory ?? project?.path;
+  const closeProjectHandoff = () => {
+    setProjectHandoff(undefined);
+    inputRef.current?.focus();
+  };
+  useEffect(() => {
+    setProjectHandoff(value => active && value?.draftKey === draftKey && value.directory === directory ? value : undefined);
+  }, [active, draftKey, directory]);
   const memoryEnabled = memory?.directory === directory && memory?.status?.enabled === true;
   const openMemoryDialog = (initialDraft?: MemoryDraft) => {
     if (directory && memoryEnabled) {
@@ -950,6 +959,15 @@ function RoundtableWorkspace({
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
           {goalRound?.goal && <RoundtableGoalStatusBar t={t} goal={goalRound.goal}
             working={isRoundActive(goalRound.status)} busy={busy || (working && !isRoundActive(goalRound.status))} onControl={controlGoal} />}
+          {active && projectHandoff?.draftKey === draftKey && projectHandoff.directory === directory
+            && client.handoffBrief && client.messageSource && <ProjectHandoffPanel key={projectHandoff.query} t={t}
+              projectName={project?.name ?? roundtableTitle(directory)} directory={directory} query={projectHandoff.query}
+              read={client.handoffBrief} readSource={client.messageSource} onClose={closeProjectHandoff}
+              onApply={text => {
+                const latest = workspaceStore.snapshot().view.drafts[draftKey] ?? draft;
+                updateDraft({ ...latest, text: [latest.text.trimEnd(), text].filter(Boolean).join("\n\n") });
+                closeProjectHandoff();
+              }} />}
           <RoundtableComposer key={draftKey} t={t} client={client} active={active} draft={draft} primary={primary} onChange={updateDraft} onSend={send}
             onOpenVoiceSettings={onOpenVoiceSettings}
             permissions={permissions} onPermissionChange={(agent: RoundtableAgent, permission?: ChatPermission) => {
@@ -966,6 +984,8 @@ function RoundtableWorkspace({
               setGoalDialog({ draftKey, initial: objective?.trim() ?? "" });
             } : undefined}
             onProjectMemory={memoryEnabled ? () => openMemoryDialog() : undefined}
+            onProjectHandoff={directory && client.handoffBrief && client.messageSource
+              ? () => setProjectHandoff({ directory, draftKey, query: draft.text }) : undefined}
             available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady || deepSeekBlocked} queued={queued} directory={executionDirectory}
             threadId={current?.id}
             telemetryRevision={`${current?.id ?? ""}:${current?.updatedAt ?? 0}:${current?.rounds.map(r => `${r.id}:${r.status}`).join(",") ?? ""}`}

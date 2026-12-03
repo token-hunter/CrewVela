@@ -21,6 +21,8 @@ use crate::runtime_admission::RuntimeAdmission;
 use crate::sessions::{SessionManager, SessionStatus};
 
 mod handoff_receipt;
+mod handoff_brief;
+pub(crate) use handoff_brief::HandoffBrief;
 mod queue;
 mod related;
 pub(crate) use related::CreateRelated;
