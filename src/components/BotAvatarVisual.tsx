@@ -3,25 +3,49 @@ import review from "../assets/bots/pixel/review.png";
 import release from "../assets/bots/pixel/release.png";
 import brief from "../assets/bots/pixel/brief.png";
 import diagnose from "../assets/bots/pixel/diagnose.png";
+import frostBraid from "../assets/bots/pixel/frost-braid.png";
+import porcelainOperator from "../assets/bots/pixel/porcelain-operator.png";
+import copperMechanic from "../assets/bots/pixel/copper-mechanic.png";
+import stormPilot from "../assets/bots/pixel/storm-pilot.png";
+import ochreStrategist from "../assets/bots/pixel/ochre-strategist.png";
+import jadeSwordswoman from "../assets/bots/pixel/jade-swordswoman.png";
+import cinnabarAlchemist from "../assets/bots/pixel/cinnabar-alchemist.png";
+import inkTalismanist from "../assets/bots/pixel/ink-talismanist.png";
+import bambooWanderer from "../assets/bots/pixel/bamboo-wanderer.png";
+import stargazingDaoist from "../assets/bots/pixel/stargazing-daoist.png";
+import avatarLabels from "../botAvatars.json";
 import type { BotProfile } from "../botsClient";
 
-export type BotAvatarKey = "bot" | "review" | "release" | "brief" | "diagnose";
+type BotAvatarKey = keyof typeof avatarLabels;
 
-export const BOT_AVATAR_META: Record<BotAvatarKey, { label: string; color: string; image: string }> = {
-  bot: { label: "默认", color: "#b474f4", image: bot },
-  review: { label: "审查", color: "#4699fe", image: review },
-  release: { label: "发布", color: "#07b655", image: release },
-  brief: { label: "简报", color: "#e5a50a", image: brief },
-  diagnose: { label: "排查", color: "#f75d59", image: diagnose },
+const avatarImages: Record<BotAvatarKey, string> = {
+  bot,
+  review,
+  release,
+  brief,
+  diagnose,
+  "frost-braid": frostBraid,
+  "porcelain-operator": porcelainOperator,
+  "copper-mechanic": copperMechanic,
+  "storm-pilot": stormPilot,
+  "ochre-strategist": ochreStrategist,
+  "jade-swordswoman": jadeSwordswoman,
+  "cinnabar-alchemist": cinnabarAlchemist,
+  "ink-talismanist": inkTalismanist,
+  "bamboo-wanderer": bambooWanderer,
+  "stargazing-daoist": stargazingDaoist,
 };
 
+export const BOT_AVATAR_OPTIONS = (Object.keys(avatarLabels) as BotAvatarKey[])
+  .map(value => ({ value, label: avatarLabels[value] }));
+
 export function resolveAvatarKey(name?: string): BotAvatarKey {
-  if (name && Object.prototype.hasOwnProperty.call(BOT_AVATAR_META, name)) return name as BotAvatarKey;
+  if (name && Object.prototype.hasOwnProperty.call(avatarLabels, name)) return name as BotAvatarKey;
   return "bot";
 }
 
 function PixelAvatar({ avatar, size }: { avatar: BotAvatarKey; size: number }) {
-  return <img className="bot-avatar-image" src={BOT_AVATAR_META[avatar].image} alt="" width={size} height={size} draggable={false} />;
+  return <img className="bot-avatar-image" src={avatarImages[avatar]} alt="" width={size} height={size} draggable={false} />;
 }
 
 export function BotGroupCluster({ members, size = 38 }: { members: Pick<BotProfile, "id" | "avatar">[]; size?: number }) {

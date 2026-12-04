@@ -20,8 +20,31 @@ try {
     await bots.getByRole("button", { name: /代码审查 检查文件差异/ }).click();
     assert.equal(await bots.getByRole("checkbox", { name: "代码审查", exact: true }).isChecked(), true);
     await bots.getByLabel("名称", { exact: true }).fill(name);
+    if (name === "发布检查") {
+      const picker = bots.getByRole("group", { name: "快捷选择头像" });
+      const avatarSelect = bots.getByRole("combobox", { name: "头像", exact: true });
+      const labels = ["默认", "审查", "发布", "简报", "排查", "霜辫领航员", "墨发接线员", "卷发机械师", "风暴飞行员", "赭色策士", "青霄剑修", "丹霞药师", "墨羽符师", "青竹散修", "观星道长"];
+      assert.deepEqual(await picker.getByRole("button").allTextContents(), labels);
+      assert.deepEqual(await avatarSelect.locator("option").allTextContents(), labels);
+      const urls = await picker.locator("img").evaluateAll(images => Promise.all(images.map(async img => {
+        await img.decode();
+        return img.src;
+      })));
+      assert.equal(new Set(urls).size, 15);
+      await avatarSelect.selectOption("bamboo-wanderer");
+      assert.equal(await picker.getByRole("button", { name: "青竹散修", exact: true }).getAttribute("aria-pressed"), "true");
+      await picker.getByRole("button", { name: "墨羽符师", exact: true }).click();
+      assert.equal(await avatarSelect.inputValue(), "ink-talismanist");
+    }
     await bots.getByRole("button", { name: "保存 Bot" }).click();
     await bots.getByRole("heading", { name, exact: true }).waitFor();
+    if (name === "发布检查") {
+      await bots.getByRole("button", { name: "编辑当前概况" }).click();
+      const picker = bots.getByRole("group", { name: "快捷选择头像" });
+      assert.equal(await picker.getByRole("button", { name: "墨羽符师", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.equal(await bots.getByRole("combobox", { name: "头像", exact: true }).inputValue(), "ink-talismanist");
+      await bots.getByRole("button", { name: "关闭", exact: true }).click();
+    }
   }
   await bots.getByRole("button", { name: "新建 Bot 或群聊" }).click();
   await bots.getByRole("button", { name: "新建群聊", exact: true }).click();

@@ -7,7 +7,7 @@ import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
-import { BOT_AVATAR_META, BotAvatar, resolveAvatarKey, type BotAvatarKey } from "./BotAvatarVisual";
+import { BOT_AVATAR_OPTIONS, BotAvatar, resolveAvatarKey } from "./BotAvatarVisual";
 import { BotMemoryControls } from "./BotMemoryControls";
 import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
 
@@ -191,7 +191,6 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
     try { await onSave(form); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
-  const avatarEntries = Object.entries(BOT_AVATAR_META) as [BotAvatarKey, (typeof BOT_AVATAR_META)[BotAvatarKey]][];
   const currentAvatar = resolveAvatarKey(form.avatar);
   const enabledServices = services.filter(service => service.config.enabled && service.config.agents.includes(agent));
 
@@ -200,7 +199,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
       <div className="bot-avatar-stage">
         <BotAvatar name={currentAvatar} size={62} />
         <div className="bot-avatar-picker" role="group" aria-label="快捷选择头像">
-          {avatarEntries.map(([value, meta]) => (
+          {BOT_AVATAR_OPTIONS.map(({ value, label }) => (
             <button
               key={value}
               type="button"
@@ -209,7 +208,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
               onClick={() => update({ avatar: value })}
             >
               <BotAvatar name={value} size={24} />
-              <span>{meta.label}</span>
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -224,8 +223,8 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
           <label>
             头像
             <select value={currentAvatar} onChange={event => update({ avatar: event.target.value })}>
-              {avatarEntries.map(([value, meta]) => (
-                <option key={value} value={value}>{meta.label}</option>
+              {BOT_AVATAR_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
               ))}
             </select>
           </label>

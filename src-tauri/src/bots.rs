@@ -1,6 +1,7 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
@@ -1140,12 +1141,20 @@ fn mentioned_members(text: &str, profiles: &[(Uuid, BotProfile)]) -> Vec<Uuid> {
     mentioned
 }
 
+fn bot_avatar_labels() -> &'static HashMap<String, String> {
+    static LABELS: OnceLock<HashMap<String, String>> = OnceLock::new();
+    LABELS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/botAvatars.json"))
+            .expect("bundled Bot avatar catalog")
+    })
+}
+
 impl BotProfile {
     fn validate(&mut self) -> Result<()> {
         clean_text(&mut self.name, 80, "Bot 名称")?;
         clean_text(&mut self.instructions, 12_000, "职责")?;
         ensure!(
-            ["review", "release", "brief", "diagnose", "bot"].contains(&self.avatar.as_str()),
+            bot_avatar_labels().contains_key(&self.avatar),
             "未知的 Bot 头像"
         );
         if let Some(directory) = &mut self.directory {
@@ -1481,6 +1490,27 @@ pub(crate) async fn change_bot_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_catalog_round_trips_through_profiles_and_templates() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = BotStore::new(directory.path().join("bots.db"));
+        let profile = templates().remove(0);
+        assert_eq!(bot_avatar_labels().len(), 15);
+
+        for avatar in bot_avatar_labels().keys() {
+            let mut draft = profile.clone();
+            draft.avatar.clone_from(avatar);
+            let id = store.save_profile(draft).unwrap().id.unwrap();
+            assert_eq!(store.copy_draft(id).unwrap().avatar, *avatar);
+            let imported = import_bot_template(store.export_template(id).unwrap()).unwrap();
+            assert_eq!(imported.avatar, *avatar);
+        }
+
+        let mut invalid = profile;
+        invalid.avatar = "unknown-avatar".into();
+        assert!(store.save_profile(invalid).is_err());
+    }
 
     #[test]
     fn group_settings_and_memories_are_isolated_by_scope_after_reopening() {
