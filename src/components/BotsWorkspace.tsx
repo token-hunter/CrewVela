@@ -47,7 +47,7 @@ import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import { useRoundtableText } from "../roundtableText";
 import { useChatVoiceInput } from "../useChatVoiceInput";
 import type { Project } from "../types";
-import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm } from "./BotConfiguration";
+import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm, newBotGroupDraft, newBotProfileDraft } from "./BotConfiguration";
 import { BotContextGlance } from "./BotContextGlance";
 import { BotInbox, needsBotAttention } from "./BotInbox";
 import { BotMemorySource } from "./BotMemorySource";
@@ -592,30 +592,12 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
 
   const newProfile = (template?: BotProfile) => setDrawer({
     kind: "profile",
-    draft: {
-      name: "",
-      avatar: "bot",
-      instructions: "",
-      agent: data?.settings.defaultAgent ?? "codex",
-      permission: data?.settings.defaultPermission,
-      skills: [],
-      mcpServers: [],
-      ...template,
-      id: null,
-      directory: template?.directory || initialDirectory || projects[0]?.path,
-    },
+    draft: newBotProfileDraft(data?.settings, initialDirectory || projects[0]?.path, template),
   });
 
   const newGroup = () => setDrawer({
     kind: "group",
-    draft: {
-      name: "",
-      members: [],
-      lead: "",
-      directory: initialDirectory ?? projects[0]?.path ?? "",
-      autoAssign: data?.settings.autoAssignNewGroups ?? false,
-      archived: false,
-    },
+    draft: newBotGroupDraft(data?.settings, initialDirectory ?? projects[0]?.path),
   });
 
   const send = async (event: FormEvent) => {

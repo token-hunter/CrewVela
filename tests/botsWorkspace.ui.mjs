@@ -191,6 +191,43 @@ try {
   await editor.getByRole("status").filter({ hasText: "已保存群聊" }).waitFor();
   await closeSettings();
   await bots.getByRole("heading", { name: "发布准备群（已配置）", exact: true }).waitFor();
+
+  await tools.getByRole("button", { name: "Bots 设置", exact: true }).click();
+  const management = settings.getByRole("region", { name: "Bot 与群管理" });
+  const newButton = management.locator("summary").filter({ hasText: /^\s*新建\s*$/ });
+  await newButton.click();
+  await management.getByRole("button", { name: "新建 Bot", exact: true }).waitFor();
+  if (process.env.CREWVELA_BOTS_CREATE_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOTS_CREATE_SCREENSHOT });
+  await management.getByRole("button", { name: "新建 Bot", exact: true }).focus();
+  await page.keyboard.press("Escape");
+  assert.equal(await management.getByRole("button", { name: "新建 Bot", exact: true }).isVisible(), false);
+  assert.equal(await newButton.evaluate(button => button === document.activeElement), true);
+  await newButton.click();
+  await management.getByRole("button", { name: "新建 Bot", exact: true }).click();
+  await editor.getByRole("heading", { name: "创建 Bot", exact: true }).waitFor();
+  assert.equal(await editor.getByRole("combobox", { name: "运行 Agent" }).inputValue(), "codex");
+  const creationDirectory = await editor.getByLabel("工作目录", { exact: true }).inputValue();
+  assert.ok(creationDirectory);
+  await editor.getByLabel("名称", { exact: true }).fill("设置创建 Bot");
+  await editor.getByLabel("职责", { exact: true }).fill("整理设置里的发布检查任务");
+  await editor.getByRole("button", { name: "保存 Bot", exact: true }).click();
+  await editor.getByRole("heading", { name: "设置创建 Bot", exact: true }).waitFor();
+  await editor.getByRole("button", { name: "记忆", exact: true }).waitFor();
+  await editor.getByRole("button", { name: "返回 Bot 与群管理", exact: true }).click();
+  await management.getByRole("button", { name: "管理 设置创建 Bot", exact: true }).waitFor();
+
+  await newButton.click();
+  await management.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await editor.getByRole("heading", { name: "新建群聊", exact: true }).waitFor();
+  assert.equal(await editor.getByLabel("工作目录", { exact: true }).inputValue(), creationDirectory);
+  await editor.getByLabel("名称", { exact: true }).fill("设置创建群");
+  await editor.getByRole("checkbox", { name: "设置创建 Bot", exact: true }).check();
+  assert.equal(await editor.getByRole("combobox", { name: "负责人" }).locator("option:checked").textContent(), "设置创建 Bot");
+  await editor.getByRole("button", { name: "保存群聊", exact: true }).click();
+  await editor.getByRole("heading", { name: "设置创建群", exact: true }).waitFor();
+  await editor.getByRole("button", { name: "连接器", exact: true }).waitFor();
+  await editor.getByRole("button", { name: "打开会话", exact: true }).click();
+  await bots.getByRole("heading", { name: "设置创建群", exact: true }).waitFor();
   assert.deepEqual(errors, []);
   process.stdout.write("PASS: Bot templates and Skills, group chat, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
 

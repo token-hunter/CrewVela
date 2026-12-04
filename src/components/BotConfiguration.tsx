@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { BookmarkSimple, Copy, DownloadSimple, FolderOpen, Warning, X } from "@phosphor-icons/react";
-import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope } from "../botsClient";
+import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope, type BotSettings } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
 import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
@@ -12,6 +12,32 @@ import { BotMemoryControls } from "./BotMemoryControls";
 import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
 
 export { BotAvatar };
+
+export function newBotProfileDraft(settings?: BotSettings, directory?: string, template?: BotProfile): BotProfile {
+  return {
+    name: "",
+    avatar: "bot",
+    instructions: "",
+    agent: settings?.defaultAgent ?? "codex",
+    permission: settings?.defaultPermission,
+    skills: [],
+    mcpServers: [],
+    ...template,
+    id: null,
+    directory: template?.directory || directory,
+  };
+}
+
+export function newBotGroupDraft(settings?: BotSettings, directory = ""): BotGroup {
+  return {
+    name: "",
+    members: [],
+    lead: "",
+    directory,
+    autoAssign: settings?.autoAssignNewGroups ?? false,
+    archived: false,
+  };
+}
 
 export function BotDrawer({
   title,

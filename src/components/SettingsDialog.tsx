@@ -672,7 +672,8 @@ export function SettingsDialog({
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
             ) : activeSection === "bots" ? (
-              <BotsSettingsPanel projects={projects} initialTarget={botManagementTarget} onOpenConversation={onOpenBots} />
+              <BotsSettingsPanel projects={projects} initialDirectory={quickContext?.cwd ?? undefined}
+                initialTarget={botManagementTarget} onOpenConversation={onOpenBots} />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}

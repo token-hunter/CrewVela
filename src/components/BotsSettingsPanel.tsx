@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, UploadSimple } from "@phosphor-icons/react";
-import { botsClient, type BotManagementRow, type BotManagementTab, type BotManagementTarget, type BotProfile, type BotSettings, type BotTarget, type BotWorkspaceData } from "../botsClient";
+import { ArrowLeft, Plus, Robot, UploadSimple, Users } from "@phosphor-icons/react";
+import { botsClient, type BotGroup, type BotManagementRow, type BotManagementTab, type BotManagementTarget, type BotProfile, type BotScope, type BotSettings, type BotTarget, type BotWorkspaceData } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
 import type { Project } from "../types";
-import { AgentPermissions, BotGroupForm, BotMemoryPanel, BotProfileForm } from "./BotConfiguration";
+import { AgentPermissions, BotGroupForm, BotMemoryPanel, BotProfileForm, newBotGroupDraft, newBotProfileDraft } from "./BotConfiguration";
 import { BotMemorySource } from "./BotMemorySource";
 import { BotGithub, BotRoutines } from "./BotRoutines";
 import "../styles/bots.css";
@@ -13,8 +13,11 @@ const managementTabs = [
   ["details", "详情"], ["memory", "记忆"], ["routines", "定时任务"], ["github", "连接器"],
 ] as const;
 
-export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation }: {
+type CreationDraft = { kind: "bot"; value: BotProfile } | { kind: "group"; value: BotGroup };
+
+export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, onOpenConversation }: {
   projects: Project[];
+  initialDirectory?: string;
   initialTarget?: BotManagementTarget;
   onOpenConversation?: (target: BotTarget) => void;
 }) {
@@ -22,7 +25,7 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
   const [rows, setRows] = useState<BotManagementRow[]>();
   const [target, setTarget] = useState(initialTarget);
   const [tab, setTab] = useState<BotManagementTab>(initialTarget?.tab ?? "details");
-  const [draft, setDraft] = useState<BotProfile>();
+  const [draft, setDraft] = useState<CreationDraft>();
   const [source, setSource] = useState<RoundtableMessageLocation>();
   const [error, setError] = useState("");
   const [rowsError, setRowsError] = useState("");
@@ -30,6 +33,7 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
   const [notice, setNotice] = useState("");
   const [loadingDraft, setLoadingDraft] = useState(false);
   const importFile = useRef<HTMLInputElement>(null);
+  const createMenu = useRef<HTMLDetailsElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const backScope = useRef<string>();
@@ -56,7 +60,7 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
     setLoadingDraft(true);
     setError("");
     try {
-      setDraft({ ...(await create()), id: null });
+      setDraft({ kind: "bot", value: { ...(await create()), id: null } });
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -66,12 +70,30 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
 
   useEffect(() => {
     if (draft || target) heading.current?.focus({ preventScroll: true });
-    else if (backScope.current && list.current) {
-      Array.from(list.current.querySelectorAll<HTMLButtonElement>("button[data-scope]"))
-        .find(button => button.dataset.scope === backScope.current)?.focus();
+    else if (backScope.current) {
+      if (backScope.current === "create") createMenu.current?.querySelector("summary")?.focus();
+      else if (list.current) {
+        Array.from(list.current.querySelectorAll<HTMLButtonElement>("button[data-scope]"))
+          .find(button => button.dataset.scope === backScope.current)?.focus();
+      }
       backScope.current = undefined;
     }
   }, [draft, target, loaded]);
+
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      const menu = createMenu.current;
+      if (menu?.open && !event.composedPath().includes(menu)) menu.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+
+  const finishCreation = (scope: BotScope) => {
+    setTarget({ scope });
+    setDraft(undefined);
+    setTab("details");
+  };
 
   const back = () => {
     if (draft) setDraft(undefined);
@@ -89,7 +111,18 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
   const profile = scope?.kind === "bot" ? data.profiles.find(item => item.id === scope.id) : undefined;
   const group = scope?.kind === "group" ? data.groups.find(item => item.id === scope.id) : undefined;
   const item = profile ?? group;
-  const profileForm = draft ?? (tab === "details" ? profile : undefined);
+  const profileForm = draft ? (draft.kind === "bot" ? draft.value : undefined) : tab === "details" ? profile : undefined;
+  const groupForm = draft ? (draft.kind === "group" ? draft.value : undefined) : tab === "details" ? group : undefined;
+
+  const beginCreation = (kind: CreationDraft["kind"]) => {
+    const directory = initialDirectory || projects[0]?.path;
+    backScope.current = "create";
+    setError("");
+    setNotice("");
+    setDraft(kind === "bot"
+      ? { kind, value: newBotProfileDraft(data.settings, directory) }
+      : { kind, value: newBotGroupDraft(data.settings, directory) });
+  };
 
   if (managing) return <section className="bot-form bot-settings-surface bot-management-editor" aria-label="管理 Bot 或群聊">
     <header className="bot-settings-section-head">
@@ -97,7 +130,7 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
         <button type="button" className="btn ghost bot-management-back" disabled={loadingDraft} onClick={back}>
           <ArrowLeft size={14} aria-hidden="true" /> {draft && target ? "返回详情" : "返回 Bot 与群管理"}
         </button>
-        <h3 ref={heading} tabIndex={-1}>{draft ? "创建 Bot" : item?.name ?? "找不到该 Bot 或群聊"}</h3>
+        <h3 ref={heading} tabIndex={-1}>{draft ? (draft.kind === "bot" ? "创建 Bot" : "新建群聊") : item?.name ?? "找不到该 Bot 或群聊"}</h3>
       </div>
       {!draft && item && onOpenConversation && <button type="button" className="btn secondary" onClick={() => onOpenConversation({ scope })}>打开会话</button>}
     </header>
@@ -114,16 +147,18 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
         const saved = await botsClient.saveProfile(form);
         setData(current => current && { ...current, profiles: current.profiles.some(entry => entry.id === saved.id)
           ? current.profiles.map(entry => entry.id === saved.id ? saved : entry) : [...current.profiles, saved] });
-        if (draft && saved.id) { setDraft(undefined); setTarget({ scope: { kind: "bot", id: saved.id } }); setTab("details"); }
+        if (draft && saved.id) finishCreation({ kind: "bot", id: saved.id });
         setNotice("已保存 Bot");
       }}
       onCopy={!draft && profile?.id && !loadingDraft ? () => void showDraft(() => botsClient.copy(profile.id!).then(value => ({ ...value, name: `${value.name} 副本`.slice(0, 80) }))) : undefined}
       onExport={!draft && profile?.id && !loadingDraft ? () => void invoke("save_bot_template_as", { id: profile.id }).catch(reason => setError(String(reason))) : undefined}
     />}
-    {!draft && group && tab === "details" && <BotGroupForm key={group.id} initial={group} profiles={data.profiles} projects={projects}
+    {groupForm && <BotGroupForm key={groupForm.id ?? "draft-group"} initial={groupForm} profiles={data.profiles} projects={projects}
       onSave={async form => {
         const saved = await botsClient.saveGroup(form);
-        setData(current => current && { ...current, groups: current.groups.map(entry => entry.id === saved.id ? saved : entry) });
+        setData(current => current && { ...current, groups: current.groups.some(entry => entry.id === saved.id)
+          ? current.groups.map(entry => entry.id === saved.id ? saved : entry) : [...current.groups, saved] });
+        if (draft && saved.id) finishCreation({ kind: "group", id: saved.id });
         setNotice("已保存群聊");
       }} />}
     {!draft && scope && item && tab === "memory" && (source ? <div className="bot-form">
@@ -140,9 +175,23 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
     <section className="bot-settings-section bot-management-section" aria-label="Bot 与群管理">
       <header className="bot-settings-section-head">
         <h3>Bot 与群管理{rows && rows.length > 0 && <span className="bot-settings-count">{rows.length}</span>}</h3>
-        <button type="button" className="btn secondary" disabled={loadingDraft} onClick={() => importFile.current?.click()}>
-          <UploadSimple size={14} aria-hidden="true" /> {loadingDraft ? "正在读取模板…" : "导入模板"}
-        </button>
+        <div className="bot-management-actions">
+          <button type="button" className="btn secondary" disabled={loadingDraft} onClick={() => importFile.current?.click()}>
+            <UploadSimple size={14} aria-hidden="true" /> {loadingDraft ? "正在读取模板…" : "导入模板"}
+          </button>
+          <details className="bot-management-create" ref={createMenu}>
+            <summary className="btn primary" tabIndex={0}><Plus size={14} aria-hidden="true" /> 新建</summary>
+            <div className="bot-management-create-options">
+              <button type="button" className="btn ghost" disabled={loadingDraft} onClick={() => beginCreation("bot")}>
+                <Robot size={15} aria-hidden="true" /> 新建 Bot
+              </button>
+              <button type="button" className="btn ghost" disabled={loadingDraft || !data.profiles.length}
+                title={data.profiles.length ? undefined : "请先新建一个 Bot"} onClick={() => beginCreation("group")}>
+                <Users size={15} aria-hidden="true" /> 新建群聊
+              </button>
+            </div>
+          </details>
+        </div>
         <input ref={importFile} type="file" accept=".json,application/json" hidden onChange={event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
@@ -152,7 +201,7 @@ export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation 
       {error && <p className="bot-alert-inline" role="alert">{error}</p>}
       {rowsError ? <div role="alert"><p>{rowsError}</p><button type="button" className="btn secondary" onClick={() => setLoadAttempt(value => value + 1)}>重新读取列表</button></div>
         : !rows ? <p role="status">正在读取 Bot 与群聊…</p>
-          : rows.length === 0 ? <p className="bot-settings-empty">暂无 Bot 或群聊。可在 Bots 工作台通过「＋」创建。</p>
+          : rows.length === 0 ? <p className="bot-settings-empty">暂无 Bot 或群聊。</p>
             : <div className="bot-management-list" ref={list}>{rows.map(row => <article className="bot-management-row" key={`${row.scope.kind}:${row.scope.id}`}>
               <div className="bot-management-info">
                 <div className="bot-management-title-line"><strong>{row.name}</strong><span className="bot-management-kind">{row.scope.kind === "group" ? "群聊" : "Bot"}</span></div>
