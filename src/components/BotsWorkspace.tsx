@@ -53,6 +53,7 @@ import { BotInbox, needsBotAttention } from "./BotInbox";
 import { BotMemorySource } from "./BotMemorySource";
 import { BotLearningSuggestions } from "./BotLearningSuggestions";
 import { BotGithub } from "./BotRoutines";
+import { BotConnectorReceipts, useBotConnectorJobs } from "./BotCliConnectors";
 import { InlineMessageEditor } from "./InlineMessageEditor";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
@@ -388,6 +389,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const t = useRoundtableText();
   const [data, setData] = useState<BotWorkspaceData>();
   const [scope, setScope] = useState<BotScope | undefined>(initialTarget?.scope);
+  const connectorJobs = useBotConnectorJobs(scope);
   const [drawer, setDrawer] = useState<Drawer | undefined>(() => targetDrawer(initialTarget));
   const [jump, setJump] = useState(initialTarget?.messageId);
   const [query, setQuery] = useState("");
@@ -1036,9 +1038,16 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                         ))}
                       </div>
                     )}
+                    {scope && <BotConnectorReceipts scope={scope} jobs={connectorJobs.filter(job =>
+                      message.runs.some(run => run.threadId === job.source.threadId && run.round?.id === job.source.roundId),
+                    )} />}
                   </section>
                 );
               })}
+              {scope && <BotConnectorReceipts key={scope.id} scope={scope} jobs={connectorJobs.filter(job =>
+                !messages.some(message => message.runs.some(run =>
+                  run.threadId === job.source.threadId && run.round?.id === job.source.roundId)),
+              )} />}
             </div>
 
             <div className="bots-composer-wrap">

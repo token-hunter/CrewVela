@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import { Bell, Check, GitPullRequest, Play, Plus, ShieldWarning } from "@phosphor-icons/react";
+import { useEffect, useId, useState } from "react";
+import { Check, GitPullRequest, Play, Plus } from "@phosphor-icons/react";
 import { botsClient, type BotScope, type GithubAction, type GithubWatch, type GithubWatchOptions, type GithubWrite } from "../botsClient";
 
 type Trigger = { kind: "interval"; minutes: number } | { kind: "once"; at: number } | { kind: "daily"; hour: number; minute: number };
@@ -234,11 +234,21 @@ const writePhaseTones: Record<GithubWrite["phase"], string> = {
   unconfirmed: "failed",
 };
 
+function GithubMarkIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+    </svg>
+  );
+}
+
 export function BotGithub({ scope, initialComment, conversationActions = false, onManage }: {
   scope: BotScope; initialComment?: string; conversationActions?: boolean; onManage?: () => void;
 }) {
+  const repoInputId = useId();
   const [bound, setBound] = useState<string>();
   const [repo, setRepo] = useState("");
+  const [editingRepo, setEditingRepo] = useState(false);
   const [result, setResult] = useState<{ pullRequests: { number: number; title: string }[]; workflowRuns: { id: number; name: string; status: string; conclusion?: string }[] }>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -272,99 +282,238 @@ export function BotGithub({ scope, initialComment, conversationActions = false, 
     const saved = await invoke<string | null>("bind_bot_github", { scope, repo: nextRepo });
     setBound(saved ?? "");
     setRepo(saved ?? "");
+    setEditingRepo(false);
     setResult(undefined);
     await refresh(true);
   });
 
+  const pendingWritesCount = writes.filter(item => item.phase === "pending").length;
+
   return (
-    <div className="bot-form">
-      {conversationActions && bound === "" && <div className="bot-card">
-        <p>当前会话还未绑定 GitHub 仓库。</p>
-        {onManage && <button className="btn secondary" type="button" onClick={onManage}>前往连接器设置</button>}
-      </div>}
-      {!conversationActions && <>
-      <p className="bot-muted">使用本机 GitHub CLI 的登录读取指定仓库的 PR 和 CI。绑定后可在定时任务中启用巡检。</p>
-      <form className="bot-form bot-card" onSubmit={event => { event.preventDefault(); void bind(repo); }}>
-        <label>
-          GitHub 仓库
-          <input placeholder="owner/repo" required value={repo} onChange={event => setRepo(event.target.value)} />
-        </label>
-        <div className="bot-form-actions">
-          <button type="submit" className="btn primary" disabled={pending}>验证并绑定</button>
+    <div className="bot-form bot-gh-surface">
+      {conversationActions && bound === "" && (
+        <div className="bot-card">
+          <p>当前会话还未绑定 GitHub 仓库。</p>
+          {onManage && <button className="btn secondary" type="button" onClick={onManage}>前往连接器设置</button>}
         </div>
-      </form>
-
-      {bound && (
-        <article className="bot-card bot-gh-bound">
-          <div className="bot-card-head">
-            <strong>{bound}</strong>
-            <span className="bot-pill" data-tone="done">已绑定</span>
-          </div>
-          <div className="bot-card-actions">
-            <button
-              type="button"
-              className="btn secondary"
-              disabled={pending}
-              onClick={() => void execute(async () => {
-                setResult(await invoke("check_bot_github", { scope }));
-              })}
-            >
-              读取 PR 和 CI
-            </button>
-            <button type="button" className="btn ghost bot-btn-danger-text" disabled={pending} onClick={() => void bind(null)}>
-              解除绑定
-            </button>
-          </div>
-        </article>
       )}
 
-      {bound && (
-        <fieldset className="bot-card">
-          <legend><Bell size={13} /> GitHub 事件触发</legend>
-          <p className="bot-muted">应用运行期间检查事件，触发的 Bot 任务以只读权限运行。</p>
-          <label className="bot-check">
-            <input type="checkbox" checked={options.pullRequest} onChange={event => setOptions({ ...options, pullRequest: event.target.checked })} />
-            <span>PR 新增或提交更新</span>
-          </label>
-          <label className="bot-check">
-            <input type="checkbox" checked={options.ciFailure} onChange={event => setOptions({ ...options, ciFailure: event.target.checked })} />
-            <span>CI 执行失败</span>
-          </label>
-          {watch && (
-            <p className="bot-muted" role="status">
-              {watch.lastError ?? (watch.baseline ? `下次检查 ${formatTime(watch.nextCheck)}` : "等待首次检查建立基准")}
-            </p>
-          )}
-          <div className="bot-form-actions">
-            <button
-              type="button"
-              className="btn secondary"
-              disabled={pending}
-              onClick={() => void execute(async () => setWatch(await botsClient.saveGithubWatch(scope, options)))}
-            >
-              保存事件设置
-            </button>
-          </div>
-        </fieldset>
-      )}
-      </>}
-
-      {bound && (
-        <fieldset className="bot-card">
-          <legend><ShieldWarning size={13} /> GitHub 写入审批</legend>
-          {!action && (
-            <div className="bot-card-actions">
-              <button type="button" className="btn secondary" onClick={() => setAction({ kind: "comment", pull: 0, body: "" })}>
-                <GitPullRequest size={14} /> 准备 PR 评论
-              </button>
-              <button type="button" className="btn secondary" onClick={() => setAction({ kind: "status", sha: "", state: "pending", description: "" })}>
-                <Check size={14} /> 准备提交状态
-              </button>
+      {!conversationActions && (
+        <>
+          {/* 1. GitHub 仓库（二合一连接栏） */}
+          <section className="bot-gh-section">
+            <div className="bot-gh-sec-head">
+              <h4>GitHub 仓库</h4>
+              <p className="bot-muted">使用本机 GitHub CLI 的登录读取指定仓库的 PR 和 CI，绑定后可在定时任务中启用巡检。</p>
             </div>
+
+            {bound ? (
+              <div className="bot-gh-conn-box">
+                <div className="bot-gh-conn-main">
+                  <div className="bot-gh-conn-left">
+                    <div className="bot-gh-icon-box"><GithubMarkIcon /></div>
+                    <div className="bot-gh-conn-meta">
+                      <strong className="bot-gh-repo-name">{bound}</strong>
+                      <div className="bot-gh-repo-sub">
+                        <span className="bot-pill" data-tone="done"><i className="bot-pill-dot" aria-hidden="true" />已绑定</span>
+                        <span>支持定时巡检与事件触发</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bot-gh-conn-actions">
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={pending}
+                      onClick={() => void execute(async () => {
+                        setResult(await invoke("check_bot_github", { scope }));
+                      })}
+                    >
+                      读取 PR 和 CI
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={pending}
+                      onClick={() => setEditingRepo(open => !open)}
+                    >
+                      {editingRepo ? "取消更换" : "更换仓库"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost bot-btn-danger-text"
+                      disabled={pending}
+                      onClick={() => void bind(null)}
+                    >
+                      解除绑定
+                    </button>
+                  </div>
+                </div>
+
+                {editingRepo && (
+                  <form
+                    className="bot-gh-edit-bar"
+                    onSubmit={event => { event.preventDefault(); void bind(repo); }}
+                  >
+                    <label className="sr-only" htmlFor={repoInputId}>GitHub 仓库</label>
+                    <input
+                      id={repoInputId}
+                      placeholder="owner/repo"
+                      required
+                      value={repo}
+                      onChange={event => setRepo(event.target.value)}
+                    />
+                    <button type="submit" className="btn primary" disabled={pending}>验证并绑定</button>
+                  </form>
+                )}
+
+                {result && (
+                  <div className="bot-gh-snapshot">
+                    <div className="bot-gh-snap-head">
+                      <span className="bot-gh-snap-title">仓库实时快照</span>
+                      <button type="button" className="btn ghost" onClick={() => setResult(undefined)}>收起</button>
+                    </div>
+                    <div className="bot-gh-snap-grid">
+                      <div className="bot-gh-snap-col">
+                        <h5>开放的 PR <span className="bot-settings-count">{result.pullRequests.length}</span></h5>
+                        {result.pullRequests.length > 0 ? (
+                          <div className="bot-gh-snap-list">
+                            {result.pullRequests.map(pr => (
+                              <p className="bot-gh-snap-row" key={pr.number}>
+                                <span><code className="bot-gh-pr-num">#{pr.number}</code> {pr.title}</span>
+                              </p>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="bot-muted">没有开放的 PR。</p>
+                        )}
+                      </div>
+                      <div className="bot-gh-snap-col">
+                        <h5>近期 CI <span className="bot-settings-count">{result.workflowRuns.length}</span></h5>
+                        {result.workflowRuns.length > 0 ? (
+                          <div className="bot-gh-snap-list">
+                            {result.workflowRuns.map(run => (
+                              <p className="bot-gh-snap-row bot-gh-ci-row" key={run.id}>
+                                <span>{run.name} · {run.conclusion ?? run.status}</span>
+                                <span
+                                  className="bot-pill"
+                                  data-tone={run.conclusion === "success" ? "done" : run.conclusion === "failure" ? "failed" : "running"}
+                                >
+                                  {run.conclusion ?? run.status}
+                                </span>
+                              </p>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="bot-muted">没有 CI 运行记录。</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <form
+                className="bot-gh-conn-box bot-gh-bind-inline"
+                onSubmit={event => { event.preventDefault(); void bind(repo); }}
+              >
+                <div className="bot-gh-icon-box"><GithubMarkIcon /></div>
+                <label className="bot-gh-bind-label">
+                  <span className="sr-only">GitHub 仓库</span>
+                  <input
+                    placeholder="输入 GitHub 仓库，例如 owner/repo"
+                    required
+                    value={repo}
+                    onChange={event => setRepo(event.target.value)}
+                  />
+                </label>
+                <button type="submit" className="btn primary" disabled={pending}>验证并绑定</button>
+              </form>
+            )}
+          </section>
+
+          {/* 2. 事件触发（清爽 Toggle 开关行） */}
+          {bound && (
+            <section className="bot-gh-section" aria-label="GitHub 事件触发">
+              <div className="bot-gh-sec-head">
+                <div className="bot-gh-sec-title-group">
+                  <h4>事件触发</h4>
+                  <span className="bot-pill" data-tone="neutral">只读权限运行</span>
+                </div>
+                <p className="bot-muted">应用运行期间检查事件，触发的 Bot 任务以只读权限运行。</p>
+              </div>
+
+              <div className="bot-gh-toggle-list">
+                <div className="bot-gh-toggle-row">
+                  <label className="bot-check bot-gh-switch-label">
+                    <span className="bot-gh-switch-title">PR 新增或提交更新</span>
+                    <input
+                      type="checkbox"
+                      className="bot-switch-input"
+                      checked={options.pullRequest}
+                      onChange={event => setOptions({ ...options, pullRequest: event.target.checked })}
+                    />
+                  </label>
+                  <p className="bot-gh-toggle-desc">检测到新的 Pull Request 或分支有新推送时，自动触发审查</p>
+                </div>
+
+                <div className="bot-gh-toggle-row">
+                  <label className="bot-check bot-gh-switch-label">
+                    <span className="bot-gh-switch-title">CI 执行失败</span>
+                    <input
+                      type="checkbox"
+                      className="bot-switch-input"
+                      checked={options.ciFailure}
+                      onChange={event => setOptions({ ...options, ciFailure: event.target.checked })}
+                    />
+                  </label>
+                  <p className="bot-gh-toggle-desc">GitHub Actions 工作流失败时，自动拉取日志并给出排查建议</p>
+                </div>
+              </div>
+
+              <div className="bot-gh-watch-foot">
+                <p className="bot-muted" role="status">
+                  {watch
+                    ? (watch.lastError ?? (watch.baseline ? `下次检查 ${formatTime(watch.nextCheck)}` : "等待首次检查建立基准"))
+                    : "勾选后点击保存即可启用后台巡检"}
+                </p>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={pending}
+                  onClick={() => void execute(async () => setWatch(await botsClient.saveGithubWatch(scope, options)))}
+                >
+                  保存事件设置
+                </button>
+              </div>
+            </section>
           )}
+        </>
+      )}
+
+      {/* 3. 写入审批 */}
+      {bound && (
+        <section className="bot-gh-section" aria-label="GitHub 写入审批">
+          <div className="bot-gh-sec-head">
+            <div className="bot-gh-sec-title-group">
+              <h4>写入审批</h4>
+              <span className="bot-settings-count">{pendingWritesCount} 待审批</span>
+            </div>
+            {!action && (
+              <div className="bot-gh-sec-actions">
+                <button type="button" className="btn secondary" onClick={() => setAction({ kind: "comment", pull: 0, body: "" })}>
+                  <GitPullRequest size={14} aria-hidden="true" /> 准备 PR 评论
+                </button>
+                <button type="button" className="btn secondary" onClick={() => setAction({ kind: "status", sha: "", state: "pending", description: "" })}>
+                  <Check size={14} aria-hidden="true" /> 准备提交状态
+                </button>
+              </div>
+            )}
+          </div>
+
           {action && (
             <form
-              className="bot-form bot-subform"
+              className="bot-form bot-gh-subform-box"
               onSubmit={event => {
                 event.preventDefault();
                 void execute(async () => { await botsClient.requestGithubWrite(scope, action); setAction(undefined); await refresh(); });
@@ -410,64 +559,53 @@ export function BotGithub({ scope, initialComment, conversationActions = false, 
               </div>
             </form>
           )}
-          {writes.map(write => (
-            <article className={`bot-gh-write-card${write.phase === "pending" ? " pending" : ""}`} key={write.id}>
-              <div className="bot-card-head">
-                <strong>
-                  {write.repo} · {write.action.kind === "comment" ? `PR #${write.action.pull} 评论` : `提交 ${write.action.sha.slice(0, 12)} · ${write.action.state}`}
-                </strong>
-                <span className="bot-pill" role={write.phase !== "pending" ? "status" : undefined} data-tone={writePhaseTones[write.phase]}>
-                  {writePhaseLabels[write.phase]}
-                </span>
-              </div>
-              <p>{write.action.kind === "comment" ? write.action.body : write.action.description}</p>
-              {write.phase === "pending" ? (
-                <div className="bot-form-actions">
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    disabled={pending}
-                    onClick={() => void execute(async () => { await botsClient.decideGithubWrite(scope, write.id, false); await refresh(); })}
-                  >
-                    拒绝写入
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={pending || bound !== write.repo}
-                    onClick={() => void execute(async () => { await botsClient.decideGithubWrite(scope, write.id, true); await refresh(); })}
-                  >
-                    批准并发送
-                  </button>
-                </div>
-              ) : write.receipt ? (
-                <p className="bot-muted bot-mono-receipt">{write.receipt}</p>
-              ) : null}
-            </article>
-          ))}
-        </fieldset>
-      )}
 
-      {result && (
-        <>
-          <div className="bot-card">
-            <h4>开放的 PR</h4>
-            {result.pullRequests.map(pr => <p key={pr.number}>#{pr.number} · {pr.title}</p>)}
-            {!result.pullRequests.length && <p className="bot-muted">没有开放的 PR。</p>}
-          </div>
-          <div className="bot-card">
-            <h4>近期 CI</h4>
-            {result.workflowRuns.map(run => (
-              <p className="bot-gh-ci-row" key={run.id}>
-                <span>{run.name} · {run.conclusion ?? run.status}</span>
-                <span className="bot-pill" data-tone={run.conclusion === "success" ? "done" : "running"}>
-                  {run.conclusion ?? run.status}
-                </span>
-              </p>
-            ))}
-            {!result.workflowRuns.length && <p className="bot-muted">没有 CI 运行记录。</p>}
-          </div>
-        </>
+          {writes.length > 0 ? (
+            <div className="bot-gh-write-list">
+              {writes.map(write => (
+                <article className={`bot-gh-write-card${write.phase === "pending" ? " pending" : ""}`} key={write.id}>
+                  <div className="bot-card-head">
+                    <strong>
+                      {write.repo} · {write.action.kind === "comment" ? `PR #${write.action.pull} 评论` : `提交 ${write.action.sha.slice(0, 12)} · ${write.action.state}`}
+                    </strong>
+                    <span className="bot-pill" role={write.phase !== "pending" ? "status" : undefined} data-tone={writePhaseTones[write.phase]}>
+                      <i className="bot-pill-dot" aria-hidden="true" />
+                      {writePhaseLabels[write.phase]}
+                    </span>
+                  </div>
+                  <p className="bot-gh-write-body">{write.action.kind === "comment" ? write.action.body : write.action.description}</p>
+                  {write.phase === "pending" ? (
+                    <div className="bot-gh-write-foot">
+                      <span className="bot-muted">需人工确认后执行 gh CLI 写入</span>
+                      <div className="bot-form-actions">
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={pending}
+                          onClick={() => void execute(async () => { await botsClient.decideGithubWrite(scope, write.id, false); await refresh(); })}
+                        >
+                          拒绝写入
+                        </button>
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={pending || bound !== write.repo}
+                          onClick={() => void execute(async () => { await botsClient.decideGithubWrite(scope, write.id, true); await refresh(); })}
+                        >
+                          批准并发送
+                        </button>
+                      </div>
+                    </div>
+                  ) : write.receipt ? (
+                    <p className="bot-muted bot-mono-receipt">{write.receipt}</p>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : !action ? (
+            <p className="bot-gh-empty-approval">当前没有待审批或历史写入记录，点击上方按钮可起草 PR 评论或提交状态。</p>
+          ) : null}
+        </section>
       )}
 
       {error && <p className="bot-alert-inline" role="alert">{error}</p>}

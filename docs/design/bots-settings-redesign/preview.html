@@ -1,0 +1,2190 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrewVela · Bots 详情与连接器页面 UI 对比原型</title>
+  <style>
+    :root {
+      --font-sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+
+      --canvas-bg: #111113;
+      --modal-bg: #1c1c1e;
+      --modal-sidebar: #18181a;
+      --surface: #222225;
+      --surface-subtle: rgba(255, 255, 255, 0.025);
+      --surface-hover: rgba(255, 255, 255, 0.055);
+      --surface-active: rgba(255, 255, 255, 0.09);
+      --input-bg: #171719;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --border-focus: rgba(255, 255, 255, 0.34);
+
+      --text: #f2f2f5;
+      --text-secondary: #c7c7d1;
+      --text-dim: #8a8a96;
+      --text-faint: #63636e;
+
+      --accent: #5b94ff;
+      --accent-soft: rgba(91, 148, 255, 0.14);
+      --accent-text: #8bb4ff;
+
+      --action: #f2f2f5;
+      --action-fg: #141416;
+      --action-hover: #ffffff;
+
+      --success: #34c77b;
+      --success-soft: rgba(52, 199, 123, 0.13);
+      --warning: #e5a336;
+      --warning-soft: rgba(229, 163, 54, 0.13);
+      --danger: #f05a61;
+      --danger-soft: rgba(240, 90, 97, 0.13);
+
+      --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.62);
+      --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    :root[data-theme="light"] {
+      --canvas-bg: #eceef2;
+      --modal-bg: #ffffff;
+      --modal-sidebar: #f7f8fa;
+      --surface: #f7f8fa;
+      --surface-subtle: rgba(15, 23, 42, 0.025);
+      --surface-hover: rgba(15, 23, 42, 0.048);
+      --surface-active: rgba(15, 23, 42, 0.085);
+      --input-bg: #ffffff;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --border-focus: rgba(15, 23, 42, 0.36);
+
+      --text: #14161b;
+      --text-secondary: #3c414e;
+      --text-dim: #686f7d;
+      --text-faint: #9298a6;
+
+      --accent: #3b63d6;
+      --accent-soft: rgba(59, 99, 214, 0.1);
+      --accent-text: #2e52be;
+
+      --action: #16181d;
+      --action-fg: #ffffff;
+      --action-hover: #282c35;
+
+      --success: #16874a;
+      --success-soft: rgba(22, 135, 74, 0.1);
+      --warning: #b36b00;
+      --warning-soft: rgba(179, 107, 0, 0.11);
+      --danger: #cf2e2e;
+      --danger-soft: rgba(207, 46, 46, 0.09);
+
+      --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.14);
+      --shadow-pop: 0 10px 28px rgba(15, 23, 42, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--canvas-bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Prototype Control Bar */
+    .proto-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 20px;
+      background: var(--modal-sidebar);
+      border-bottom: 1px solid var(--border);
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .proto-badge {
+      font-size: 11px;
+      font-weight: 560;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .proto-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg-btn {
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 540;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active {
+      background: var(--surface-active);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Stage */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 20px 44px;
+      gap: 14px;
+    }
+    .variant-banner {
+      width: min(1040px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      border-radius: 11px;
+      background: var(--modal-bg);
+      border: 1px solid var(--border);
+    }
+    .variant-banner-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .variant-banner-desc {
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    /* CrewVela Settings Dialog Mock Shell */
+    .settings-modal {
+      width: min(1040px, 100%);
+      height: 760px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      background: var(--modal-bg);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-modal);
+      overflow: hidden;
+    }
+    .settings-modal-head {
+      height: 46px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px 0 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .modal-close {
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-dim);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .modal-close:hover { background: var(--surface-hover); color: var(--text); }
+
+    .settings-modal-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
+    }
+
+    /* Left Settings Nav */
+    .settings-nav {
+      background: var(--modal-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+      user-select: none;
+    }
+    .nav-search {
+      height: 32px;
+      padding: 0 10px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text-faint);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+    }
+    .nav-group-label {
+      margin: 12px 8px 4px;
+      font-size: 11px;
+      font-weight: 560;
+      color: var(--text-faint);
+    }
+    .nav-item {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+    }
+    .nav-item.active {
+      background: var(--surface-active);
+      color: var(--text);
+      font-weight: 580;
+    }
+    .nav-dot {
+      width: 14px;
+      height: 14px;
+      display: grid;
+      place-items: center;
+      opacity: 0.72;
+      flex: none;
+    }
+
+    /* Right Settings Content */
+    .settings-content {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .settings-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 22px 32px 32px;
+    }
+    .settings-scroll::-webkit-scrollbar { width: 6px; }
+    .settings-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+    /* Shared UI Primitives */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 540;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+    }
+    .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+    .btn.primary { background: var(--action); color: var(--action-fg); font-weight: 600; }
+    .btn.primary:hover { background: var(--action-hover); }
+    .btn.secondary { background: var(--surface-subtle); border-color: var(--border-strong); color: var(--text); }
+    .btn.secondary:hover { background: var(--surface-hover); }
+    .btn.ghost { color: var(--text-dim); }
+    .btn.ghost:hover { background: var(--surface-hover); color: var(--text); }
+    .btn.danger-ghost { color: var(--danger); }
+    .btn.danger-ghost:hover { background: var(--danger-soft); }
+
+    .pixel-avatar {
+      display: block;
+      image-rendering: pixelated;
+      flex: none;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 21px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 560;
+      white-space: nowrap;
+    }
+    .pill-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .pill.done { background: var(--success-soft); color: var(--success); }
+    .pill.waiting { background: var(--warning-soft); color: var(--warning); }
+    .pill.neutral { background: var(--surface-hover); color: var(--text-dim); }
+    .pill.danger { background: var(--danger-soft); color: var(--danger); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent-text); }
+
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%;
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    input[type="text"], input[type="number"], select { height: 36px; }
+    textarea { resize: vertical; line-height: 1.55; }
+    input:hover, textarea:hover, select:hover { border-color: var(--border-strong); }
+    input:focus, textarea:focus, select:focus { border-color: var(--border-focus); }
+
+    /* Shared Compact Editor Header (fixes 4-layer bloat) */
+    .ed-top {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .ed-crumb-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .ed-crumb {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-dim);
+      background: transparent;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+    .ed-crumb:hover { color: var(--text); }
+    .ed-crumb .sep { opacity: 0.45; }
+    .ed-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .ed-title-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .ed-title-text h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 640;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+    .ed-title-meta {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-dim);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Clean underline tabs */
+    .ed-tabs {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .ed-tab {
+      position: relative;
+      padding: 0 2px 10px;
+      border: 0;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 520;
+      cursor: pointer;
+      transition: color 130ms ease;
+    }
+    .ed-tab:hover { color: var(--text); }
+    .ed-tab.active {
+      color: var(--text);
+      font-weight: 600;
+    }
+    .ed-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--text);
+    }
+    .ed-tab .tab-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--success);
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+
+    /* Segmented pill tabs (for Variant B) */
+    .ed-tabs.pills {
+      gap: 4px;
+      border-bottom: 0;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      width: fit-content;
+    }
+    .ed-tabs.pills .ed-tab {
+      padding: 5px 13px;
+      border-radius: 6px;
+      font-size: 12.5px;
+    }
+    .ed-tabs.pills .ed-tab.active {
+      background: var(--surface-active);
+    }
+    .ed-tabs.pills .ed-tab.active::after { display: none; }
+
+    /* ============================================================
+       AVATAR POPOVER / COLLAPSIBLE 5x3 GRID (Fixes 15-item clutter)
+       ============================================================ */
+    .avatar-trigger {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .avatar-trigger:hover {
+      border-color: var(--border-focus);
+      background: var(--surface-hover);
+    }
+    .avatar-edit-badge {
+      position: absolute;
+      right: -5px;
+      bottom: -5px;
+      width: 20px;
+      height: 20px;
+      border-radius: 99px;
+      background: var(--modal-bg);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+    }
+    .avatar-drawer {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transition: grid-template-rows 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms ease, margin 200ms ease;
+    }
+    .avatar-drawer.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      margin-top: 10px;
+    }
+    .avatar-drawer-inner {
+      min-height: 0;
+      overflow: hidden;
+    }
+    .avatar-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+      padding: 10px;
+      border-radius: 11px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .avatar-cell {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 11.5px;
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .avatar-cell:hover { background: var(--surface-hover); color: var(--text); }
+    .avatar-cell.selected {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      color: var(--text);
+      font-weight: 560;
+    }
+    .avatar-cell span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ============================================================
+       FORM & SECTION PRIMITIVES
+       ============================================================ */
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--text-secondary);
+    }
+    .field-hint {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--text-faint);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .input-with-btn {
+      display: flex;
+      align-items: center;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      height: 36px;
+      padding-right: 4px;
+      transition: border-color 140ms ease;
+    }
+    .input-with-btn:hover { border-color: var(--border-strong); }
+    .input-with-btn:focus-within { border-color: var(--border-focus); }
+    .input-with-btn input {
+      border: 0;
+      background: transparent;
+      height: 100%;
+      flex: 1;
+      min-width: 0;
+    }
+    .input-with-btn .btn { height: 26px; padding: 0 9px; font-size: 12px; }
+
+    /* Chip Toggle */
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 130ms ease;
+    }
+    .chip:hover { border-color: var(--border-strong); color: var(--text); }
+    .chip.checked {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      color: var(--accent-text);
+      font-weight: 560;
+    }
+    .chip-tag {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface-hover);
+      color: var(--text-dim);
+    }
+    .chip.checked .chip-tag {
+      background: color-mix(in srgb, var(--accent) 20%, transparent);
+      color: var(--accent-text);
+    }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-active);
+      cursor: pointer;
+      flex: none;
+      padding: 0;
+      transition: background 160ms ease, border-color 160ms ease;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 99px;
+      background: var(--text-secondary);
+      transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background 160ms ease;
+    }
+    .switch[aria-checked="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .switch[aria-checked="true"]::after {
+      transform: translateX(14px);
+      background: #ffffff;
+    }
+
+    /* ============================================================
+       VARIANT A — LINEAR / NOTION EDITORIAL BORDERLESS SECTIONS
+       ============================================================ */
+    .ed-section {
+      padding: 18px 0;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ed-section:first-of-type {
+      padding-top: 2px;
+      border-top: 0;
+    }
+    .ed-sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .ed-sec-head h3 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 620;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .ed-sec-head p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+    .count-tag {
+      font-size: 11px;
+      font-weight: 560;
+      padding: 0 6px;
+      height: 18px;
+      line-height: 18px;
+      border-radius: 99px;
+      background: var(--surface-hover);
+      color: var(--text-dim);
+    }
+
+    .identity-row-a {
+      display: flex;
+      align-items: flex-end;
+      gap: 14px;
+    }
+    .identity-row-a .field { flex: 1; }
+
+    /* Sticky Bottom Action Bar */
+    .sticky-footer {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 32px;
+      border-top: 1px solid var(--border);
+      background: color-mix(in srgb, var(--modal-bg) 94%, transparent);
+    }
+    .sticky-footer-left, .sticky-footer-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ============================================================
+       VARIANT B — STUDIO STRUCTURED CARDS + 2-COL CAPABILITIES
+       ============================================================ */
+    .studio-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .studio-card {
+      padding: 16px 18px;
+      border-radius: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .studio-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .studio-card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 620;
+      color: var(--text);
+    }
+    .studio-card-title svg { color: var(--text-dim); }
+    .studio-card-sub {
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+    .hero-identity-b {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .hero-identity-b-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hero-name-input {
+      font-size: 15px !important;
+      font-weight: 600;
+      height: 36px;
+    }
+    .hero-meta-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+    .kw-preview {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 2px;
+    }
+    .kw-tag {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--surface-hover);
+      color: var(--text-secondary);
+    }
+    .perm-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 99px;
+      background: var(--accent);
+      margin-right: 5px;
+    }
+
+    /* ============================================================
+       CONNECTOR PAGE — VARIANT A (UNIFIED ROW + LINEAR SETTINGS)
+       ============================================================ */
+    .gh-conn-box {
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      overflow: hidden;
+    }
+    .gh-conn-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 16px;
+      flex-wrap: wrap;
+    }
+    .gh-conn-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .gh-icon-box {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: var(--surface-hover);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      flex: none;
+    }
+    .gh-repo-name {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .gh-repo-sub {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 1px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .gh-conn-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .gh-edit-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .gh-edit-bar input { flex: 1; font-family: var(--font-mono); font-size: 12.5px; }
+
+    /* Inline PR / CI Snapshot Drawer */
+    .gh-snapshot {
+      border-top: 1px solid var(--border);
+      background: var(--input-bg);
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .snap-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .snap-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .snap-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+    .snap-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+      margin-right: 6px;
+    }
+
+    /* Toggle List Rows */
+    .toggle-list {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 12px 14px;
+      background: var(--surface-subtle);
+    }
+    .toggle-row + .toggle-row { border-top: 1px solid var(--border); }
+    .toggle-row-title { font-size: 13px; font-weight: 540; color: var(--text); }
+    .toggle-row-desc { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+    .watch-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    /* Approval Queue */
+    .write-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .write-item {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .write-item.pending {
+      border-left: 3px solid var(--warning);
+    }
+    .write-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .write-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .write-body {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .write-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .receipt {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-faint);
+    }
+    .empty-approval {
+      padding: 18px 14px;
+      border-radius: 10px;
+      border: 1px dashed var(--border-strong);
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+
+    /* Subform for Preparing PR Comment / Status */
+    .subform-box {
+      padding: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* ============================================================
+       CONNECTOR PAGE — VARIANT B (CONSOLE HERO + 2-COL RULES)
+       ============================================================ */
+    .gh-hero-b {
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      overflow: hidden;
+    }
+    .gh-hero-b-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 15px 18px;
+      flex-wrap: wrap;
+    }
+    .gh-metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      background: var(--input-bg);
+    }
+    .gh-metric {
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+      transition: background 120ms ease;
+    }
+    .gh-metric:hover { background: var(--surface-hover); }
+    .gh-metric + .gh-metric { border-left: 1px solid var(--border); }
+    .gh-metric-label { font-size: 11px; color: var(--text-dim); }
+    .gh-metric-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .rule-cards-b {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .rule-card-b {
+      padding: 13px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .rule-card-b.enabled {
+      border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+      background: color-mix(in srgb, var(--accent-soft) 45%, var(--input-bg));
+    }
+    .rule-card-b-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .rule-card-b-title { font-size: 13px; font-weight: 580; color: var(--text); }
+    .rule-card-b-desc { font-size: 11.5px; color: var(--text-dim); line-height: 1.45; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 820px) {
+      .settings-modal-body { grid-template-columns: 1fr; }
+      .settings-nav { display: none; }
+      .grid-2, .rule-cards-b, .gh-metrics-strip { grid-template-columns: 1fr; }
+      .avatar-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <!-- Prototype Switcher Toolbar -->
+  <header class="proto-toolbar">
+    <div class="proto-brand">
+      <span>CrewVela · Bots 设置页面 UI 对比原型</span>
+      <span class="proto-badge">可交互</span>
+    </div>
+    <div class="proto-controls">
+      <div class="seg-group" role="group" aria-label="页面选择">
+        <button class="seg-btn active" data-page="details">页面一：详情</button>
+        <button class="seg-btn" data-page="github">页面二：连接器</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="方案选择">
+        <button class="seg-btn active" data-variant="a">方案 A · 极简清爽</button>
+        <button class="seg-btn" data-variant="b">方案 B · 结构化控制台</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="连接器状态" id="boundDemoGroup" style="display:none">
+        <button class="seg-btn active" data-bound-btn="1">已绑定态</button>
+        <button class="seg-btn" data-bound-btn="0">未绑定态</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="主题切换">
+        <button class="seg-btn active" data-theme-btn="dark">深色</button>
+        <button class="seg-btn" data-theme-btn="light">浅色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- Dynamic Variant Explanation Strip -->
+    <section class="variant-banner" id="variantBanner">
+      <div class="variant-banner-title" id="bannerTitle"></div>
+      <div class="variant-banner-desc" id="bannerDesc"></div>
+    </section>
+
+    <!-- Realistic CrewVela Settings Modal -->
+    <div class="settings-modal" id="settingsModal">
+      <div class="settings-modal-head">
+        <span>设置</span>
+        <button class="modal-close" aria-label="关闭">✕</button>
+      </div>
+
+      <div class="settings-modal-body">
+        <!-- Left Sidebar (matches user screenshot) -->
+        <aside class="settings-nav" aria-label="设置导航">
+          <div class="nav-search">⌕ 搜索设置</div>
+          <div class="nav-item"><span class="nav-dot">🎙</span>语音</div>
+          <div class="nav-item"><span class="nav-dot">⎇</span>Git</div>
+          <div class="nav-item"><span class="nav-dot">⑂</span>Worktrees</div>
+          <div class="nav-item"><span class="nav-dot">🔔</span>通知</div>
+          <div class="nav-item"><span class="nav-dot">◐</span>外观</div>
+          <div class="nav-item"><span class="nav-dot">♡</span>陪伴</div>
+          <div class="nav-group-label">智能体</div>
+          <div class="nav-item"><span class="nav-dot">◎</span>Runtime</div>
+          <div class="nav-item active"><span class="nav-dot">▣</span>Bots</div>
+          <div class="nav-item"><span class="nav-dot">⚡</span>Agent诊断</div>
+          <div class="nav-item"><span class="nav-dot">▤</span>项目管理</div>
+          <div class="nav-item"><span class="nav-dot">◔</span>自动化</div>
+          <div class="nav-item"><span class="nav-dot">›_</span>快捷指令</div>
+          <div class="nav-group-label">集成</div>
+          <div class="nav-item"><span class="nav-dot">⊕</span>浏览器控制</div>
+          <div class="nav-item"><span class="nav-dot">⚯</span>MCP</div>
+          <div class="nav-item"><span class="nav-dot">✦</span>Skills</div>
+          <div class="nav-group-label">数据</div>
+          <div class="nav-item"><span class="nav-dot">❏</span>归档会话</div>
+          <div class="nav-item"><span class="nav-dot">⊘</span>隐私</div>
+        </aside>
+
+        <!-- Right Main Content Area -->
+        <section class="settings-content" id="contentRoot"></section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const AVATARS = [
+      ["bot", "默认"],
+      ["review", "审查"],
+      ["release", "发布"],
+      ["brief", "简报"],
+      ["diagnose", "排查"],
+      ["frost-braid", "霜辫领航员"],
+      ["porcelain-operator", "墨发接线员"],
+      ["copper-mechanic", "卷发机械师"],
+      ["storm-pilot", "风暴飞行员"],
+      ["ochre-strategist", "赭色策士"],
+      ["jade-swordswoman", "青霄剑修"],
+      ["cinnabar-alchemist", "丹霞药师"],
+      ["ink-talismanist", "墨羽符师"],
+      ["bamboo-wanderer", "青竹散修"],
+      ["stargazing-daoist", "观星道长"],
+    ];
+
+    const avatarSrc = key => `../../../src/assets/bots/pixel/${key}.png`;
+    const avatarLabel = key => (AVATARS.find(([k]) => k === key) || AVATARS[0])[1];
+
+    const state = {
+      page: "details",     // details | github
+      variant: "a",        // a | b
+      theme: "dark",       // dark | light
+
+      // Bot profile state
+      avatar: "review",
+      avatarOpen: false,
+      name: "代码审查",
+      instructions: "重点检查代码差异，按严重程度列出问题并附文件和行号。",
+      keywords: "审查、差异、review",
+      directory: "G:\\tmp",
+      agent: "codex",
+      permission: "workspace",
+      model: "",
+      reasoning: "",
+      skills: ["code-review", "release-check"],
+      mcps: ["github-mcp"],
+
+      // Connector state
+      bound: true,
+      repo: "token-hunter/CrewVela",
+      editingRepo: false,
+      snapshotOpen: false,
+      snapshotTab: "pr",
+      watchPr: true,
+      watchCi: true,
+      watchSavedMsg: "下次检查 今天 15:00",
+      writeFormKind: null, // null | comment | status
+      writes: [
+        {
+          id: "w1",
+          kind: "comment",
+          pull: 42,
+          body: "已核对 PR #42 的 6 处改动，建议补充边界空值测试后合并。",
+          phase: "pending",
+          receipt: "",
+        },
+        {
+          id: "w2",
+          kind: "status",
+          sha: "8f3c2a19d4be",
+          state: "success",
+          body: "自动代码审查通过（0 高危 / 1 建议）",
+          phase: "sent",
+          receipt: "gh-status-992104 · 14:12",
+        },
+      ],
+    };
+
+    const BUILTIN_SKILLS = [
+      { id: "code-review", name: "代码审查规范", builtin: true },
+      { id: "release-check", name: "发布前检查", builtin: true },
+      { id: "pr-summary", name: "PR 变更摘要", builtin: false },
+      { id: "test-audit", name: "测试覆盖分析", builtin: false },
+    ];
+    const MCP_SERVICES = [
+      { id: "github-mcp", name: "GitHub API" },
+      { id: "sentry-mcp", name: "Sentry 日志" },
+      { id: "linear-mcp", name: "Linear 任务" },
+    ];
+
+    const BANNERS = {
+      "details:a": [
+        "详情页 · 方案 A：Linear 极简分区列表风",
+        "去重厚框套娃 + 收纳 15 个散落头像（点击头像展开 5×3 整齐网格）+ 删掉冗余下拉框 + 底部吸底操作栏",
+      ],
+      "details:b": [
+        "详情页 · 方案 B：Studio 身份名片 + 结构化卡片风",
+        "顶部紧凑角色名片 + 关键词标签预览 + 权限状态色点 + Skills / MCP 宽屏双栏并排",
+      ],
+      "github:a": [
+        "连接器页 · 方案 A：一体化连接栏 + 清爽开关列表",
+        "合并重复的「输入框大卡 + 已绑定绿卡」为单行状态条，去掉丑陋的 fieldset 断线，事件改为 Toggle 开关行",
+      ],
+      "github:b": [
+        "连接器页 · 方案 B：GitHub 集成控制台 + 双栏规则卡",
+        "顶部集成横幅自带 PR/CI/巡检实时指标栏 + 事件触发改为双栏规则卡片 + 写入审批带待办计数与状态流",
+      ],
+    };
+
+    function renderAvatarGrid() {
+      return `
+        <div class="avatar-drawer ${state.avatarOpen ? "open" : ""}" id="avatarDrawer">
+          <div class="avatar-drawer-inner">
+            <div class="avatar-grid" role="group" aria-label="快捷选择头像">
+              ${AVATARS.map(([key, label]) => `
+                <button type="button" class="avatar-cell ${state.avatar === key ? "selected" : ""}" data-pick-avatar="${key}">
+                  <img class="pixel-avatar" src="${avatarSrc(key)}" width="24" height="24" alt="" />
+                  <span>${label}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderEditorHeader(isVariantB) {
+      const permText = state.permission === "readonly" ? "只读" : state.permission === "full" ? "完全权限" : "工作区可写";
+      return `
+        <header class="ed-top">
+          <div class="ed-crumb-row">
+            <button type="button" class="ed-crumb">
+              <span>← Bots</span>
+              <span class="sep">/</span>
+              <span>Bot 与群管理</span>
+            </button>
+            <button type="button" class="btn secondary sm">打开会话 ↗</button>
+          </div>
+          <div class="ed-title-row">
+            <div class="ed-title-left">
+              <img class="pixel-avatar" src="${avatarSrc(state.avatar)}" width="34" height="34" alt="" />
+              <div class="ed-title-text">
+                <h2>${escapeHtml(state.name || "未命名 Bot")}</h2>
+                <div class="ed-title-meta">
+                  <span>Bot</span><span>·</span>
+                  <span>${state.agent === "codex" ? "Codex" : "Claude Code"}</span><span>·</span>
+                  <span>${permText}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <nav class="ed-tabs ${isVariantB ? "pills" : ""}" aria-label="管理分类">
+            <button type="button" class="ed-tab ${state.page === "details" ? "active" : ""}" data-switch-page="details">详情</button>
+            <button type="button" class="ed-tab" disabled style="opacity:.6;cursor:default">记忆</button>
+            <button type="button" class="ed-tab" disabled style="opacity:.6;cursor:default">定时任务</button>
+            <button type="button" class="ed-tab ${state.page === "github" ? "active" : ""}" data-switch-page="github">
+              连接器${state.bound ? '<i class="tab-dot" aria-hidden="true"></i>' : ""}
+            </button>
+          </nav>
+        </header>
+      `;
+    }
+
+    function renderDetailsA() {
+      return `
+        <div class="settings-scroll">
+          ${renderEditorHeader(false)}
+
+          <!-- Section 1: 基本身份 -->
+          <section class="ed-section">
+            <div class="ed-sec-head">
+              <h3>基本身份</h3>
+              <p>点击头像可从 15 款像素形象中切换</p>
+            </div>
+
+            <div>
+              <div class="identity-row-a">
+                <button type="button" class="avatar-trigger" id="toggleAvatarBtn" title="更换头像">
+                  <img class="pixel-avatar" src="${avatarSrc(state.avatar)}" width="40" height="40" alt="" />
+                  <span class="avatar-edit-badge">✎</span>
+                </button>
+                <label class="field">
+                  <span class="field-label">
+                    <span>名称</span>
+                    <span class="field-hint">当前形象：${avatarLabel(state.avatar)}</span>
+                  </span>
+                  <input type="text" id="botNameInput" value="${escapeAttr(state.name)}" />
+                </label>
+                <button type="button" class="btn secondary" id="toggleAvatarTextBtn" style="height:36px">
+                  ${state.avatarOpen ? "收起头像" : "更换头像"}
+                </button>
+              </div>
+              ${renderAvatarGrid()}
+            </div>
+
+            <label class="field">
+              <span class="field-label">
+                <span>职责</span>
+                <span class="field-hint">作为系统提示词约束该 Bot 的工作方式</span>
+              </span>
+              <textarea rows="3" id="botInstInput">${escapeHtml(state.instructions)}</textarea>
+            </label>
+
+            <div class="grid-2">
+              <label class="field">
+                <span class="field-label"><span>自动分派关键词</span></span>
+                <input type="text" id="botKwInput" value="${escapeAttr(state.keywords)}" placeholder="例如：审查、PR、差异" />
+              </label>
+              <div class="field">
+                <span class="field-label"><span>工作目录</span></span>
+                <div class="input-with-btn">
+                  <input type="text" id="botDirInput" value="${escapeAttr(state.directory)}" placeholder="选择项目目录" />
+                  <button type="button" class="btn ghost">浏览</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 2: 运行引擎 -->
+          <section class="ed-section">
+            <div class="ed-sec-head">
+              <h3>运行引擎</h3>
+              <p>留空项将自动跟随 Agent 全局默认配置</p>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span class="field-label"><span>运行 Agent</span></span>
+                <select id="botAgentSelect">
+                  <option value="codex" ${state.agent === "codex" ? "selected" : ""}>Codex</option>
+                  <option value="claude_code" ${state.agent === "claude_code" ? "selected" : ""}>Claude Code</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label"><span>权限</span></span>
+                <select id="botPermSelect">
+                  <option value="" ${state.permission === "" ? "selected" : ""}>跟随 Agent</option>
+                  <option value="readonly" ${state.permission === "readonly" ? "selected" : ""}>只读</option>
+                  <option value="workspace" ${state.permission === "workspace" ? "selected" : ""}>工作区可写</option>
+                  <option value="full" ${state.permission === "full" ? "selected" : ""}>完全访问</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label"><span>模型</span></span>
+                <input type="text" value="${escapeAttr(state.model)}" placeholder="跟随 Agent" />
+              </label>
+              <label class="field">
+                <span class="field-label"><span>推理等级</span></span>
+                <input type="text" value="${escapeAttr(state.reasoning)}" placeholder="跟随 Agent" />
+              </label>
+            </div>
+          </section>
+
+          <!-- Section 3: 扩展能力 -->
+          <section class="ed-section">
+            <div class="ed-sec-head">
+              <h3>可调用的 Skills <span class="count-tag">${state.skills.length}</span></h3>
+              <p>勾选允许该 Bot 主动调用的技能</p>
+            </div>
+            <div class="chip-wrap">
+              ${BUILTIN_SKILLS.map(s => {
+                const on = state.skills.includes(s.id);
+                return `
+                  <button type="button" class="chip ${on ? "checked" : ""}" data-toggle-skill="${s.id}">
+                    <span>${on ? "✓" : "+"}</span>
+                    <span>${s.name}</span>
+                    ${s.builtin ? '<span class="chip-tag">内置</span>' : ""}
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </section>
+
+          <section class="ed-section">
+            <div class="ed-sec-head">
+              <h3>CrewVela 管理的 MCP <span class="count-tag">${state.mcps.length}</span></h3>
+              <p>可在「设置 → MCP」为此 Agent 添加更多服务</p>
+            </div>
+            <div class="chip-wrap">
+              ${MCP_SERVICES.map(m => {
+                const on = state.mcps.includes(m.id);
+                return `
+                  <button type="button" class="chip ${on ? "checked" : ""}" data-toggle-mcp="${m.id}">
+                    <span>${on ? "✓" : "+"}</span>
+                    <span>${m.name}</span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </section>
+        </div>
+
+        <footer class="sticky-footer">
+          <div class="sticky-footer-left">
+            <button type="button" class="btn ghost sm">⧉ 复制</button>
+            <button type="button" class="btn ghost sm">↓ 导出模板</button>
+          </div>
+          <div class="sticky-footer-right">
+            <button type="button" class="btn primary">保存 Bot</button>
+          </div>
+        </footer>
+      `;
+    }
+
+    function renderDetailsB() {
+      const kwList = state.keywords.split(/[,，、]+/).map(s => s.trim()).filter(Boolean);
+      return `
+        <div class="settings-scroll">
+          ${renderEditorHeader(true)}
+
+          <div class="studio-stack">
+            <!-- Card 1: 角色名片 Hero -->
+            <div class="studio-card">
+              <div class="hero-identity-b">
+                <button type="button" class="avatar-trigger" id="toggleAvatarBtn" title="更换头像">
+                  <img class="pixel-avatar" src="${avatarSrc(state.avatar)}" width="42" height="42" alt="" />
+                  <span class="avatar-edit-badge">✎</span>
+                </button>
+                <div class="hero-identity-b-main">
+                  <input type="text" class="hero-name-input" id="botNameInput" value="${escapeAttr(state.name)}" placeholder="Bot 名称" />
+                  <div class="hero-meta-strip">
+                    <span>形象：${avatarLabel(state.avatar)}</span>
+                    <span>·</span>
+                    <span>目录：${escapeHtml(state.directory || "未设置")}</span>
+                  </div>
+                </div>
+                <button type="button" class="btn secondary sm" id="toggleAvatarTextBtn">
+                  ${state.avatarOpen ? "收起形象" : "更换形象"}
+                </button>
+              </div>
+              ${renderAvatarGrid()}
+            </div>
+
+            <!-- Card 2: 职责与工作范围 -->
+            <div class="studio-card">
+              <div class="studio-card-head">
+                <div class="studio-card-title">职责与作用域</div>
+                <span class="studio-card-sub">决定群聊自动分派与工作目录</span>
+              </div>
+              <label class="field">
+                <span class="field-label"><span>系统职责</span></span>
+                <textarea rows="3" id="botInstInput">${escapeHtml(state.instructions)}</textarea>
+              </label>
+              <div class="grid-2">
+                <div class="field">
+                  <span class="field-label"><span>工作目录</span></span>
+                  <div class="input-with-btn">
+                    <input type="text" id="botDirInput" value="${escapeAttr(state.directory)}" />
+                    <button type="button" class="btn ghost">浏览</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="field-label"><span>自动分派关键词</span></span>
+                  <input type="text" id="botKwInput" value="${escapeAttr(state.keywords)}" placeholder="用顿号或逗号分隔" />
+                  ${kwList.length ? `<div class="kw-preview">${kwList.map(k => `<span class="kw-tag"># ${escapeHtml(k)}</span>`).join("")}</div>` : ""}
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: 模型与执行权限 -->
+            <div class="studio-card">
+              <div class="studio-card-head">
+                <div class="studio-card-title">模型与权限</div>
+                <span class="studio-card-sub"><i class="perm-dot"></i>当前权限：${state.permission === "readonly" ? "只读" : state.permission === "full" ? "完全访问" : "工作区可写"}</span>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span class="field-label"><span>运行 Agent</span></span>
+                  <select id="botAgentSelect">
+                    <option value="codex" ${state.agent === "codex" ? "selected" : ""}>Codex</option>
+                    <option value="claude_code" ${state.agent === "claude_code" ? "selected" : ""}>Claude Code</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label"><span>权限</span></span>
+                  <select id="botPermSelect">
+                    <option value="" ${state.permission === "" ? "selected" : ""}>跟随 Agent</option>
+                    <option value="readonly" ${state.permission === "readonly" ? "selected" : ""}>只读</option>
+                    <option value="workspace" ${state.permission === "workspace" ? "selected" : ""}>工作区可写</option>
+                    <option value="full" ${state.permission === "full" ? "selected" : ""}>完全访问</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label"><span>模型</span></span>
+                  <input type="text" value="${escapeAttr(state.model)}" placeholder="跟随 Agent 默认模型" />
+                </label>
+                <label class="field">
+                  <span class="field-label"><span>推理等级</span></span>
+                  <input type="text" value="${escapeAttr(state.reasoning)}" placeholder="跟随 Agent 默认等级" />
+                </label>
+              </div>
+            </div>
+
+            <!-- Card 4: Skills & MCP 双栏并排 -->
+            <div class="grid-2">
+              <div class="studio-card">
+                <div class="studio-card-head">
+                  <div class="studio-card-title">可调用 Skills</div>
+                  <span class="count-tag">${state.skills.length} 已选</span>
+                </div>
+                <div class="chip-wrap">
+                  ${BUILTIN_SKILLS.map(s => {
+                    const on = state.skills.includes(s.id);
+                    return `
+                      <button type="button" class="chip ${on ? "checked" : ""}" data-toggle-skill="${s.id}">
+                        <span>${on ? "✓" : "+"}</span>
+                        <span>${s.name}</span>
+                        ${s.builtin ? '<span class="chip-tag">内置</span>' : ""}
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+
+              <div class="studio-card">
+                <div class="studio-card-head">
+                  <div class="studio-card-title">MCP 服务</div>
+                  <span class="count-tag">${state.mcps.length} 已选</span>
+                </div>
+                <div class="chip-wrap">
+                  ${MCP_SERVICES.map(m => {
+                    const on = state.mcps.includes(m.id);
+                    return `
+                      <button type="button" class="chip ${on ? "checked" : ""}" data-toggle-mcp="${m.id}">
+                        <span>${on ? "✓" : "+"}</span>
+                        <span>${m.name}</span>
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="sticky-footer">
+          <div class="sticky-footer-left">
+            <button type="button" class="btn ghost sm">⧉ 复制</button>
+            <button type="button" class="btn ghost sm">↓ 导出模板</button>
+          </div>
+          <div class="sticky-footer-right">
+            <button type="button" class="btn primary">保存 Bot</button>
+          </div>
+        </footer>
+      `;
+    }
+
+    function renderSnapshotPanel() {
+      if (!state.snapshotOpen) return "";
+      return `
+        <div class="gh-snapshot">
+          <div class="snap-tabs">
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${state.snapshotTab === "pr" ? "active" : ""}" data-snap-tab="pr">开放 PR (2)</button>
+              <button type="button" class="seg-btn ${state.snapshotTab === "ci" ? "active" : ""}" data-snap-tab="ci">近期 CI (3)</button>
+            </div>
+            <button type="button" class="btn ghost sm" id="closeSnapBtn">收起</button>
+          </div>
+          ${state.snapshotTab === "pr" ? `
+            <div class="snap-list">
+              <div class="snap-row">
+                <div><span class="snap-num">#42</span>feat(bots): 统一消息行内编辑与输入栏体验</div>
+                <span class="pill accent">Open</span>
+              </div>
+              <div class="snap-row">
+                <div><span class="snap-num">#39</span>fix(workspace): 优化空工作区目录卡片交互高度</div>
+                <span class="pill accent">Open</span>
+              </div>
+            </div>
+          ` : `
+            <div class="snap-list">
+              <div class="snap-row">
+                <span>Desktop Build & Typecheck</span>
+                <span class="pill done">success</span>
+              </div>
+              <div class="snap-row">
+                <span>UI Playwright Suite</span>
+                <span class="pill done">success</span>
+              </div>
+              <div class="snap-row">
+                <span>Rust Clippy Check</span>
+                <span class="pill danger">failure</span>
+              </div>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderWriteSubform() {
+      if (!state.writeFormKind) return "";
+      if (state.writeFormKind === "comment") {
+        return `
+          <div class="subform-box">
+            <div class="grid-2">
+              <label class="field">
+                <span class="field-label"><span>PR 编号</span></span>
+                <input type="number" placeholder="例如：42" value="42" />
+              </label>
+              <div class="field" style="justify-content:flex-end">
+                <span class="field-hint">提交后进入下方待审批队列，确认后才会写入 GitHub。</span>
+              </div>
+            </div>
+            <label class="field">
+              <span class="field-label"><span>评论正文</span></span>
+              <textarea rows="3" placeholder="输入拟发布的 PR 评论内容…"></textarea>
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn ghost sm" id="cancelWriteForm">取消</button>
+              <button type="button" class="btn primary sm" id="submitWriteDemo">提交审批</button>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="subform-box">
+          <label class="field">
+            <span class="field-label"><span>提交 SHA（40 位）</span></span>
+            <input type="text" placeholder="输入完整 commit SHA" style="font-family:var(--font-mono)" />
+          </label>
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label"><span>状态</span></span>
+              <select>
+                <option value="pending">等待</option>
+                <option value="success" selected>成功</option>
+                <option value="failure">失败</option>
+                <option value="error">错误</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label"><span>状态说明</span></span>
+              <input type="text" placeholder="简短说明检查结果" />
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn ghost sm" id="cancelWriteForm">取消</button>
+            <button type="button" class="btn primary sm" id="submitWriteDemo">提交审批</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWriteList() {
+      if (!state.writes.length) {
+        return `<div class="empty-approval">当前没有待审批或历史写入记录，点击上方按钮可起草 PR 评论或提交状态。</div>`;
+      }
+      return `
+        <div class="write-list">
+          ${state.writes.map(w => `
+            <article class="write-item ${w.phase === "pending" ? "pending" : ""}">
+              <div class="write-head">
+                <div class="write-title">
+                  <span>${escapeHtml(state.repo)}</span>
+                  <span style="opacity:.45">·</span>
+                  <span>${w.kind === "comment" ? `PR #${w.pull} 评论` : `提交 ${w.sha} · ${w.state}`}</span>
+                </div>
+                <span class="pill ${w.phase === "pending" ? "waiting" : "done"}">
+                  <i class="pill-dot"></i>${w.phase === "pending" ? "待审批" : "已发送"}
+                </span>
+              </div>
+              <p class="write-body">${escapeHtml(w.body)}</p>
+              <div class="write-foot">
+                ${w.phase === "pending" ? `
+                  <span class="receipt">需人工确认后执行 gh CLI 写入</span>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn ghost sm" data-decide-deny="${w.id}">拒绝写入</button>
+                    <button type="button" class="btn primary sm" data-decide-approve="${w.id}">批准并发送</button>
+                  </div>
+                ` : `<span class="receipt">回执：${escapeHtml(w.receipt)}</span>`}
+              </div>
+            </article>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderGithubA() {
+      return `
+        <div class="settings-scroll">
+          ${renderEditorHeader(false)}
+
+          <!-- 1. GitHub 仓库（二合一连接栏） -->
+          <section class="ed-section">
+            <div class="ed-sec-head">
+              <h3>GitHub 仓库</h3>
+              <p>使用本机 GitHub CLI 登录态读取 PR 与 CI</p>
+            </div>
+
+            ${state.bound ? `
+              <div class="gh-conn-box">
+                <div class="gh-conn-main">
+                  <div class="gh-conn-left">
+                    <div class="gh-icon-box" aria-hidden="true">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+                    </div>
+                    <div>
+                      <div class="gh-repo-name">${escapeHtml(state.repo)}</div>
+                      <div class="gh-repo-sub">
+                        <span class="pill done"><i class="pill-dot"></i>已绑定</span>
+                        <span>支持定时巡检与事件触发</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="gh-conn-actions">
+                    <button type="button" class="btn secondary sm" id="readPrCiBtn">${state.snapshotOpen ? "收起 PR 和 CI" : "读取 PR 和 CI"}</button>
+                    <button type="button" class="btn ghost sm" id="editRepoBtn">${state.editingRepo ? "取消更换" : "更换仓库"}</button>
+                    <button type="button" class="btn danger-ghost sm" id="unbindRepoBtn">解除绑定</button>
+                  </div>
+                </div>
+                ${state.editingRepo ? `
+                  <div class="gh-edit-bar">
+                    <input type="text" id="repoInput" value="${escapeAttr(state.repo)}" placeholder="owner/repo" />
+                    <button type="button" class="btn primary sm" id="bindRepoBtn">验证并绑定</button>
+                  </div>
+                ` : ""}
+                ${renderSnapshotPanel()}
+              </div>
+            ` : `
+              <div class="gh-conn-box">
+                <div class="gh-edit-bar" style="border-top:0;background:transparent">
+                  <input type="text" id="repoInput" value="${escapeAttr(state.repo)}" placeholder="输入仓库，例如 owner/repo" />
+                  <button type="button" class="btn primary" id="bindRepoBtn">验证并绑定</button>
+                </div>
+              </div>
+            `}
+          </section>
+
+          ${state.bound ? `
+            <!-- 2. 事件触发 -->
+            <section class="ed-section">
+              <div class="ed-sec-head">
+                <h3>事件触发 <span class="pill neutral">只读权限运行</span></h3>
+                <p>应用运行期间定时检查事件</p>
+              </div>
+              <div class="toggle-list">
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-row-title">PR 新增或提交更新</div>
+                    <div class="toggle-row-desc">检测到新的 Pull Request 或分支有新推送时，自动触发审查</div>
+                  </div>
+                  <button type="button" class="switch" role="switch" aria-checked="${state.watchPr}" id="swPr"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-row-title">CI 执行失败</div>
+                    <div class="toggle-row-desc">GitHub Actions 工作流失败时，自动拉取日志并给出排查建议</div>
+                  </div>
+                  <button type="button" class="switch" role="switch" aria-checked="${state.watchCi}" id="swCi"></button>
+                </div>
+              </div>
+              <div class="watch-foot">
+                <span>巡检状态：${escapeHtml(state.watchSavedMsg)}</span>
+                <button type="button" class="btn secondary sm" id="saveWatchBtn">保存事件设置</button>
+              </div>
+            </section>
+
+            <!-- 3. 写入审批 -->
+            <section class="ed-section">
+              <div class="ed-sec-head">
+                <h3>写入审批 <span class="count-tag">${state.writes.filter(w => w.phase === "pending").length} 待审批</span></h3>
+                <div style="display:flex;gap:6px">
+                  <button type="button" class="btn secondary sm" id="prepCommentBtn">+ 准备 PR 评论</button>
+                  <button type="button" class="btn secondary sm" id="prepStatusBtn">+ 准备提交状态</button>
+                </div>
+              </div>
+              ${renderWriteSubform()}
+              ${renderWriteList()}
+            </section>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    function renderGithubB() {
+      const pendingCount = state.writes.filter(w => w.phase === "pending").length;
+      return `
+        <div class="settings-scroll">
+          ${renderEditorHeader(true)}
+
+          <div class="studio-stack">
+            <!-- 1. 集成状态横幅 + 实时指标栏 -->
+            ${state.bound ? `
+              <div class="gh-hero-b">
+                <div class="gh-hero-b-top">
+                  <div class="gh-conn-left">
+                    <div class="gh-icon-box" aria-hidden="true">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+                    </div>
+                    <div>
+                      <div style="display:flex;align-items:center;gap:8px">
+                        <span class="gh-repo-name">${escapeHtml(state.repo)}</span>
+                        <span class="pill done"><i class="pill-dot"></i>已绑定</span>
+                      </div>
+                      <div class="gh-repo-sub">通过本机 gh CLI 登录态访问仓库</div>
+                    </div>
+                  </div>
+                  <div class="gh-conn-actions">
+                    <button type="button" class="btn secondary sm" id="readPrCiBtn">读取 PR 和 CI</button>
+                    <button type="button" class="btn ghost sm" id="editRepoBtn">更换</button>
+                    <button type="button" class="btn danger-ghost sm" id="unbindRepoBtn">解绑</button>
+                  </div>
+                </div>
+                ${state.editingRepo ? `
+                  <div class="gh-edit-bar">
+                    <input type="text" id="repoInput" value="${escapeAttr(state.repo)}" placeholder="owner/repo" />
+                    <button type="button" class="btn primary sm" id="bindRepoBtn">验证并绑定</button>
+                  </div>
+                ` : ""}
+                <div class="gh-metrics-strip">
+                  <button type="button" class="gh-metric" data-open-snap="pr">
+                    <span class="gh-metric-label">开放 PR（点击查看）</span>
+                    <span class="gh-metric-val">2 个活跃</span>
+                  </button>
+                  <button type="button" class="gh-metric" data-open-snap="ci">
+                    <span class="gh-metric-label">近期 CI 运行</span>
+                    <span class="gh-metric-val">2 通过 · <span style="color:var(--danger)">1 失败</span></span>
+                  </button>
+                  <div class="gh-metric" style="cursor:default">
+                    <span class="gh-metric-label">自动巡检计划</span>
+                    <span class="gh-metric-val">${escapeHtml(state.watchSavedMsg)}</span>
+                  </div>
+                </div>
+                ${renderSnapshotPanel()}
+              </div>
+            ` : `
+              <div class="studio-card">
+                <div class="studio-card-head">
+                  <div class="studio-card-title">绑定 GitHub 仓库</div>
+                  <span class="studio-card-sub">依赖本机 GitHub CLI 登录态</span>
+                </div>
+                <div style="display:flex;gap:8px">
+                  <input type="text" id="repoInput" value="${escapeAttr(state.repo)}" placeholder="owner/repo" style="font-family:var(--font-mono)" />
+                  <button type="button" class="btn primary" id="bindRepoBtn">验证并绑定</button>
+                </div>
+              </div>
+            `}
+
+            ${state.bound ? `
+              <!-- 2. 事件触发（双栏规则卡片） -->
+              <div class="studio-card">
+                <div class="studio-card-head">
+                  <div class="studio-card-title">事件自动触发</div>
+                  <span class="pill neutral">仅以只读权限运行</span>
+                </div>
+                <div class="rule-cards-b">
+                  <div class="rule-card-b ${state.watchPr ? "enabled" : ""}" id="ruleCardPr">
+                    <div class="rule-card-b-top">
+                      <span class="rule-card-b-title">PR 新增或提交更新</span>
+                      <button type="button" class="switch" role="switch" aria-checked="${state.watchPr}" id="swPr"></button>
+                    </div>
+                    <div class="rule-card-b-desc">新开 PR 或分支追加提交时自动拉取 diff 并生成审查意见</div>
+                  </div>
+                  <div class="rule-card-b ${state.watchCi ? "enabled" : ""}" id="ruleCardCi">
+                    <div class="rule-card-b-top">
+                      <span class="rule-card-b-title">CI 执行失败</span>
+                      <button type="button" class="switch" role="switch" aria-checked="${state.watchCi}" id="swCi"></button>
+                    </div>
+                    <div class="rule-card-b-desc">Workflow 失败时自动读取报错摘要并推送至会话</div>
+                  </div>
+                </div>
+                <div class="watch-foot">
+                  <span>仅在 CrewVela 应用运行期间检查，可在定时任务中组合使用</span>
+                  <button type="button" class="btn secondary sm" id="saveWatchBtn">保存事件设置</button>
+                </div>
+              </div>
+
+              <!-- 3. 写入审批中心 -->
+              <div class="studio-card">
+                <div class="studio-card-head">
+                  <div class="studio-card-title">
+                    <span>写入审批门禁</span>
+                    ${pendingCount ? `<span class="pill waiting">${pendingCount} 待审批</span>` : `<span class="pill neutral">队列清空</span>`}
+                  </div>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn secondary sm" id="prepCommentBtn">准备 PR 评论</button>
+                    <button type="button" class="btn secondary sm" id="prepStatusBtn">准备提交状态</button>
+                  </div>
+                </div>
+                ${renderWriteSubform()}
+                ${renderWriteList()}
+              </div>
+            ` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    function escapeAttr(s) {
+      return escapeHtml(s).replace(/"/g, "&quot;");
+    }
+
+    function render() {
+      document.documentElement.setAttribute("data-theme", state.theme);
+      document.querySelectorAll("[data-page]").forEach(el => el.classList.toggle("active", el.dataset.page === state.page));
+      document.querySelectorAll("[data-variant]").forEach(el => el.classList.toggle("active", el.dataset.variant === state.variant));
+      document.querySelectorAll("[data-theme-btn]").forEach(el => el.classList.toggle("active", el.dataset.themeBtn === state.theme));
+      const boundGroup = document.getElementById("boundDemoGroup");
+      if (boundGroup) boundGroup.style.display = state.page === "github" ? "inline-flex" : "none";
+      document.querySelectorAll("[data-bound-btn]").forEach(el => el.classList.toggle("active", (el.dataset.boundBtn === "1") === state.bound));
+
+      const [title, desc] = BANNERS[`${state.page}:${state.variant}`];
+      document.getElementById("bannerTitle").textContent = title;
+      document.getElementById("bannerDesc").textContent = desc;
+
+      const root = document.getElementById("contentRoot");
+      if (state.page === "details") {
+        root.innerHTML = state.variant === "a" ? renderDetailsA() : renderDetailsB();
+      } else {
+        root.innerHTML = state.variant === "a" ? renderGithubA() : renderGithubB();
+      }
+      bindEvents();
+    }
+
+    function bindEvents() {
+      const root = document.getElementById("contentRoot");
+
+      root.querySelectorAll("[data-switch-page]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.page = btn.dataset.switchPage;
+          render();
+        });
+      });
+
+      const toggleAv = () => { state.avatarOpen = !state.avatarOpen; render(); };
+      root.querySelector("#toggleAvatarBtn")?.addEventListener("click", toggleAv);
+      root.querySelector("#toggleAvatarTextBtn")?.addEventListener("click", toggleAv);
+
+      root.querySelectorAll("[data-pick-avatar]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.avatar = btn.dataset.pickAvatar;
+          state.avatarOpen = false;
+          render();
+        });
+      });
+
+      root.querySelector("#botNameInput")?.addEventListener("input", e => { state.name = e.target.value; });
+      root.querySelector("#botInstInput")?.addEventListener("input", e => { state.instructions = e.target.value; });
+      root.querySelector("#botKwInput")?.addEventListener("input", e => { state.keywords = e.target.value; });
+      root.querySelector("#botDirInput")?.addEventListener("input", e => { state.directory = e.target.value; });
+      root.querySelector("#botAgentSelect")?.addEventListener("change", e => { state.agent = e.target.value; render(); });
+      root.querySelector("#botPermSelect")?.addEventListener("change", e => { state.permission = e.target.value; render(); });
+
+      root.querySelectorAll("[data-toggle-skill]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.toggleSkill;
+          state.skills = state.skills.includes(id) ? state.skills.filter(x => x !== id) : [...state.skills, id];
+          render();
+        });
+      });
+      root.querySelectorAll("[data-toggle-mcp]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.toggleMcp;
+          state.mcps = state.mcps.includes(id) ? state.mcps.filter(x => x !== id) : [...state.mcps, id];
+          render();
+        });
+      });
+
+      root.querySelector("#toggleBoundDemo")?.addEventListener("click", () => {
+        state.bound = !state.bound;
+        state.editingRepo = false;
+        state.snapshotOpen = false;
+        render();
+      });
+      root.querySelector("#editRepoBtn")?.addEventListener("click", () => {
+        state.editingRepo = !state.editingRepo;
+        render();
+      });
+      root.querySelector("#bindRepoBtn")?.addEventListener("click", () => {
+        const input = root.querySelector("#repoInput");
+        if (input && input.value.trim()) state.repo = input.value.trim();
+        state.bound = true;
+        state.editingRepo = false;
+        render();
+      });
+      root.querySelector("#unbindRepoBtn")?.addEventListener("click", () => {
+        state.bound = false;
+        state.editingRepo = false;
+        state.snapshotOpen = false;
+        render();
+      });
+      root.querySelector("#readPrCiBtn")?.addEventListener("click", () => {
+        state.snapshotOpen = !state.snapshotOpen;
+        render();
+      });
+      root.querySelector("#closeSnapBtn")?.addEventListener("click", () => {
+        state.snapshotOpen = false;
+        render();
+      });
+      root.querySelectorAll("[data-snap-tab]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.snapshotTab = btn.dataset.snapTab;
+          render();
+        });
+      });
+      root.querySelectorAll("[data-open-snap]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.snapshotTab = btn.dataset.openSnap;
+          state.snapshotOpen = true;
+          render();
+        });
+      });
+
+      const togglePr = () => { state.watchPr = !state.watchPr; render(); };
+      const toggleCi = () => { state.watchCi = !state.watchCi; render(); };
+      root.querySelector("#swPr")?.addEventListener("click", e => { e.stopPropagation(); togglePr(); });
+      root.querySelector("#swCi")?.addEventListener("click", e => { e.stopPropagation(); toggleCi(); });
+      root.querySelector("#ruleCardPr")?.addEventListener("click", togglePr);
+      root.querySelector("#ruleCardCi")?.addEventListener("click", toggleCi);
+      root.querySelector("#saveWatchBtn")?.addEventListener("click", () => {
+        state.watchSavedMsg = "已保存 · 下次检查 今天 15:00";
+        render();
+      });
+
+      root.querySelector("#prepCommentBtn")?.addEventListener("click", () => {
+        state.writeFormKind = state.writeFormKind === "comment" ? null : "comment";
+        render();
+      });
+      root.querySelector("#prepStatusBtn")?.addEventListener("click", () => {
+        state.writeFormKind = state.writeFormKind === "status" ? null : "status";
+        render();
+      });
+      root.querySelector("#cancelWriteForm")?.addEventListener("click", () => {
+        state.writeFormKind = null;
+        render();
+      });
+      root.querySelector("#submitWriteDemo")?.addEventListener("click", () => {
+        state.writes.unshift({
+          id: `w${Date.now()}`,
+          kind: state.writeFormKind,
+          pull: 42,
+          sha: "a1b2c3d4e5f6",
+          state: "success",
+          body: state.writeFormKind === "comment" ? "新增拟发布的 PR #42 审查评论（等待人工批准）" : "CI 与代码规范检查通过",
+          phase: "pending",
+          receipt: "",
+        });
+        state.writeFormKind = null;
+        render();
+      });
+      root.querySelectorAll("[data-decide-approve]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const w = state.writes.find(x => x.id === btn.dataset.decideApprove);
+          if (w) { w.phase = "sent"; w.receipt = "gh-ok-48120 · 刚刚"; }
+          render();
+        });
+      });
+      root.querySelectorAll("[data-decide-deny]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.writes = state.writes.filter(x => x.id !== btn.dataset.decideDeny);
+          render();
+        });
+      });
+    }
+
+    document.querySelectorAll("[data-page]").forEach(btn => {
+      btn.addEventListener("click", () => { state.page = btn.dataset.page; render(); });
+    });
+    document.querySelectorAll("[data-variant]").forEach(btn => {
+      btn.addEventListener("click", () => { state.variant = btn.dataset.variant; render(); });
+    });
+    document.querySelectorAll("[data-theme-btn]").forEach(btn => {
+      btn.addEventListener("click", () => { state.theme = btn.dataset.themeBtn; render(); });
+    });
+    document.querySelectorAll("[data-bound-btn]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.bound = btn.dataset.boundBtn === "1";
+        state.editingRepo = false;
+        state.snapshotOpen = false;
+        render();
+      });
+    });
+
+    // Expose hook for deterministic Playwright screenshots
+    window.__setProtoState = patch => {
+      Object.assign(state, patch);
+      render();
+    };
+
+    render();
+  </script>
+</body>
+</html>

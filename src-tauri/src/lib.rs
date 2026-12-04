@@ -3469,6 +3469,13 @@ pub fn run() {
             bots::routines::get_bot_github,
             bots::routines::bind_bot_github,
             bots::routines::check_bot_github,
+            bots::connectors::list_bot_cli_connectors,
+            bots::connectors::save_bot_cli_connector,
+            bots::connectors::test_bot_cli_connector,
+            bots::connectors::boss::login_bot_boss_connector,
+            bots::connectors::boss::logout_bot_boss_connector,
+            bots::connectors::jobs::list_bot_cli_jobs,
+            bots::connectors::jobs::open_bot_cli_artifact,
             bots::routines::bots_tick,
             bots::inbox::list_bot_inbox,
             bots::inbox::list_bot_management,
@@ -3651,6 +3658,7 @@ pub fn run() {
         .run(|app, event| {
             // Native application-menu or system termination can skip WindowEvent::CloseRequested.
             if let tauri::RunEvent::Exit = event {
+                bots::connectors::boss::close_browsers();
                 if let Some(state) = app.try_state::<roundtable::RoundtableState>() {
                     if let Ok(manager) = state.manager() {
                         if manager.has_active() {

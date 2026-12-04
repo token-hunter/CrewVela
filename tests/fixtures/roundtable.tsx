@@ -40,6 +40,16 @@ const botReview = new Map<string, BotMemoryReview>();
 const botMemoryProposals = new Map<string, BotMemoryProposal[]>();
 const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
 const botRepositories = new Map<string, string>();
+const botCliSettings = new Map<string, { settings: unknown; hasKey: boolean }>();
+const cliConnectors = [
+  ["firecrawl", "Firecrawl", "firecrawl", true], ["context7", "Context7", "ctx7", true],
+  ["youdao", "有道云笔记", "youdaonote", true], ["feishu", "飞书", "lark-cli", false],
+  ["minimax", "MiniMax", "mmx", true], ["comfyui", "ComfyUI", "comfy", false],
+  ["agent_desktop", "agent-desktop", "agent-desktop", false],
+  ["agent_reach", "Agent Reach", "agent-reach", false],
+  ["scrapling", "Scrapling", "scrapling", false],
+  ["boss_zhipin", "BOSS 直聘", "boss", false],
+] as const;
 const githubWatches = new Map<string, GithubWatch>();
 const githubWrites: GithubWrite[] = [];
 const responseText: Record<RoundtableAgent, string> = {
@@ -364,6 +374,35 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return memory;
     }
     case "list_bot_routines": return botRoutines.get((payload.scope as { id: string }).id) ?? [];
+    case "list_bot_cli_connectors": {
+      const scope = payload.scope as { kind: string; id: string };
+      return cliConnectors.map(([kind, title, executable, needsKey]) => ({
+        kind, title, executable, needsKey, available: kind !== "agent_reach", settings: null, hasKey: false,
+        ...(kind === "agent_reach" ? { availabilityMessage: "检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本" } : {}),
+        ...botCliSettings.get(`${scope.kind}:${scope.id}:${kind}`),
+      }));
+    }
+    case "save_bot_cli_connector": {
+      const scope = payload.scope as { kind: string; id: string };
+      const key = `${scope.kind}:${scope.id}:${payload.kind}`;
+      if (payload.settings) botCliSettings.set(key, { settings: payload.settings, hasKey: !!payload.apiKey || !!botCliSettings.get(key)?.hasKey });
+      else botCliSettings.delete(key);
+      return;
+    }
+    case "test_bot_cli_connector":
+      if (payload.kind === "agent_reach") throw new Error("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本");
+      if (payload.kind === "scrapling") return "Scrapling 0.5.2 正文提取 CLI 可用";
+      return;
+    case "login_bot_boss_connector":
+    case "logout_bot_boss_connector": return;
+    case "list_bot_cli_jobs": {
+      const scope = payload.scope as { kind: string; id: string };
+      return botCliSettings.has(`${scope.kind}:${scope.id}:firecrawl`) ? [{
+        id: "cli-job-test", kind: "firecrawl", phase: "completed", files: ["crawl.json"],
+        source: { threadId: "historical", roundId: "historical" },
+      }] : [];
+    }
+    case "open_bot_cli_artifact": return;
     case "save_bot_routine": {
       const draft = payload.routine as { id?: string; scope: { id: string } };
       const routine = { ...draft, id: draft.id ?? crypto.randomUUID() };

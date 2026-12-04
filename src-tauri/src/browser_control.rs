@@ -156,6 +156,10 @@ fn chrome_candidates() -> Vec<PathBuf> {
     }
 }
 
+pub(crate) fn installed_chrome() -> Option<PathBuf> {
+    first_existing(&chrome_candidates()).or_else(|| which::which("google-chrome").ok())
+}
+
 /// 解析结果：传给 @playwright/mcp 的 --browser channel 或 --executable-path。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedBrowser {

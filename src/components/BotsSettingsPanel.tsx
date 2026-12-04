@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, Plus, Robot, UploadSimple, Users } from "@phosphor-icons/react";
-import { botsClient, type BotGroup, type BotManagementRow, type BotManagementTab, type BotManagementTarget, type BotProfile, type BotScope, type BotSettings, type BotTarget, type BotWorkspaceData } from "../botsClient";
+import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotManagementRow, type BotManagementTab, type BotManagementTarget, type BotProfile, type BotScope, type BotSettings, type BotTarget, type BotWorkspaceData } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
+import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
-import { AgentPermissions, BotGroupForm, BotMemoryPanel, BotProfileForm, newBotGroupDraft, newBotProfileDraft } from "./BotConfiguration";
+import { AgentPermissions, BotAvatar, BotGroupForm, BotMemoryPanel, BotProfileForm, newBotGroupDraft, newBotProfileDraft } from "./BotConfiguration";
 import { BotMemorySource } from "./BotMemorySource";
 import { BotGithub, BotRoutines } from "./BotRoutines";
+import { BotCliConnectors } from "./BotCliConnectors";
+import { permissionLabel } from "./RoundtablePermissionPicker";
 import "../styles/bots.css";
 
 const managementTabs = [
@@ -21,6 +24,7 @@ export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, o
   initialTarget?: BotManagementTarget;
   onOpenConversation?: (target: BotTarget) => void;
 }) {
+  const t = useRoundtableText();
   const [data, setData] = useState<BotWorkspaceData>();
   const [rows, setRows] = useState<BotManagementRow[]>();
   const [target, setTarget] = useState(initialTarget);
@@ -124,21 +128,39 @@ export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, o
       : { kind, value: newBotGroupDraft(data.settings, directory) });
   };
 
-  if (managing) return <section className="bot-form bot-settings-surface bot-management-editor" aria-label="管理 Bot 或群聊">
-    <header className="bot-settings-section-head">
-      <div>
-        <button type="button" className="btn ghost bot-management-back" disabled={loadingDraft} onClick={back}>
-          <ArrowLeft size={14} aria-hidden="true" /> {draft && target ? "返回详情" : "返回 Bot 与群管理"}
-        </button>
-        <h3 ref={heading} tabIndex={-1}>{draft ? (draft.kind === "bot" ? "创建 Bot" : "新建群聊") : item?.name ?? "找不到该 Bot 或群聊"}</h3>
-      </div>
-      {!draft && item && onOpenConversation && <button type="button" className="btn secondary" onClick={() => onOpenConversation({ scope })}>打开会话</button>}
-    </header>
-    {!draft && item && <nav className="bot-management-tabs" aria-label="管理分类">
-      {managementTabs.map(([id, label]) => <button type="button" key={id} className="btn ghost" aria-pressed={tab === id} onClick={() => {
-        setTab(id); setSource(undefined); setNotice(""); setError("");
-      }}>{label}</button>)}
-    </nav>}
+  if (managing) {
+    const groupMembers = group
+      ? group.members.map(id => data.profiles.find(entry => entry.id === id)).filter((entry): entry is BotProfile => Boolean(entry))
+      : [];
+    const subtitle = draft
+      ? (draft.kind === "bot" ? "配置角色形象、职责边界与扩展能力" : "配置群成员、负责人与自动分派方式")
+      : profile
+        ? `Bot · ${BOT_AGENT_NAMES[profile.agent]} · ${profile.permission ? permissionLabel(t, profile.permission) : "跟随 Agent"}`
+        : group
+          ? `群聊 · ${group.members.length} 位成员`
+          : "";
+    return <section className="bot-form bot-settings-surface bot-management-editor" aria-label="管理 Bot 或群聊">
+      <header className="bot-editor-top">
+        <div className="bot-editor-crumb-row">
+          <button type="button" className="btn ghost bot-management-back" disabled={loadingDraft} onClick={back}>
+            <ArrowLeft size={14} aria-hidden="true" /> {draft && target ? "返回详情" : "返回 Bot 与群管理"}
+          </button>
+          {!draft && item && onOpenConversation && <button type="button" className="btn secondary" onClick={() => onOpenConversation({ scope })}>打开会话</button>}
+        </div>
+        <div className="bot-editor-title-row">
+          {!draft && profile && <BotAvatar name={profile.avatar} size={34} />}
+          {!draft && group && <BotAvatar group members={groupMembers} size={34} />}
+          <div className="bot-editor-title-text">
+            <h3 ref={heading} tabIndex={-1}>{draft ? (draft.kind === "bot" ? "创建 Bot" : "新建群聊") : item?.name ?? "找不到该 Bot 或群聊"}</h3>
+            {subtitle && <p className="bot-editor-subtitle">{subtitle}</p>}
+          </div>
+        </div>
+      </header>
+      {!draft && item && <nav className="bot-management-tabs" aria-label="管理分类">
+        {managementTabs.map(([id, label]) => <button type="button" key={id} className="btn ghost" aria-pressed={tab === id} onClick={() => {
+          setTab(id); setSource(undefined); setNotice(""); setError("");
+        }}>{label}</button>)}
+      </nav>}
     {notice && <p className="bot-muted" role="status">{notice}</p>}
     {error && <p className="bot-alert-inline" role="alert">{error}</p>}
     {profileForm && <BotProfileForm
@@ -167,8 +189,12 @@ export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, o
     </div> : <BotMemoryPanel key={scope.id} scope={scope} onSource={setSource} />)}
     {!draft && scope && item && tab === "routines" && <BotRoutines key={scope.id} scope={scope}
       onMessage={onOpenConversation && (messageId => onOpenConversation({ scope, messageId }))} />}
-    {!draft && scope && item && tab === "github" && <BotGithub key={scope.id} scope={scope} />}
+    {!draft && scope && item && tab === "github" && <>
+      <BotGithub key={scope.id} scope={scope} />
+      <BotCliConnectors key={`${scope.kind}:${scope.id}`} scope={scope} />
+    </>}
   </section>;
+  }
 
   return <div className="bot-form bot-settings-surface">
     <BotDefaults initial={data.settings} onSaved={settings => setData(current => current && { ...current, settings })} />
@@ -202,17 +228,29 @@ export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, o
       {rowsError ? <div role="alert"><p>{rowsError}</p><button type="button" className="btn secondary" onClick={() => setLoadAttempt(value => value + 1)}>重新读取列表</button></div>
         : !rows ? <p role="status">正在读取 Bot 与群聊…</p>
           : rows.length === 0 ? <p className="bot-settings-empty">暂无 Bot 或群聊。</p>
-            : <div className="bot-management-list" ref={list}>{rows.map(row => <article className="bot-management-row" key={`${row.scope.kind}:${row.scope.id}`}>
-              <div className="bot-management-info">
-                <div className="bot-management-title-line"><strong>{row.name}</strong><span className="bot-management-kind">{row.scope.kind === "group" ? "群聊" : "Bot"}</span></div>
-                <p>{row.repository ?? "未绑定 GitHub"} · {row.memories} 条记忆 · {row.routines.filter(routine => routine.enabled).length} 项定时任务已启用</p>
-                {row.routines.map((routine, index) => routine.lastError && <p key={index} className="bot-management-err">{routine.name} · {routine.lastError}</p>)}
-              </div>
-              <button type="button" className="btn secondary" aria-label={`管理 ${row.name}`} data-scope={`${row.scope.kind}:${row.scope.id}`} disabled={loadingDraft} onClick={event => {
-                backScope.current = event.currentTarget.dataset.scope;
-                setTarget({ scope: row.scope }); setTab("details"); setError("");
-              }}>管理</button>
-            </article>)}</div>}
+            : <div className="bot-management-list" ref={list}>{rows.map(row => {
+              const rowProfile = row.scope.kind === "bot" ? data.profiles.find(entry => entry.id === row.scope.id) : undefined;
+              const rowGroup = row.scope.kind === "group" ? data.groups.find(entry => entry.id === row.scope.id) : undefined;
+              const rowMembers = rowGroup
+                ? rowGroup.members.map(id => data.profiles.find(entry => entry.id === id)).filter((entry): entry is BotProfile => Boolean(entry))
+                : [];
+              return <article className="bot-management-row" key={`${row.scope.kind}:${row.scope.id}`}>
+                <div className="bot-management-lead">
+                  {row.scope.kind === "group"
+                    ? <BotAvatar group members={rowMembers} size={36} />
+                    : <BotAvatar name={rowProfile?.avatar} size={36} />}
+                  <div className="bot-management-info">
+                    <div className="bot-management-title-line"><strong>{row.name}</strong><span className="bot-management-kind">{row.scope.kind === "group" ? "群聊" : "Bot"}</span></div>
+                    <p>{row.repository ?? "未绑定 GitHub"} · {row.memories} 条记忆 · {row.routines.filter(routine => routine.enabled).length} 项定时任务已启用</p>
+                    {row.routines.map((routine, index) => routine.lastError && <p key={index} className="bot-management-err">{routine.name} · {routine.lastError}</p>)}
+                  </div>
+                </div>
+                <button type="button" className="btn secondary" aria-label={`管理 ${row.name}`} data-scope={`${row.scope.kind}:${row.scope.id}`} disabled={loadingDraft} onClick={event => {
+                  backScope.current = event.currentTarget.dataset.scope;
+                  setTarget({ scope: row.scope }); setTab("details"); setError("");
+                }}>管理</button>
+              </article>;
+            })}</div>}
     </section>
   </div>;
 }

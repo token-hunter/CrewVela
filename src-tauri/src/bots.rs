@@ -20,6 +20,7 @@ use crate::{
 
 static BOT_RUN_DISPATCH: Mutex<()> = Mutex::new(());
 pub(crate) mod github;
+pub(crate) mod connectors;
 pub(crate) mod inbox;
 pub(crate) mod memory;
 pub(crate) mod memory_review;
@@ -378,6 +379,7 @@ impl BotStore {
                  scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (scope, id)
              );",
         )?;
+        connection.execute_batch(connectors::SCHEMA)?;
         Ok(connection)
     }
 

@@ -146,7 +146,7 @@ fn resolve_path_cli(path: &Path) -> Option<PathBuf> {
 }
 
 /// 从 cmd/sh shim 文本中提取真实 js/cjs 入口；带引号的目标优先于裸 token。
-fn resolve_shim_entry(shim: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_shim_entry(shim: &Path) -> Option<PathBuf> {
     let content = std::fs::read(shim).ok()?;
     let text = String::from_utf8_lossy(&content);
     let directory = shim.parent()?;
@@ -174,7 +174,7 @@ fn shim_entry_candidates(text: &str) -> Vec<String> {
             index += 1;
         }
         let token = text[start..index].trim_matches('"');
-        if [".cjs", ".js"].into_iter().any(|suffix| {
+        if [".cjs", ".mjs", ".js"].into_iter().any(|suffix| {
             token.len() > suffix.len() && token.to_ascii_lowercase().ends_with(suffix)
         }) {
             if quoted_token {
@@ -191,7 +191,7 @@ fn shim_entry_candidates(text: &str) -> Vec<String> {
 /// 展开 shim 特有路径写法：`%~dp0`（cmd 脚本目录）与 MSYS 盘符路径 `/c/...`。
 fn expand_shim_path(token: &str, shim_directory: &Path) -> Option<PathBuf> {
     let token = token.trim();
-    if let Some(rest) = token.strip_prefix("%~dp0") {
+    if let Some(rest) = token.strip_prefix("%~dp0").or_else(|| token.strip_prefix("%dp0%")) {
         let rest = rest.trim_start_matches(['\\', '/']);
         #[cfg(windows)]
         return Some(shim_directory.join(rest.replace('/', "\\")));
@@ -216,7 +216,7 @@ fn expand_shim_path(token: &str, shim_directory: &Path) -> Option<PathBuf> {
 pub(crate) fn command_for_entry(path: &Path) -> Result<Command> {
     let mut command = if path
         .extension()
-        .is_some_and(|ext| ext == "cjs" || ext == "js")
+        .is_some_and(|ext| ext == "cjs" || ext == "mjs" || ext == "js")
     {
         let mut command = Command::new(crate::runtime_dependencies::node_executable().context("启动 ZCode CLI 脚本需要 Node.js")?);
         command.arg(path);
@@ -346,6 +346,10 @@ mod tests {
         let npm = root.join("zcode.cmd");
         std::fs::write(&npm, "@echo off\r\nnode \"%~dp0\\dist\\zcode.cjs\" %*\r\n").unwrap();
         assert_eq!(resolve_shim_entry(&npm).as_deref(), Some(entry.as_path()));
+        let module = root.join("dist/runner.mjs");
+        std::fs::write(&module, "// fixture").unwrap();
+        std::fs::write(&npm, "@echo off\r\nnode \"%dp0%\\dist\\runner.mjs\" %*\r\n").unwrap();
+        assert_eq!(resolve_shim_entry(&npm).as_deref(), Some(module.as_path()));
         // Source sh shims use MSYS drive paths on Windows, native paths on Unix.
         #[cfg(windows)]
         fn msys_style(path: &Path) -> String {

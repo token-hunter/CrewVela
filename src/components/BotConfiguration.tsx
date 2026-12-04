@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { BookmarkSimple, Copy, DownloadSimple, FolderOpen, Warning, X } from "@phosphor-icons/react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { BookmarkSimple, Check, Copy, DownloadSimple, FolderOpen, MagnifyingGlass, PencilSimple, Plus, Warning, X } from "@phosphor-icons/react";
 import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope, type BotSettings } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
 import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
@@ -83,28 +83,36 @@ export function BotDrawer({
 
 function Directory({ value, onChange, projects }: { value: string; onChange: (value: string) => void; projects: Project[] }) {
   const [error, setError] = useState("");
+  const inputId = useId();
+  const listId = useId();
   return (
-    <div className="bot-form-field">
-      <label>
-        工作目录
-        <input list="bot-recent-directories" value={value} onChange={event => onChange(event.target.value)} placeholder="选择项目目录" />
-      </label>
-      <datalist id="bot-recent-directories">
+    <div className="bot-dir-field">
+      <label className="bot-dir-label" htmlFor={inputId}>工作目录</label>
+      <div className="bot-input-with-action">
+        <input
+          id={inputId}
+          list={listId}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          placeholder="选择项目目录"
+        />
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => {
+            setError("");
+            void nativeRoundtableClient.pickDirectory(value || undefined).then(path => { if (path) onChange(path); }).catch(reason => setError(String(reason)));
+          }}
+        >
+          <FolderOpen size={14} aria-hidden="true" /> 浏览
+        </button>
+      </div>
+      <datalist id={listId}>
         {projects.map(project => (
           <option key={project.id} value={project.path}>{project.name}</option>
         ))}
       </datalist>
-      <button
-        type="button"
-        className="btn secondary"
-        onClick={() => {
-          setError("");
-          void nativeRoundtableClient.pickDirectory(value || undefined).then(path => { if (path) onChange(path); }).catch(reason => setError(String(reason)));
-        }}
-      >
-        <FolderOpen size={15} /> 浏览
-      </button>
-      {error && <span role="alert">{error}</span>}
+      {error && <span className="bot-alert-inline" role="alert">{error}</span>}
     </div>
   );
 }
@@ -151,7 +159,11 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   builtInSkills?: { id: string; name: string }[];
   onCopy?: () => void; onExport?: () => void;
 }) {
+  const t = useRoundtableText();
   const [form, setForm] = useState(initial);
+  const [keywordsText, setKeywordsText] = useState(() => initial.routingKeywords?.join("、") ?? "");
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState("");
   const [options, setOptions] = useState<RoundtableModelOptions>();
   const [skills, setSkills] = useState<RoundtableSkill[]>([]);
   const [services, setServices] = useState<{ id: string; config: { name: string; agents: string[]; enabled: boolean } }[]>([]);
@@ -193,68 +205,163 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   };
 
   const currentAvatar = resolveAvatarKey(form.avatar);
+  const currentAvatarLabel = BOT_AVATAR_OPTIONS.find(item => item.value === currentAvatar)?.label ?? "默认";
   const enabledServices = services.filter(service => service.config.enabled && service.config.agents.includes(agent));
+  const parsedKeywords = form.routingKeywords ?? [];
+  const currentPermLabel = form.permission ? permissionLabel(t, form.permission) : "跟随 Agent";
+  const permTone = !form.permission ? "neutral" : expandsChatPermission(form.permission) ? "warn" : "accent";
+  const showSkills = builtInSkills.length > 0 || supportsRoundtableSkills(agent);
+  const selectedSkillCount = form.skills.length;
+  const selectedMcpCount = form.mcpServers.filter(id => enabledServices.some(service => service.id === id)).length;
+  const trimmedSkillQuery = skillQuery.trim().toLowerCase();
+  const totalSkillsCount = builtInSkills.length + skills.length;
+  const filteredBuiltInSkills = trimmedSkillQuery
+    ? builtInSkills.filter(skill =>
+        skill.name.toLowerCase().includes(trimmedSkillQuery) || skill.id.toLowerCase().includes(trimmedSkillQuery))
+    : builtInSkills;
+  const filteredSkills = trimmedSkillQuery
+    ? skills.filter(skill =>
+        skill.name.toLowerCase().includes(trimmedSkillQuery)
+        || skill.id.toLowerCase().includes(trimmedSkillQuery)
+        || (skill.description?.toLowerCase().includes(trimmedSkillQuery) ?? false))
+    : skills;
+  const hasMatchedSkills = filteredBuiltInSkills.length > 0 || filteredSkills.length > 0;
 
   return (
-    <form className="bot-form" onSubmit={event => void submit(event)}>
-      <div className="bot-avatar-stage">
-        <BotAvatar name={currentAvatar} size={62} />
-        <div className="bot-avatar-picker" role="group" aria-label="快捷选择头像">
-          {BOT_AVATAR_OPTIONS.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              className="bot-avatar-choice"
-              aria-pressed={currentAvatar === value}
-              onClick={() => update({ avatar: value })}
-            >
-              <BotAvatar name={value} size={24} />
-              <span>{label}</span>
-            </button>
-          ))}
+    <form className="bot-form bot-studio-form" onSubmit={event => void submit(event)}>
+      {/* 1. 角色名片 Hero 卡（头像点击展开 5×3 整齐网格，去掉重复下拉框） */}
+      <section className="bot-studio-card bot-studio-hero-card">
+        <div className="bot-studio-hero-row">
+          <button
+            type="button"
+            className="bot-avatar-trigger"
+            aria-expanded={avatarOpen}
+            aria-label="选择头像形象"
+            title={avatarOpen ? "收起形象" : "更换形象"}
+            onClick={() => setAvatarOpen(open => !open)}
+          >
+            <BotAvatar name={currentAvatar} size={42} />
+            <span className="bot-avatar-edit-badge" aria-hidden="true">
+              <PencilSimple size={11} weight="bold" />
+            </span>
+          </button>
+          <div className="bot-studio-hero-main">
+            <label className="bot-studio-name-field">
+              <span className="sr-only">名称</span>
+              <input
+                className="bot-studio-name-input"
+                required
+                maxLength={80}
+                placeholder="输入 Bot 名称"
+                value={form.name}
+                onChange={event => update({ name: event.target.value })}
+              />
+            </label>
+            <div className="bot-studio-hero-meta">
+              <span>形象：{currentAvatarLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span className="bot-studio-hero-dir" title={directory || undefined}>目录：{directory || "未设置"}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn secondary bot-avatar-toggle-btn"
+            aria-expanded={avatarOpen}
+            onClick={() => setAvatarOpen(open => !open)}
+          >
+            {avatarOpen ? "收起形象" : "更换形象"}
+          </button>
         </div>
-      </div>
 
-      <div className="bot-card">
-        <div className="bot-form-row">
-          <label>
-            名称
-            <input required maxLength={80} value={form.name} onChange={event => update({ name: event.target.value })} />
-          </label>
-          <label>
-            头像
-            <select value={currentAvatar} onChange={event => update({ avatar: event.target.value })}>
+        <div className={`bot-avatar-drawer${avatarOpen ? " is-open" : ""}`} aria-hidden={!avatarOpen}>
+          <div className="bot-avatar-drawer-inner">
+            <div className="bot-avatar-grid" role="group" aria-label="快捷选择头像">
               {BOT_AVATAR_OPTIONS.map(({ value, label }) => (
-                <option key={value} value={value}>{label}</option>
+                <button
+                  key={value}
+                  type="button"
+                  className="bot-avatar-grid-item"
+                  tabIndex={avatarOpen ? 0 : -1}
+                  aria-pressed={currentAvatar === value}
+                  onClick={() => {
+                    update({ avatar: value });
+                    setAvatarOpen(false);
+                  }}
+                >
+                  <BotAvatar name={value} size={24} />
+                  <span>{label}</span>
+                </button>
               ))}
-            </select>
-          </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. 职责与作用域 */}
+      <section className="bot-studio-card">
+        <div className="bot-studio-card-head">
+          <h4 className="bot-studio-card-title">职责与作用域</h4>
+          <span className="bot-studio-card-sub">决定群聊自动分派与工作目录</span>
         </div>
         <label>
           职责
-          <textarea required rows={4} maxLength={12000} value={form.instructions} onChange={event => update({ instructions: event.target.value })} />
-        </label>
-        <label>
-          自动分派关键词
-          <input
-            defaultValue={form.routingKeywords?.join("、")}
-            placeholder="例如：审查、PR、差异"
-            onChange={event => update({
-              routingKeywords: event.target.value.split(/[,，、]+/).map(keyword => keyword.trim()).filter(Boolean),
-            })}
+          <textarea
+            required
+            rows={4}
+            maxLength={12000}
+            placeholder="描述该 Bot 的工作范围、审查标准或回复风格"
+            value={form.instructions}
+            onChange={event => update({ instructions: event.target.value })}
           />
         </label>
-        <Directory projects={projects} value={directory ?? ""} onChange={value => update({ directory: value || null, skills: enabledBuiltIns })} />
-      </div>
+        <div className="bot-form-row bot-studio-scope-row">
+          <Directory
+            projects={projects}
+            value={directory ?? ""}
+            onChange={value => update({ directory: value || null, skills: enabledBuiltIns })}
+          />
+          <div className="bot-kw-field">
+            <label>
+              自动分派关键词
+              <input
+                value={keywordsText}
+                placeholder="例如：审查、PR、差异"
+                onChange={event => {
+                  const text = event.target.value;
+                  setKeywordsText(text);
+                  update({
+                    routingKeywords: text.split(/[,，、]+/).map(keyword => keyword.trim()).filter(Boolean),
+                  });
+                }}
+              />
+            </label>
+            {parsedKeywords.length > 0 && (
+              <div className="bot-kw-preview" aria-hidden="true">
+                {parsedKeywords.map((kw, index) => (
+                  <span className="bot-kw-tag" key={`${kw}-${index}`}># {kw}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
-      <div className="bot-card">
+      {/* 3. 模型与权限 */}
+      <section className="bot-studio-card">
+        <div className="bot-studio-card-head">
+          <h4 className="bot-studio-card-title">模型与权限</h4>
+          <span className="bot-studio-perm-badge" data-tone={permTone}>
+            <i className="bot-studio-perm-dot" aria-hidden="true" />
+            当前权限：{currentPermLabel}
+          </span>
+        </div>
         <AgentPermissions
           agent={agent}
           permission={form.permission}
           onAgent={nextAgent => update({ agent: nextAgent, permission: null, model: null, reasoning: null, skills: enabledBuiltIns, mcpServers: [] })}
           onPermission={permission => update({ permission })}
         />
-        <div className="bot-form-row">
+        <div className="bot-form-row bot-studio-scope-row">
           <label>
             模型
             <input list="bot-models" value={model ?? ""} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
@@ -270,69 +377,135 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
             </datalist>
           </label>
         </div>
-      </div>
+      </section>
 
-      {(builtInSkills.length > 0 || supportsRoundtableSkills(agent)) && (
-        <fieldset className="bot-card">
-          <legend>可调用的 Skills</legend>
-          <div className="bot-chip-grid">
-            {builtInSkills.map(skill => (
-              <label className="bot-toggle-chip" key={skill.id}>
-                <input
-                  type="checkbox"
-                  checked={form.skills.includes(skill.id)}
-                  onChange={event => update({
-                    skills: event.target.checked ? [...form.skills, skill.id] : form.skills.filter(id => id !== skill.id),
-                  })}
-                />
-                <span>{skill.name}</span>
-                <span className="bot-skill-builtin" aria-hidden="true">内置</span>
-              </label>
-            ))}
-            {skills.map(skill => (
-              <label className="bot-toggle-chip" key={skill.id}>
-                <input
-                  type="checkbox"
-                  checked={form.skills.includes(skill.id)}
-                  onChange={event => update({
-                    skills: event.target.checked ? [...form.skills, skill.id] : form.skills.filter(id => id !== skill.id),
-                  })}
-                />
-                <span>{skill.name}</span>
-              </label>
-            ))}
-          </div>
-          {!builtInSkills.length && !skills.length && <p className="bot-muted">当前目录没有可选的 Skill。</p>}
-        </fieldset>
-      )}
-
-      <fieldset className="bot-card">
-        <legend>CrewVela 管理的 MCP</legend>
-        {enabledServices.length > 0 ? (
-          <div className="bot-chip-grid">
-            {enabledServices.map(service => (
-              <label className="bot-toggle-chip" key={service.id}>
-                <input
-                  type="checkbox"
-                  checked={form.mcpServers.includes(service.id)}
-                  onChange={event => update({
-                    mcpServers: event.target.checked ? [...form.mcpServers, service.id] : form.mcpServers.filter(id => id !== service.id),
-                  })}
-                />
-                <span>{service.config.name}</span>
-              </label>
-            ))}
-          </div>
-        ) : (
-          <p className="bot-muted">可在「设置 → MCP」为此 Agent 添加服务。</p>
+      {/* 4. 能力挂载：宽屏双栏并排（窄屏/抽屉自动折单列） */}
+      <div className={showSkills ? "bot-studio-cap-grid" : "bot-studio-cap-single"}>
+        {showSkills && (
+          <section className="bot-studio-card" aria-label="可调用的 Skills">
+            <div className="bot-studio-card-head">
+              <h4 className="bot-studio-card-title">可调用的 Skills</h4>
+              <span className="bot-settings-count">{selectedSkillCount} 已选</span>
+            </div>
+            {totalSkillsCount > 0 ? (
+              <>
+                <div className="bot-skill-search">
+                  <MagnifyingGlass size={14} className="bot-skill-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label="搜索 Skills"
+                    placeholder="搜索 Skills…"
+                    value={skillQuery}
+                    onChange={event => setSkillQuery(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === "Enter") event.preventDefault();
+                      else if (event.key === "Escape" && skillQuery) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setSkillQuery("");
+                      }
+                    }}
+                  />
+                  {skillQuery && (
+                    <button
+                      type="button"
+                      className="bot-skill-search-clear"
+                      aria-label="清空 Skills 搜索"
+                      onClick={() => setSkillQuery("")}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {hasMatchedSkills ? (
+                  <div className="bot-chip-grid bot-chip-scroll">
+                    {filteredBuiltInSkills.map(skill => {
+                      const checked = form.skills.includes(skill.id);
+                      return (
+                        <label className="bot-toggle-chip" key={skill.id} title={skill.id}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={event => update({
+                              skills: event.target.checked ? [...form.skills, skill.id] : form.skills.filter(id => id !== skill.id),
+                            })}
+                          />
+                          <span className="bot-chip-state-icon" aria-hidden="true">
+                            {checked ? <Check size={11} weight="bold" /> : <Plus size={11} />}
+                          </span>
+                          <span>{skill.name}</span>
+                          <span className="bot-skill-builtin" aria-hidden="true">内置</span>
+                        </label>
+                      );
+                    })}
+                    {filteredSkills.map(skill => {
+                      const checked = form.skills.includes(skill.id);
+                      return (
+                        <label className="bot-toggle-chip" key={skill.id} title={skill.description || skill.id}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={event => update({
+                              skills: event.target.checked ? [...form.skills, skill.id] : form.skills.filter(id => id !== skill.id),
+                            })}
+                          />
+                          <span className="bot-chip-state-icon" aria-hidden="true">
+                            {checked ? <Check size={11} weight="bold" /> : <Plus size={11} />}
+                          </span>
+                          <span>{skill.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="bot-muted" role="status">未找到匹配「{skillQuery.trim()}」的 Skill。</p>
+                )}
+              </>
+            ) : (
+              <p className="bot-muted">当前目录没有可选的 Skill。</p>
+            )}
+          </section>
         )}
-      </fieldset>
+
+        <section className="bot-studio-card" aria-label="可调用的 MCP">
+          <div className="bot-studio-card-head">
+            <h4 className="bot-studio-card-title">可调用的 MCP</h4>
+            <span className="bot-settings-count">{selectedMcpCount} 已选</span>
+          </div>
+          {enabledServices.length > 0 ? (
+            <div className="bot-chip-grid bot-chip-scroll">
+              {enabledServices.map(service => {
+                const checked = form.mcpServers.includes(service.id);
+                return (
+                  <label className="bot-toggle-chip" key={service.id}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={event => update({
+                        mcpServers: event.target.checked ? [...form.mcpServers, service.id] : form.mcpServers.filter(id => id !== service.id),
+                      })}
+                    />
+                    <span className="bot-chip-state-icon" aria-hidden="true">
+                      {checked ? <Check size={11} weight="bold" /> : <Plus size={11} />}
+                    </span>
+                    <span>{service.config.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="bot-muted">可在「设置 → MCP」为此 Agent 添加服务。</p>
+          )}
+        </section>
+      </div>
 
       {(error || loadError) && <p className="bot-alert-inline" role="alert">{error || loadError}</p>}
 
-      <div className="bot-form-actions">
-        {onCopy && <button className="btn ghost" type="button" onClick={onCopy}><Copy size={14} /> 复制</button>}
-        {onExport && <button className="btn ghost" type="button" onClick={onExport}><DownloadSimple size={14} /> 导出模板</button>}
+      <div className="bot-studio-footer">
+        <div className="bot-studio-footer-left">
+          {onCopy && <button className="btn ghost" type="button" onClick={onCopy}><Copy size={14} aria-hidden="true" /> 复制</button>}
+          {onExport && <button className="btn ghost" type="button" onClick={onExport}><DownloadSimple size={14} aria-hidden="true" /> 导出模板</button>}
+        </div>
         <button className="btn primary" disabled={saving} type="submit">保存 Bot</button>
       </div>
     </form>
