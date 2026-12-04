@@ -54,7 +54,6 @@
   --ob-info: #8da2fb;
   --ob-info-soft: rgba(141, 162, 251, 0.14);
 
-  --ob-ambient-tint: rgba(91, 148, 255, 0.055);
   --ob-code-bg: #101013;
   --ob-user-bubble: #282c38;
   --ob-user-bubble-fg: #f3f5fa;
@@ -118,7 +117,6 @@
   --ob-info: #4b5cd6;
   --ob-info-soft: rgba(75, 92, 214, 0.11);
 
-  --ob-ambient-tint: rgba(62, 99, 221, 0.045);
   --ob-code-bg: #f1f3f7;
   --ob-shadow-island: 0 8px 24px rgba(15, 23, 42, 0.08);
   --ob-shadow-sheet: 0 18px 48px rgba(15, 23, 42, 0.16);
@@ -592,9 +590,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background:
-    radial-gradient(64% 34% at 50% 0%, var(--ob-ambient-tint), transparent 72%),
-    var(--ob-stage);
+  background: var(--ob-stage);
   overflow: hidden;
 }
 
