@@ -93,7 +93,7 @@ export function AgentPermissions({ agent, permission, onAgent, onPermission }: {
       <label>
         运行 Agent
         <select value={agent} onChange={event => onAgent(event.target.value as RoundtableAgent)}>
-          {ROUNDTABLE_AGENTS.filter(value => value !== "kimi_code" && value !== "mcode_cli").map(value => (
+          {ROUNDTABLE_AGENTS.filter(value => value !== "kimi_code" && value !== "mcode_cli" && value !== "zcode_cli").map(value => (
             <option key={value} value={value}>{BOT_AGENT_NAMES[value]}</option>
           ))}
         </select>

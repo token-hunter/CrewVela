@@ -32,6 +32,8 @@ export const nativeRoundtableClient: RoundtableClient = {
     ? invoke("roundtable_embedded_model_options", { agent, model })
     : agent === "kimi_code" || agent === "mcode_cli"
     ? invoke("roundtable_acp_model_options", { agent, model })
+    : agent === "zcode_cli"
+    ? Promise.resolve({ model: [], reasoning: [] })
     : invoke("cli_session_model_options", { runtimeKind: agent, model }),
   skills: (agent, directory) => invoke("roundtable_skills", { agent, directory: directory ?? null }),
   worktreeOptions: directory => invoke("roundtable_worktree_options", { directory }),

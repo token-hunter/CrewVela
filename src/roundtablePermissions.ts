@@ -10,6 +10,7 @@ export const permissionChoices = {
   claude_code: ["claude_manual", "claude_accept_edits", "claude_plan", "claude_auto", "claude_yolo"],
   kimi_code: [],
   mcode_cli: [],
+  zcode_cli: [],
 } as const;
 export type ChatPermission = typeof permissionChoices[RoundtableAgent][number];
 export type ChatPermissions = Partial<Record<RoundtableAgent, ChatPermission>>;

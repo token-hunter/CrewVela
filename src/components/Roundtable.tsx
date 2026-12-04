@@ -624,7 +624,7 @@ function RoundtableWorkspace({
     const editedResponders = roundtableResponders(editedDraft, primary);
     if (editedResponders.some(agent => agentStatus[agent]?.available === false)) return;
     if (editedDraft.parallel && editedResponders.some(agent => !supportsReadOnlyParallel(agent))) {
-      workspaceStore.finish(undefined, "Kimi Code 和 MiniMax Code 请使用按顺序回复");
+      workspaceStore.finish(undefined, "当前所选 Agent 请使用按顺序回复");
       return;
     }
     const editedParallel = editedDraft.parallel === true && editedResponders.length > 1 && editedResponders.every(supportsReadOnlyParallel);
@@ -996,7 +996,7 @@ function RoundtableWorkspace({
           {deepSeekBlocked && <p role="status" className="roundtable-message-muted">
             {t("DeepSeek Harness 的上一条消息执行未确认。请核对工作区后新建聊天。")}
           </p>}
-          {parallelBlocked && <p role="status" className="roundtable-message-muted">{t("Kimi Code 和 MiniMax Code 请使用按顺序回复")}</p>}
+          {parallelBlocked && <p role="status" className="roundtable-message-muted">{t("当前所选 Agent 请使用按顺序回复")}</p>}
           {busy && <span className="roundtable-message-muted" role="status">{t("正在提交…")}</span>}
           <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />

@@ -472,7 +472,7 @@ export function RoundtableComposer({
           <ListBullets size={16} aria-hidden="true" />
           <span>{t("按顺序回复")}</span>
         </label>
-        <label title={t(parallelSupported ? "并行问答允许查看资料，不能修改工作区文件或运行技能。" : "Kimi Code 和 MiniMax Code 请使用按顺序回复")}>
+        <label title={t(parallelSupported ? "并行问答允许查看资料，不能修改工作区文件或运行技能。" : "当前所选 Agent 请使用按顺序回复")}>
           <input type="radio" name="reply-mode" checked={parallel} disabled={!parallelSupported}
             onChange={() => onChange({ ...draft, parallel: true })} />
           <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>

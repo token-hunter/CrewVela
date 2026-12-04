@@ -51,6 +51,7 @@ const responseText: Record<RoundtableAgent, string> = {
   pi: "Pi 已回复。",
   kimi_code: "Kimi Code 已回复。",
   mcode_cli: "MiniMax Code 已回复。",
+  zcode_cli: "ZCode CLI 已回复。",
 };
 
 const sample: RoundtableThread = {

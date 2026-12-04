@@ -213,7 +213,7 @@ const en = {
   "并行问答": "Parallel replies",
   "并行": "Parallel",
   "并行问答允许查看资料，不能修改工作区文件或运行技能。": "Parallel replies can inspect materials but cannot edit workspace files or run skills.",
-  "Kimi Code 和 MiniMax Code 请使用按顺序回复": "Use sequential replies with Kimi Code or MiniMax Code.",
+  "当前所选 Agent 请使用按顺序回复": "Use sequential replies with the selected agents.",
   "跟随主 Agent": "Use primary agent",
   "模型与推理": "Model and reasoning",
   "配置成员": "Configure agent",

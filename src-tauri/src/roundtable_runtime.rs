@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub(crate) mod progress;
 mod claude_sdk;
 mod rpc;
+mod zcode_v4;
 mod codex_server;
 mod antigravity_acp;
 pub(crate) mod native_acp;
@@ -214,7 +215,7 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
         matches!(
             kind,
             AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity | AgentRuntimeKind::DeepSeekHarness
-                | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi | AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli
+                | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi | AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli | AgentRuntimeKind::ZCodeCli
         ),
         "该运行时不支持聊天"
     );
@@ -229,6 +230,9 @@ pub(crate) fn availability(kind: AgentRuntimeKind) -> Result<()> {
     crate::runtime_preferences::ensure_available(kind)?;
     if embedded_chat::supports(kind) {
         return embedded_chat::availability(kind);
+    }
+    if kind == AgentRuntimeKind::ZCodeCli {
+        return zcode_v4::command().map(|_| ());
     }
     resolve_command(kind).map(|_| ())
 }
@@ -372,6 +376,9 @@ pub(crate) fn run_turn_with_options(
         return deepseek_acp::run(cwd, prompt, prior_session, mode, cancelled, selection, &live);
     }
     let _lease = before_native_turn(crate::runtime_preferences::acquire(kind))?;
+    if kind == AgentRuntimeKind::ZCodeCli {
+        return zcode_v4::run(cwd, prompt, prior_session, mode, cancelled, selection, &live);
+    }
     if native_acp::supports(kind) {
         return native_acp::run(kind, cwd, prompt, prior_session, mode, cancelled, selection, &live);
     }
