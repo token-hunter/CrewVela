@@ -49,6 +49,8 @@ const responseText: Record<RoundtableAgent, string> = {
   deepseek_harness: "DeepSeek 已回复。",
   opencode: "OpenCode 已回复。",
   pi: "Pi 已回复。",
+  kimi_code: "Kimi Code 已回复。",
+  mcode_cli: "MiniMax Code 已回复。",
 };
 
 const sample: RoundtableThread = {
@@ -509,6 +511,10 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
         selection: { model: selected ?? flash },
         reasoning: [{ value: "high", label: "High" }],
       };
+    }
+    case "roundtable_acp_model_options": {
+      const model = payload.agent === "mcode_cli" ? "minimax/test" : "kimi/test";
+      return { model: [{ value: model, label: model }], reasoning: [{ value: "high", label: "High" }] };
     }
     case "cli_session_model_options": {
       if (fixture.holdModelOptions) {

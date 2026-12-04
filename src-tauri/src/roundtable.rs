@@ -55,12 +55,16 @@ pub(crate) enum Agent {
     #[serde(rename = "opencode")]
     OpenCode,
     Pi,
+    KimiCode,
+    #[serde(rename = "mcode_cli")]
+    MCodeCli,
 }
 
 impl Agent {
     const COLLABORATION: [Self; 3] = [Self::Codex, Self::ClaudeCode, Self::Antigravity];
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::Codex, Self::ClaudeCode, Self::Antigravity, Self::DeepSeekHarness, Self::OpenCode, Self::Pi,
+        Self::KimiCode, Self::MCodeCli,
     ];
 
     pub(crate) fn kind(self) -> AgentRuntimeKind {
@@ -71,6 +75,8 @@ impl Agent {
             Self::DeepSeekHarness => AgentRuntimeKind::DeepSeekHarness,
             Self::OpenCode => AgentRuntimeKind::OpenCode,
             Self::Pi => AgentRuntimeKind::Pi,
+            Self::KimiCode => AgentRuntimeKind::KimiCode,
+            Self::MCodeCli => AgentRuntimeKind::MCodeCli,
         }
     }
 
@@ -82,6 +88,8 @@ impl Agent {
             Self::DeepSeekHarness => "DeepSeek Harness",
             Self::OpenCode => "OpenCode",
             Self::Pi => "Pi",
+            Self::KimiCode => "Kimi Code",
+            Self::MCodeCli => "MiniMax Code",
         }
     }
 }
@@ -615,6 +623,8 @@ impl SendRequest {
             && !self.recipients.contains(&Agent::DeepSeekHarness)), "DeepSeek Harness 当前仅支持独立回复");
         if self.parallel {
             ensure!(self.mode == Mode::Reply && self.test_command.is_none(), "并行问答仅支持独立回复");
+            ensure!(!plan_steps(self.mode, self.primary, &self.recipients).iter().any(|(agent, _)|
+                roundtable_runtime::native_acp::supports(agent.kind())), "Kimi Code 和 MiniMax Code 请使用按顺序回复");
             ensure!(plan_steps(self.mode, self.primary, &self.recipients).len() > 1, "并行问答至少需要两位回复成员");
             ensure!(!self.text.trim().is_empty(), "请输入并行问答的问题");
             for options in self.per_agent.values_mut() {
@@ -637,6 +647,11 @@ impl SendRequest {
             if agent == Agent::DeepSeekHarness {
                 ensure!(options.skills.is_empty(), "DeepSeek Harness 当前不提供聊天技能选择");
                 roundtable_runtime::deepseek_acp::validate_selection(&options.model_selection())?;
+                continue;
+            }
+            if roundtable_runtime::native_acp::supports(agent.kind()) {
+                ensure!(options.skills.is_empty(), "此 Agent 使用运行时自己的技能");
+                crate::runtime::models::validate_chat_acp_selection(&options.model_selection())?;
                 continue;
             }
             if matches!(agent, Agent::OpenCode | Agent::Pi) {
@@ -1378,7 +1393,7 @@ impl RoundtableManager {
                     });
                 }
             }
-            Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi => {}
+            Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi | Agent::KimiCode | Agent::MCodeCli => {}
         }
 
         let quota = match agent {
@@ -2255,6 +2270,7 @@ impl RoundtableManager {
                 step.progress.finish(result.is_ok());
         }
         let mut native = None;
+        let mut preserve_native = false;
         let requested_permission = round.per_agent.get(&step.agent).and_then(|options| options.permission);
         let permission = if step.agent == Agent::DeepSeekHarness {
             roundtable_runtime::deepseek_acp::effective_permission(execution.parallel, requested_permission)
@@ -2302,6 +2318,10 @@ impl RoundtableManager {
                 } else {
                     Status::Failed
                 };
+                if error.is::<roundtable_runtime::native_acp::ConfirmedCancellation>() {
+                    step.status = Status::Cancelled;
+                    preserve_native = true;
+                }
                 step.error = Some(error.to_string());
             }
         }
@@ -2344,7 +2364,7 @@ impl RoundtableManager {
             }
         } else if let Some((agent, receipt)) = native.filter(|_| !failed && !stopped) {
             stored.native.insert(agent, receipt);
-        } else if !evidence_step.native_turn_not_started {
+        } else if !evidence_step.native_turn_not_started && !preserve_native {
             stored.native.remove(&evidence_step.agent);
         }
         stored.data.summary.updated_at = now();
@@ -3327,7 +3347,7 @@ fn agent_quota_telemetry(agent: Agent, force_refresh: bool) -> RoundtableQuotaTe
                 unavailable_reason: Some("非交互模式暂不下发额度，可在 agy 终端运行 /usage 查看".into()),
             }
         }),
-        Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi => RoundtableQuotaTelemetry {
+        Agent::DeepSeekHarness | Agent::OpenCode | Agent::Pi | Agent::KimiCode | Agent::MCodeCli => RoundtableQuotaTelemetry {
             provider_label: agent.name().into(),
             plan: None,
             windows: Vec::new(),

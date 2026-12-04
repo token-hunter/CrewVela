@@ -77,7 +77,7 @@ export function RoundtablePermissionPicker({ t, primary, value, disabled, onChan
       </select>
       <div role="group" aria-label={t("权限模式")}>
         <button type="button" disabled={disabled} aria-pressed={!value[agent]}
-          onClick={() => { setConfirm(undefined); onChange(agent); }}>{t("默认")}</button>
+          onClick={() => { setConfirm(undefined); onChange(agent); }}>{t(permissionChoices[agent].length ? "默认" : "CLI 默认")}</button>
         {permissionChoices[agent].map(choice => <button type="button" key={choice}
           disabled={disabled || choice === "deepseek_auto_review"} aria-pressed={value[agent] === choice}
           onClick={() => {

@@ -170,9 +170,13 @@ impl Rpc {
         key: Option<&str>,
     ) -> crate::roundtable_approval::ApprovalDecision {
         let payload = json!({"tool_name":tool,"input":input,"tool_use_id":key});
+        self.interaction(live, cancelled, &payload)
+    }
+
+    pub(super) fn interaction(&mut self, live: &LiveTurn, cancelled: &AtomicBool, payload: &Value) -> crate::roundtable_approval::ApprovalDecision {
         live.approvals
             .request(
-                &payload,
+                payload,
                 || {
                     cancelled.load(Ordering::Acquire)
                         || !matches!(

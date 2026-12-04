@@ -2,9 +2,12 @@ import type { ChatTurnChanges } from "./types";
 import type { ChatPermission, ChatPermissions } from "./roundtablePermissions";
 import type { ProjectMemoryRecall, ProjectMemoryReference, ProjectMemorySelection, ProjectMemorySnapshot } from "./projectMemory";
 
-export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness", "opencode", "pi"] as const;
+export const ROUNDTABLE_AGENTS = ["codex", "claude_code", "antigravity", "deepseek_harness", "opencode", "pi", "kimi_code", "mcode_cli"] as const;
 export const PROJECT_MEMORY_LIMIT = 3;
 export type RoundtableAgent = typeof ROUNDTABLE_AGENTS[number];
+export function supportsReadOnlyParallel(agent: RoundtableAgent): boolean {
+  return agent !== "kimi_code" && agent !== "mcode_cli";
+}
 export function supportsRoundtableSkills(agent: RoundtableAgent): boolean {
   return agent === "codex" || agent === "claude_code" || agent === "antigravity";
 }
@@ -317,6 +320,8 @@ export const ROUNDTABLE_LABELS: Record<RoundtableAgent, string> = {
   deepseek_harness: "DeepSeek Harness",
   opencode: "OpenCode",
   pi: "Pi",
+  kimi_code: "Kimi Code",
+  mcode_cli: "MiniMax Code",
 };
 
 export function roundtableModelLabel(agent: RoundtableAgent, model: string) {
@@ -336,6 +341,8 @@ const aliases: Record<RoundtableAgent, readonly string[]> = {
   deepseek_harness: ["deepseek harness", "deepseek", "dsh", "深度求索"],
   opencode: ["opencode", "open code"],
   pi: ["pi"],
+  kimi_code: ["kimi code", "kimi-code", "kimi"],
+  mcode_cli: ["minimax code", "minimax-code", "mcode", "minimax"],
 };
 
 function isAgent(value: unknown): value is RoundtableAgent {

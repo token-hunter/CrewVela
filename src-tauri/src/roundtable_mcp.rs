@@ -12,7 +12,7 @@ pub(crate) use import::{discover, import_selected, Discovery};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Agent { ClaudeCode, Codex, OpenCode, Pi, Antigravity, #[serde(rename = "deepseek_harness")] DeepSeekHarness }
+pub(crate) enum Agent { ClaudeCode, Codex, OpenCode, Pi, Antigravity, KimiCode, #[serde(rename = "mcode_cli")] MCodeCli, #[serde(rename = "deepseek_harness")] DeepSeekHarness }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -285,7 +285,7 @@ impl Snapshot {
                     "command":server.command,"args":server.args,"env":server.env,"exposure":"direct",
                 }),
                 Agent::Pi => json!({"url":server.url,"headers":server.headers,"exposure":"direct"}),
-                Agent::Antigravity | Agent::DeepSeekHarness => {
+                Agent::Antigravity | Agent::DeepSeekHarness | Agent::KimiCode | Agent::MCodeCli => {
                     let pairs = |values: &BTreeMap<String, String>| values.iter()
                         .map(|(name, value)| json!({"name":name,"value":value})).collect::<Vec<_>>();
                     if server.transport == McpTransport::Stdio {
@@ -319,7 +319,7 @@ impl Snapshot {
             // ACP v1 always supports stdio. Some Antigravity versions omit the
             // capability object while accepting standard streamable HTTP.
             let http = &capabilities["mcpCapabilities"]["http"];
-            if value["type"] == "http" && (http == false || (agent == Agent::DeepSeekHarness && http != true)) {
+            if value["type"] == "http" && (http == false || (agent != Agent::Antigravity && http != true)) {
                 self.report(agent, &key, Observation::new(State::Unavailable));
                 None
             } else { Some(value) }

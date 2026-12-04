@@ -5,6 +5,7 @@ import type { ChatPermission } from "./roundtablePermissions";
 export const BOT_AGENT_NAMES: Record<RoundtableAgent, string> = {
   codex: "Codex", claude_code: "Claude Code", antigravity: "Google Antigravity",
   deepseek_harness: "DeepSeek Harness", opencode: "OpenCode", pi: "Pi",
+  kimi_code: "Kimi Code", mcode_cli: "MiniMax Code",
 };
 
 export interface BotProfile {

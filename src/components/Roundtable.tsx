@@ -11,7 +11,7 @@ import { nativeRoundtableClient } from "../roundtableClient";
 import { updateChatPermissions, useChatPermissions, type ChatPermission, type ChatPermissions } from "../roundtablePermissions";
 import {
   PROJECT_MEMORY_LIMIT, ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, clearRoundtableSkills, directoryKey, emptyDraft, hasRoundtableMessage, isRoundActive, mentionedAgents,
-  roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTitle,
+  roundtableMessage, roundtableProjectKey, roundtableResponders, roundtableTitle, supportsReadOnlyParallel,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableClient, type RoundtableDraft,
   type RoundtableMode, type RoundtableRequest, type RoundtableSummary, type RoundtableThread,
   type RoundtableGoalInput, type RoundtableGoalControl,
@@ -290,7 +290,8 @@ function RoundtableWorkspace({
   const primary = draft.primary ?? current?.primary
     ?? ROUNDTABLE_AGENTS.find(agent => agentStatus[agent]?.available !== false) ?? "codex";
   const responders = roundtableResponders(draft, primary);
-  const parallel = draft.parallel === true && responders.length > 1;
+  const parallelBlocked = draft.parallel === true && responders.some(agent => !supportsReadOnlyParallel(agent));
+  const parallel = draft.parallel === true && responders.length > 1 && !parallelBlocked;
   const permissionKey = selected ? `thread:${selected}` : `draft:${scope}`;
   const permissions = useChatPermissions(permissionKey);
   const message = roundtableMessage(draft, responders);
@@ -574,7 +575,7 @@ function RoundtableWorkspace({
   }
   const send = () => {
     if (workspaceStore.snapshot().busy || !activeRef.current || !directory || !hasRoundtableMessage(draft, responders)
-      || (selected && !current) || !worktreeReady || deepSeekBlocked) return;
+      || (selected && !current) || !worktreeReady || deepSeekBlocked || parallelBlocked) return;
     if (responders.some(agent => agentStatus[agent]?.available === false)) return;
     let requestId = attempt?.id ?? crypto.randomUUID();
     const saveAttempt = () => updateDraft({ ...draft, attempt: { signature, draftSignature, id: requestId } });
@@ -622,7 +623,11 @@ function RoundtableWorkspace({
     const editedDraft: RoundtableDraft = { ...draft, text: nextText, quote: undefined, attachments: undefined, projectMemory: undefined };
     const editedResponders = roundtableResponders(editedDraft, primary);
     if (editedResponders.some(agent => agentStatus[agent]?.available === false)) return;
-    const editedParallel = editedDraft.parallel === true && editedResponders.length > 1;
+    if (editedDraft.parallel && editedResponders.some(agent => !supportsReadOnlyParallel(agent))) {
+      workspaceStore.finish(undefined, "Kimi Code 和 MiniMax Code 请使用按顺序回复");
+      return;
+    }
+    const editedParallel = editedDraft.parallel === true && editedResponders.length > 1 && editedResponders.every(supportsReadOnlyParallel);
     const editedMessage = roundtableMessage(editedDraft, editedResponders);
     const editedPermissionSnapshot = ROUNDTABLE_AGENTS.flatMap(agent => {
       const choice = permissions[agent];
@@ -991,6 +996,7 @@ function RoundtableWorkspace({
           {deepSeekBlocked && <p role="status" className="roundtable-message-muted">
             {t("DeepSeek Harness 的上一条消息执行未确认。请核对工作区后新建聊天。")}
           </p>}
+          {parallelBlocked && <p role="status" className="roundtable-message-muted">{t("Kimi Code 和 MiniMax Code 请使用按顺序回复")}</p>}
           {busy && <span className="roundtable-message-muted" role="status">{t("正在提交…")}</span>}
           <RoundtableQueue t={t} messages={pendingMessages} paused={!!current?.queuePaused} pauseReason={current?.queuePauseReason} working={working} busy={busy}
             onRemove={messageId => handleQueueAction(messageId, "remove")} onResume={messageId => handleQueueAction(messageId, "resume")} />
@@ -1023,7 +1029,7 @@ function RoundtableWorkspace({
             onProjectMemory={memoryEnabled ? () => openMemoryDialog() : undefined}
             onProjectHandoff={directory && client.handoffBrief && client.messageSource
               ? () => setProjectHandoff({ directory, draftKey, query: draft.text }) : undefined}
-            available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady || deepSeekBlocked} queued={queued} directory={executionDirectory}
+            available={agentStatus} sending={busy} blocked={(!!selected && !current) || !worktreeReady || deepSeekBlocked || parallelBlocked} queued={queued} directory={executionDirectory}
             threadId={current?.id}
             telemetryRevision={`${current?.id ?? ""}:${current?.updatedAt ?? 0}:${current?.rounds.map(r => `${r.id}:${r.status}`).join(",") ?? ""}`}
             inputRef={inputRef} membersRequest={membersRequest} />

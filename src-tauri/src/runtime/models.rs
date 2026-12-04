@@ -39,13 +39,14 @@ fn acp_kind(runtime: AgentRuntimeKind) -> Option<ManagedAcpKind> {
         AgentRuntimeKind::ClaudeCode => Some(ManagedAcpKind::ClaudeCode),
         AgentRuntimeKind::Codex => Some(ManagedAcpKind::Codex),
         AgentRuntimeKind::KimiCode => Some(ManagedAcpKind::Kimi),
+        AgentRuntimeKind::MCodeCli => Some(ManagedAcpKind::MCode),
         AgentRuntimeKind::OpenCode => Some(ManagedAcpKind::OpenCode),
         AgentRuntimeKind::Antigravity => Some(ManagedAcpKind::Antigravity),
         _ => None,
     }
 }
 
-fn option(catalog: &[Value], model: bool) -> Option<&Value> {
+pub(crate) fn option(catalog: &[Value], model: bool) -> Option<&Value> {
     catalog.iter().find(|item| {
         let id = item["id"].as_str().unwrap_or_default();
         let category = item["category"].as_str().unwrap_or_default();
@@ -82,13 +83,28 @@ fn supports_options(runtime: AgentRuntimeKind) -> bool {
     runtime == AgentRuntimeKind::Pi || acp_kind(runtime).is_some()
 }
 
-fn validate_selection(catalog: &[Value], selection: &Selection) -> Result<()> {
+pub(crate) fn validate_selection(catalog: &[Value], selection: &Selection) -> Result<()> {
     for (value, model) in [(&selection.model, true), (&selection.reasoning, false)] {
         if let Some(value) = value {
             ensure!(choices(option(catalog, model)).iter().any(|choice| choice.value == *value), "此选项已不可用，请重新选择");
         }
     }
     Ok(())
+}
+
+pub(crate) fn validate_chat_acp_selection(selection: &Selection) -> Result<()> {
+    for value in [&selection.model, &selection.reasoning].into_iter().flatten() {
+        ensure!(!value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control), "聊天模型或推理级别选项无效");
+    }
+    Ok(())
+}
+
+pub(crate) fn chat_acp_options(runtime: AgentRuntimeKind, model: Option<String>) -> Result<RuntimeModelOptions> {
+    ensure!(matches!(runtime, AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli), "此 Agent 不使用聊天 ACP 模型目录");
+    let selection = Selection { model, reasoning: None };
+    validate_chat_acp_selection(&selection)?;
+    let catalog = discover_model_options_with_storage(runtime, selection.model.as_deref(), CodexStorage::Personal)?;
+    Ok(response(runtime, Some((catalog, selection))))
 }
 
 pub(crate) fn deepseek_model_values(catalog: &[Value]) -> Vec<String> {

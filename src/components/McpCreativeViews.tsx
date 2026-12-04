@@ -17,6 +17,8 @@ export const MCP_AGENTS = {
   pi: "Pi",
   antigravity: "Google Antigravity",
   deepseek_harness: "DeepSeek Harness",
+  kimi_code: "Kimi Code",
+  mcode_cli: "MiniMax Code",
 } as const;
 
 export const MCP_AGENT_SHORT: Record<McpAgent, string> = {
@@ -26,6 +28,8 @@ export const MCP_AGENT_SHORT: Record<McpAgent, string> = {
   pi: "Pi",
   antigravity: "Antigravity",
   deepseek_harness: "DeepSeek",
+  kimi_code: "Kimi",
+  mcode_cli: "MiniMax",
 };
 
 export type McpAgent = keyof typeof MCP_AGENTS;
@@ -570,14 +574,14 @@ export function McpDockyardView({
     singleRow: boolean;
     xs: number[];
   }>({
-    width: 600,
+    width: MCP_AGENT_IDS.length * 100,
     singleRow: true,
     xs: MCP_AGENT_IDS.map((_, idx) => (idx + 0.5) * 100),
   });
 
   const activeRow = visible.find((row) => row.id === selectedId) ?? visible[0];
 
-  // 精确测量 6 座泊位的真实水平中心坐标，保证 SVG 缆绳在任意桌面宽度下像素级对齐；
+  // 精确测量每座泊位的真实水平中心坐标；
   // 当窗口极窄导致泊位折成两行时自动隐藏缆绳，彻底避免连线错位或穿卡。
   useLayoutEffect(() => {
     const container = berthsRef.current;
@@ -646,6 +650,7 @@ export function McpDockyardView({
         <div
           ref={berthsRef}
           className="mcp-dock-berths"
+          style={{ "--mcp-berth-count": MCP_AGENT_IDS.length } as import("react").CSSProperties}
           role="group"
           aria-label={t("Agent 加载状态")}
         >
@@ -688,8 +693,8 @@ export function McpDockyardView({
             aria-hidden="true"
           >
             {MCP_AGENT_IDS.map((agent, index) => {
-              const xTop = cableLayout.xs[index] ?? (index + 0.5) * (cableLayout.width / 6);
-              const xBot = centerX + (index - 2.5) * Math.min(26, cableLayout.width / 26);
+              const xTop = cableLayout.xs[index] ?? (index + 0.5) * (cableLayout.width / MCP_AGENT_IDS.length);
+              const xBot = centerX + (index - (MCP_AGENT_IDS.length - 1) / 2) * Math.min(26, cableLayout.width / 26);
               const assigned = activeRow.config.agents.includes(agent);
               const status = assigned ? formatCompactStatus(activeRow, agent, t) : null;
               const d = `M ${xTop} 2 C ${xTop} ${cableHeight * 0.56}, ${xBot} ${cableHeight * 0.44}, ${xBot} ${cableHeight - 2}`;

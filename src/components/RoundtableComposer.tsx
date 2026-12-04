@@ -9,7 +9,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, ty
 import { RUNTIME_LOGOS } from "../runtimeLogos";
 import {
   ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor, supportsRoundtableSkills,
-  roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor,
+  roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor, supportsReadOnlyParallel,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableAttachment, type RoundtableClient, type RoundtableDraft, type RoundtableSkill,
 } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
@@ -122,8 +122,9 @@ export function RoundtableComposer({
   }, [openMenu]);
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
-  const canReplyInParallel = participants.length > 1;
-  const parallel = canReplyInParallel && draft.parallel === true;
+  const parallelSupported = participants.every(supportsReadOnlyParallel);
+  const showReplyModes = participants.length > 1 || (!parallelSupported && draft.parallel === true);
+  const parallel = showReplyModes && draft.parallel === true;
   const hasMemberTrigger = draft.members.length > 0 || parallel;
   const configAgent = preferredAgent && participants.includes(preferredAgent) ? preferredAgent
     : participants.includes(primary) ? primary : participants[0];
@@ -460,7 +461,7 @@ export function RoundtableComposer({
         <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
       </label>)}
     </fieldset>
-    {canReplyInParallel && <>
+    {showReplyModes && <>
       <div className="roundtable-attach-divider" role="separator" />
       <fieldset className="roundtable-reply-mode">
         <legend>{t("回复方式")}</legend>
@@ -471,8 +472,8 @@ export function RoundtableComposer({
           <ListBullets size={16} aria-hidden="true" />
           <span>{t("按顺序回复")}</span>
         </label>
-        <label title={t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}>
-          <input type="radio" name="reply-mode" checked={parallel}
+        <label title={t(parallelSupported ? "并行问答允许查看资料，不能修改工作区文件或运行技能。" : "Kimi Code 和 MiniMax Code 请使用按顺序回复")}>
+          <input type="radio" name="reply-mode" checked={parallel} disabled={!parallelSupported}
             onChange={() => onChange({ ...draft, parallel: true })} />
           <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"

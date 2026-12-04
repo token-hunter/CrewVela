@@ -19,6 +19,7 @@ mod claude_sdk;
 mod rpc;
 mod codex_server;
 mod antigravity_acp;
+pub(crate) mod native_acp;
 pub(crate) mod deepseek_acp;
 pub(crate) mod embedded_chat;
 pub(crate) mod goal;
@@ -213,7 +214,7 @@ fn supported(kind: AgentRuntimeKind) -> Result<()> {
         matches!(
             kind,
             AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex | AgentRuntimeKind::Antigravity | AgentRuntimeKind::DeepSeekHarness
-                | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi
+                | AgentRuntimeKind::OpenCode | AgentRuntimeKind::Pi | AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli
         ),
         "该运行时不支持聊天"
     );
@@ -371,6 +372,9 @@ pub(crate) fn run_turn_with_options(
         return deepseek_acp::run(cwd, prompt, prior_session, mode, cancelled, selection, &live);
     }
     let _lease = before_native_turn(crate::runtime_preferences::acquire(kind))?;
+    if native_acp::supports(kind) {
+        return native_acp::run(kind, cwd, prompt, prior_session, mode, cancelled, selection, &live);
+    }
     if embedded_chat::supports(kind) {
         return embedded_chat::run(kind, cwd, prompt, prior_session, mode, cancelled, selection, &live);
     }
@@ -659,6 +663,8 @@ fn failure_description(raw: &str) -> Option<&'static str> {
             &[
                 "401 unauthorized",
                 "authentication required",
+                "auth_required",
+                "authrequired",
                 "login required",
                 "not authenticated",
                 "not logged in",
@@ -669,6 +675,10 @@ fn failure_description(raw: &str) -> Option<&'static str> {
                 "invalid_api_key",
             ][..],
             "运行时需要登录或更新凭据",
+        ),
+        (
+            &["403 forbidden", "subscription required", "not entitled", "no subscription"] as &[_],
+            "运行时账号无访问权限，请核对模型权限和订阅",
         ),
         (
             &[

@@ -30,6 +30,8 @@ export const nativeRoundtableClient: RoundtableClient = {
     ? invoke("roundtable_deepseek_model_options", { model })
     : agent === "opencode" || agent === "pi"
     ? invoke("roundtable_embedded_model_options", { agent, model })
+    : agent === "kimi_code" || agent === "mcode_cli"
+    ? invoke("roundtable_acp_model_options", { agent, model })
     : invoke("cli_session_model_options", { runtimeKind: agent, model }),
   skills: (agent, directory) => invoke("roundtable_skills", { agent, directory: directory ?? null }),
   worktreeOptions: directory => invoke("roundtable_worktree_options", { directory }),

@@ -80,15 +80,15 @@ try {
   await editor.getByLabel("服务标识").fill("acceptance-mcp");
   await editor.getByLabel("服务地址").fill("https://example.test/mcp");
   await editor.getByLabel(/Bearer/).fill("MCP_TEST_TOKEN");
-  for (const name of ["Claude Code", "Codex", "OpenCode", "Pi", "Google Antigravity", "DeepSeek Harness"]) {
+  for (const name of ["Claude Code", "Codex", "OpenCode", "Pi", "Google Antigravity", "DeepSeek Harness", "Kimi Code", "MiniMax Code"]) {
     await editor.getByRole("checkbox", { name, exact: true }).check();
   }
   await editor.getByRole("button", { name: "保存", exact: true }).click();
   const created = page.getByRole("row").filter({ hasText: "验收服务" });
   await created.waitFor();
-  assert.equal(await created.getByText("待验证", { exact: true }).count(), 6);
+  assert.equal(await created.getByText("待验证", { exact: true }).count(), 8);
   const save = await page.evaluate(() => window.fixtureMcp.calls.find(call => call.command === "roundtable_mcp_save"));
-  assert.deepEqual(save.args.config.agents, ["claude_code", "codex", "opencode", "pi", "antigravity", "deepseek_harness"]);
+  assert.deepEqual(save.args.config.agents, ["claude_code", "codex", "opencode", "pi", "antigravity", "deepseek_harness", "kimi_code", "mcode_cli"]);
   assert.equal(save.args.config.bearerTokenEnv, "MCP_TEST_TOKEN");
   await created.locator("summary").click();
   await created.getByRole("button", { name: "停用", exact: true }).click();
@@ -108,12 +108,12 @@ try {
   assert.ok(await page.locator(".settings-content").evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1));
   await page.setViewportSize({ width: 1488, height: 1058 });
 
-  // 切换到「星港对接坞」创意模式，验证 6 泊位单行对齐、SVG 航线、切船与窄屏自适应
+  // 切换到「星港对接坞」创意模式，验证泊位单行对齐、SVG 航线、切船与窄屏自适应
   await page.getByRole("button", { name: /切换MCP 页面模式/ }).click();
   await page.getByRole("menuitemradio", { name: "星港对接坞" }).click();
   await page.locator(".mcp-dock-harbor").waitFor();
   await page.locator(".mcp-dock-cables").waitFor();
-  assert.equal(await page.locator(".mcp-dock-berth").count(), 6);
+  assert.equal(await page.locator(".mcp-dock-berth").count(), 8);
   await page.locator(".mcp-dock-ship").filter({ hasText: "本地知识库" }).click();
   await page.locator(".mcp-dock-vessel").getByText("本地知识库").waitFor();
   await page.setViewportSize({ width: 740, height: 600 });

@@ -906,6 +906,12 @@ async fn roundtable_embedded_model_options(agent: roundtable::Agent, model: Opti
     blocking_command(move || roundtable_runtime::embedded_chat::catalog(agent.kind(), model).map_err(to_err)).await
 }
 
+#[tauri::command]
+async fn roundtable_acp_model_options(agent: roundtable::Agent, model: Option<String>) -> Result<runtime::models::RuntimeModelOptions, String> {
+    if test_profile::active() { return Err(test_profile::BLOCKED_MESSAGE.into()); }
+    blocking_command(move || runtime::models::chat_acp_options(agent.kind(), model).map_err(to_err)).await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentDiagnosticIncidents {
@@ -3482,6 +3488,7 @@ pub fn run() {
             roundtable_mcp_probe,
             roundtable_deepseek_model_options,
             roundtable_embedded_model_options,
+            roundtable_acp_model_options,
             roundtable_list,
             voice_input::chat_voice_start,
             voice_input::chat_voice_control,

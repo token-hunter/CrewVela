@@ -69,6 +69,45 @@ fn deepseek_roundtable_blocks_collaboration_and_ambiguous_replay() {
 }
 
 #[test]
+fn native_acp_agents_keep_independent_session_ids_and_reject_parallel_replies() {
+    let fixture = Fixture::new(false);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let runner: Arc<Runner> = Arc::new({
+        let calls = calls.clone();
+        move |kind, _, _, prior, _, _| {
+            calls.lock().unwrap().push((kind, prior.map(str::to_owned)));
+            let native_id = if kind == AgentRuntimeKind::KimiCode { "native-kimi" } else { "native-mcode" };
+            Ok(output("ACP reply", native_id))
+        }
+    });
+    let manager = RoundtableManager::with_runner(&fixture.db(), runner.clone()).unwrap();
+    let mut parallel = fixture.request("native-acp-parallel", Agent::KimiCode, "并行请求");
+    parallel.recipients = vec![Agent::KimiCode, Agent::MCodeCli];
+    parallel.parallel = true;
+    assert!(manager.send(parallel, fixture.sessions()).is_err());
+    assert!(calls.lock().unwrap().is_empty());
+
+    let mut first = fixture.request("native-acp-first", Agent::KimiCode, "顺序回复");
+    first.recipients = vec![Agent::KimiCode, Agent::MCodeCli];
+    let id = manager.send(first, fixture.sessions()).unwrap().summary.id;
+    assert_eq!(await_round(&manager, &id).rounds[0].status, Status::Completed);
+    drop(manager);
+
+    let manager = RoundtableManager::with_runner(&fixture.db(), runner).unwrap();
+    let mut next = fixture.request("native-acp-next", Agent::MCodeCli, "接回各自会话");
+    next.thread_id = Some(id.clone());
+    next.recipients = vec![Agent::MCodeCli, Agent::KimiCode];
+    manager.send(next, fixture.sessions()).unwrap();
+    assert_eq!(await_round(&manager, &id).rounds[1].status, Status::Completed);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[..2].iter().all(|(_, id)| id.is_none()));
+    for (kind, native) in &calls[2..] {
+        assert_eq!(native.as_deref(), Some(if *kind == AgentRuntimeKind::KimiCode { "native-kimi" } else { "native-mcode" }));
+    }
+}
+
+#[test]
 fn project_memory_is_opt_in_worktree_scoped_and_reuses_the_accepted_snapshot() {
     let fixture = Fixture::new(true);
     let linked = fixture.root.join("linked");

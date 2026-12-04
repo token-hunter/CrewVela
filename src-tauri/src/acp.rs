@@ -38,6 +38,7 @@ pub(crate) enum ManagedAcpKind {
     ClaudeCode,
     Codex,
     Kimi,
+    MCode,
     OpenCode,
     Antigravity,
 }
@@ -48,6 +49,7 @@ impl ManagedAcpKind {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
             Self::Kimi => "Kimi Code",
+            Self::MCode => "MiniMax Code",
             Self::OpenCode => "OpenCode",
             Self::Antigravity => "Antigravity CLI",
         }
@@ -58,6 +60,7 @@ impl ManagedAcpKind {
             Self::ClaudeCode => "claude-agent-acp",
             Self::Codex => "codex-acp",
             Self::Kimi => "kimi",
+            Self::MCode => "mcode",
             Self::OpenCode => "opencode",
             Self::Antigravity => "agy",
         }
@@ -68,6 +71,7 @@ impl ManagedAcpKind {
             Self::ClaudeCode => Some(ACP_ADAPTER_PACKAGE),
             Self::Codex => Some(CODEX_ACP_ADAPTER_PACKAGE),
             Self::Kimi => Some("@moonshot-ai/kimi-code"),
+            Self::MCode => None,
             Self::OpenCode => Some("opencode-ai"),
             Self::Antigravity => None,
         }
@@ -100,6 +104,7 @@ impl AcpConnection {
             ManagedAcpKind::ClaudeCode => AgentRuntimeKind::ClaudeCode,
             ManagedAcpKind::Codex => AgentRuntimeKind::Codex,
             ManagedAcpKind::Kimi => AgentRuntimeKind::KimiCode,
+            ManagedAcpKind::MCode => AgentRuntimeKind::MCodeCli,
             ManagedAcpKind::OpenCode => AgentRuntimeKind::OpenCode,
             ManagedAcpKind::Antigravity => AgentRuntimeKind::Antigravity,
         };
@@ -572,6 +577,13 @@ pub(crate) fn adapter_command(adapter: ManagedAcpKind) -> Result<Command> {
     // kimi / opencode CLI 原生自带 ACP server（非 npm 适配器），不走 npx 兜底。
     if adapter == ManagedAcpKind::Kimi {
         return kimi_acp_command();
+    }
+    if adapter == ManagedAcpKind::MCode {
+        let executable = crate::runtime::resolve_runtime_executable_checked(crate::runtime::AgentRuntimeKind::MCodeCli)
+            .map_err(anyhow::Error::msg)?;
+        let mut command = crate::runtime::command_for_path(&executable);
+        command.arg("acp");
+        return Ok(command);
     }
     if adapter == ManagedAcpKind::OpenCode {
         return opencode_acp_command();

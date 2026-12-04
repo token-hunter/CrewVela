@@ -377,7 +377,13 @@ impl AcpTurn {
                     Some("search") => "Grep",
                     _ => "DeepSeek",
                 }
-            } else { self.agent };
+            } else {
+                match self.agent {
+                    "Kimi Code" => "KimiCode",
+                    "MiniMax Code" => "MiniMaxCode",
+                    _ => self.agent,
+                }
+            };
             client
                 .approval(live, cancelled, tool, &display, key)
                 .approved
