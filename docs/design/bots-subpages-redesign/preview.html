@@ -1,0 +1,1619 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrewVela · CLI连接器 / 记忆 / 定时任务 UI 对比原型</title>
+  <style>
+    :root {
+      --font-sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+
+      --canvas-bg: #111113;
+      --modal-bg: #1b1b1d;
+      --modal-sidebar: #161618;
+      --surface: #222226;
+      --surface-subtle: rgba(255, 255, 255, 0.026);
+      --surface-hover: rgba(255, 255, 255, 0.055);
+      --surface-active: rgba(255, 255, 255, 0.095);
+      --input-bg: #141416;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.155);
+      --border-focus: rgba(255, 255, 255, 0.34);
+
+      --text: #f2f2f5;
+      --text-secondary: #c9c9d2;
+      --text-dim: #8a8a96;
+      --text-faint: #62626d;
+
+      --accent: #7c6bf6;
+      --accent-soft: rgba(124, 107, 246, 0.16);
+      --accent-text: #aba0ff;
+
+      --action: #f2f2f5;
+      --action-fg: #141416;
+      --action-hover: #ffffff;
+
+      --success: #34c77b;
+      --success-soft: rgba(52, 199, 123, 0.13);
+      --warning: #e5a336;
+      --warning-soft: rgba(229, 163, 54, 0.13);
+      --danger: #f05a61;
+      --danger-soft: rgba(240, 90, 97, 0.13);
+      --info: #5b94ff;
+      --info-soft: rgba(91, 148, 255, 0.14);
+
+      --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.62);
+    }
+
+    :root[data-theme="light"] {
+      --canvas-bg: #eceef2;
+      --modal-bg: #ffffff;
+      --modal-sidebar: #f7f8fa;
+      --surface: #f5f6f9;
+      --surface-subtle: rgba(15, 23, 42, 0.024);
+      --surface-hover: rgba(15, 23, 42, 0.048);
+      --surface-active: rgba(15, 23, 42, 0.085);
+      --input-bg: #ffffff;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --border-focus: rgba(15, 23, 42, 0.35);
+
+      --text: #14161b;
+      --text-secondary: #3b404d;
+      --text-dim: #676e7c;
+      --text-faint: #9298a6;
+
+      --accent: #5e4ae3;
+      --accent-soft: rgba(94, 74, 227, 0.1);
+      --accent-text: #4c38d1;
+
+      --action: #16181d;
+      --action-fg: #ffffff;
+      --action-hover: #282c35;
+
+      --success: #16874a;
+      --success-soft: rgba(22, 135, 74, 0.1);
+      --warning: #b36b00;
+      --warning-soft: rgba(179, 107, 0, 0.11);
+      --danger: #cf2e2e;
+      --danger-soft: rgba(207, 46, 46, 0.09);
+      --info: #2e52be;
+      --info-soft: rgba(46, 82, 190, 0.1);
+
+      --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--canvas-bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Control Bar */
+    .proto-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 20px;
+      background: var(--modal-sidebar);
+      border-bottom: 1px solid var(--border);
+    }
+    .proto-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+    .proto-tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); }
+    .proto-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg-btn {
+      height: 27px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 530;
+      cursor: pointer;
+      transition: background 130ms ease, color 130ms ease;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active { background: var(--surface-active); color: var(--text); font-weight: 600; }
+
+    /* Stage */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 22px 20px 44px;
+      gap: 14px;
+    }
+    .variant-banner {
+      width: min(1060px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      border-radius: 11px;
+      background: var(--modal-bg);
+      border: 1px solid var(--border);
+    }
+    .variant-banner strong { font-size: 13px; }
+    .variant-banner span { font-size: 12px; color: var(--text-dim); }
+
+    /* Settings Dialog Shell */
+    .settings-modal {
+      width: min(1060px, 100%);
+      height: 760px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      background: var(--modal-bg);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-modal);
+      overflow: hidden;
+    }
+    .settings-head {
+      height: 46px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px 0 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .modal-close {
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-dim);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .settings-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 204px minmax(0, 1fr);
+    }
+    .settings-nav {
+      background: var(--modal-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+      user-select: none;
+    }
+    .nav-search {
+      height: 32px;
+      padding: 0 10px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text-faint);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+    }
+    .nav-group { margin: 11px 8px 4px; font-size: 11px; color: var(--text-faint); }
+    .nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+    }
+    .nav-item.active { background: var(--surface-active); color: var(--text); font-weight: 580; }
+
+    .settings-main {
+      overflow-y: auto;
+      padding: 22px 32px 34px;
+      min-height: 0;
+    }
+    .settings-main::-webkit-scrollbar { width: 6px; }
+    .settings-main::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+    /* Shared Editor Header (matches implemented CrewVela BotsSettingsPanel) */
+    .bots-h1 { margin: 0 0 14px; font-size: 20px; font-weight: 600; font-family: Georgia, "Noto Serif SC", serif; }
+    .ed-top { display: flex; flex-direction: column; gap: 11px; margin-bottom: 18px; }
+    .ed-crumb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .ed-title-row { display: flex; align-items: center; gap: 12px; }
+    .ed-title-row h3 { margin: 0; font-size: 18px; font-weight: 640; line-height: 1.25; }
+    .ed-title-sub { margin: 2px 0 0; font-size: 12px; color: var(--text-dim); }
+    .pixel-avatar { display: block; image-rendering: pixelated; flex: none; }
+
+    .ed-tabs {
+      display: inline-flex;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      width: fit-content;
+    }
+    .ed-tab {
+      height: 28px;
+      padding: 0 13px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 530;
+      cursor: pointer;
+    }
+    .ed-tab:hover { color: var(--text); }
+    .ed-tab.active { background: var(--surface-active); color: var(--text); font-weight: 600; }
+
+    /* Primitives */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 540;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+    }
+    .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+    .btn.xs { height: 25px; padding: 0 8px; font-size: 11.5px; border-radius: 6px; }
+    .btn.primary { background: var(--action); color: var(--action-fg); font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: var(--action-hover); }
+    .btn.secondary { background: var(--surface-subtle); border-color: var(--border-strong); color: var(--text); }
+    .btn.secondary:hover:not(:disabled) { background: var(--surface-hover); }
+    .btn.ghost { color: var(--text-dim); }
+    .btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+    .btn.danger-ghost { color: var(--danger); }
+    .btn.danger-ghost:hover:not(:disabled) { background: var(--danger-soft); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 560;
+      white-space: nowrap;
+      flex: none;
+    }
+    .pill-dot { width: 5.5px; height: 5.5px; border-radius: 99px; background: currentColor; }
+    .pill.done { background: var(--success-soft); color: var(--success); }
+    .pill.waiting { background: var(--warning-soft); color: var(--warning); }
+    .pill.neutral { background: var(--surface-hover); color: var(--text-dim); }
+    .pill.danger { background: var(--danger-soft); color: var(--danger); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent-text); }
+    .pill.info { background: var(--info-soft); color: var(--info); }
+
+    .count-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 19px;
+      padding: 0 7px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-dim);
+      font-weight: 540;
+    }
+
+    input[type="text"], input[type="password"], input[type="number"], input[type="search"], input[type="time"], textarea, select {
+      width: 100%;
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 140ms ease;
+    }
+    input:not([type="checkbox"]), select { height: 35px; }
+    textarea { resize: vertical; line-height: 1.55; }
+    input:hover, textarea:hover, select:hover { border-color: var(--border-strong); }
+    input:focus, textarea:focus, select:focus { border-color: var(--border-focus); }
+
+    .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .field-label { font-size: 12px; font-weight: 540; color: var(--text-dim); display: flex; justify-content: space-between; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+    /* Native-feel Toggle Switch */
+    .switch {
+      position: relative;
+      width: 34px;
+      height: 20px;
+      flex: 0 0 34px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-active);
+      cursor: pointer;
+      padding: 0;
+      transition: background 150ms ease, border-color 150ms ease;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 99px;
+      background: var(--text-secondary);
+      transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms ease;
+    }
+    .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+    .switch[aria-checked="true"]::after { transform: translateX(14px); background: #fff; }
+
+    /* Search Input Box */
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text-dim);
+      flex: 1;
+      min-width: 180px;
+    }
+    .search-box:focus-within { border-color: var(--border-focus); }
+    .search-box input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12.5px; }
+
+    /* Section Head */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .sec-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 620;
+      color: var(--text);
+    }
+    .muted { font-size: 12px; color: var(--text-dim); margin: 0; }
+    .mono { font-family: var(--font-mono); font-size: 11.5px; }
+
+    .card {
+      padding: 15px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* ============================================================
+       PAGE 1: CLI CONNECTORS
+       ============================================================ */
+    .gh-mini-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      margin-bottom: 18px;
+    }
+    .gh-mini-left { display: flex; align-items: center; gap: 10px; }
+
+    /* CLI Variant A: 2-Column Integration Grid + Inline Config Drawer */
+    .cli-grid-a {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .cli-tile-a {
+      padding: 12px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+      text-align: left;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .cli-tile-a:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+    .cli-tile-a.selected {
+      border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+      background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface-subtle));
+    }
+    .cli-tile-a.unavailable { opacity: 0.72; }
+    .cli-ico {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+    .cli-tile-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .cli-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .cli-tile-name { font-size: 13px; font-weight: 600; color: var(--text); }
+    .cli-tile-cap { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .cli-config-drawer-a {
+      margin-top: 12px;
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    /* CLI Variant B: Master-Detail Split Workbench */
+    .cli-split-b {
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      overflow: hidden;
+      min-height: 410px;
+    }
+    .cli-list-b {
+      border-right: 1px solid var(--border);
+      background: var(--modal-sidebar);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 450px;
+      overflow-y: auto;
+    }
+    .cli-list-group-label {
+      padding: 8px 8px 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-faint);
+      letter-spacing: 0.03em;
+    }
+    .cli-list-item-b {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+      width: 100%;
+    }
+    .cli-list-item-b:hover { background: var(--surface-hover); color: var(--text); }
+    .cli-list-item-b.selected {
+      background: var(--surface-active);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 580;
+    }
+    .cli-status-dot { width: 6px; height: 6px; border-radius: 99px; flex: none; margin-left: auto; }
+    .cli-status-dot.on { background: var(--success); }
+    .cli-status-dot.ready { background: var(--text-faint); }
+    .cli-status-dot.off { background: transparent; border: 1px solid var(--text-faint); }
+
+    .cli-detail-b {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .cli-detail-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cli-detail-foot {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .toggle-inline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+    }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .chip.on {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      color: var(--accent-text);
+      font-weight: 560;
+    }
+
+    /* ============================================================
+       PAGE 2: MEMORY
+       ============================================================ */
+    .mem-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .review-bar-a {
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .review-bar-a-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      cursor: pointer;
+    }
+    .review-bar-a-head:hover { background: var(--surface-hover); }
+    .review-bar-a-body {
+      padding: 13px 14px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--input-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Segmented 3-option mode selector */
+    .mode-seg {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+    }
+    .mode-seg-btn {
+      height: 30px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 540;
+      cursor: pointer;
+    }
+    .mode-seg-btn.active {
+      background: var(--surface-active);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .proposal-card {
+      padding: 13px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface-subtle));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mem-item {
+      padding: 13px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .mem-item:hover { border-color: var(--border-strong); }
+    .mem-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .mem-item-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+    .mem-item-body { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.55; }
+    .mem-item-actions { display: flex; align-items: center; gap: 4px; }
+
+    /* ============================================================
+       PAGE 3: ROUTINES
+       ============================================================ */
+    .routine-form-b-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 16px;
+    }
+    .routine-panel-sub {
+      padding: 13px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .routine-item {
+      padding: 14px 16px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .routine-item.enabled { border-left: 3px solid var(--success); }
+    .routine-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+    .toggle-list {
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      overflow: hidden;
+    }
+    .toggle-list-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+    }
+    .toggle-list-row + .toggle-list-row { border-top: 1px solid var(--border); }
+    .toggle-list-title { font-size: 12.5px; font-weight: 540; color: var(--text); }
+    .toggle-list-desc { font-size: 11.5px; color: var(--text-dim); margin-top: 1px; }
+
+    @media (max-width: 820px) {
+      .settings-body, .cli-grid-a, .cli-split-b, .routine-form-b-grid, .grid-2 { grid-template-columns: 1fr; }
+      .settings-nav { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-bar">
+    <div class="proto-title">
+      <span>CrewVela · 3 页面 UI 对比原型</span>
+      <span class="proto-tag">可交互</span>
+    </div>
+    <div class="proto-controls">
+      <div class="seg-group" role="group" aria-label="页面切换">
+        <button class="seg-btn active" data-page="cli">1. CLI 连接器</button>
+        <button class="seg-btn" data-page="memory">2. 记忆</button>
+        <button class="seg-btn" data-page="routines">3. 定时任务</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="方案切换">
+        <button class="seg-btn active" data-variant="a">方案 A · 极简列表/卡片流</button>
+        <button class="seg-btn" data-variant="b">方案 B · 分栏工作台风</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="主题">
+        <button class="seg-btn active" data-theme-btn="dark">深色</button>
+        <button class="seg-btn" data-theme-btn="light">浅色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="variant-banner">
+      <strong id="bannerTitle"></strong>
+      <span id="bannerDesc"></span>
+    </section>
+
+    <div class="settings-modal" id="settingsModal">
+      <div class="settings-head">
+        <span>设置</span>
+        <button class="modal-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="settings-body">
+        <aside class="settings-nav">
+          <div class="nav-search">⌕ 搜索设置</div>
+          <div class="nav-group">通用</div>
+          <div class="nav-item">⚙ 常规</div>
+          <div class="nav-item">🎙 语音</div>
+          <div class="nav-item">⎇ Git</div>
+          <div class="nav-item">⑂ Worktrees</div>
+          <div class="nav-item">🔔 通知</div>
+          <div class="nav-item">◐ 外观</div>
+          <div class="nav-item">♡ 陪伴</div>
+          <div class="nav-group">智能体</div>
+          <div class="nav-item">◎ Runtime</div>
+          <div class="nav-item active">▣ Bots</div>
+          <div class="nav-item">⚡ Agent诊断</div>
+          <div class="nav-item">▤ 项目管理</div>
+          <div class="nav-item">◔ 自动化</div>
+          <div class="nav-item">›_ 快捷指令</div>
+          <div class="nav-group">集成</div>
+          <div class="nav-item">⊕ 浏览器控制</div>
+          <div class="nav-item">⚯ MCP</div>
+          <div class="nav-item">✦ Skills</div>
+        </aside>
+
+        <section class="settings-main" id="mainRoot"></section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const AVATAR_REVIEW = "../../../src/assets/bots/pixel/review.png";
+
+    const CLI_ITEMS = [
+      { kind: "agent_reach", title: "Agent Reach", ico: "AR", cap: "读取和搜索公开视频与社区帖子", exe: "agent-reach", available: true, configured: true, needsKey: false, reach: ["bilibili", "youtube", "v2ex"] },
+      { kind: "boss_zhipin", title: "BOSS 直聘", ico: "BZ", cap: "搜索职位、查看详情和管理本地收藏", exe: "boss-cli", available: true, configured: true, needsKey: false },
+      { kind: "firecrawl", title: "Firecrawl", ico: "FC", cap: "搜索、提取网页正文、抓取多页", exe: "firecrawl", available: true, configured: false, needsKey: true, write: "允许提交多页抓取" },
+      { kind: "feishu", title: "飞书", ico: "飞", cap: "文档、日程、多维表格、群消息", exe: "lark-cli", available: true, configured: false, needsKey: false, write: "允许向此群发送消息" },
+      { kind: "minimax", title: "MiniMax", ico: "MM", cap: "生成语音、图片和视频", exe: "mmx", available: true, configured: false, needsKey: true, write: "允许生成媒体" },
+      { kind: "comfyui", title: "ComfyUI", ico: "CF", cap: "运行已绑定的本地工作流", exe: "comfyui-cli", available: true, configured: false, needsKey: false, write: "允许运行工作流" },
+      { kind: "scrapling", title: "Scrapling", ico: "SC", cap: "在本机提取公开网页正文，支持 CSS 选择器", exe: "scrapling", available: true, configured: false, needsKey: false },
+      { kind: "context7", title: "Context7", ico: "C7", cap: "查找库与版本文档", exe: "context7", available: false, configured: false, needsKey: true },
+      { kind: "youdao", title: "有道云笔记", ico: "道", cap: "搜索、读取和创建笔记", exe: "youdao-note", available: false, configured: false, needsKey: true, write: "允许创建笔记" },
+      { kind: "agent_desktop", title: "agent-desktop", ico: "AD", cap: "查看指定应用的可访问性树、点击控件", exe: "agent-desktop", available: false, configured: false, needsKey: false, write: "允许点击指定应用的控件" },
+    ];
+
+    const state = {
+      page: "cli",         // cli | memory | routines
+      variant: "a",        // a | b
+      theme: "dark",
+
+      // CLI Connectors state
+      cliFilter: "all",    // all | configured | available
+      cliSelected: "firecrawl",
+      cliAllowActions: true,
+      cliFeishuListen: false,
+      cliReachChannels: ["bilibili", "youtube"],
+
+      // Memory state
+      memQuery: "",
+      reviewOpenA: true,
+      reviewMode: "suggest", // off | suggest | automatic
+      reviewAgent: "codex",
+      memAdding: false,
+      proposals: [
+        {
+          id: "p1",
+          label: "添加记忆",
+          origin: "后台回顾",
+          title: "PR 审查必须检查空值边界",
+          body: "发布前重点核对 TypeScript 严格模式下的可选链与异常兜底，避免运行时报错。",
+        },
+      ],
+      memories: [
+        {
+          id: "m1",
+          title: "代码审查输出规范",
+          body: "按高危 / 中危 / 建议三级分类列出问题，每条必须附带文件路径、行号与可直接落地的修复建议。",
+          hasSource: true,
+        },
+        {
+          id: "m2",
+          title: "发布前构建命令",
+          body: "前端改动需通过 npm run build 及对应 Playwright UI 回归脚本，Windows EXE 打包使用 npm run tauri -- build --no-bundle。",
+          hasSource: false,
+        },
+      ],
+
+      // Routines state
+      routineCreating: true,
+      routineFreq: "interval", // interval | daily | once
+      routineMinutes: 60,
+      routineTime: "09:00",
+      routineGithub: true,
+      routineQuiet: true,
+      routines: [
+        {
+          id: "r1",
+          name: "每日 PR 与 CI 巡检",
+          prompt: "检查开放 PR 的最新 diff 与失败 CI，汇总高危风险并附文件行号。",
+          freqLabel: "每 60 分钟",
+          enabled: true,
+          github: true,
+          quiet: true,
+          nextRun: "今天 18:00",
+          lastRun: "今天 17:00",
+        },
+        {
+          id: "r2",
+          name: "发版前依赖安全扫描",
+          prompt: "核对 package.json 与 Cargo.toml 变更，输出版本风险摘要。",
+          freqLabel: "每天 09:00",
+          enabled: false,
+          github: false,
+          quiet: false,
+          nextRun: "已暂停",
+          lastRun: "昨天 09:00",
+        },
+      ],
+    };
+
+    const BANNERS = {
+      "cli:a": ["1. CLI 连接器 · 方案 A：2 列集成卡片网格 + 下方内联配置面板", "淘汰光秃秃的原生 select 下拉框；10 款连接器状态/能力一目了然，支持按已配置/可用筛选，点击卡片即刻展开配置"],
+      "cli:b": ["1. CLI 连接器 · 方案 B：左清单 + 右配置双栏 Master-Detail 工作台", "左侧分组置顶「已配置」与「更多连接器」并带状态点，右侧实时展示当前所选连接器的完整配置与测试按钮，零跳转"],
+      "memory:a": ["2. 记忆 · 方案 A：顶栏搜索+添加同行 + 可折叠精简后台回顾条", "告别 100% 宽度刺眼白按钮与默认黑三角；搜索与「添加记忆」合成紧凑工具栏，回顾常态收束为单行状态条"],
+      "memory:b": ["2. 记忆 · 方案 B：常驻紧凑回顾策略卡（3 段式切换）+ 独立记忆库面板", "后台回顾不再藏在折叠里，直接提供「关闭 / 生成建议 / 自动维护」分段开关与立即回顾；下方记忆库分区清晰"],
+      "routines:a": ["3. 定时任务 · 方案 A：单栏分节表单 + 分段频率切换 + Toggle 开关行", "告别满屏纯白按钮和粗糙复选框；顶部紧凑头部 + 3 选 1 分段频率控件 + 带说明的开关行 + 任务状态卡片"],
+      "routines:b": ["3. 定时任务 · 方案 B：左指令 / 右调度双栏一屏表单 + 仪表式任务卡", "宽屏下左侧专注写任务名称与要求、右侧集中配频率与开关，一屏看完所有参数；任务卡自带启停 Toggle 开关"],
+    };
+
+    function renderHeader(activeTab) {
+      return `
+        <h1 class="bots-h1">Bots</h1>
+        <header class="ed-top">
+          <div class="ed-crumb-row">
+            <button type="button" class="btn ghost sm" style="padding-left:0">← 返回 Bot 与群管理</button>
+            <button type="button" class="btn secondary sm">打开会话</button>
+          </div>
+          <div class="ed-title-row">
+            <img class="pixel-avatar" src="${AVATAR_REVIEW}" width="34" height="34" alt="" />
+            <div>
+              <h3>代码审查</h3>
+              <p class="ed-title-sub">Bot · Codex · 请求批准</p>
+            </div>
+          </div>
+          <nav class="ed-tabs">
+            <button type="button" class="ed-tab" disabled style="opacity:.6;cursor:default">详情</button>
+            <button type="button" class="ed-tab ${activeTab === "memory" ? "active" : ""}" data-tab-jump="memory">记忆</button>
+            <button type="button" class="ed-tab ${activeTab === "routines" ? "active" : ""}" data-tab-jump="routines">定时任务</button>
+            <button type="button" class="ed-tab ${activeTab === "cli" ? "active" : ""}" data-tab-jump="cli">连接器</button>
+          </nav>
+        </header>
+      `;
+    }
+
+    function renderCliFormBody(item) {
+      const targetMap = {
+        youdao: ["新建笔记目录 ID（可选）", "留空时使用账户的默认目录"],
+        feishu: ["飞书群 ID", "oc_…"],
+        comfyui: ["工作流 JSON 绝对路径", "C:\\workflows\\example.json"],
+        agent_desktop: ["目标应用名称", "使用 agent-desktop 识别的应用名"],
+      };
+      const target = targetMap[item.kind];
+      return `
+        ${!item.available ? `<div class="pill danger" style="width:fit-content">未检测到本地 CLI（${item.exe}），请先在本机安装</div>` : ""}
+        ${item.kind === "boss_zhipin" ? `<p class="muted">使用独立 Chrome 窗口。登录后请保留该窗口，供当前 Bot 或群聊查询职位。</p>` : ""}
+        ${item.kind === "agent_reach" ? `
+          <div class="field">
+            <span class="field-label">启用的公开渠道</span>
+            <div class="chip-row">
+              ${[["bilibili", "B 站"], ["youtube", "YouTube"], ["v2ex", "V2EX"]].map(([id, name]) => {
+                const on = state.cliReachChannels.includes(id);
+                return `<button type="button" class="chip ${on ? "on" : ""}" data-reach="${id}">${on ? "✓" : "+"} ${name}</button>`;
+              }).join("")}
+            </div>
+          </div>
+        ` : ""}
+        ${item.needsKey ? `
+          <label class="field">
+            <span class="field-label">API Key</span>
+            <input type="password" placeholder="${item.configured ? "已保存，留空保留原密钥" : "输入此连接专用的 API Key"}" />
+          </label>
+        ` : ""}
+        ${item.kind === "feishu" ? `
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">飞书 profile</span>
+              <input type="text" placeholder="已登录的 lark-cli profile" />
+            </label>
+            <label class="field">
+              <span class="field-label">飞书群 ID</span>
+              <input type="text" placeholder="oc_…" />
+            </label>
+          </div>
+        ` : target ? `
+          <label class="field">
+            <span class="field-label">${target[0]}</span>
+            <input type="text" placeholder="${target[1]}" />
+          </label>
+        ` : ""}
+        ${item.write ? `
+          <div class="toggle-inline-row">
+            <div>
+              <div class="toggle-list-title">${item.write}</div>
+              <div class="toggle-list-desc">开启后每次执行外部写入动作前仍需人工审批</div>
+            </div>
+            <button type="button" class="switch" aria-checked="${state.cliAllowActions}" id="cliWriteSw"></button>
+          </div>
+        ` : ""}
+        ${item.kind === "feishu" ? `
+          <div class="toggle-inline-row">
+            <div>
+              <div class="toggle-list-title">将指定用户的飞书消息转到此会话</div>
+              <div class="toggle-list-desc">在绑定的飞书群使用 !crewvela 提问并回显至 CrewVela</div>
+            </div>
+            <button type="button" class="switch" aria-checked="${state.cliFeishuListen}" id="cliListenSw"></button>
+          </div>
+        ` : ""}
+        <div class="cli-detail-foot">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${item.configured ? `
+              ${item.kind === "boss_zhipin" ? `<button type="button" class="btn secondary sm">打开登录窗口</button><button type="button" class="btn ghost sm">退出账号</button>` : ""}
+              <button type="button" class="btn danger-ghost sm">断开连接</button>
+              <button type="button" class="btn secondary sm">测试连接</button>
+            ` : `<span class="muted">配置后点击保存即可启用此连接器</span>`}
+          </div>
+          <button type="button" class="btn primary sm">保存连接</button>
+        </div>
+      `;
+    }
+
+    function renderCliA() {
+      const configuredCount = CLI_ITEMS.filter(i => i.configured).length;
+      const availableCount = CLI_ITEMS.filter(i => i.available).length;
+      const shown = CLI_ITEMS.filter(i => state.cliFilter === "configured" ? i.configured : state.cliFilter === "available" ? i.available : true);
+      const selectedItem = CLI_ITEMS.find(i => i.kind === state.cliSelected);
+      return `
+        ${renderHeader("cli")}
+        <div class="gh-mini-bar">
+          <div class="gh-mini-left">
+            <span class="pill done"><i class="pill-dot"></i>GitHub 已绑定</span>
+            <span class="mono">token-hunter/CrewVela</span>
+            <span class="muted">· 上方 GitHub 连接器保持不变</span>
+          </div>
+          <span class="muted">↓ 下方为 CLI 扩展连接器</span>
+        </div>
+
+        <section style="display:flex;flex-direction:column;gap:12px">
+          <div class="sec-head">
+            <div class="sec-title">
+              <span>CLI 连接器</span>
+              <span class="count-tag">${configuredCount} 已配置 · ${availableCount}/${CLI_ITEMS.length} 可用</span>
+            </div>
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${state.cliFilter === "all" ? "active" : ""}" data-cli-filter="all">全部 (${CLI_ITEMS.length})</button>
+              <button type="button" class="seg-btn ${state.cliFilter === "configured" ? "active" : ""}" data-cli-filter="configured">已配置 (${configuredCount})</button>
+              <button type="button" class="seg-btn ${state.cliFilter === "available" ? "active" : ""}" data-cli-filter="available">可用 (${availableCount})</button>
+            </div>
+          </div>
+
+          <div class="cli-grid-a">
+            ${shown.map(item => `
+              <button type="button" class="cli-tile-a ${state.cliSelected === item.kind ? "selected" : ""} ${!item.available ? "unavailable" : ""}" data-pick-cli="${item.kind}">
+                <div class="cli-ico">${item.ico}</div>
+                <div class="cli-tile-body">
+                  <div class="cli-tile-top">
+                    <span class="cli-tile-name">${item.title}</span>
+                    ${item.configured
+                      ? `<span class="pill done"><i class="pill-dot"></i>已配置</span>`
+                      : item.available
+                        ? `<span class="pill neutral">可用</span>`
+                        : `<span class="pill neutral" style="opacity:.7">未装 CLI</span>`}
+                  </div>
+                  <div class="cli-tile-cap">${item.cap}</div>
+                </div>
+              </button>
+            `).join("")}
+          </div>
+
+          ${selectedItem ? `
+            <div class="cli-config-drawer-a">
+              <div class="sec-head">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <div class="cli-ico">${selectedItem.ico}</div>
+                  <div>
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <strong style="font-size:14px">${selectedItem.title}</strong>
+                      <code class="mono muted">${selectedItem.exe}</code>
+                    </div>
+                    <p class="muted">${selectedItem.cap}</p>
+                  </div>
+                </div>
+                <button type="button" class="btn ghost xs" id="closeCliDrawer">收起</button>
+              </div>
+              ${renderCliFormBody(selectedItem)}
+            </div>
+          ` : ""}
+        </section>
+      `;
+    }
+
+    function renderCliB() {
+      const configured = CLI_ITEMS.filter(i => i.configured);
+      const others = CLI_ITEMS.filter(i => !i.configured);
+      const selectedItem = CLI_ITEMS.find(i => i.kind === state.cliSelected) || CLI_ITEMS[0];
+      return `
+        ${renderHeader("cli")}
+        <div class="gh-mini-bar">
+          <div class="gh-mini-left">
+            <span class="pill done"><i class="pill-dot"></i>GitHub 已绑定</span>
+            <span class="mono">token-hunter/CrewVela</span>
+            <span class="muted">· 上方 GitHub 连接器保持不变</span>
+          </div>
+          <span class="muted">↓ 下方为 CLI 扩展连接器</span>
+        </div>
+
+        <section style="display:flex;flex-direction:column;gap:12px">
+          <div class="sec-head">
+            <div class="sec-title">
+              <span>CLI 连接器</span>
+              <span class="count-tag">${configured.length} 已配置</span>
+            </div>
+            <p class="muted">选择左侧工具即可在右侧实时查看 CLI 状态与管理连接配置</p>
+          </div>
+
+          <div class="cli-split-b">
+            <div class="cli-list-b">
+              <div class="cli-list-group-label">已配置 (${configured.length})</div>
+              ${configured.map(item => `
+                <button type="button" class="cli-list-item-b ${selectedItem.kind === item.kind ? "selected" : ""}" data-pick-cli="${item.kind}">
+                  <span style="width:20px;text-align:center;font-weight:700;font-size:11px;opacity:.8">${item.ico}</span>
+                  <span>${item.title}</span>
+                  <i class="cli-status-dot on" title="已配置"></i>
+                </button>
+              `).join("")}
+              <div class="cli-list-group-label">全部工具 (${others.length})</div>
+              ${others.map(item => `
+                <button type="button" class="cli-list-item-b ${selectedItem.kind === item.kind ? "selected" : ""}" data-pick-cli="${item.kind}" style="${!item.available ? "opacity:.68" : ""}">
+                  <span style="width:20px;text-align:center;font-weight:700;font-size:11px;opacity:.8">${item.ico}</span>
+                  <span>${item.title}</span>
+                  <i class="cli-status-dot ${item.available ? "ready" : "off"}" title="${item.available ? "可用" : "未检测到 CLI"}"></i>
+                </button>
+              `).join("")}
+            </div>
+
+            <div class="cli-detail-b">
+              <div class="cli-detail-head">
+                <div style="display:flex;align-items:center;gap:11px">
+                  <div class="cli-ico">${selectedItem.ico}</div>
+                  <div>
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <strong style="font-size:14.5px">${selectedItem.title}</strong>
+                      <code class="mono muted">${selectedItem.exe}</code>
+                    </div>
+                    <p class="muted" style="margin-top:2px">${selectedItem.cap}</p>
+                  </div>
+                </div>
+                ${selectedItem.configured
+                  ? `<span class="pill done"><i class="pill-dot"></i>已配置</span>`
+                  : selectedItem.available
+                    ? `<span class="pill neutral">CLI 就绪</span>`
+                    : `<span class="pill danger">未检测到 CLI</span>`}
+              </div>
+              ${renderCliFormBody(selectedItem)}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderMemoryProposalsAndList() {
+      const modeLabel = state.reviewMode === "off" ? "已关闭" : state.reviewMode === "suggest" ? "生成建议" : "自动维护";
+      const filtered = state.memQuery.trim()
+        ? state.memories.filter(m => (m.title + m.body).toLowerCase().includes(state.memQuery.trim().toLowerCase()))
+        : state.memories;
+
+      return `
+        ${state.memAdding ? `
+          <div class="card" style="margin-bottom:14px;border-color:var(--border-strong)">
+            <div class="sec-head">
+              <span class="sec-title">新增长期记忆</span>
+              <button type="button" class="btn ghost xs" id="cancelAddMem">取消</button>
+            </div>
+            <label class="field">
+              <span class="field-label">标题</span>
+              <input type="text" placeholder="例如：发版前必须核对清单" />
+            </label>
+            <label class="field">
+              <span class="field-label">内容</span>
+              <textarea rows="3" placeholder="写下希望该 Bot 长期记住的规则、上下文或偏好…"></textarea>
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn ghost sm" id="cancelAddMem2">取消</button>
+              <button type="button" class="btn primary sm" id="saveAddMem">保存记忆</button>
+            </div>
+          </div>
+        ` : ""}
+
+        ${state.proposals.length ? `
+          <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+            <div class="sec-head">
+              <div class="sec-title">待确认建议 <span class="pill accent">${state.proposals.length} 条</span></div>
+              <span class="muted">来自「${modeLabel}」提炼，确认后写入记忆库</span>
+            </div>
+            ${state.proposals.map(p => `
+              <article class="proposal-card">
+                <div class="mem-item-head">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span class="pill accent">${p.label}</span>
+                    <strong style="font-size:13px">${p.title}</strong>
+                  </div>
+                  <span class="muted">${p.origin}</span>
+                </div>
+                <p class="mem-item-body">${p.body}</p>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:4px">
+                  <button type="button" class="btn ghost xs">查看建议来源</button>
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn ghost xs" data-ignore-prop="${p.id}">忽略建议</button>
+                    <button type="button" class="btn secondary xs" data-accept-prop="${p.id}">采纳建议</button>
+                  </div>
+                </div>
+              </article>
+            `).join("")}
+          </div>
+        ` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:9px">
+          <div class="sec-head">
+            <div class="sec-title">已存记忆 <span class="count-tag">${filtered.length}</span></div>
+            <span class="muted">Bot 会在相关对话中自动检索召回</span>
+          </div>
+          ${filtered.map(m => `
+            <article class="mem-item">
+              <div class="mem-item-head">
+                <span class="mem-item-title">${m.title}</span>
+                <div class="mem-item-actions">
+                  ${m.hasSource ? `<button type="button" class="btn ghost xs">来源</button>` : ""}
+                  <button type="button" class="btn ghost xs">编辑</button>
+                  <button type="button" class="btn danger-ghost xs">删除</button>
+                </div>
+              </div>
+              <p class="mem-item-body">${m.body}</p>
+            </article>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderMemoryA() {
+      const modeText = state.reviewMode === "off" ? "关闭" : state.reviewMode === "suggest" ? "生成建议" : "自动维护";
+      const modeTone = state.reviewMode === "off" ? "neutral" : "done";
+      return `
+        ${renderHeader("memory")}
+
+        <!-- Compact Search + Primary Add Row (kills giant 100% white bar) -->
+        <div class="mem-toolbar">
+          <div class="search-box">
+            <span>⌕</span>
+            <input type="search" id="memSearch" value="${state.memQuery}" placeholder="按标题、内容或相关词搜索记忆…" />
+          </div>
+          <button type="button" class="btn primary" id="openAddMem">+ 添加记忆</button>
+        </div>
+
+        <!-- Collapsible Clean Background Review Strip -->
+        <div class="review-bar-a">
+          <div class="review-bar-a-head" id="toggleReviewA">
+            <div style="display:flex;align-items:center;gap:9px">
+              <strong style="font-size:13px">后台回顾</strong>
+              <span class="pill ${modeTone}"><i class="pill-dot"></i>${modeText}</span>
+              <span class="muted">· Agent: ${state.reviewAgent === "codex" ? "Codex" : "Claude Code"} · 上次 今天 16:40</span>
+            </div>
+            <span class="btn ghost xs">${state.reviewOpenA ? "收起 ▴" : "配置 ▾"}</span>
+          </div>
+          ${state.reviewOpenA ? `
+            <div class="review-bar-a-body">
+              <p class="muted">开启后，会调用所选 Agent 回顾对话并提炼长期信息。你可以先审阅，或允许自动维护由后台生成的记忆。</p>
+              <div class="grid-2">
+                <label class="field">
+                  <span class="field-label">回顾模式</span>
+                  <select id="revModeSel">
+                    <option value="off" ${state.reviewMode === "off" ? "selected" : ""}>关闭</option>
+                    <option value="suggest" ${state.reviewMode === "suggest" ? "selected" : ""}>生成建议</option>
+                    <option value="automatic" ${state.reviewMode === "automatic" ? "selected" : ""}>自动维护</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">回顾 Agent</span>
+                  <select id="revAgentSel">
+                    <option value="codex" ${state.reviewAgent === "codex" ? "selected" : ""}>Codex</option>
+                    <option value="claude_code" ${state.reviewAgent === "claude_code" ? "selected" : ""}>Claude Code</option>
+                    <option value="pi" ${state.reviewAgent === "pi" ? "selected" : ""}>Pi</option>
+                  </select>
+                </label>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px">
+                <button type="button" class="btn secondary sm">立即回顾</button>
+                <button type="button" class="btn primary sm">保存回顾设置</button>
+              </div>
+            </div>
+          ` : ""}
+        </div>
+
+        ${renderMemoryProposalsAndList()}
+      `;
+    }
+
+    function renderMemoryB() {
+      return `
+        ${renderHeader("memory")}
+
+        <!-- Always-visible Structured Review Policy Card with Segmented Mode -->
+        <div class="card" style="margin-bottom:16px">
+          <div class="sec-head">
+            <div>
+              <div class="sec-title">后台回顾策略 <span class="muted" style="font-weight:400">· 上次 今天 16:40</span></div>
+              <p class="muted" style="margin-top:2px">自动从近期对话提炼长期规则，可选择先审阅或直接自动维护</p>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="btn secondary sm">立即回顾</button>
+              <button type="button" class="btn primary sm">保存回顾设置</button>
+            </div>
+          </div>
+          <div class="grid-2" style="align-items:end">
+            <div class="field">
+              <span class="field-label">回顾模式</span>
+              <div class="mode-seg">
+                <button type="button" class="mode-seg-btn ${state.reviewMode === "off" ? "active" : ""}" data-rev-mode="off">关闭</button>
+                <button type="button" class="mode-seg-btn ${state.reviewMode === "suggest" ? "active" : ""}" data-rev-mode="suggest">生成建议</button>
+                <button type="button" class="mode-seg-btn ${state.reviewMode === "automatic" ? "active" : ""}" data-rev-mode="automatic">自动维护</button>
+              </div>
+            </div>
+            <label class="field">
+              <span class="field-label">回顾 Agent</span>
+              <select id="revAgentSel">
+                <option value="codex" ${state.reviewAgent === "codex" ? "selected" : ""}>Codex</option>
+                <option value="claude_code" ${state.reviewAgent === "claude_code" ? "selected" : ""}>Claude Code</option>
+                <option value="pi" ${state.reviewAgent === "pi" ? "selected" : ""}>Pi</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <!-- Unified Memory Vault Card -->
+        <div class="card">
+          <div class="mem-toolbar" style="margin-bottom:4px">
+            <div class="search-box">
+              <span>⌕</span>
+              <input type="search" id="memSearch" value="${state.memQuery}" placeholder="搜索记忆标题或正文…" />
+            </div>
+            <button type="button" class="btn primary" id="openAddMem">+ 添加记忆</button>
+          </div>
+          ${renderMemoryProposalsAndList()}
+        </div>
+      `;
+    }
+
+    function renderRoutineList(variantB) {
+      return `
+        <div style="display:flex;flex-direction:column;gap:9px;margin-top:16px">
+          <div class="sec-head">
+            <div class="sec-title">任务列表 <span class="count-tag">${state.routines.length}</span></div>
+            <span class="muted">${state.routines.filter(r => r.enabled).length} 项运行中</span>
+          </div>
+          ${state.routines.map(r => `
+            <article class="routine-item ${r.enabled ? "enabled" : ""}">
+              <div class="sec-head">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <strong style="font-size:13.5px">${r.name}</strong>
+                  <span class="pill ${r.enabled ? "done" : "neutral"}"><i class="pill-dot"></i>${r.enabled ? "已启用" : "已暂停"}</span>
+                  <span class="pill info">${r.freqLabel}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <button type="button" class="btn secondary xs">▶ 试跑</button>
+                  <button type="button" class="btn ghost xs">编辑</button>
+                  ${variantB
+                    ? `<button type="button" class="switch" aria-checked="${r.enabled}" data-toggle-rt="${r.id}" title="启用/暂停"></button>`
+                    : `<button type="button" class="btn ghost xs" data-toggle-rt="${r.id}">${r.enabled ? "暂停" : "启用"}</button>`}
+                  <button type="button" class="btn danger-ghost xs">删除</button>
+                </div>
+              </div>
+              <p class="mem-item-body">${r.prompt}</p>
+              <div class="routine-meta-row">
+                <span>下次：${r.nextRun}</span>
+                <span>·</span>
+                <span>最近：${r.lastRun}</span>
+                ${r.github ? `<span>·</span><span class="pill neutral" style="height:18px">附 GitHub PR/CI</span>` : ""}
+                ${r.quiet ? `<span>·</span><span class="pill neutral" style="height:18px">无变化静默</span>` : ""}
+              </div>
+            </article>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function renderFreqParamInput() {
+      if (state.routineFreq === "interval") {
+        return `<label class="field"><span class="field-label">间隔（分钟）</span><input type="number" value="${state.routineMinutes}" min="1" max="10080" /></label>`;
+      }
+      if (state.routineFreq === "daily") {
+        return `<label class="field"><span class="field-label">运行时间</span><input type="time" value="${state.routineTime}" /></label>`;
+      }
+      return `<label class="field"><span class="field-label">运行日期与时间</span><input type="text" value="2026-12-04 19:00" /></label>`;
+    }
+
+    function renderRoutinesA() {
+      return `
+        ${renderHeader("routines")}
+
+        <div class="sec-head" style="margin-bottom:14px">
+          <div>
+            <div class="sec-title">定时任务 <span class="count-tag">${state.routines.filter(r => r.enabled).length} 运行中</span></div>
+            <p class="muted" style="margin-top:2px">按周期自动唤醒当前 Bot 执行巡检、汇总或检查任务</p>
+          </div>
+          <button type="button" class="btn primary sm" id="toggleCreateRoutine">${state.routineCreating ? "收起表单" : "+ 新建定时任务"}</button>
+        </div>
+
+        ${state.routineCreating ? `
+          <div class="card" style="border-color:var(--border-strong)">
+            <div class="sec-head">
+              <span class="sec-title">新建定时任务</span>
+              <span class="muted">配置任务指令、执行周期与通知策略</span>
+            </div>
+
+            <label class="field">
+              <span class="field-label">任务名称</span>
+              <input type="text" placeholder="例如：每日 PR 与 CI 巡检" value="每日代码风险巡检" />
+            </label>
+            <label class="field">
+              <span class="field-label">任务要求</span>
+              <textarea rows="3" placeholder="写明需要该 Bot 检查什么、按什么格式输出结果…">核对过去 1 小时内新增的 PR 差异和失败 CI，按严重程度给出摘要。</textarea>
+            </label>
+
+            <div class="grid-2" style="align-items:end">
+              <div class="field">
+                <span class="field-label">频率</span>
+                <div class="mode-seg">
+                  <button type="button" class="mode-seg-btn ${state.routineFreq === "interval" ? "active" : ""}" data-rt-freq="interval">按间隔</button>
+                  <button type="button" class="mode-seg-btn ${state.routineFreq === "daily" ? "active" : ""}" data-rt-freq="daily">每天</button>
+                  <button type="button" class="mode-seg-btn ${state.routineFreq === "once" ? "active" : ""}" data-rt-freq="once">只运行一次</button>
+                </div>
+              </div>
+              ${renderFreqParamInput()}
+            </div>
+
+            <div class="toggle-list">
+              <div class="toggle-list-row">
+                <div>
+                  <div class="toggle-list-title">附上 GitHub PR 与 CI 状态</div>
+                  <div class="toggle-list-desc">运行时自动注入绑定仓库的最新开放 PR 与近期工作流状态</div>
+                </div>
+                <button type="button" class="switch" aria-checked="${state.routineGithub}" id="rtGhSw"></button>
+              </div>
+              <div class="toggle-list-row">
+                <div>
+                  <div class="toggle-list-title">无变化时静默</div>
+                  <div class="toggle-list-desc">检测内容与上次一致时不发送打扰消息</div>
+                </div>
+                <button type="button" class="switch" aria-checked="${state.routineQuiet}" id="rtQuietSw"></button>
+              </div>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+              <button type="button" class="btn ghost sm" id="cancelRoutineBtn">取消</button>
+              <button type="button" class="btn primary sm">保存任务</button>
+            </div>
+          </div>
+        ` : ""}
+
+        ${renderRoutineList(false)}
+      `;
+    }
+
+    function renderRoutinesB() {
+      return `
+        ${renderHeader("routines")}
+
+        <div class="sec-head" style="margin-bottom:14px">
+          <div>
+            <div class="sec-title">定时任务 <span class="count-tag">${state.routines.filter(r => r.enabled).length} 运行中</span></div>
+            <p class="muted" style="margin-top:2px">左栏写任务要求、右栏配执行计划，一屏完成定时任务配置</p>
+          </div>
+          <button type="button" class="btn primary sm" id="toggleCreateRoutine">${state.routineCreating ? "收起表单" : "+ 新建定时任务"}</button>
+        </div>
+
+        ${state.routineCreating ? `
+          <div class="card" style="border-color:var(--border-strong)">
+            <div class="sec-head">
+              <span class="sec-title">新建定时任务</span>
+              <div style="display:flex;gap:8px">
+                <button type="button" class="btn ghost sm" id="cancelRoutineBtn">取消</button>
+                <button type="button" class="btn primary sm">保存任务</button>
+              </div>
+            </div>
+
+            <div class="routine-form-b-grid">
+              <!-- Left: What to run -->
+              <div style="display:flex;flex-direction:column;gap:11px">
+                <label class="field">
+                  <span class="field-label">任务名称</span>
+                  <input type="text" placeholder="例如：每日 PR 与 CI 巡检" value="每日代码风险巡检" />
+                </label>
+                <label class="field" style="flex:1">
+                  <span class="field-label">任务要求</span>
+                  <textarea rows="6" style="flex:1" placeholder="写明需要该 Bot 检查什么、按什么格式输出结果…">核对过去 1 小时内新增的 PR 差异和失败 CI，按严重程度给出摘要。</textarea>
+                </label>
+              </div>
+
+              <!-- Right: Schedule & Options -->
+              <div class="routine-panel-sub">
+                <div class="field">
+                  <span class="field-label">执行频率</span>
+                  <div class="mode-seg">
+                    <button type="button" class="mode-seg-btn ${state.routineFreq === "interval" ? "active" : ""}" data-rt-freq="interval">按间隔</button>
+                    <button type="button" class="mode-seg-btn ${state.routineFreq === "daily" ? "active" : ""}" data-rt-freq="daily">每天</button>
+                    <button type="button" class="mode-seg-btn ${state.routineFreq === "once" ? "active" : ""}" data-rt-freq="once">单次</button>
+                  </div>
+                </div>
+                ${renderFreqParamInput()}
+                <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:10px">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <div>
+                      <div class="toggle-list-title">附上 GitHub PR 与 CI</div>
+                      <div class="toggle-list-desc">自动注入绑定仓库状态</div>
+                    </div>
+                    <button type="button" class="switch" aria-checked="${state.routineGithub}" id="rtGhSw"></button>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <div>
+                      <div class="toggle-list-title">无变化时静默</div>
+                      <div class="toggle-list-desc">结果未变化时不打扰</div>
+                    </div>
+                    <button type="button" class="switch" aria-checked="${state.routineQuiet}" id="rtQuietSw"></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : ""}
+
+        ${renderRoutineList(true)}
+      `;
+    }
+
+    function render() {
+      document.documentElement.setAttribute("data-theme", state.theme);
+      document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === state.page));
+      document.querySelectorAll("[data-variant]").forEach(b => b.classList.toggle("active", b.dataset.variant === state.variant));
+      document.querySelectorAll("[data-theme-btn]").forEach(b => b.classList.toggle("active", b.dataset.themeBtn === state.theme));
+
+      const [t, d] = BANNERS[`${state.page}:${state.variant}`];
+      document.getElementById("bannerTitle").textContent = t;
+      document.getElementById("bannerDesc").textContent = d;
+
+      const root = document.getElementById("mainRoot");
+      if (state.page === "cli") root.innerHTML = state.variant === "a" ? renderCliA() : renderCliB();
+      else if (state.page === "memory") root.innerHTML = state.variant === "a" ? renderMemoryA() : renderMemoryB();
+      else root.innerHTML = state.variant === "a" ? renderRoutinesA() : renderRoutinesB();
+
+      bindEvents();
+    }
+
+    function bindEvents() {
+      const root = document.getElementById("mainRoot");
+      root.querySelectorAll("[data-tab-jump]").forEach(b => b.addEventListener("click", () => { state.page = b.dataset.tabJump; render(); }));
+      root.querySelectorAll("[data-cli-filter]").forEach(b => b.addEventListener("click", () => { state.cliFilter = b.dataset.cliFilter; render(); }));
+      root.querySelectorAll("[data-pick-cli]").forEach(b => b.addEventListener("click", () => { state.cliSelected = b.dataset.pickCli; render(); }));
+      root.querySelector("#closeCliDrawer")?.addEventListener("click", () => { state.cliSelected = ""; render(); });
+      root.querySelector("#cliWriteSw")?.addEventListener("click", () => { state.cliAllowActions = !state.cliAllowActions; render(); });
+      root.querySelector("#cliListenSw")?.addEventListener("click", () => { state.cliFeishuListen = !state.cliFeishuListen; render(); });
+      root.querySelectorAll("[data-reach]").forEach(b => b.addEventListener("click", () => {
+        const id = b.dataset.reach;
+        state.cliReachChannels = state.cliReachChannels.includes(id) ? state.cliReachChannels.filter(x => x !== id) : [...state.cliReachChannels, id];
+        render();
+      }));
+
+      root.querySelector("#memSearch")?.addEventListener("input", e => { state.memQuery = e.target.value; render(); });
+      root.querySelector("#toggleReviewA")?.addEventListener("click", () => { state.reviewOpenA = !state.reviewOpenA; render(); });
+      root.querySelector("#revModeSel")?.addEventListener("change", e => { state.reviewMode = e.target.value; render(); });
+      root.querySelectorAll("[data-rev-mode]").forEach(b => b.addEventListener("click", () => { state.reviewMode = b.dataset.revMode; render(); }));
+      root.querySelector("#revAgentSel")?.addEventListener("change", e => { state.reviewAgent = e.target.value; render(); });
+      root.querySelector("#openAddMem")?.addEventListener("click", () => { state.memAdding = !state.memAdding; render(); });
+      root.querySelector("#cancelAddMem")?.addEventListener("click", () => { state.memAdding = false; render(); });
+      root.querySelector("#cancelAddMem2")?.addEventListener("click", () => { state.memAdding = false; render(); });
+      root.querySelector("#saveAddMem")?.addEventListener("click", () => { state.memAdding = false; render(); });
+      root.querySelectorAll("[data-ignore-prop]").forEach(b => b.addEventListener("click", () => {
+        state.proposals = state.proposals.filter(p => p.id !== b.dataset.ignoreProp);
+        render();
+      }));
+      root.querySelectorAll("[data-accept-prop]").forEach(b => b.addEventListener("click", () => {
+        const p = state.proposals.find(x => x.id === b.dataset.acceptProp);
+        if (p) state.memories.unshift({ id: `m${Date.now()}`, title: p.title, body: p.body, hasSource: true });
+        state.proposals = state.proposals.filter(x => x.id !== b.dataset.acceptProp);
+        render();
+      }));
+
+      root.querySelector("#toggleCreateRoutine")?.addEventListener("click", () => { state.routineCreating = !state.routineCreating; render(); });
+      root.querySelector("#cancelRoutineBtn")?.addEventListener("click", () => { state.routineCreating = false; render(); });
+      root.querySelectorAll("[data-rt-freq]").forEach(b => b.addEventListener("click", () => { state.routineFreq = b.dataset.rtFreq; render(); }));
+      root.querySelector("#rtGhSw")?.addEventListener("click", () => { state.routineGithub = !state.routineGithub; render(); });
+      root.querySelector("#rtQuietSw")?.addEventListener("click", () => { state.routineQuiet = !state.routineQuiet; render(); });
+      root.querySelectorAll("[data-toggle-rt]").forEach(b => b.addEventListener("click", () => {
+        const r = state.routines.find(x => x.id === b.dataset.toggleRt);
+        if (r) r.enabled = !r.enabled;
+        render();
+      }));
+    }
+
+    document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => { state.page = b.dataset.page; render(); }));
+    document.querySelectorAll("[data-variant]").forEach(b => b.addEventListener("click", () => { state.variant = b.dataset.variant; render(); }));
+    document.querySelectorAll("[data-theme-btn]").forEach(b => b.addEventListener("click", () => { state.theme = b.dataset.themeBtn; render(); }));
+
+    window.__setState = patch => { Object.assign(state, patch); render(); };
+    render();
+  </script>
+</body>
+</html>

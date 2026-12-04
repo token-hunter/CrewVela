@@ -117,10 +117,25 @@ try {
   await editor.getByRole("button", { name: "保存事件设置" }).click();
   await editor.getByText("等待首次检查建立基准").waitFor();
   const cliConnectors = editor.getByRole("region", { name: "CLI 连接器" });
-  const cliPicker = cliConnectors.getByRole("combobox", { name: "选择连接器" });
-  await cliPicker.locator("option[value=firecrawl]").waitFor({ state: "attached" });
-  assert.equal(await cliPicker.locator("option").count(), 11);
-  await cliPicker.selectOption("boss_zhipin");
+  const pickCli = kind => cliConnectors.locator(`button[data-connector-kind="${kind}"]`).click();
+  await cliConnectors.locator('button[data-connector-kind="firecrawl"]').waitFor();
+  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 10);
+  await pickCli("context7");
+  const installContext = cliConnectors.getByRole("button", { name: "一键安装", exact: true });
+  await installContext.waitFor();
+  if (process.env.CREWVELA_BOT_INSTALL_SCREENSHOT) {
+    await installContext.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.CREWVELA_BOT_INSTALL_SCREENSHOT });
+  }
+  await cliConnectors.getByLabel("API Key").fill("unsaved-install-fixture");
+  await installContext.click();
+  assert.equal(await cliConnectors.getByRole("button", { name: "安装中…" }).isDisabled(), true);
+  await cliConnectors.getByRole("alert").filter({ hasText: "模拟下载失败" }).waitFor();
+  await cliConnectors.getByRole("button", { name: "重试安装" }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "CLI 安装完成" }).waitFor();
+  assert.equal(await cliConnectors.getByLabel("API Key").inputValue(), "unsaved-install-fixture");
+  assert.match(await cliConnectors.locator('button[data-connector-kind="context7"]').innerText(), /可用/);
+  await pickCli("boss_zhipin");
   assert.equal(await cliConnectors.getByLabel("API Key").count(), 0);
   await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
   await cliConnectors.getByRole("status").filter({ hasText: "已保存连接配置" }).waitFor();
@@ -129,7 +144,7 @@ try {
   if (process.env.CREWVELA_BOSS_CONNECTOR_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOSS_CONNECTOR_SCREENSHOT });
   await cliConnectors.getByRole("button", { name: "退出账号" }).click();
   await cliConnectors.getByText("已退出当前连接的 BOSS 账号").waitFor();
-  await cliPicker.selectOption("agent_reach");
+  await pickCli("agent_reach");
   await cliConnectors.getByText("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本", { exact: true }).waitFor();
   await cliConnectors.getByRole("checkbox", { name: "YouTube", exact: true }).uncheck();
   await cliConnectors.getByRole("checkbox", { name: "B 站", exact: true }).uncheck();
@@ -143,13 +158,13 @@ try {
   if (process.env.CREWVELA_BOT_WEB_READ_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOT_WEB_READ_SCREENSHOT });
   const reachSave = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "save_bot_cli_connector" && call.payload.kind === "agent_reach"));
   assert.deepEqual(reachSave.payload.settings.reachChannels, ["v2ex"]);
-  await cliPicker.selectOption("scrapling");
+  await pickCli("scrapling");
   assert.equal(await cliConnectors.getByLabel("API Key").count(), 0);
   await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
   await cliConnectors.getByRole("status").filter({ hasText: "已保存连接配置" }).waitFor();
   await cliConnectors.getByRole("button", { name: "测试连接", exact: true }).click();
   await cliConnectors.getByRole("status").filter({ hasText: "Scrapling 0.5.2 正文提取 CLI 可用" }).waitFor();
-  await cliPicker.selectOption("firecrawl");
+  await pickCli("firecrawl");
   await cliConnectors.getByLabel("API Key").fill("fixture-key");
   await cliConnectors.getByRole("checkbox", { name: /允许提交多页抓取/ }).check();
   await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
@@ -157,7 +172,7 @@ try {
   assert.equal(await cliConnectors.getByLabel("API Key").inputValue(), "");
   await cliConnectors.getByRole("button", { name: "测试连接", exact: true }).click();
   await cliConnectors.getByText("连接检查通过", { exact: true }).waitFor();
-  await cliPicker.selectOption("feishu");
+  await pickCli("feishu");
   await cliConnectors.getByRole("checkbox", { name: "将指定用户的飞书消息转到此会话" }).check();
   assert.equal(await cliConnectors.getByLabel("允许发送的用户 Open ID").getAttribute("required"), "");
   if (process.env.CREWVELA_BOT_CONNECTOR_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOT_CONNECTOR_SCREENSHOT });
@@ -179,7 +194,7 @@ try {
   await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "open_bot_cli_artifact"));
   await openDetails("发布准备群");
   await editor.getByRole("button", { name: "连接器", exact: true }).click();
-  await cliPicker.selectOption("firecrawl");
+  await pickCli("firecrawl");
   await cliConnectors.getByRole("button", { name: "断开连接" }).click();
   await cliConnectors.getByText("已断开连接", { exact: true }).waitFor();
   await closeSettings();

@@ -241,6 +241,9 @@ fn parsed_version(kind: Kind, output: &[u8]) -> Option<Version> {
 }
 
 fn command(kind: Kind, store: &BotStore) -> Result<Command> {
+    if let Some(command) = super::installation::managed_command(store, kind)? {
+        return Ok(command);
+    }
     let base = store
         .path
         .parent()
@@ -255,7 +258,7 @@ fn command(kind: Kind, store: &BotStore) -> Result<Command> {
     if local.is_file() {
         return Ok(Command::new(crate::runtime::external_command_path(&local)));
     }
-    drivers::command(kind)
+    drivers::system_command(kind)
 }
 
 pub(super) fn version(kind: Kind, store: &BotStore, cancelled: &AtomicBool) -> Result<Version> {

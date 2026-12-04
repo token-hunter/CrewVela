@@ -3470,6 +3470,8 @@ pub fn run() {
             bots::routines::bind_bot_github,
             bots::routines::check_bot_github,
             bots::connectors::list_bot_cli_connectors,
+            bots::connectors::installation::start_bot_cli_installation,
+            bots::connectors::installation::list_bot_cli_installations,
             bots::connectors::save_bot_cli_connector,
             bots::connectors::test_bot_cli_connector,
             bots::connectors::boss::login_bot_boss_connector,

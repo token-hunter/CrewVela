@@ -128,7 +128,7 @@ fn route(store: &BotStore, profile: &str, event: Event) -> Result<()> {
 }
 
 fn listen(store: BotStore, profile: &str) -> Result<()> {
-    let mut command = drivers::command(Kind::Feishu)?;
+    let mut command = drivers::command(&store, Kind::Feishu)?;
     command.args([
         "--profile",
         profile,

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useId, useState } from "react";
-import { Check, GitPullRequest, Play, Plus } from "@phosphor-icons/react";
+import { Check, Clock, GitPullRequest, Play, Plus } from "@phosphor-icons/react";
 import { botsClient, type BotScope, type GithubAction, type GithubWatch, type GithubWatchOptions, type GithubWrite } from "../botsClient";
 
 type Trigger = { kind: "interval"; minutes: number } | { kind: "once"; at: number } | { kind: "daily"; hour: number; minute: number };
@@ -27,6 +27,12 @@ function fresh(scope: BotScope): Routine {
   return { scope, name: "", prompt: "", trigger: { kind: "interval", minutes: 60 }, enabled: true, github: false, quiet: false };
 }
 
+function formatTrigger(trigger: Trigger) {
+  if (trigger.kind === "interval") return `每 ${trigger.minutes} 分钟`;
+  if (trigger.kind === "daily") return `每天 ${String(trigger.hour).padStart(2, "0")}:${String(trigger.minute).padStart(2, "0")}`;
+  return "只运行一次";
+}
+
 export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?: (id: string) => void }) {
   const [rows, setRows] = useState<Routine[]>([]);
   const [draft, setDraft] = useState<Routine>();
@@ -46,49 +52,88 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
     try { await work(); await refresh(); } catch (reason) { setError(String(reason)); } finally { setPending(false); }
   };
 
+  const setTriggerKind = (kind: Trigger["kind"]) => {
+    if (!draft) return;
+    const trigger: Trigger = kind === "once"
+      ? { kind, at: Date.now() + 3600_000 }
+      : kind === "daily"
+        ? { kind, hour: 9, minute: 0 }
+        : { kind: "interval", minutes: 60 };
+    setDraft({ ...draft, trigger });
+  };
+
+  const enabledCount = rows.filter(item => item.enabled).length;
+
   return (
-    <div className="bot-form">
-      {!draft && (
-        <button type="button" className="btn primary bot-btn-block" onClick={() => setDraft(fresh(scope))}>
-          <Plus size={15} /> 新建定时任务
+    <div className="bot-form bot-rt-surface">
+      <div className="bot-rt-head">
+        <div>
+          <div className="bot-gh-sec-title-group">
+            <h4>定时任务</h4>
+            <span className="bot-settings-count">{enabledCount} 运行中</span>
+          </div>
+          <p className="bot-muted">按周期自动唤醒当前 Bot 执行巡检、汇总或检查任务。</p>
+        </div>
+        <button
+          type="button"
+          className={draft ? "btn secondary" : "btn primary"}
+          onClick={() => setDraft(current => (current ? undefined : fresh(scope)))}
+        >
+          {draft ? "收起表单" : <><Plus size={14} aria-hidden="true" /> 新建定时任务</>}
         </button>
-      )}
+      </div>
+
       {draft && (
         <form
-          className="bot-form bot-card"
+          className="bot-form bot-studio-card bot-rt-form-card"
           onSubmit={event => {
             event.preventDefault();
             void execute(async () => { await invoke("save_bot_routine", { routine: draft }); setDraft(undefined); });
           }}
         >
+          <div className="bot-studio-card-head">
+            <h4 className="bot-studio-card-title">{draft.id ? "编辑定时任务" : "新建定时任务"}</h4>
+            <span className="bot-studio-card-sub">配置任务指令、执行周期与通知策略</span>
+          </div>
+
           <label>
             任务名称
-            <input required maxLength={80} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} />
+            <input
+              required
+              maxLength={80}
+              placeholder="例如：每日 PR 与 CI 巡检"
+              value={draft.name}
+              onChange={event => setDraft({ ...draft, name: event.target.value })}
+            />
           </label>
           <label>
             任务要求
-            <textarea required maxLength={8000} rows={4} value={draft.prompt} onChange={event => setDraft({ ...draft, prompt: event.target.value })} />
+            <textarea
+              required
+              maxLength={8000}
+              rows={4}
+              placeholder="写明需要该 Bot 检查什么、按什么格式输出结果…"
+              value={draft.prompt}
+              onChange={event => setDraft({ ...draft, prompt: event.target.value })}
+            />
           </label>
-          <div className="bot-form-row">
-            <label>
-              频率
-              <select
-                value={draft.trigger.kind}
-                onChange={event => {
-                  const kind = event.target.value;
-                  const trigger: Trigger = kind === "once"
-                    ? { kind, at: Date.now() + 3600_000 }
-                    : kind === "daily"
-                      ? { kind, hour: 9, minute: 0 }
-                      : { kind: "interval", minutes: 60 };
-                  setDraft({ ...draft, trigger });
-                }}
-              >
-                <option value="interval">按间隔</option>
-                <option value="daily">每天</option>
-                <option value="once">只运行一次</option>
-              </select>
-            </label>
+
+          <div className="bot-form-row bot-rt-freq-row">
+            <div className="bot-rt-freq-field">
+              <span className="bot-dir-label">频率</span>
+              <div className="bot-mode-seg" role="group" aria-label="频率">
+                <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "interval"} onClick={() => setTriggerKind("interval")}>
+                  按间隔
+                </button>
+                <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "daily"} onClick={() => setTriggerKind("daily")}>
+                  每天
+                </button>
+                <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "once"} onClick={() => setTriggerKind("once")}>
+                  只运行一次
+                </button>
+              </div>
+            </div>
+
             {draft.trigger.kind === "interval" && (
               <label>
                 间隔（分钟）
@@ -131,88 +176,130 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
               </label>
             )}
           </div>
-          <label className="bot-check">
-            <input
-              type="checkbox"
-              checked={draft.github}
-              disabled={!repo}
-              onChange={event => setDraft({ ...draft, github: event.target.checked })}
-            />
-            <span>附上 GitHub PR 与 CI 状态</span>
-          </label>
-          <label className="bot-check">
-            <input
-              type="checkbox"
-              checked={draft.quiet}
-              onChange={event => setDraft({ ...draft, quiet: event.target.checked })}
-            />
-            <span>无变化时静默</span>
-          </label>
+
+          <div className="bot-gh-toggle-list">
+            <div className="bot-gh-toggle-row">
+              <label className="bot-check bot-gh-switch-label">
+                <span className="bot-gh-switch-title">附上 GitHub PR 与 CI 状态</span>
+                <input
+                  type="checkbox"
+                  className="bot-switch-input"
+                  checked={draft.github}
+                  disabled={!repo}
+                  onChange={event => setDraft({ ...draft, github: event.target.checked })}
+                />
+              </label>
+              <p className="bot-gh-toggle-desc">
+                {repo
+                  ? "运行时自动注入绑定仓库的最新开放 PR 与近期工作流状态"
+                  : "请先在「连接器」绑定 GitHub 仓库后开启此选项"}
+              </p>
+            </div>
+            <div className="bot-gh-toggle-row">
+              <label className="bot-check bot-gh-switch-label">
+                <span className="bot-gh-switch-title">无变化时静默</span>
+                <input
+                  type="checkbox"
+                  className="bot-switch-input"
+                  checked={draft.quiet}
+                  onChange={event => setDraft({ ...draft, quiet: event.target.checked })}
+                />
+              </label>
+              <p className="bot-gh-toggle-desc">检测内容与上次一致时不发送打扰消息</p>
+            </div>
+          </div>
+
           <div className="bot-form-actions">
             <button type="button" className="btn ghost" onClick={() => setDraft(undefined)}>取消</button>
             <button type="submit" className="btn primary" disabled={pending}>保存任务</button>
           </div>
         </form>
       )}
-      {rows.map(routine => (
-        <article className="bot-card bot-note" key={routine.id}>
-          <div className="bot-card-head">
-            <strong>{routine.name}</strong>
-            <span className="bot-pill" data-tone={routine.enabled ? "done" : "neutral"}>
-              <i className="bot-pill-dot" aria-hidden="true" />
-              {routine.enabled ? "已启用" : "已暂停"}
-            </span>
-          </div>
-          <p className="bot-muted">下次 {formatTime(routine.nextRunAt)} · 最近 {formatTime(routine.lastRunAt)}</p>
-          {routine.lastError && <p className="bot-management-err" role="status">{routine.lastError}</p>}
-          {!!routine.recent?.length && (
-            <details className="bot-suggest-details">
-              <summary>运行记录</summary>
-              <div className="bot-routine-history">
-                {routine.recent.map((entry, index) => (
-                  <p key={`${entry.at}-${index}`}>
-                    <span>{formatTime(entry.at)} · {entry.manual ? "手动" : "定时"} · {entry.error ?? (entry.messageId ? "已派发" : "无变化")}</span>
-                    {entry.messageId && onMessage && (
-                      <button type="button" className="btn ghost" onClick={() => onMessage(entry.messageId!)}>查看会话</button>
-                    )}
-                  </p>
-                ))}
+
+      {rows.length > 0 ? (
+        <div className="bot-rt-list">
+          {rows.map(routine => (
+            <article className={`bot-rt-item${routine.enabled ? " is-enabled" : ""}`} key={routine.id}>
+              <div className="bot-rt-item-head">
+                <div className="bot-rt-item-title-group">
+                  <strong>{routine.name}</strong>
+                  <span className="bot-pill" data-tone={routine.enabled ? "done" : "neutral"}>
+                    <i className="bot-pill-dot" aria-hidden="true" />
+                    {routine.enabled ? "已启用" : "已暂停"}
+                  </span>
+                  <span className="bot-pill" data-tone="running">{formatTrigger(routine.trigger)}</span>
+                </div>
+                <div className="bot-rt-item-actions">
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={pending}
+                    onClick={() => void execute(async () => {
+                      await invoke("run_bot_routine", { scope, id: routine.id });
+                    })}
+                  >
+                    <Play size={12} aria-hidden="true" /> 试跑
+                  </button>
+                  <button type="button" className="btn ghost" onClick={() => setDraft(routine)}>编辑</button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={pending}
+                    onClick={() => void execute(() => invoke("save_bot_routine", { routine: { ...routine, enabled: !routine.enabled } }))}
+                  >
+                    {routine.enabled ? "暂停" : "启用"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost bot-btn-danger-text"
+                    disabled={pending}
+                    onClick={() => {
+                      if (window.confirm("删除这条定时任务？")) void execute(() => invoke("delete_bot_routine", { scope, id: routine.id }));
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
-            </details>
-          )}
-          <div className="bot-card-actions">
-            <button type="button" className="btn ghost" onClick={() => setDraft(routine)}>编辑</button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={pending}
-              onClick={() => void execute(async () => {
-                await invoke("run_bot_routine", { scope, id: routine.id });
-              })}
-            >
-              <Play size={12} /> 试跑
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={pending}
-              onClick={() => void execute(() => invoke("save_bot_routine", { routine: { ...routine, enabled: !routine.enabled } }))}
-            >
-              {routine.enabled ? "暂停" : "启用"}
-            </button>
-            <button
-              type="button"
-              className="btn ghost bot-btn-danger-text"
-              disabled={pending}
-              onClick={() => {
-                if (window.confirm("删除这条定时任务？")) void execute(() => invoke("delete_bot_routine", { scope, id: routine.id }));
-              }}
-            >
-              删除
-            </button>
-          </div>
-        </article>
-      ))}
+
+              {routine.prompt && <p className="bot-rt-item-prompt">{routine.prompt}</p>}
+
+              <div className="bot-rt-item-meta">
+                <span>下次 {formatTime(routine.nextRunAt)}</span>
+                <span aria-hidden="true">·</span>
+                <span>最近 {formatTime(routine.lastRunAt)}</span>
+                {routine.github && <span className="bot-rt-tag">附 GitHub PR/CI</span>}
+                {routine.quiet && <span className="bot-rt-tag">无变化静默</span>}
+              </div>
+
+              {routine.lastError && <p className="bot-management-err" role="status">{routine.lastError}</p>}
+
+              {!!routine.recent?.length && (
+                <details className="bot-suggest-details">
+                  <summary>运行记录 ({routine.recent.length})</summary>
+                  <div className="bot-routine-history">
+                    {routine.recent.map((entry, index) => (
+                      <p key={`${entry.at}-${index}`}>
+                        <span>{formatTime(entry.at)} · {entry.manual ? "手动" : "定时"} · {entry.error ?? (entry.messageId ? "已派发" : "无变化")}</span>
+                        {entry.messageId && onMessage && (
+                          <button type="button" className="btn ghost" onClick={() => onMessage(entry.messageId!)}>查看会话</button>
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </article>
+          ))}
+        </div>
+      ) : !draft ? (
+        <div className="bot-mem-empty">
+          <span className="bot-mem-empty-ico" aria-hidden="true"><Clock size={19} /></span>
+          <h4>暂无定时任务</h4>
+          <p className="bot-muted">创建周期性巡检或汇总任务，让 Bot 在指定时间自动执行并反馈结果。</p>
+        </div>
+      ) : null}
+
       {error && <p className="bot-alert-inline" role="alert">{error}</p>}
     </div>
   );

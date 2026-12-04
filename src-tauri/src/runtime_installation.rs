@@ -136,9 +136,12 @@ fn auth_status(executable: &Path, kind: AgentRuntimeKind) -> String {
     "unverified".into()
 }
 
-fn client() -> Result<reqwest::Client> {
+pub(crate) fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder().user_agent("CrewVela-runtime-installer/1")
         .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(600)).build()?)
+}
+pub(crate) fn extract_runtime_zip(archive: &Path, directory: &Path, cancel: &AtomicBool) -> Result<()> {
+    additional::extract_zip(archive, directory, cancel)
 }
 async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
     let mut response = client.get(url).timeout(Duration::from_secs(25)).send().await.map_err(|_| anyhow!("无法连接官方发行服务，请检查网络后重试"))?.error_for_status().map_err(|_| anyhow!("官方发行服务返回错误，请稍后重试"))?;

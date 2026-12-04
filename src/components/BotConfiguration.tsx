@@ -8,7 +8,7 @@ import { permissionChoices, type ChatPermission } from "../roundtablePermissions
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
 import { BOT_AVATAR_OPTIONS, BotAvatar, resolveAvatarKey } from "./BotAvatarVisual";
-import { BotMemoryControls } from "./BotMemoryControls";
+import { BotMemoryProposalList, BotMemoryReviewPopover, useBotMemoryReview } from "./BotMemoryControls";
 import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
 
 export { BotAvatar };
@@ -240,7 +240,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
             title={avatarOpen ? "收起形象" : "更换形象"}
             onClick={() => setAvatarOpen(open => !open)}
           >
-            <BotAvatar name={currentAvatar} size={42} />
+            <BotAvatar name={currentAvatar} size={48} />
             <span className="bot-avatar-edit-badge" aria-hidden="true">
               <PencilSimple size={11} weight="bold" />
             </span>
@@ -288,7 +288,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
                     setAvatarOpen(false);
                   }}
                 >
-                  <BotAvatar name={value} size={24} />
+                  <BotAvatar name={value} size={48} />
                   <span>{label}</span>
                 </button>
               ))}
@@ -604,9 +604,12 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
   const [results, setResults] = useState<{ query: string; memories: BotMemory[] }>();
   const [refreshSearch, setRefreshSearch] = useState(0);
   const [form, setForm] = useState<BotMemory | undefined>(initial);
+  const [subTab, setSubTab] = useState<"all" | "pending">("all");
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [error, setError] = useState("");
   const refresh = () => botsClient.memories(scope).then(items => { setMemories(items ?? []); setRefreshSearch(value => value + 1); }).catch(reason => setError(String(reason)));
   const memoryChanged = () => { onChanged?.(); void refresh(); };
+  const reviewState = useBotMemoryReview(scope, memoryChanged, !contextual);
 
   useEffect(() => { void refresh(); }, []);
   useEffect(() => {
@@ -619,69 +622,225 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
     }, 200);
     return () => { active = false; clearTimeout(timer); };
   }, [scope, query, refreshSearch]);
+
   const searching = !!query.trim();
   const displayed = searching ? (results?.query === query ? results.memories : []) : memories;
 
   const duplicate = memories.find((memory, index) => memories.slice(index + 1).some(other =>
     memory.title.trim().toLowerCase() === other.title.trim().toLowerCase() && memory.body.trim() === other.body.trim()));
 
+  const composeForm = form && (
+    <form
+      className="bot-form bot-mem-compose"
+      onSubmit={event => {
+        event.preventDefault();
+        setError("");
+        void botsClient.saveMemory(scope, form).then(() => { setForm(undefined); memoryChanged(); }).catch(reason => setError(String(reason)));
+      }}
+    >
+      <div className="bot-mem-compose-head">
+        <strong>{form.id ? "编辑记忆" : "新增长期记忆"}</strong>
+        <button type="button" className="btn ghost bot-mem-compose-close" aria-label="取消编辑" onClick={() => setForm(undefined)}>
+          <X size={13} aria-hidden="true" />
+        </button>
+      </div>
+      <label>
+        标题
+        <input required value={form.title} maxLength={120} placeholder="例如：发版前核对清单" onChange={event => setForm({ ...form, title: event.target.value })} />
+      </label>
+      <label>
+        内容
+        <textarea required rows={4} value={form.body} maxLength={6000} placeholder="写下希望该 Bot 长期牢记的偏好、规则或背景信息…" onChange={event => setForm({ ...form, body: event.target.value })} />
+      </label>
+      <div className="bot-form-actions">
+        <button type="button" className="btn ghost" onClick={() => setForm(undefined)}>取消</button>
+        <button type="submit" className="btn primary">保存</button>
+      </div>
+    </form>
+  );
+
+  if (contextual) {
+    return (
+      <div className="bot-form bot-mem-surface">
+        {composeForm}
+        <div className="bot-mem-stream">
+          {displayed.map(memory => (
+            <article className="bot-mem-row" key={memory.id}>
+              <div className="bot-mem-row-main">
+                <strong className="bot-mem-row-title">{memory.title}</strong>
+                <p className="bot-mem-row-body">{memory.body}</p>
+              </div>
+              {memory.source && (
+                <div className="bot-mem-row-actions">
+                  <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+        {error && <p className="bot-alert-inline" role="alert">{error}</p>}
+      </div>
+    );
+  }
+
   return (
-    <div className="bot-form">
-      {!contextual && <label>搜索记忆<input type="search" value={query} maxLength={256} placeholder="按标题、内容或相关词搜索" onChange={event => setQuery(event.target.value)} /></label>}
-      {!contextual && <BotMemoryControls scope={scope} onChanged={memoryChanged} onSource={onSource} />}
-      {!contextual && duplicate && (
-        <div className="bot-card bot-card-warn" role="status">
-          <strong className="bot-warn-title"><Warning size={14} /> 发现重复记忆「{duplicate.title}」</strong>
-          <p className="bot-muted">核对来源后，可以手动删除重复条目。</p>
+    <div className="bot-form bot-mem-surface">
+      {/* 1. 一字极简顶栏：全部记忆 / 待审阅 + 搜索 + 后台回顾浮层按钮 + 添加记忆 */}
+      <div className="bot-mem-toolbar">
+        <div className="bot-mem-subtabs" role="tablist" aria-label="记忆分类">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "all"}
+            className="bot-mem-subtab"
+            onClick={() => setSubTab("all")}
+          >
+            <span>全部记忆</span>
+            <span className="bot-mem-badge">{memories.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "pending"}
+            className="bot-mem-subtab"
+            onClick={() => setSubTab("pending")}
+          >
+            <span>待审阅</span>
+            <span className={`bot-mem-badge${reviewState.proposals.length > 0 ? " is-accent" : ""}`}>
+              {reviewState.proposals.length}
+            </span>
+          </button>
+        </div>
+
+        <div className="bot-mem-tools-right">
+          <div className="bot-mem-search">
+            <MagnifyingGlass size={13} className="bot-skill-search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="搜索记忆"
+              value={query}
+              maxLength={256}
+              placeholder="搜索记忆…"
+              onChange={event => {
+                setQuery(event.target.value);
+                if (subTab !== "all") setSubTab("all");
+              }}
+            />
+            {query && (
+              <button type="button" className="bot-skill-search-clear" aria-label="清空记忆搜索" onClick={() => setQuery("")}>
+                <X size={11} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <BotMemoryReviewPopover
+            open={reviewOpen}
+            onToggle={() => setReviewOpen(open => !open)}
+            onClose={() => setReviewOpen(false)}
+            review={reviewState.review}
+            form={reviewState.form}
+            dirty={reviewState.dirty}
+            busy={reviewState.busy}
+            onPrefsChange={reviewState.setPrefs}
+            onSave={async () => { await reviewState.saveReview(); }}
+            onRunNow={async () => {
+              const pendingCount = await reviewState.runReview();
+              if (pendingCount && pendingCount > 0) {
+                setReviewOpen(false);
+                setSubTab("pending");
+              }
+            }}
+          />
+
+          <button
+            type="button"
+            className="btn primary bot-mem-add-btn"
+            onClick={() => {
+              setSubTab("all");
+              setForm({ title: "", body: "" });
+            }}
+          >
+            <Plus size={14} aria-hidden="true" /> 添加记忆
+          </button>
+        </div>
+      </div>
+
+      {reviewState.feedback && <p className="bot-cli-feedback-ok" role="status">{reviewState.feedback}</p>}
+      {(error || reviewState.error) && <p className="bot-alert-inline" role="alert">{error || reviewState.error}</p>}
+
+      {duplicate && subTab === "all" && (
+        <div className="bot-mem-warn-banner" role="status">
+          <strong className="bot-warn-title"><Warning size={14} aria-hidden="true" /> 发现重复记忆「{duplicate.title}」</strong>
+          <span className="bot-muted">核对来源后，可以手动删除重复条目。</span>
         </div>
       )}
-      {!contextual && !form && (
-        <button type="button" className="btn primary bot-btn-block" onClick={() => setForm({ title: "", body: "" })}>
-          <BookmarkSimple size={15} /> 添加记忆
-        </button>
+
+      {subTab === "all" && reviewState.proposals.length > 0 && !searching && (
+        <div className="bot-mem-pending-banner">
+          <span>后台回顾提炼了 <strong>{reviewState.proposals.length}</strong> 条待审阅的记忆建议</span>
+          <button type="button" className="btn ghost" onClick={() => setSubTab("pending")}>前往审阅</button>
+        </div>
       )}
-      {form && (
-        <form
-          className="bot-form bot-card"
-          onSubmit={event => {
-            event.preventDefault();
-            setError("");
-            void botsClient.saveMemory(scope, form).then(() => { setForm(undefined); memoryChanged(); }).catch(reason => setError(String(reason)));
+
+      {composeForm}
+
+      {subTab === "pending" ? (
+        <BotMemoryProposalList
+          proposals={reviewState.proposals}
+          busy={reviewState.busy}
+          onSource={onSource}
+          onDecide={async (id, accept) => {
+            await reviewState.decideProposal(id, accept);
+            if (reviewState.proposals.length <= 1) setSubTab("all");
           }}
-        >
-          <label>
-            标题
-            <input required value={form.title} maxLength={120} onChange={event => setForm({ ...form, title: event.target.value })} />
-          </label>
-          <label>
-            内容
-            <textarea required rows={5} value={form.body} maxLength={6000} onChange={event => setForm({ ...form, body: event.target.value })} />
-          </label>
-          <div className="bot-form-actions">
-            <button type="button" className="btn ghost" onClick={() => setForm(undefined)}>取消</button>
-            <button type="submit" className="btn primary">保存</button>
+        />
+      ) : searching && results?.query === query && !displayed.length ? (
+        <div className="bot-mem-empty">
+          <p className="bot-muted" role="status">没有找到相关记忆</p>
+        </div>
+      ) : !searching && !displayed.length && !form ? (
+        <div className="bot-mem-empty">
+          <span className="bot-mem-empty-ico" aria-hidden="true"><BookmarkSimple size={19} /></span>
+          <h4>还没有长期记忆</h4>
+          <p className="bot-muted">把项目规范、输出格式或常用命令存为记忆，Bot 会在每次对话时自动召回，无需重复交代。</p>
+          <div className="bot-mem-empty-actions">
+            <button type="button" className="btn primary" onClick={() => setForm({ title: "", body: "" })}>
+              <Plus size={14} aria-hidden="true" /> 添加第一条记忆
+            </button>
+            <button type="button" className="btn secondary" onClick={() => setReviewOpen(true)}>
+              配置后台回顾
+            </button>
           </div>
-        </form>
+        </div>
+      ) : (
+        <div className="bot-mem-stream">
+          {displayed.map(memory => (
+            <article className="bot-mem-row" key={memory.id}>
+              <div className="bot-mem-row-main">
+                <strong className="bot-mem-row-title">{memory.title}</strong>
+                <p className="bot-mem-row-body">{memory.body}</p>
+              </div>
+              <div className="bot-mem-row-actions">
+                {memory.source && (
+                  <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>
+                )}
+                <button type="button" className="btn ghost" onClick={() => setForm(memory)}>编辑</button>
+                <button
+                  type="button"
+                  className="btn ghost bot-btn-danger-text"
+                  onClick={() => {
+                    if (memory.id && window.confirm("删除这条记忆？")) {
+                      void botsClient.deleteMemory(scope, memory.id).then(memoryChanged).catch(reason => setError(String(reason)));
+                    }
+                  }}
+                >
+                  删除
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
       )}
-      {searching && results?.query === query && !displayed.length && <p role="status">没有找到相关记忆</p>}
-      {displayed.map(memory => (
-        <article className="bot-card bot-note" key={memory.id}>
-          <strong>{memory.title}</strong>
-          <p>{memory.body}</p>
-          <div className="bot-card-actions">
-            {memory.source && <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>}
-            {!contextual && <>
-              <button type="button" className="btn ghost" onClick={() => setForm(memory)}>编辑</button>
-              <button type="button" className="btn ghost bot-btn-danger-text" onClick={() => {
-                if (memory.id && window.confirm("删除这条记忆？")) {
-                  void botsClient.deleteMemory(scope, memory.id).then(memoryChanged).catch(reason => setError(String(reason)));
-                }
-              }}>删除</button>
-            </>}
-          </div>
-        </article>
-      ))}
-      {error && <p className="bot-alert-inline" role="alert">{error}</p>}
     </div>
   );
 }

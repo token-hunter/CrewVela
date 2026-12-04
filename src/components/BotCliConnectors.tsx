@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Check, Plus, X } from "@phosphor-icons/react";
 import type { BotScope } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
 
 type Kind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin";
 type ReachChannel = "bilibili" | "youtube" | "v2ex";
+type FilterMode = "all" | "configured" | "available";
+interface ConnectorInstall {
+  kind: Kind;
+  phase: "downloading" | "installing" | "verifying" | "ready" | "failed";
+  message: string;
+}
+const isInstalling = (job?: ConnectorInstall) => !!job && job.phase !== "ready" && job.phase !== "failed";
+
 const reachChannels: { id: ReachChannel; name: string }[] = [
   { id: "bilibili", name: "B 站" }, { id: "youtube", name: "YouTube" }, { id: "v2ex", name: "V2EX" },
 ];
@@ -58,6 +67,12 @@ const names: Record<Kind, string> = {
   boss_zhipin: "BOSS 直聘",
 };
 
+const badges: Record<Kind, string> = {
+  firecrawl: "FC", context7: "C7", youdao: "道", feishu: "飞",
+  minimax: "MM", comfyui: "CF", agent_desktop: "AD",
+  agent_reach: "AR", scrapling: "SC", boss_zhipin: "BZ",
+};
+
 const writeLabels: Partial<Record<Kind, string>> = {
   firecrawl: "允许提交多页抓取",
   youdao: "允许创建笔记",
@@ -77,36 +92,153 @@ const targets: Partial<Record<Kind, { label: string; placeholder: string; requir
 export function BotCliConnectors({ scope }: { scope: BotScope }) {
   const [items, setItems] = useState<Connector[]>([]);
   const [selected, setSelected] = useState<Kind | "">("");
+  const [filter, setFilter] = useState<FilterMode>("all");
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [installs, setInstalls] = useState<Partial<Record<Kind, ConnectorInstall>>>({});
+  const pending = Object.values(installs).some(isInstalling);
   const { kind, id } = scope;
+
   useEffect(() => {
     let active = true;
+    setLoading(true);
     void invoke<Connector[]>("list_bot_cli_connectors", { scope: { kind, id } })
-      .then(list => { if (active) setItems(list); })
+      .then(list => { if (active) setItems(list ?? []); })
       .catch(reason => { if (active) setLoadError(String(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [kind, id]);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const jobs = await invoke<ConnectorInstall[]>("list_bot_cli_installations");
+        if (!active) return;
+        const entries = jobs ?? [];
+        setInstalls(current => ({ ...current, ...Object.fromEntries(entries.map(job => [job.kind, job])) }));
+        setItems(current => current.map(item => entries.some(job => job.kind === item.kind && job.phase === "ready") && !item.available
+          ? { ...item, available: true, availabilityMessage: undefined }
+          : item));
+        if (pending || entries.some(isInstalling)) timer = setTimeout(refresh, 850);
+      } catch {
+        if (active && pending) timer = setTimeout(refresh, 1500);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [pending]);
+
+  async function startInstall(target: Kind) {
+    setInstalls(current => ({ ...current, [target]: { kind: target, phase: "installing", message: "正在启动安装…" } }));
+    try {
+      const job = await invoke<ConnectorInstall>("start_bot_cli_installation", { kind: target });
+      setInstalls(current => ({ ...current, [target]: job }));
+    } catch (reason) {
+      setInstalls(current => ({ ...current, [target]: { kind: target, phase: "failed", message: String(reason) } }));
+    }
+  }
+
+  const configuredCount = items.filter(item => Boolean(item.settings)).length;
+  const availableCount = items.filter(item => item.available).length;
+  const shown = items.filter(item => (
+    filter === "configured" ? Boolean(item.settings)
+      : filter === "available" ? item.available
+        : true
+  ));
   const connector = items.find(item => item.kind === selected);
-  return <section className="bot-form" aria-label="CLI 连接器">
-    <header><strong>CLI 连接器</strong></header>
-    {loadError && <p role="alert">{loadError}</p>}
-    <label>选择连接器
-      <select aria-label="选择连接器" disabled={loading || !items.length} value={selected} onChange={event => setSelected(event.target.value as Kind | "")}>
-        <option value="">{loading ? "正在检测 CLI…" : "选择连接器"}</option>
-        {items.map(item => <option key={item.kind} value={item.kind}>
-          {item.title}{item.settings ? " · 已配置" : ""}{item.available ? "" : (item.availabilityMessage ? " · CLI 不可用" : " · 未检测到 CLI")}
-        </option>)}
-      </select>
-    </label>
-    {connector && <ConnectorForm key={connector.kind} scope={scope} connector={connector}
-      onChange={value => setItems(current => current.map(item => item.kind === value.kind ? value : item))} />}
-  </section>;
+
+  return (
+    <section className="bot-gh-section bot-cli-section" aria-label="CLI 连接器">
+      <div className="bot-gh-sec-head">
+        <div className="bot-gh-sec-title-group">
+          <h4>CLI 连接器</h4>
+          {loading ? (
+            <span className="bot-muted" role="status">正在检测 CLI…</span>
+          ) : (
+            <span className="bot-settings-count">{configuredCount} 已配置 · {availableCount}/{items.length} 可用</span>
+          )}
+        </div>
+        {!loading && items.length > 0 && (
+          <div className="bot-seg-group" role="group" aria-label="筛选 CLI 连接器">
+            <button type="button" className="bot-seg-btn" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+              全部 ({items.length})
+            </button>
+            <button type="button" className="bot-seg-btn" aria-pressed={filter === "configured"} onClick={() => setFilter("configured")}>
+              已配置 ({configuredCount})
+            </button>
+            <button type="button" className="bot-seg-btn" aria-pressed={filter === "available"} onClick={() => setFilter("available")}>
+              可用 ({availableCount})
+            </button>
+          </div>
+        )}
+      </div>
+
+      {loadError && <p className="bot-alert-inline" role="alert">{loadError}</p>}
+
+      {!loading && shown.length > 0 && (
+        <div className="bot-cli-grid" role="group" aria-label="连接器列表">
+          {shown.map(item => {
+            const isSelected = selected === item.kind;
+            const statusTone = item.settings ? "done" : "neutral";
+            const statusText = isInstalling(installs[item.kind]) ? "安装中" : item.settings && item.available
+              ? "已配置"
+              : item.available
+                ? "可用"
+                : item.availabilityMessage ? "CLI 不可用" : "未装 CLI";
+            return (
+              <button
+                key={item.kind}
+                type="button"
+                data-connector-kind={item.kind}
+                aria-pressed={isSelected}
+                className={`bot-cli-tile${isSelected ? " is-selected" : ""}${!item.available && !item.settings ? " is-unavailable" : ""}`}
+                onClick={() => setSelected(current => current === item.kind ? "" : item.kind)}
+              >
+                <span className="bot-cli-ico" aria-hidden="true">{badges[item.kind]}</span>
+                <span className="bot-cli-tile-body">
+                  <span className="bot-cli-tile-top">
+                    <strong className="bot-cli-tile-name">{item.title}</strong>
+                    <span className="bot-pill" data-tone={statusTone}>
+                      {item.settings && <i className="bot-pill-dot" aria-hidden="true" />}
+                      {statusText}
+                    </span>
+                  </span>
+                  <span className="bot-cli-tile-cap">{capabilities[item.kind]}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && items.length > 0 && shown.length === 0 && (
+        <p className="bot-gh-empty-approval">当前筛选条件下暂无连接器，可切换「全部」查看所有扩展工具。</p>
+      )}
+
+      {connector && (
+        <ConnectorForm
+          key={connector.kind}
+          scope={scope}
+          connector={connector}
+          install={installs[connector.kind]}
+          onInstall={() => void startInstall(connector.kind)}
+          onClose={() => setSelected("")}
+          onChange={value => setItems(current => current.map(item => item.kind === value.kind ? value : item))}
+        />
+      )}
+    </section>
+  );
 }
 
-function ConnectorForm({ scope, connector, onChange }: {
-  scope: BotScope; connector: Connector; onChange: (value: Connector) => void;
+function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange }: {
+  scope: BotScope;
+  connector: Connector;
+  install?: ConnectorInstall;
+  onInstall: () => void;
+  onClose: () => void;
+  onChange: (value: Connector) => void;
 }) {
   const { kind } = connector;
   const isWebReader = kind === "agent_reach" || kind === "scrapling";
@@ -121,6 +253,7 @@ function ConnectorForm({ scope, connector, onChange }: {
   const target = targets[kind];
   const write = writeLabels[kind];
   const dirty = !!apiKey.trim() || JSON.stringify(settings) !== JSON.stringify(connector.settings ?? defaults);
+
   async function update(action: "save" | "test" | "disconnect" | "login" | "logout") {
     setBusy(true);
     setFeedback(undefined);
@@ -150,58 +283,212 @@ function ConnectorForm({ scope, connector, onChange }: {
       setBusy(false);
     }
   }
-  return <form className="bot-form" onSubmit={event => { event.preventDefault(); void update("save"); }}>
-    <p>{capabilities[kind]} · <code>{connector.executable}</code></p>
-    {connector.availabilityMessage && <p>{connector.availabilityMessage}</p>}
-    {!connector.available && !connector.availabilityMessage && <p>未检测到，请先在本机安装 CLI。</p>}
-    {kind === "agent_reach" && <>
-      <strong>启用的公开渠道</strong>
-      {reachChannels.map(({ id, name }) => {
-        const enabled = settings.reachChannels ?? [];
-        return <label key={id} className="bot-check">
-          <input type="checkbox" checked={enabled.includes(id)} disabled={busy} onChange={event => {
-            const selected = event.target.checked ? [...enabled, id] : enabled.filter(channel => channel !== id);
-            setSettings({ ...settings, reachChannels: selected.sort() });
-          }} />{name}
-        </label>;
-      })}
-    </>}
-    {kind === "boss_zhipin" && <p>使用独立 Chrome 窗口。登录后请保留该窗口，供当前 Bot 或群聊查询职位。</p>}
-    {connector.needsKey && <label>API Key
-      <input type="password" autoComplete="off" value={apiKey} required={!connector.hasKey}
-        placeholder={connector.hasKey ? "已保存，留空保留原密钥" : "输入此连接专用的 API Key"}
-        onChange={event => setApiKey(event.target.value)} />
-    </label>}
-    {kind === "feishu" && <label>飞书 profile
-      <input required value={settings.profile} placeholder="已登录的 lark-cli profile" onChange={event => setSettings({ ...settings, profile: event.target.value })} />
-    </label>}
-    {target && <label>{target.label}
-      <input required={target.required || (kind === "feishu" && (settings.listen || settings.allowActions))}
-        placeholder={target.placeholder} value={settings.target} onChange={event => setSettings({ ...settings, target: event.target.value })} />
-    </label>}
-    {write && <label className="bot-check"><input type="checkbox" checked={settings.allowActions} onChange={event => setSettings({ ...settings, allowActions: event.target.checked })} />{write}（每次审批）</label>}
-    {kind === "feishu" && <>
-      <label className="bot-check"><input type="checkbox" checked={settings.listen} onChange={event => setSettings({ ...settings, listen: event.target.checked })} />将指定用户的飞书消息转到此会话</label>
-      {settings.listen && <>
-        <label>允许发送的用户 Open ID
-          <input required value={settings.senderId} placeholder="ou_…" onChange={event => setSettings({ ...settings, senderId: event.target.value })} />
+
+  return (
+    <form className="bot-form bot-cli-config-card" onSubmit={event => { event.preventDefault(); void update("save"); }}>
+      <div className="bot-cli-config-head">
+        <div className="bot-cli-config-title-wrap">
+          <span className="bot-cli-ico" aria-hidden="true">{badges[kind]}</span>
+          <div className="bot-cli-config-meta">
+            <div className="bot-cli-config-name-row">
+              <strong>{connector.title}</strong>
+              <code className="bot-cli-exe">{connector.executable}</code>
+            </div>
+            <p className="bot-muted">{capabilities[kind]}</p>
+          </div>
+        </div>
+        <button type="button" className="btn ghost bot-cli-close-btn" aria-label="收起配置" onClick={onClose}>
+          <X size={14} aria-hidden="true" /> 收起
+        </button>
+      </div>
+
+      {!connector.available && (
+        <div className="bot-alert-inline bot-cli-install-row">
+          <span role={install?.phase === "failed" ? "alert" : "status"}>
+            {install?.message ?? connector.availabilityMessage ?? "未检测到 CLI"}
+          </span>
+          <button type="button" className="btn secondary" disabled={isInstalling(install)} onClick={onInstall}>
+            {isInstalling(install) ? "安装中…" : install?.phase === "failed" ? "重试安装" : "一键安装"}
+          </button>
+        </div>
+      )}
+      {connector.available && (install?.phase === "ready" || connector.availabilityMessage) && (
+        <p className="bot-cli-feedback-ok" role="status">{install?.phase === "ready" ? install.message : connector.availabilityMessage}</p>
+      )}
+
+      {kind === "agent_reach" && (
+        <div className="bot-cli-field-group">
+          <span className="bot-cli-field-title">启用的公开渠道</span>
+          <div className="bot-chip-grid">
+            {reachChannels.map(({ id, name }) => {
+              const enabled = settings.reachChannels ?? [];
+              const checked = enabled.includes(id);
+              return (
+                <label key={id} className="bot-toggle-chip">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={busy}
+                    onChange={event => {
+                      const next = event.target.checked ? [...enabled, id] : enabled.filter(channel => channel !== id);
+                      setSettings({ ...settings, reachChannels: next.sort() });
+                    }}
+                  />
+                  <span className="bot-chip-state-icon" aria-hidden="true">
+                    {checked ? <Check size={11} weight="bold" /> : <Plus size={11} />}
+                  </span>
+                  <span>{name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {kind === "boss_zhipin" && (
+        <p className="bot-muted">使用独立 Chrome 窗口。登录后请保留该窗口，供当前 Bot 或群聊查询职位。</p>
+      )}
+
+      {connector.needsKey && (
+        <label>
+          API Key
+          <input
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            required={!connector.hasKey}
+            placeholder={connector.hasKey ? "已保存，留空保留原密钥" : "输入此连接专用的 API Key"}
+            onChange={event => setApiKey(event.target.value)}
+          />
         </label>
-        <p>在绑定的飞书群使用 <code>!crewvela 你的问题</code>。结果显示在 CrewVela 的对应会话。</p>
-      </>}
-    </>}
-    <div className="bot-panel-actions">
-      {feedback && <span role={feedback.error ? "alert" : "status"}>{feedback.text}</span>}
-      {connector.settings && <>
-        {kind === "boss_zhipin" && <>
-          <button type="button" className="btn secondary" disabled={busy || !connector.available} onClick={() => void update("login")}>打开登录窗口</button>
-          <button type="button" className="btn secondary" disabled={busy || !connector.available} onClick={() => void update("logout")}>退出账号</button>
-        </>}
-        <button type="button" className="btn secondary" disabled={busy} onClick={() => void update("disconnect")}>断开连接</button>
-        <button type="button" className="btn secondary" disabled={busy || dirty || (!connector.available && !isWebReader)} onClick={() => void update("test")}>测试连接</button>
-      </>}
-      <button type="submit" className="btn primary" disabled={busy || (!!connector.settings && !dirty) || (kind === "agent_reach" && !settings.reachChannels?.length)}>保存连接</button>
-    </div>
-  </form>;
+      )}
+
+      {kind === "feishu" && target ? (
+        <div className="bot-form-row">
+          <label>
+            飞书 profile
+            <input
+              required
+              value={settings.profile}
+              placeholder="已登录的 lark-cli profile"
+              onChange={event => setSettings({ ...settings, profile: event.target.value })}
+            />
+          </label>
+          <label>
+            {target.label}
+            <input
+              required={target.required || settings.listen || settings.allowActions}
+              placeholder={target.placeholder}
+              value={settings.target}
+              onChange={event => setSettings({ ...settings, target: event.target.value })}
+            />
+          </label>
+        </div>
+      ) : (
+        <>
+          {kind === "feishu" && (
+            <label>
+              飞书 profile
+              <input
+                required
+                value={settings.profile}
+                placeholder="已登录的 lark-cli profile"
+                onChange={event => setSettings({ ...settings, profile: event.target.value })}
+              />
+            </label>
+          )}
+          {target && (
+            <label>
+              {target.label}
+              <input
+                required={target.required}
+                placeholder={target.placeholder}
+                value={settings.target}
+                onChange={event => setSettings({ ...settings, target: event.target.value })}
+              />
+            </label>
+          )}
+        </>
+      )}
+
+      {(write || kind === "feishu") && (
+        <div className="bot-gh-toggle-list">
+          {write && (
+            <div className="bot-gh-toggle-row">
+              <label className="bot-check bot-gh-switch-label">
+                <span className="bot-gh-switch-title">{write}（每次审批）</span>
+                <input
+                  type="checkbox"
+                  className="bot-switch-input"
+                  checked={settings.allowActions}
+                  onChange={event => setSettings({ ...settings, allowActions: event.target.checked })}
+                />
+              </label>
+              <p className="bot-gh-toggle-desc">开启后每次执行外部写入或操作前仍需人工确认</p>
+            </div>
+          )}
+          {kind === "feishu" && (
+            <div className="bot-gh-toggle-row">
+              <label className="bot-check bot-gh-switch-label">
+                <span className="bot-gh-switch-title">将指定用户的飞书消息转到此会话</span>
+                <input
+                  type="checkbox"
+                  className="bot-switch-input"
+                  checked={settings.listen}
+                  onChange={event => setSettings({ ...settings, listen: event.target.checked })}
+                />
+              </label>
+              <p className="bot-gh-toggle-desc">在绑定的飞书群使用 <code>!crewvela 你的问题</code>，结果显示在 CrewVela 对应会话</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {kind === "feishu" && settings.listen && (
+        <label>
+          允许发送的用户 Open ID
+          <input
+            required
+            value={settings.senderId}
+            placeholder="ou_…"
+            onChange={event => setSettings({ ...settings, senderId: event.target.value })}
+          />
+        </label>
+      )}
+
+      {feedback && (
+        <p className={feedback.error ? "bot-alert-inline" : "bot-cli-feedback-ok"} role={feedback.error ? "alert" : "status"}>
+          {feedback.text}
+        </p>
+      )}
+
+      <div className="bot-cli-config-foot">
+        <div className="bot-cli-config-foot-left">
+          {connector.settings ? (
+            <>
+              {kind === "boss_zhipin" && (
+                <>
+                  <button type="button" className="btn secondary" disabled={busy || !connector.available} onClick={() => void update("login")}>打开登录窗口</button>
+                  <button type="button" className="btn ghost" disabled={busy || !connector.available} onClick={() => void update("logout")}>退出账号</button>
+                </>
+              )}
+              <button type="button" className="btn ghost bot-btn-danger-text" disabled={busy} onClick={() => void update("disconnect")}>断开连接</button>
+              <button type="button" className="btn secondary" disabled={busy || dirty || (!connector.available && !isWebReader)} onClick={() => void update("test")}>测试连接</button>
+            </>
+          ) : (
+            <span className="bot-muted">配置完成后点击保存即可启用此连接器</span>
+          )}
+        </div>
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={busy || (!!connector.settings && !dirty) || (kind === "agent_reach" && !settings.reachChannels?.length)}
+        >
+          保存连接
+        </button>
+      </div>
+    </form>
+  );
 }
 
 const phases: Record<ConnectorJob["phase"], string> = {

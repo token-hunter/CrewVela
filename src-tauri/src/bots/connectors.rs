@@ -14,9 +14,10 @@ pub(crate) mod boss;
 mod drivers;
 pub(crate) mod feishu;
 pub(crate) mod jobs;
+pub(crate) mod installation;
 mod web_read;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
     Firecrawl,
@@ -452,7 +453,7 @@ pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
     let reply = match kind {
         Kind::AgentReach => web_read::run_reach(&request.args, &store, access.cancelled)?,
         Kind::Scrapling => web_read::run_scrapling(&request.args, &store, access.cancelled)?,
-        _ => drivers::run(kind, &request.args, credential.as_deref(), access.cancelled)?,
+        _ => drivers::run(&store, kind, &request.args, credential.as_deref(), access.cancelled)?,
     };
     if kind == Kind::AgentDesktop {
         if action == "snapshot" {
@@ -488,7 +489,7 @@ pub(crate) async fn list_bot_cli_connectors(
                         } else if kind == Kind::BossZhipin {
                             (boss::command(&store).is_ok(), None)
                         } else {
-                            (drivers::command(kind).is_ok(), None)
+                            (drivers::command(&store, kind).is_ok(), None)
                         };
                     Ok(ConnectorView {
                         kind,
@@ -600,7 +601,7 @@ pub(crate) async fn test_bot_cli_connector(
             if kind.credential().is_some() {
                 ensure!(key.is_some(), "请先保存 API Key");
             }
-            drivers::probe(kind, &config, key.as_deref()).map(|_| None)
+            drivers::probe(&store, kind, &config, key.as_deref()).map(|_| None)
         })()
         .map_err(crate::to_err)
     })

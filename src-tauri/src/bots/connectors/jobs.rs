@@ -112,6 +112,7 @@ pub(super) fn start(
                 );
                 drop(db);
                 let result = drivers::run_in(
+                    &store,
                     job.kind,
                     &args,
                     credential.as_deref(),
@@ -233,6 +234,7 @@ fn poll_job(store: &BotStore, connection: &Connection, job: &mut Job) -> Result<
     };
     let cancelled = AtomicBool::new(false);
     let result = drivers::run_in(
+        store,
         job.kind,
         &strings(&args),
         secret.as_deref(),
@@ -253,6 +255,7 @@ fn poll_job(store: &BotStore, connection: &Connection, job: &mut Job) -> Result<
             match job.task {
                 JobKind::Workflow => {
                     drivers::run_in(
+                        store,
                         job.kind,
                         &strings(&["--json", "download", id, "-o", "."]),
                         secret.as_deref(),
@@ -280,6 +283,7 @@ fn poll_job(store: &BotStore, connection: &Connection, job: &mut Job) -> Result<
                     .filter(|value| super::identifier(value, 128))
                     .context("视频已生成，但未收到产物 ID")?;
                     drivers::run_in(
+                        store,
                         job.kind,
                         &strings(&[
                             "video",

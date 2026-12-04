@@ -72,6 +72,9 @@ pub(super) fn lease(store: &BotStore, id: Uuid) -> Result<Lease> {
 }
 
 pub(super) fn command(store: &BotStore) -> Result<Command> {
+    if let Some(command) = super::installation::managed_command(store, KIND)? {
+        return Ok(command);
+    }
     let root = store
         .path
         .parent()
@@ -85,7 +88,7 @@ pub(super) fn command(store: &BotStore) -> Result<Command> {
     if local.is_file() {
         Ok(Command::new(crate::runtime::external_command_path(&local)))
     } else {
-        drivers::command(KIND).context("未检测到 BOSS 直聘 CLI（boss-agent-cli）")
+        drivers::system_command(KIND).context("未检测到 BOSS 直聘 CLI（boss-agent-cli）")
     }
 }
 

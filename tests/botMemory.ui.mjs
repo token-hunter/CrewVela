@@ -30,7 +30,7 @@ try {
   await drawer.getByText("CSV 表头必须保持原始列顺序").waitFor();
   await search.clear();
   await drawer.getByText("后台回顾", { exact: true }).click();
-  await drawer.getByLabel("回顾模式").selectOption("suggest");
+  await drawer.getByRole("group", { name: "回顾模式" }).getByRole("button", { name: "生成建议", exact: true }).click();
   await drawer.getByRole("button", { name: "保存回顾设置" }).click();
   await drawer.getByRole("button", { name: "立即回顾" }).click();
   await drawer.getByText("添加记忆 · 后台回顾").waitFor();

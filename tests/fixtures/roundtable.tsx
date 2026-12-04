@@ -41,6 +41,8 @@ const botMemoryProposals = new Map<string, BotMemoryProposal[]>();
 const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
 const botRepositories = new Map<string, string>();
 const botCliSettings = new Map<string, { settings: unknown; hasKey: boolean }>();
+const botCliInstallations = new Map<string, { kind: string; phase: string; message: string }>();
+let context7InstallAttempts = 0;
 const cliConnectors = [
   ["firecrawl", "Firecrawl", "firecrawl", true], ["context7", "Context7", "ctx7", true],
   ["youdao", "有道云笔记", "youdaonote", true], ["feishu", "飞书", "lark-cli", false],
@@ -374,10 +376,22 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return memory;
     }
     case "list_bot_routines": return botRoutines.get((payload.scope as { id: string }).id) ?? [];
+    case "list_bot_cli_installations": return [...botCliInstallations.values()];
+    case "start_bot_cli_installation": {
+      const kind = String(payload.kind);
+      const job = { kind, phase: "installing", message: "正在准备官方安装包…" };
+      botCliInstallations.set(kind, job);
+      const fail = kind === "context7" && ++context7InstallAttempts === 1;
+      setTimeout(() => botCliInstallations.set(kind, { kind, phase: fail ? "failed" : "ready",
+        message: fail ? "模拟下载失败" : "CLI 安装完成" }), 850);
+      return job;
+    }
     case "list_bot_cli_connectors": {
       const scope = payload.scope as { kind: string; id: string };
       return cliConnectors.map(([kind, title, executable, needsKey]) => ({
-        kind, title, executable, needsKey, available: kind !== "agent_reach", settings: null, hasKey: false,
+        kind, title, executable, needsKey,
+        available: !["agent_reach", "context7"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
+        settings: null, hasKey: false,
         ...(kind === "agent_reach" ? { availabilityMessage: "检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本" } : {}),
         ...botCliSettings.get(`${scope.kind}:${scope.id}:${kind}`),
       }));

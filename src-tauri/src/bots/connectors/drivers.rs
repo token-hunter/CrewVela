@@ -1,4 +1,4 @@
-use super::{identifier, ConnectionConfig, Kind};
+use super::{identifier, BotStore, ConnectionConfig, Kind};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 use std::{
@@ -21,7 +21,13 @@ pub(super) fn executable(kind: Kind) -> &'static str {
     }
 }
 
-pub(super) fn command(kind: Kind) -> Result<Command> {
+pub(super) fn command(store: &BotStore, kind: Kind) -> Result<Command> {
+    super::installation::managed_command(store, kind)?
+        .map(Ok)
+        .unwrap_or_else(|| system_command(kind))
+}
+
+pub(super) fn system_command(kind: Kind) -> Result<Command> {
     let name = executable(kind);
     let mut path = which::which(name).with_context(|| format!("找不到 {name} CLI"))?;
     #[cfg(windows)]
@@ -403,12 +409,14 @@ pub(super) fn prepare(
 }
 
 pub(super) fn run(
+    store: &BotStore,
     kind: Kind,
     args: &[String],
     credential: Option<&str>,
     cancelled: &AtomicBool,
 ) -> Result<Value> {
     run_in(
+        store,
         kind,
         args,
         credential,
@@ -419,6 +427,7 @@ pub(super) fn run(
 }
 
 pub(super) fn run_in(
+    store: &BotStore,
     kind: Kind,
     args: &[String],
     credential: Option<&str>,
@@ -426,7 +435,7 @@ pub(super) fn run_in(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> Result<Value> {
-    let mut command = command(kind)?;
+    let mut command = command(store, kind)?;
     command.args(args).env("NO_COLOR", "1");
     if kind == Kind::Firecrawl {
         command
@@ -490,7 +499,12 @@ pub(super) fn run_in(
     )
 }
 
-pub(super) fn probe(kind: Kind, config: &ConnectionConfig, key: Option<&str>) -> Result<()> {
+pub(super) fn probe(
+    store: &BotStore,
+    kind: Kind,
+    config: &ConnectionConfig,
+    key: Option<&str>,
+) -> Result<()> {
     let profile = config.settings.profile.as_str();
     let target = config.settings.target.as_str();
     let args = match kind {
@@ -514,7 +528,7 @@ pub(super) fn probe(kind: Kind, config: &ConnectionConfig, key: Option<&str>) ->
             bail!("此连接器需检查 CLI 和连接状态")
         }
     };
-    run(kind, &args, key, &AtomicBool::new(false)).map(|_| ())
+    run(store, kind, &args, key, &AtomicBool::new(false)).map(|_| ())
 }
 
 #[cfg(test)]
