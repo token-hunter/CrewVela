@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>交给其他成员 — 3 版图标原型对比</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Inter", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif;
+    background: #101115;
+    color: #f0f1f5;
+    padding: 32px 36px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: grid;
+    gap: 24px;
+  }
+  .header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .header h1 { font-size: 20px; font-weight: 660; letter-spacing: -0.02em; }
+  .header p { font-size: 13px; color: #8c91a3; margin-top: 5px; }
+  .old-ref {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: rgba(253, 73, 83, 0.1);
+    border: 1px solid rgba(253, 73, 83, 0.25);
+    color: #ff8c93;
+    font-size: 12px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .card {
+    background: #17181e;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 18px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card-title { font-size: 15px; font-weight: 640; color: #f3f4f8; }
+  .card-tag {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: rgba(91, 148, 255, 0.14);
+    color: #93b8ff;
+    font-weight: 560;
+  }
+  .card-desc {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #9398aa;
+    margin-top: -10px;
+  }
+
+  /* Zoomed 56px Specimen Box */
+  .specimen {
+    height: 128px;
+    border-radius: 14px;
+    background: radial-gradient(circle at 50% 40%, rgba(91,148,255,0.08), transparent 70%), #111217;
+    border: 1px solid rgba(255,255,255,0.06);
+    display: grid;
+    place-items: center;
+    color: #eef0f6;
+  }
+
+  /* Real 14px Context Strip (Dark & Light) */
+  .ctx-block {
+    display: grid;
+    gap: 8px;
+  }
+  .ctx-label {
+    font-size: 11px;
+    color: #6d7284;
+    display: flex;
+    justify-content: space-between;
+  }
+  .ctx-bubble-dark {
+    background: #121318;
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 14px;
+    padding: 12px 14px 10px;
+    display: grid;
+    gap: 8px;
+  }
+  .mini-msg-dark {
+    background: #1b1d24;
+    color: #dfe2ec;
+    padding: 8px 12px;
+    border-radius: 14px 14px 14px 5px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .ctx-bubble-light {
+    background: #f8f9fc;
+    border: 1px solid rgba(15,23,42,0.09);
+    border-radius: 14px;
+    padding: 12px 14px 10px;
+    display: grid;
+    gap: 8px;
+  }
+  .mini-msg-light {
+    background: #eef0f4;
+    color: #1a1d24;
+    padding: 8px 12px;
+    border-radius: 14px 14px 14px 5px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .action-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding-left: 2px;
+  }
+  .icon-btn {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+  }
+  .ctx-bubble-dark .icon-btn { color: #8c91a3; }
+  .ctx-bubble-dark .icon-btn.highlight {
+    background: rgba(255,255,255,0.09);
+    color: #f3f5fa;
+  }
+  .ctx-bubble-light .icon-btn { color: #646a78; }
+  .ctx-bubble-light .icon-btn.highlight {
+    background: rgba(15,23,42,0.08);
+    color: #111318;
+  }
+  .tip {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 3px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .ctx-bubble-dark .tip {
+    background: #23252e;
+    border: 1px solid rgba(255,255,255,0.14);
+    color: #f0f1f5;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+  }
+  .ctx-bubble-light .tip {
+    background: #ffffff;
+    border: 1px solid rgba(15,23,42,0.14);
+    color: #141519;
+    box-shadow: 0 4px 10px rgba(15,23,42,0.1);
+  }
+  .pad-tip { padding-bottom: 26px; }
+</style>
+</head>
+<body>
+  <div class="board">
+    <div class="header">
+      <div>
+        <h1>「交给其他成员」图标重设计 — 3 版原型对比</h1>
+        <p>均按 14px 实机尺寸对齐相邻 4 枚图标（复制 / 存为记忆 / Skill / PR 评论）的 1.5px 线宽与视觉重量</p>
+      </div>
+      <div class="old-ref">
+        <!-- Old ShareNetwork icon -->
+        <svg width="14" height="14" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="64" cy="128" r="28"/><circle cx="176" cy="200" r="28"/><circle cx="176" cy="56" r="28"/>
+          <line x1="152.5" y1="71.1" x2="87.5" y2="112.9"/><line x1="87.5" y1="143.1" x2="152.5" y2="184.9"/>
+        </svg>
+        <span>当前图标（偏社交分享，语义不符）</span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- OPTION 1: User + Forward Arrow (Direct Teammate Handoff) -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">方案 1 · 成员转交</span>
+          <span class="card-tag">语义最直观</span>
+        </div>
+        <p class="card-desc">人像轮廓 + 右向转交箭头（User →）。一眼就能读出“把当前任务交给另一位成员”，与社交分享彻底区分。</p>
+
+        <div class="specimen">
+          <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="7.5" r="3.25"/>
+            <path d="M3.5 18.5c0-3.1 2.45-5.25 5.5-5.25 1.15 0 2.22.3 3.1.82"/>
+            <path d="M14.5 14.5h6"/>
+            <path d="M18 11.75 20.75 14.5 18 17.25"/>
+          </svg>
+        </div>
+
+        <div class="ctx-block">
+          <div class="ctx-label"><span>深色实机 14px 对照（含悬停态）</span><span>最右侧图标</span></div>
+          <div class="ctx-bubble-dark pad-tip">
+            <div class="mini-msg-dark">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="9" cy="7.5" r="3.25"/>
+                  <path d="M3.5 18.5c0-3.1 2.45-5.25 5.5-5.25 1.15 0 2.22.3 3.1.82"/>
+                  <path d="M14.5 14.5h6"/>
+                  <path d="M18 11.75 20.75 14.5 18 17.25"/>
+                </svg>
+                <span class="tip">交给其他成员</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="ctx-bubble-light">
+            <div class="mini-msg-light">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="9" cy="7.5" r="3.25"/>
+                  <path d="M3.5 18.5c0-3.1 2.45-5.25 5.5-5.25 1.15 0 2.22.3 3.1.82"/>
+                  <path d="M14.5 14.5h6"/>
+                  <path d="M18 11.75 20.75 14.5 18 17.25"/>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- OPTION 2: Crisp Forward Bend Arrow (Ultra Minimal IM Handoff) -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">方案 2 · 极简转发折箭</span>
+          <span class="card-tag">14px 最清晰</span>
+        </div>
+        <p class="card-desc">IM 与协作工具最通用的右转传递箭头（ArrowBendUpRight）。笔画极简、小尺寸下锐利无糊边，与极简气泡最搭。</p>
+
+        <div class="specimen">
+          <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 5.5 20.5 11 15 16.5"/>
+            <path d="M3.5 18.5v-2a5.5 5.5 0 0 1 5.5-5.5h11.5"/>
+          </svg>
+        </div>
+
+        <div class="ctx-block">
+          <div class="ctx-label"><span>深色实机 14px 对照（含悬停态）</span><span>最右侧图标</span></div>
+          <div class="ctx-bubble-dark pad-tip">
+            <div class="mini-msg-dark">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 5.5 20.5 11 15 16.5"/>
+                  <path d="M3.5 18.5v-2a5.5 5.5 0 0 1 5.5-5.5h11.5"/>
+                </svg>
+                <span class="tip">交给其他成员</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="ctx-bubble-light">
+            <div class="mini-msg-light">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 5.5 20.5 11 15 16.5"/>
+                  <path d="M3.5 18.5v-2a5.5 5.5 0 0 1 5.5-5.5h11.5"/>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- OPTION 3: Relay / Handoff Swap (Two-way / Relay Transfer Arrows) -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">方案 3 · 接力换手</span>
+          <span class="card-tag">工作流专业感</span>
+        </div>
+        <p class="card-desc">双向接力流转箭头（ArrowsLeftRight 交接隐喻）。强调多 Bot 协作间的「任务交接 / 换人接手」，与 CrewVela 工程语境高度契合。</p>
+
+        <div class="specimen">
+          <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16.5 4.5 20 8l-3.5 3.5"/>
+            <path d="M4 8h16"/>
+            <path d="M7.5 19.5 4 16l3.5-3.5"/>
+            <path d="M20 16H4"/>
+          </svg>
+        </div>
+
+        <div class="ctx-block">
+          <div class="ctx-label"><span>深色实机 14px 对照（含悬停态）</span><span>最右侧图标</span></div>
+          <div class="ctx-bubble-dark pad-tip">
+            <div class="mini-msg-dark">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16.5 4.5 20 8l-3.5 3.5"/>
+                  <path d="M4 8h16"/>
+                  <path d="M7.5 19.5 4 16l3.5-3.5"/>
+                  <path d="M20 16H4"/>
+                </svg>
+                <span class="tip">交给其他成员</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="ctx-bubble-light">
+            <div class="mini-msg-light">已核实官方 GitHub 的 Latest 发布页。</div>
+            <div class="action-row">
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/></svg></span>
+              <span class="icon-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><line x1="6" y1="8.5" x2="6" y2="21"/></svg></span>
+              <span class="icon-btn highlight">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16.5 4.5 20 8l-3.5 3.5"/>
+                  <path d="M4 8h16"/>
+                  <path d="M7.5 19.5 4 16l3.5-3.5"/>
+                  <path d="M20 16H4"/>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -8,15 +8,16 @@ import {
   CircleNotch,
   ClipboardText,
   Clock,
+  Copy,
   GearSix,
   GitDiff,
   GitPullRequest,
   LinkSimple,
   MagnifyingGlass,
   Microphone,
+  PencilSimple,
   Plus,
   Quotes,
-  ShareNetwork,
   SidebarSimple,
   SlidersHorizontal,
   Sparkle,
@@ -27,7 +28,8 @@ import {
   Robot,
   X,
 } from "@phosphor-icons/react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   BOT_AGENT_NAMES,
   botsClient,
@@ -46,7 +48,6 @@ import { nativeRoundtableClient } from "../roundtableClient";
 import type { RoundtableMessageLocation, RoundtableSkillDraft } from "../roundtableModel";
 import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import { useRoundtableText } from "../roundtableText";
-import { RUNTIME_LOGOS } from "../runtimeLogos";
 import { useChatVoiceInput } from "../useChatVoiceInput";
 import type { Project } from "../types";
 import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm, type BotDrawerTab } from "./BotConfiguration";
@@ -64,6 +65,17 @@ function EnterSendIcon() {
     <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M13.5 4.25v4.25a2.5 2.5 0 0 1-2.5 2.5H4.5" />
       <path d="M7.5 8 4.5 11l3 3" />
+    </svg>
+  );
+}
+
+function HandoffMemberIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="9" cy="7.5" r="3.25" />
+      <path d="M3.5 18.5c0-3.1 2.45-5.25 5.5-5.25 1.15 0 2.22.3 3.1.82" />
+      <path d="M14.5 14.5h6" />
+      <path d="M18 11.75 20.75 14.5 18 17.25" />
     </svg>
   );
 }
@@ -138,6 +150,65 @@ function SourceCard({ source }: { source: RoundtableMessageLocation }) {
   );
 }
 
+async function copyBotText(text: string): Promise<boolean> {
+  if (isTauri()) {
+    try {
+      await writeText(text);
+      return true;
+    } catch {
+      // Fall through to browser clipboard API.
+    }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to textarea fallback.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function BotCopyButton({ text, size = 14 }: { text: string; size?: number }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number>();
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  const handleCopy = () => {
+    void copyBotText(text).then(ok => {
+      if (!ok) return;
+      setCopied(true);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
+  const label = copied ? "已复制" : "复制";
+  return (
+    <button
+      type="button"
+      className={`bot-action-btn bot-icon-action${copied ? " is-copied" : ""}`}
+      aria-label={label}
+      data-tooltip={label}
+      onClick={handleCopy}
+    >
+      {copied ? <Check size={size} weight="bold" aria-hidden="true" /> : <Copy size={size} aria-hidden="true" />}
+    </button>
+  );
+}
+
 function formatTurnTime(timestamp: number) {
   const date = new Date(timestamp);
   const now = new Date();
@@ -196,7 +267,8 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
   }
 
   const hasActions = Boolean(
-    (source && step?.hasChanges)
+    Boolean(text?.trim())
+    || (source && step?.hasChanges)
     || (source && step?.status === "completed" && text)
     || active
     || retryable
@@ -259,28 +331,49 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
               <GitDiff size={13} aria-hidden="true" /> 改动与回执 <CaretRight size={11} aria-hidden="true" />
             </button>
           )}
+          {Boolean(text?.trim()) && <BotCopyButton text={text!} size={14} />}
           {source && step?.status === "completed" && text && (
-            <button type="button" className="bot-action-btn" onClick={() => onMemory({ title: run.botName, body: text.slice(0, 6000), source })}>
-              <BookmarkSimple size={13} aria-hidden="true" /> 存为记忆
+            <button
+              type="button"
+              className="bot-action-btn bot-icon-action"
+              aria-label="存为记忆"
+              data-tooltip="存为记忆"
+              onClick={() => onMemory({ title: run.botName, body: text.slice(0, 6000), source })}
+            >
+              <BookmarkSimple size={14} aria-hidden="true" />
             </button>
           )}
           {source && step?.status === "completed" && text && (
             <button
               type="button"
-              className="bot-action-btn"
+              className="bot-action-btn bot-icon-action"
+              aria-label="生成 Skill 草稿"
+              data-tooltip="生成 Skill 草稿"
               onClick={() => onSkill({ ...source, agent: step.agent, title: run.botName, request: message.text, reply: text })}
             >
-              <Sparkle size={13} aria-hidden="true" /> 生成 Skill 草稿
+              <Sparkle size={14} aria-hidden="true" />
             </button>
           )}
           {source && step?.status === "completed" && text && (
-            <button type="button" className="bot-action-btn" onClick={() => onGithubComment(text)}>
-              <GitPullRequest size={13} aria-hidden="true" /> 拟为 PR 评论
+            <button
+              type="button"
+              className="bot-action-btn bot-icon-action"
+              aria-label="拟为 PR 评论"
+              data-tooltip="拟为 PR 评论"
+              onClick={() => onGithubComment(text)}
+            >
+              <GitPullRequest size={14} aria-hidden="true" />
             </button>
           )}
           {source && step?.status === "completed" && onHandoff && (
-            <button type="button" className="bot-action-btn" onClick={onHandoff}>
-              <ShareNetwork size={13} aria-hidden="true" /> 交给其他成员
+            <button
+              type="button"
+              className="bot-action-btn bot-icon-action"
+              aria-label="交给其他成员"
+              data-tooltip="交给其他成员"
+              onClick={onHandoff}
+            >
+              <HandoffMemberIcon />
             </button>
           )}
           {active && (
@@ -320,8 +413,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [drawer, setDrawer] = useState<Drawer | undefined>(() => targetDrawer(initialTarget));
   const [jump, setJump] = useState(initialTarget?.messageId);
   const [query, setQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [listFilter, setListFilter] = useState<"all" | "bot" | "group" | "archived">("all");
   const [messages, setMessages] = useState<BotMessage[]>([]);
   const [conversationReady, setConversationReady] = useState(false);
@@ -335,6 +426,8 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [inboxState, setInboxState] = useState<{ tasks: BotInboxItem[]; github: GithubWrite[] }>({ tasks: [], github: [] });
   const [scopeGhBound, setScopeGhBound] = useState(false);
   const [showGlance, setShowGlance] = useState(true);
+  const [headerHovered, setHeaderHovered] = useState(false);
+  const headerLeaveTimer = useRef<number>();
   const [recipients, setRecipients] = useState<string[]>([]);
   const [showMembers, setShowMembers] = useState(false);
   const [showSkillsMenu, setShowSkillsMenu] = useState(false);
@@ -581,6 +674,17 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     setShowMembers(true);
   };
 
+  const editMessage = (content: string) => {
+    setText(content);
+    composerInputRef.current?.focus();
+    requestAnimationFrame(() => {
+      const input = composerInputRef.current;
+      if (!input) return;
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    });
+  };
+
   const openDetailDrawer = () => {
     if (group) setDrawer({ kind: "group", draft: group });
     else if (profile) setDrawer({ kind: "profile", draft: profile });
@@ -612,15 +716,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     const tb = data?.previews?.[`${b.kind}:${b.item.id}`]?.createdAt ?? 0;
     return tb - ta;
   });
-
-  const toggleSearchBar = () => {
-    setSearchOpen(open => {
-      const next = !open;
-      if (next) requestAnimationFrame(() => searchInputRef.current?.focus());
-      else setQuery("");
-      return next;
-    });
-  };
 
   const inboxTotal = inboxState.tasks.length + inboxState.github.length;
   const scopeGhPending = scope
@@ -693,71 +788,65 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     ];
   }, [scope, drawer, group, profile, suggestionsCount, scopeGhPending]);
 
+  const openHeader = () => {
+    if (headerLeaveTimer.current) {
+      window.clearTimeout(headerLeaveTimer.current);
+      headerLeaveTimer.current = undefined;
+    }
+    setHeaderHovered(true);
+  };
+  const closeHeaderSoon = () => {
+    if (headerLeaveTimer.current) window.clearTimeout(headerLeaveTimer.current);
+    headerLeaveTimer.current = window.setTimeout(() => {
+      headerLeaveTimer.current = undefined;
+      setHeaderHovered(false);
+    }, 260);
+  };
+  useEffect(() => () => {
+    if (headerLeaveTimer.current) window.clearTimeout(headerLeaveTimer.current);
+  }, []);
+
+  const headerExpanded = headerHovered || Boolean(drawer);
+  const headerHasAlert = inboxTotal > 0 || scopeGhPending > 0 || suggestionsCount > 0;
   const glanceRefreshKey = refreshToken + completedRuns + (drawer ? 1 : 0) * 1000;
 
   return (
     <section className={`bots-workspace${targetName && showGlance ? " with-glance" : ""}`} aria-label="Bots 工作台">
       <aside className="bots-list" aria-label="Bot 和群聊">
         <header className="bots-list-head">
-          <div className="bots-brand-group">
-            <button type="button" className="bots-head-back" aria-label="返回工作区" title="返回工作区" onClick={onBack}>
-              <ArrowLeft size={16} />
-            </button>
-            <h2>Bots</h2>
-          </div>
-          <div className="bots-head-actions">
-            <button
-              type="button"
-              className="bots-head-circle"
+          <label className="bots-search">
+            <MagnifyingGlass size={14} aria-hidden="true" />
+            <input
               aria-label="搜索 Bot 和群聊"
-              aria-expanded={searchOpen}
-              title="搜索 Bot 和群聊"
-              data-active={searchOpen || Boolean(query.trim()) || undefined}
-              onClick={toggleSearchBar}
-            >
-              <MagnifyingGlass size={14} />
-            </button>
-            <button
-              type="button"
-              className="bots-head-circle"
-              aria-label="新建 Bot 或群聊"
-              title="新建 Bot 或群聊"
-              onClick={() => setDrawer({ kind: "new" })}
-            >
-              <Plus size={14} weight="bold" />
-            </button>
-          </div>
-        </header>
-
-        {searchOpen && (
-          <div className="bots-search-row">
-            <label className="bots-search">
-              <MagnifyingGlass size={13} aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                aria-label="搜索 Bot 和群聊"
-                type="text"
-                placeholder="搜索 Bot 或群聊…"
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Escape") {
-                    setQuery("");
-                    setSearchOpen(false);
-                  }
-                }}
-              />
+              type="text"
+              placeholder="搜索 Bot 和群聊…"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Escape" && query) setQuery("");
+              }}
+            />
+            {query && (
               <button
                 type="button"
                 className="bots-search-clear"
-                aria-label="关闭搜索"
-                onClick={() => { setQuery(""); setSearchOpen(false); }}
+                aria-label="清空搜索"
+                onClick={() => setQuery("")}
               >
                 <X size={13} aria-hidden="true" />
               </button>
-            </label>
-          </div>
-        )}
+            )}
+          </label>
+          <button
+            type="button"
+            className="bots-head-circle"
+            aria-label="新建 Bot 或群聊"
+            title="新建 Bot 或群聊"
+            onClick={() => setDrawer({ kind: "new" })}
+          >
+            <Plus size={14} weight="bold" />
+          </button>
+        </header>
 
         {!query.trim() && listFilter === "all" && pinnedItems.length > 0 && (
           <div className="bots-pinned">
@@ -849,7 +938,26 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
       <main className="bots-conversation">
         {targetName ? (
           <>
-            <div className="bots-island-wrap">
+            <div
+              className="bots-island-wrap"
+              data-expanded={headerExpanded || undefined}
+              onMouseEnter={openHeader}
+              onMouseLeave={closeHeaderSoon}
+              onFocusCapture={openHeader}
+              onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  closeHeaderSoon();
+                }
+              }}
+            >
+              <div className="bots-island-pill" aria-hidden="true">
+                <BotAvatar name={profile?.avatar} group={!!group} members={members} size={18} />
+                <span className="bots-island-pill-name">{targetName}</span>
+                {headerHasAlert && (
+                  <i className={`bots-island-pill-dot${inboxTotal > 0 || scopeGhPending > 0 ? " warn" : " info"}`} />
+                )}
+              </div>
+
               <header className="bots-conversation-head">
                 <div className="bots-island-left" onClick={openDetailDrawer} title="点击打开会话详情">
                   <BotAvatar name={profile?.avatar} group={!!group} members={members} size={34} />
@@ -884,45 +992,45 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                 <nav aria-label="会话工具">
                   <button
                     type="button"
-                    className="btn ghost bots-inbox-btn"
+                    className="btn ghost bot-icon bots-nav-tip"
                     aria-label="待处理"
                     aria-pressed={drawer?.kind === "inbox"}
-                    title="跨会话待处理任务与审批"
+                    data-tooltip={inboxTotal > 0 ? `待处理（${inboxTotal}）` : "待处理"}
                     onClick={() => setDrawer({ kind: "inbox" })}
                   >
-                    <ClipboardText size={15} />
-                    <span>待处理</span>
-                    {inboxTotal > 0 && <span className="bots-inbox-count" aria-hidden="true">{inboxTotal}</span>}
+                    <ClipboardText size={16} aria-hidden="true" />
+                    {inboxTotal > 0 && <i className="bots-nav-dot pending" aria-hidden="true" />}
                   </button>
                   <button
                     type="button"
-                    className="btn ghost bots-memory-btn"
+                    className="btn ghost bot-icon bots-nav-tip"
+                    aria-label={suggestionsCount > 0 ? "记忆 · 有建议" : "记忆"}
                     aria-pressed={drawer?.kind === "memory"}
+                    data-tooltip={suggestionsCount > 0 ? "记忆 · 有建议" : "记忆"}
                     onClick={() => setDrawer({ kind: "memory" })}
                   >
-                    <BookmarkSimple size={15} />
-                    <span>{suggestionsCount > 0 ? "记忆 · 有建议" : "记忆"}</span>
-                    {suggestionsCount > 0 && <i className="bots-suggest-dot" aria-hidden="true" />}
+                    <BookmarkSimple size={16} aria-hidden="true" />
+                    {suggestionsCount > 0 && <i className="bots-nav-dot info" aria-hidden="true" />}
                   </button>
                   <button
                     type="button"
-                    className="btn ghost bot-icon"
+                    className="btn ghost bot-icon bots-nav-tip"
                     aria-label="定时任务"
-                    title="定时任务"
+                    data-tooltip="定时任务"
                     aria-pressed={drawer?.kind === "routines"}
                     onClick={() => setDrawer({ kind: "routines" })}
                   >
-                    <Clock size={16} />
+                    <Clock size={16} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
-                    className="btn ghost bot-icon bots-gh-nav-btn"
+                    className="btn ghost bot-icon bots-nav-tip"
                     aria-label="连接器"
-                    title={scopeGhPending > 0 ? `连接器（${scopeGhPending} 项写入待审批）` : "连接器"}
+                    data-tooltip={scopeGhPending > 0 ? `连接器（${scopeGhPending} 项待审批）` : "连接器"}
                     aria-pressed={drawer?.kind === "github"}
                     onClick={() => setDrawer({ kind: "github" })}
                   >
-                    <LinkSimple size={16} />
+                    <LinkSimple size={16} aria-hidden="true" />
                     {scopeGhPending > 0 ? (
                       <i className="bots-nav-dot pending" aria-hidden="true" />
                     ) : scopeGhBound ? (
@@ -931,33 +1039,42 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                   </button>
                   <button
                     type="button"
-                    className="btn ghost bot-icon"
+                    className="btn ghost bot-icon bots-nav-tip"
                     aria-label="会话详情"
-                    title="会话详情"
+                    data-tooltip="会话详情"
                     aria-pressed={drawer?.kind === "group" || drawer?.kind === "profile"}
                     onClick={openDetailDrawer}
                   >
-                    <SlidersHorizontal size={16} />
+                    <SlidersHorizontal size={16} aria-hidden="true" />
                   </button>
                   <span className="bots-nav-sep" aria-hidden="true" />
                   <button
                     type="button"
-                    className="btn ghost bot-icon"
+                    className="btn ghost bot-icon bots-nav-tip"
                     aria-label="Bots 设置"
-                    title="Bots 设置"
+                    data-tooltip="Bots 设置"
                     onClick={onSettings}
                   >
-                    <GearSix size={16} />
+                    <GearSix size={16} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
-                    className="btn ghost bot-icon bots-glance-toggle"
+                    className="btn ghost bot-icon bots-nav-tip"
+                    aria-label="返回工作区"
+                    data-tooltip="返回工作区"
+                    onClick={onBack}
+                  >
+                    <ArrowLeft size={16} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost bot-icon bots-nav-tip bots-glance-toggle"
                     aria-label="切换右侧上下文速览"
-                    title="展开/收起右侧上下文速览"
+                    data-tooltip={showGlance ? "收起右侧栏" : "展开右侧栏"}
                     aria-pressed={showGlance}
                     onClick={() => setShowGlance(value => !value)}
                   >
-                    <SidebarSimple size={16} />
+                    <SidebarSimple size={16} aria-hidden="true" />
                   </button>
                 </nav>
               </header>
@@ -990,8 +1107,24 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                         <p className="bot-prompt-text">{message.text}</p>
                       </div>
                       <div className="bot-user-meta">
-                        <button type="button" className="bot-action-btn" onClick={() => setReplyTo(message)}>
-                          <Quotes size={12} aria-hidden="true" /> 引用
+                        <BotCopyButton text={message.text} size={14} />
+                        <button
+                          type="button"
+                          className="bot-action-btn bot-icon-action"
+                          aria-label="编辑"
+                          data-tooltip="编辑"
+                          onClick={() => editMessage(message.text)}
+                        >
+                          <PencilSimple size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="bot-action-btn bot-icon-action"
+                          aria-label="引用"
+                          data-tooltip="引用"
+                          onClick={() => setReplyTo(message)}
+                        >
+                          <Quotes size={14} aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -1199,30 +1332,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                   </div>
 
                   <div className="bots-composer-right">
-                    {group?.archived ? (
-                      <span className="bots-composer-meta">已归档</span>
-                    ) : profile ? (
-                      <span
-                        className="bots-composer-meta"
-                        title={`${BOT_AGENT_NAMES[profile.agent]}${profile.model ? ` · ${profile.model}` : ""}`}
-                      >
-                        <img className="bots-composer-meta-logo" src={RUNTIME_LOGOS[profile.agent]} alt="" />
-                        <span className="bots-composer-meta-name">{BOT_AGENT_NAMES[profile.agent]}</span>
-                        {profile.model && <small className="bots-composer-meta-model">{profile.model}</small>}
-                      </span>
-                    ) : (() => {
-                      const leadMember = members.find(item => item.id === group?.lead);
-                      return leadMember ? (
-                        <span
-                          className="bots-composer-meta"
-                          title={`${leadMember.name} 负责（${BOT_AGENT_NAMES[leadMember.agent]}）`}
-                        >
-                          <img className="bots-composer-meta-logo" src={RUNTIME_LOGOS[leadMember.agent]} alt="" />
-                          <span className="bots-composer-meta-name">{leadMember.name}</span>
-                          <small className="bots-composer-meta-model">负责</small>
-                        </span>
-                      ) : null;
-                    })()}
+                    {group?.archived && <span className="bots-composer-meta">已归档</span>}
                     {voice.supported && (
                       <button
                         type="button"
@@ -1310,6 +1420,9 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               </button>
               <button type="button" className="btn ghost" onClick={onSettings}>
                 <GearSix size={15} /> Bots 设置
+              </button>
+              <button type="button" className="btn ghost" onClick={onBack}>
+                <ArrowLeft size={15} /> 返回工作区
               </button>
             </div>
           </div>
