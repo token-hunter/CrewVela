@@ -226,19 +226,23 @@ try {
   const parallel = await browser.newPage({ viewport: { width: 1024, height: 650 } });
   await parallel.goto(new URL("/tests/fixtures/roundtable.html?sample&app&deepseek-test", base).href);
   const plus = parallel.getByTitle("添加内容", { exact: true });
+  const members = parallel.locator(".roundtable-attach-status");
+  const memberMenu = parallel.locator(".roundtable-member-popup");
+  await members.waitFor();
+  assert.equal(await members.textContent(), "1 位成员");
   await plus.click();
-  const menu = parallel.locator(".roundtable-attach-popup");
-  await menu.getByRole("checkbox", { name: "Codex", exact: true }).check();
+  const menu = parallel.locator(".roundtable-attach-menu .roundtable-attach-popup");
+  assert.equal(await menu.getByRole("checkbox", { name: "Codex", exact: true }).count(), 0);
   assert.equal(await menu.getByRole("radio", { name: "并行问答" }).count(), 0);
   await menu.getByRole("menuitem", { name: "上传或添加文件" }).waitFor();
 
-  const members = parallel.locator(".roundtable-attach-status");
-  const memberMenu = parallel.locator(".roundtable-member-popup");
   await members.click();
   await memberMenu.waitFor();
   assert.equal(await parallel.getByRole("menuitem", { name: "上传或添加文件" }).count(), 0);
-  assert.equal(await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).isChecked(), true);
-  await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).uncheck();
+  const inOrder = memberMenu.getByRole("radio", { name: "按顺序回复" });
+  const together = memberMenu.getByRole("radio", { name: "并行问答" });
+  assert.equal(await inOrder.isChecked(), true);
+  assert.equal(await together.isEnabled(), false);
   await memberMenu.getByRole("checkbox", { name: "Codex", exact: true }).check();
   for (const agent of ["Claude Code", "Google Antigravity", "DeepSeek Harness", "OpenCode", "Pi"]) {
     await memberMenu.getByRole("checkbox", { name: agent, exact: true }).check();
@@ -246,8 +250,7 @@ try {
   const anchorBox = await members.boundingBox();
   const popupBox = await memberMenu.boundingBox();
   assert.ok(anchorBox && popupBox && Math.abs(anchorBox.x - popupBox.x) <= 1 && popupBox.y + popupBox.height <= anchorBox.y);
-  const inOrder = memberMenu.getByRole("radio", { name: "按顺序回复" });
-  const together = memberMenu.getByRole("radio", { name: "并行问答" });
+  if (process.env.CREWVELA_MEMBERS_SCREENSHOT) await parallel.screenshot({ path: process.env.CREWVELA_MEMBERS_SCREENSHOT });
   assert.equal(await inOrder.isChecked(), true);
   assert.equal(await memberMenu.getByText("只读", { exact: true }).count(), 0);
   await together.check();
@@ -255,9 +258,10 @@ try {
   assert.equal(await inOrder.isChecked(), false);
   await plus.click();
   await memberMenu.waitFor({ state: "hidden" });
-  assert.equal(await menu.getByRole("radio", { name: "并行问答" }).isChecked(), true);
+  assert.equal(await menu.getByRole("radio", { name: "并行问答" }).count(), 0);
   await members.click();
   await memberMenu.waitFor();
+  assert.equal(await together.isChecked(), true);
   await parallel.getByRole("heading", { name: "修复 CSV 导出表头" }).click();
   await memberMenu.waitFor({ state: "hidden" });
   await members.click();

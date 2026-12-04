@@ -689,7 +689,11 @@
   flex-direction: column;
   gap: 2px;
 }
-.roundtable-member-popup { width: 228px; }
+.roundtable-member-popup {
+  width: 228px;
+  max-height: min(420px, 68vh);
+  overflow: auto;
+}
 .roundtable-attach-divider {
   height: 1px;
   margin: 4px 6px;
@@ -710,7 +714,8 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.roundtable-attach-status:hover {
+.roundtable-attach-status:hover,
+.roundtable-attach-status[aria-expanded="true"] {
   filter: brightness(1.06);
 }
 .roundtable-attach-option {

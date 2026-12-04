@@ -211,6 +211,7 @@ const en = {
   "回复方式": "Reply mode",
   "按顺序回复": "Reply in sequence",
   "并行问答": "Parallel replies",
+  "并行问答至少需要两位回复成员": "Parallel replies require at least two members.",
   "并行": "Parallel",
   "并行问答允许查看资料，不能修改工作区文件或运行技能。": "Parallel replies can inspect materials but cannot edit workspace files or run skills.",
   "当前所选 Agent 请使用按顺序回复": "Use sequential replies with the selected agents.",
@@ -328,6 +329,7 @@ const en = {
   "中": "Medium",
   "高": "High",
   "超高": "Extra High",
+  "1 位成员": "1 member",
   "位成员": "members",
 } as const;
 

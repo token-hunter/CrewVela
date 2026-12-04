@@ -37,13 +37,14 @@ try {
   assert.equal(request.parallel, undefined);
 
   await input.fill("@codex @claude 比较意见");
-  await page.locator("summary.roundtable-attach-trigger").click();
+  const members = page.locator(".roundtable-attach-status");
+  await members.click();
   await page.getByRole("radio", { name: "并行问答", exact: true }).check();
   await page.keyboard.press("Escape");
   await input.fill("@codex @zcode 比较意见");
   await page.getByText("当前所选 Agent 请使用按顺序回复", { exact: true }).waitFor();
   assert.equal(await send.isEnabled(), false);
-  await page.locator("summary.roundtable-attach-trigger").click();
+  await members.click();
   await page.getByRole("radio", { name: "按顺序回复", exact: true }).check();
   assert.equal(await send.isEnabled(), true);
   await page.keyboard.press("Escape");

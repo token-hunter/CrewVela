@@ -107,8 +107,8 @@ export function RoundtableComposer({
   useEffect(() => {
     if (handledMembersRequest.current === membersRequest) return;
     handledMembersRequest.current = membersRequest;
-    setOpenMenu("add");
-    addTrigger.current?.focus({ preventScroll: true });
+    setOpenMenu("members");
+    memberTrigger.current?.focus({ preventScroll: true });
   }, [membersRequest]);
   useEffect(() => {
     if (!openMenu) return;
@@ -123,9 +123,9 @@ export function RoundtableComposer({
   const mentioned = roundtableMentions(draft.text).map(mention => mention.agent);
   const participants = roundtableResponders(draft, primary);
   const parallelSupported = participants.every(supportsReadOnlyParallel);
-  const showReplyModes = participants.length > 1 || (!parallelSupported && draft.parallel === true);
-  const parallel = showReplyModes && draft.parallel === true;
-  const hasMemberTrigger = draft.members.length > 0 || parallel;
+  const multipleMembers = participants.length > 1;
+  const parallel = draft.parallel === true && (multipleMembers || !parallelSupported);
+  const memberCount = multipleMembers ? `${participants.length} ${t("位成员")}` : t("1 位成员");
   const configAgent = preferredAgent && participants.includes(preferredAgent) ? preferredAgent
     : participants.includes(primary) ? primary : participants[0];
   const modelConfigAgent = participants.length > 1 ? configAgent : primary;
@@ -461,29 +461,28 @@ export function RoundtableComposer({
         <span>{ROUNDTABLE_LABELS[agent]}{mentioned.includes(agent) && <small> · {t("按点名回复")}</small>}</span>
       </label>)}
     </fieldset>
-    {showReplyModes && <>
-      <div className="roundtable-attach-divider" role="separator" />
-      <fieldset className="roundtable-reply-mode">
-        <legend>{t("回复方式")}</legend>
-        <label>
-          <input type="radio" name="reply-mode" checked={!parallel}
-            onChange={() => onChange({ ...draft, parallel: undefined })} />
-          <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
-          <ListBullets size={16} aria-hidden="true" />
-          <span>{t("按顺序回复")}</span>
-        </label>
-        <label title={t(parallelSupported ? "并行问答允许查看资料，不能修改工作区文件或运行技能。" : "当前所选 Agent 请使用按顺序回复")}>
-          <input type="radio" name="reply-mode" checked={parallel} disabled={!parallelSupported}
-            onChange={() => onChange({ ...draft, parallel: true })} />
-          <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-            strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M8 2v12M3 5l5 4 5-4" />
-          </svg>
-          <span>{t("并行问答")}</span>
-        </label>
-      </fieldset>
-    </>}
+    <div className="roundtable-attach-divider" role="separator" />
+    <fieldset className="roundtable-reply-mode">
+      <legend>{t("回复方式")}</legend>
+      <label>
+        <input type="radio" name={`${menuId}-reply-mode`} checked={!parallel}
+          onChange={() => onChange({ ...draft, parallel: undefined })} />
+        <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+        <ListBullets size={16} aria-hidden="true" />
+        <span>{t("按顺序回复")}</span>
+      </label>
+      <label title={t(!multipleMembers ? "并行问答至少需要两位回复成员" : parallelSupported
+        ? "并行问答允许查看资料，不能修改工作区文件或运行技能。" : "当前所选 Agent 请使用按顺序回复")}>
+        <input type="radio" name={`${menuId}-reply-mode`} checked={parallel} disabled={!multipleMembers || !parallelSupported}
+          onChange={() => onChange({ ...draft, parallel: true })} />
+        <span className="roundtable-reply-mode-mark" aria-hidden="true"><Check size={11} weight="bold" /></span>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 2v12M3 5l5 4 5-4" />
+        </svg>
+        <span>{t("并行问答")}</span>
+      </label>
+    </fieldset>
   </div>;
 
   return <form className="roundtable-composer" onSubmit={event => {
@@ -605,7 +604,7 @@ export function RoundtableComposer({
             event.preventDefault();
             event.stopPropagation();
             setOpenMenu(undefined);
-            (openMenu === "members" && hasMemberTrigger ? memberTrigger : addTrigger).current?.focus({ preventScroll: true });
+            (openMenu === "members" ? memberTrigger : addTrigger).current?.focus({ preventScroll: true });
           }}>
           <details className="roundtable-attach-menu" open={openMenu === "add"}>
             <summary ref={addTrigger} className="roundtable-attach-trigger" aria-label={t("添加内容")} title={t("添加内容")}
@@ -638,24 +637,19 @@ export function RoundtableComposer({
                   onCreateSideChat(main);
                 }}><ChatCircleText size={16} />
                 <span>{t("新建侧聊")}</span></RelatedOpenButton>}
-              <div className="roundtable-attach-divider" role="separator" />
-              {memberOptions}
             </div>}
           </details>
-          {(hasMemberTrigger || openMenu === "members") && <div className="roundtable-member-anchor">
+          <div className="roundtable-member-anchor">
             <button ref={memberTrigger} type="button" className="roundtable-attach-status" title={t("回复成员")}
               aria-expanded={openMenu === "members"} aria-controls={`${menuId}-members`}
-              onClick={() => {
-                if (!hasMemberTrigger) addTrigger.current?.focus({ preventScroll: true });
-                setOpenMenu(current => current === "members" ? undefined : "members");
-              }}>
+              onClick={() => setOpenMenu(current => current === "members" ? undefined : "members")}>
               <UsersThree size={14} aria-hidden="true" />
-              <span>{hasMemberTrigger ? `${participants.length} ${t("位成员")}${parallel ? ` · ${t("并行")}` : ""}` : t("回复成员")}</span>
+              <span>{memberCount}{parallel && ` · ${t("并行")}`}</span>
             </button>
             {openMenu === "members" && <div id={`${menuId}-members`} className="roundtable-popup roundtable-attach-popup roundtable-member-popup">
               {memberOptions}
             </div>}
-          </div>}
+          </div>
         </div>
         <RoundtablePermissionPicker t={t} primary={primary} value={parallel ? {} : permissions} disabled={sending || parallel} onChange={onPermissionChange} />
       </div>
