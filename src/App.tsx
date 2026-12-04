@@ -2,7 +2,7 @@ import { Roundtable, RoundtableSidePanel } from "./components/Roundtable";
 import { RoundtableNativeChildPanel } from "./components/RoundtableRelated";
 import { manageRoundtableThread, nativeRoundtableClient } from "./roundtableClient";
 import { BotsWorkspace } from "./components/BotsWorkspace";
-import type { BotTarget } from "./botsClient";
+import type { BotManagementTarget, BotTarget } from "./botsClient";
 import { directoryKey, emptyDraft, roundtableProjectKey, roundtableTitle, type RoundtableClient, type RoundtableNativeChildRef, type RoundtableOrigin, type RoundtableSidebarAction, type RoundtableSummary, type RoundtableThread, type RoundtableThreadAction } from "./roundtableModel";
 import { nativeChildTab, readNativeChildTab } from "./roundtableRelated";
 import { useRoundtableText } from "./roundtableText";
@@ -407,6 +407,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsControl, setSettingsControl] = useState<SettingControl | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsSection>("generalSettings");
+  const [botManagementTarget, setBotManagementTarget] = useState<BotManagementTarget>();
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(
     UI_PREVIEW ? PREVIEW_PROJECTS : [],
@@ -478,6 +479,7 @@ export default function App() {
   } as CSSProperties;
   const openSettingsSection = useCallback(
     (section: SettingsSection, control: SettingControl | null = null) => {
+      setBotManagementTarget(undefined);
       setSettingsControl(control);
       setSettingsTarget(section);
       setSettingsOpen(true);
@@ -2330,7 +2332,10 @@ export default function App() {
                   projects={activeProjects}
                   initialDirectory={currentBotsTarget?.directory ?? roundtableDirectory?.path ?? workspaceProject?.path}
                   onBack={() => setSurface(previousBotsSurface.current)}
-                  onSettings={() => openSettingsSection("bots")}
+                  onSettings={target => {
+                    openSettingsSection("bots");
+                    setBotManagementTarget(target);
+                  }}
                   onOpenVoiceSettings={openVoiceSettings}
                   onOpenFile={openRoundtableFile}
                 />}
@@ -2588,6 +2593,7 @@ export default function App() {
           {settingsOpen && (
             <SettingsDialog
               onOpenBots={openBotsWorkspace}
+              botManagementTarget={botManagementTarget}
               quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
               onSessionsChange={handleSessionSnapshot}
               sessions={sessions}

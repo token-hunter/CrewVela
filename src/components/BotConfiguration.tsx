@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { BookmarkSimple, ClipboardText, Copy, DownloadSimple, FolderOpen, Sparkle, Warning, X } from "@phosphor-icons/react";
-import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotManagementRow, type BotMemory, type BotProfile, type BotScope, type BotSettings, type BotTarget } from "../botsClient";
+import { BookmarkSimple, Copy, DownloadSimple, FolderOpen, Warning, X } from "@phosphor-icons/react";
+import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
 import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
@@ -13,34 +13,27 @@ import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPi
 
 export { BotAvatar };
 
-export interface BotDrawerTab {
-  key: string;
-  label: string;
-  active: boolean;
-  dot?: "info" | "warn";
-  onSelect: () => void;
-}
-
 export function BotDrawer({
   title,
   onClose,
-  tabs,
+  active = true,
   wide = false,
   children,
 }: {
   title: string;
   onClose: () => void;
-  tabs?: BotDrawerTab[];
+  active?: boolean;
   wide?: boolean;
   children: ReactNode;
 }) {
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [active, onClose]);
 
   return (
     <div
@@ -51,25 +44,7 @@ export function BotDrawer({
     >
       <aside className={`bot-drawer${wide ? " wide" : ""}`} aria-label={title}>
         <header className="bot-drawer-head">
-          {tabs && tabs.length > 0 ? (
-            <div className="bot-drawer-tabs" role="tablist" aria-label={title}>
-              {tabs.map(tab => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab.active}
-                  className="bot-drawer-tab"
-                  onClick={tab.onSelect}
-                >
-                  <span>{tab.label}</span>
-                  {tab.dot && <i className={`bot-drawer-tab-dot ${tab.dot}`} aria-hidden="true" />}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <h3>{title}</h3>
-          )}
+          <h3>{title}</h3>
           <button type="button" className="btn ghost bot-icon" aria-label="关闭" title="关闭" onClick={onClose}>
             <X size={16} />
           </button>
@@ -418,11 +393,12 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   );
 }
 
-export function BotMemoryPanel({ scope, initial, onSource, onChanged }: {
+export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual = false }: {
   scope: BotScope;
   initial?: BotMemory;
   onSource: (source: RoundtableMessageLocation) => void;
-  onChanged: () => void;
+  onChanged?: () => void;
+  contextual?: boolean;
 }) {
   const [memories, setMemories] = useState<BotMemory[]>([]);
   const [query, setQuery] = useState("");
@@ -431,7 +407,7 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged }: {
   const [form, setForm] = useState<BotMemory | undefined>(initial);
   const [error, setError] = useState("");
   const refresh = () => botsClient.memories(scope).then(items => { setMemories(items ?? []); setRefreshSearch(value => value + 1); }).catch(reason => setError(String(reason)));
-  const memoryChanged = () => { onChanged(); void refresh(); };
+  const memoryChanged = () => { onChanged?.(); void refresh(); };
 
   useEffect(() => { void refresh(); }, []);
   useEffect(() => {
@@ -452,15 +428,15 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged }: {
 
   return (
     <div className="bot-form">
-      <label>搜索记忆<input type="search" value={query} maxLength={256} placeholder="按标题、内容或相关词搜索" onChange={event => setQuery(event.target.value)} /></label>
-      <BotMemoryControls scope={scope} onChanged={memoryChanged} onSource={onSource} />
-      {duplicate && (
+      {!contextual && <label>搜索记忆<input type="search" value={query} maxLength={256} placeholder="按标题、内容或相关词搜索" onChange={event => setQuery(event.target.value)} /></label>}
+      {!contextual && <BotMemoryControls scope={scope} onChanged={memoryChanged} onSource={onSource} />}
+      {!contextual && duplicate && (
         <div className="bot-card bot-card-warn" role="status">
           <strong className="bot-warn-title"><Warning size={14} /> 发现重复记忆「{duplicate.title}」</strong>
           <p className="bot-muted">核对来源后，可以手动删除重复条目。</p>
         </div>
       )}
-      {!form && (
+      {!contextual && !form && (
         <button type="button" className="btn primary bot-btn-block" onClick={() => setForm({ title: "", body: "" })}>
           <BookmarkSimple size={15} /> 添加记忆
         </button>
@@ -495,126 +471,18 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged }: {
           <p>{memory.body}</p>
           <div className="bot-card-actions">
             {memory.source && <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>}
-            <button type="button" className="btn ghost" onClick={() => setForm(memory)}>编辑</button>
-            <button
-              type="button"
-              className="btn ghost bot-btn-danger-text"
-              onClick={() => {
+            {!contextual && <>
+              <button type="button" className="btn ghost" onClick={() => setForm(memory)}>编辑</button>
+              <button type="button" className="btn ghost bot-btn-danger-text" onClick={() => {
                 if (memory.id && window.confirm("删除这条记忆？")) {
                   void botsClient.deleteMemory(scope, memory.id).then(memoryChanged).catch(reason => setError(String(reason)));
                 }
-              }}
-            >
-              删除
-            </button>
+              }}>删除</button>
+            </>}
           </div>
         </article>
       ))}
       {error && <p className="bot-alert-inline" role="alert">{error}</p>}
-    </div>
-  );
-}
-
-export function BotsSettingsPanel({ onOpen }: { onOpen?: (target: BotTarget) => void }) {
-  const [settings, setSettings] = useState<BotSettings>();
-  const [rows, setRows] = useState<BotManagementRow[]>([]);
-  const [managementError, setManagementError] = useState("");
-  const [message, setMessage] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void botsClient.workspace().then(data => { if (alive) setSettings(data.settings); }).catch(reason => { if (alive) setMessage(String(reason)); });
-    if (onOpen) void botsClient.management().then(data => { if (alive) setRows(data ?? []); }).catch(reason => { if (alive) setManagementError(String(reason)); });
-    return () => { alive = false; };
-  }, []);
-
-  if (!settings) return <p role="status">{message || "正在读取 Bots 设置…"}</p>;
-
-  return (
-    <div className="bot-form bot-settings-surface">
-      <form
-        className="bot-settings-section bot-global-settings"
-        onSubmit={event => {
-          event.preventDefault();
-          setSaving(true);
-          setMessage("");
-          void botsClient.saveSettings(settings).then(saved => { setSettings(saved); setMessage("已保存"); })
-            .catch(reason => setMessage(String(reason))).finally(() => setSaving(false));
-        }}
-      >
-        <header className="bot-settings-section-head">
-          <div>
-            <h3>新建默认值</h3>
-            <p>新建 Bot 或群聊时默认使用的运行引擎、权限与分派方式。</p>
-          </div>
-        </header>
-        <AgentPermissions
-          agent={settings.defaultAgent}
-          permission={settings.defaultPermission}
-          onAgent={defaultAgent => setSettings({ ...settings, defaultAgent, defaultPermission: null })}
-          onPermission={defaultPermission => setSettings({ ...settings, defaultPermission })}
-        />
-        <div className="bot-settings-footer-row">
-          <label className="bot-check">
-            <input
-              type="checkbox"
-              checked={settings.autoAssignNewGroups}
-              onChange={event => setSettings({ ...settings, autoAssignNewGroups: event.target.checked })}
-            />
-            <span>新建群默认允许负责人按职责分派</span>
-          </label>
-          <div className="bot-form-actions">
-            {message && <span className="bot-muted" role="status">{message}</span>}
-            <button type="submit" className="btn primary" disabled={saving}>保存</button>
-          </div>
-        </div>
-      </form>
-
-      {onOpen && (
-        <section className="bot-settings-section bot-management-section" aria-label="Bot 与群管理">
-          <header className="bot-settings-section-head">
-            <div>
-              <h3>Bot 与群管理{rows.length > 0 && <span className="bot-settings-count">{rows.length}</span>}</h3>
-              <p>管理已创建的 Bot 与群聊，直达会话、记忆、定时任务和连接器。</p>
-            </div>
-            <div className="bot-settings-head-actions">
-              <button type="button" className="btn secondary" onClick={() => onOpen({ panel: "new" })}>
-                <Sparkle size={14} /> 打开 Bot 模板
-              </button>
-              <button type="button" className="btn secondary" onClick={() => onOpen({ panel: "inbox" })}>
-                <ClipboardText size={14} /> 待处理任务
-              </button>
-            </div>
-          </header>
-          <div className="bot-management-list">
-            {rows.map(row => (
-              <article className="bot-management-row" key={`${row.scope.kind}:${row.scope.id}`}>
-                <div className="bot-management-info">
-                  <div className="bot-management-title-line">
-                    <strong>{row.name}</strong>
-                    <span className="bot-management-kind">{row.scope.kind === "group" ? "群聊" : "Bot"}</span>
-                  </div>
-                  <p>{row.repository ?? "未绑定 GitHub"} · {row.memories} 条记忆 · {row.routines.filter(item => item.enabled).length} 项定时任务已启用</p>
-                  {row.routines.filter(item => item.lastError).map((item, index) => (
-                    <p key={index} className="bot-management-err" role="status">{item.name} · {item.lastError}</p>
-                  ))}
-                </div>
-                <div className="bot-management-actions">
-                  <button type="button" className="btn secondary" onClick={() => onOpen({ scope: row.scope })}>打开会话</button>
-                  <button type="button" className="btn ghost" onClick={() => onOpen({ scope: row.scope, panel: "memory" })}>记忆</button>
-                  <button type="button" className="btn ghost" onClick={() => onOpen({ scope: row.scope, panel: "routines" })}>定时任务</button>
-                  <button type="button" className="btn ghost" onClick={() => onOpen({ scope: row.scope, panel: "github" })}>连接器</button>
-                </div>
-              </article>
-            ))}
-            {rows.length === 0 && !managementError && (
-              <p className="bot-settings-empty">暂无已创建的 Bot 或群聊，点击右上角「打开 Bot 模板」开始创建。</p>
-            )}
-          </div>
-          {managementError && <p className="bot-alert-inline" role="alert">{managementError}</p>}
-        </section>
-      )}
     </div>
   );
 }

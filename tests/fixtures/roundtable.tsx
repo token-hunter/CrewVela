@@ -154,6 +154,7 @@ const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? 
 const save = (threads: RoundtableThread[]) => localStorage.setItem(book, JSON.stringify(threads));
 const calls: { command: string; payload: unknown }[] = [];
 const fixture = {
+  botInboxTaskState: "failed" as "running" | "queued" | "failed",
   calls,
   failNextSend: false,
   failNextRetry: false,
@@ -284,7 +285,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const group = botWorkspace.groups[0];
       const message = group?.id && botConversations.get(group.id)?.[0];
       return { github: githubWrites.filter(item => item.phase === "pending"), tasks: message && group?.id ? [{
-        scope: { kind: "group", id: group.id }, name: group.name, id: message.id, at: stamp, text: message.text, bot: "代码审查", state: "failed",
+        scope: { kind: "group", id: group.id }, name: group.name, id: message.id, at: stamp, text: message.text, bot: "代码审查", state: fixture.botInboxTaskState,
       }] : [] };
     }
     case "list_bot_management": return [
@@ -296,6 +297,13 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       botWorkspace.profiles = [...botWorkspace.profiles.filter(item => item.id !== profile.id), profile];
       return profile;
     }
+    case "copy_bot_draft": {
+      const profile = botWorkspace.profiles.find(item => item.id === payload.id);
+      if (!profile) throw new Error("找不到 Bot");
+      return { ...profile, id: null };
+    }
+    case "save_bot_template_as": return;
+    case "import_bot_template": return { ...botTemplate, ...JSON.parse(String(payload.source)), id: null };
     case "save_bot_group": {
       const group = { ...payload.group as BotGroup, id: (payload.group as BotGroup).id ?? crypto.randomUUID() };
       botWorkspace.groups = [...botWorkspace.groups.filter(item => item.id !== group.id), group];

@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft, UploadSimple } from "@phosphor-icons/react";
+import { botsClient, type BotManagementRow, type BotManagementTab, type BotManagementTarget, type BotProfile, type BotSettings, type BotTarget, type BotWorkspaceData } from "../botsClient";
+import type { RoundtableMessageLocation } from "../roundtableModel";
+import type { Project } from "../types";
+import { AgentPermissions, BotGroupForm, BotMemoryPanel, BotProfileForm } from "./BotConfiguration";
+import { BotMemorySource } from "./BotMemorySource";
+import { BotGithub, BotRoutines } from "./BotRoutines";
+import "../styles/bots.css";
+
+const managementTabs = [
+  ["details", "详情"], ["memory", "记忆"], ["routines", "定时任务"], ["github", "连接器"],
+] as const;
+
+export function BotsSettingsPanel({ projects, initialTarget, onOpenConversation }: {
+  projects: Project[];
+  initialTarget?: BotManagementTarget;
+  onOpenConversation?: (target: BotTarget) => void;
+}) {
+  const [data, setData] = useState<BotWorkspaceData>();
+  const [rows, setRows] = useState<BotManagementRow[]>();
+  const [target, setTarget] = useState(initialTarget);
+  const [tab, setTab] = useState<BotManagementTab>(initialTarget?.tab ?? "details");
+  const [draft, setDraft] = useState<BotProfile>();
+  const [source, setSource] = useState<RoundtableMessageLocation>();
+  const [error, setError] = useState("");
+  const [rowsError, setRowsError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [notice, setNotice] = useState("");
+  const [loadingDraft, setLoadingDraft] = useState(false);
+  const importFile = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const backScope = useRef<string>();
+  const managing = Boolean(target || draft);
+  const loaded = Boolean(data);
+
+  useEffect(() => {
+    let live = true;
+    void botsClient.workspace().then(workspace => { if (live) setData(workspace); })
+      .catch(reason => { if (live) setError(String(reason)); });
+    return () => { live = false; };
+  }, [loadAttempt]);
+
+  useEffect(() => {
+    if (managing) return;
+    let live = true;
+    void botsClient.management().then(result => {
+      if (live) { setRows(result ?? []); setRowsError(""); }
+    }).catch(reason => { if (live) setRowsError(String(reason)); });
+    return () => { live = false; };
+  }, [managing, loadAttempt]);
+
+  const showDraft = async (create: () => Promise<BotProfile>) => {
+    setLoadingDraft(true);
+    setError("");
+    try {
+      setDraft({ ...(await create()), id: null });
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setLoadingDraft(false);
+    }
+  };
+
+  useEffect(() => {
+    if (draft || target) heading.current?.focus({ preventScroll: true });
+    else if (backScope.current && list.current) {
+      Array.from(list.current.querySelectorAll<HTMLButtonElement>("button[data-scope]"))
+        .find(button => button.dataset.scope === backScope.current)?.focus();
+      backScope.current = undefined;
+    }
+  }, [draft, target, loaded]);
+
+  const back = () => {
+    if (draft) setDraft(undefined);
+    else setTarget(undefined);
+    setSource(undefined);
+    setError("");
+    setNotice("");
+  };
+
+  if (!data) return error ? <div role="alert">
+    <p>{error}</p><button type="button" className="btn secondary" onClick={() => { setError(""); setLoadAttempt(value => value + 1); }}>重新读取</button>
+  </div> : <p role="status">正在读取 Bots 设置…</p>;
+
+  const scope = target?.scope;
+  const profile = scope?.kind === "bot" ? data.profiles.find(item => item.id === scope.id) : undefined;
+  const group = scope?.kind === "group" ? data.groups.find(item => item.id === scope.id) : undefined;
+  const item = profile ?? group;
+  const profileForm = draft ?? (tab === "details" ? profile : undefined);
+
+  if (managing) return <section className="bot-form bot-settings-surface bot-management-editor" aria-label="管理 Bot 或群聊">
+    <header className="bot-settings-section-head">
+      <div>
+        <button type="button" className="btn ghost bot-management-back" disabled={loadingDraft} onClick={back}>
+          <ArrowLeft size={14} aria-hidden="true" /> {draft && target ? "返回详情" : "返回 Bot 与群管理"}
+        </button>
+        <h3 ref={heading} tabIndex={-1}>{draft ? "创建 Bot" : item?.name ?? "找不到该 Bot 或群聊"}</h3>
+      </div>
+      {!draft && item && onOpenConversation && <button type="button" className="btn secondary" onClick={() => onOpenConversation({ scope })}>打开会话</button>}
+    </header>
+    {!draft && item && <nav className="bot-management-tabs" aria-label="管理分类">
+      {managementTabs.map(([id, label]) => <button type="button" key={id} className="btn ghost" aria-pressed={tab === id} onClick={() => {
+        setTab(id); setSource(undefined); setNotice(""); setError("");
+      }}>{label}</button>)}
+    </nav>}
+    {notice && <p className="bot-muted" role="status">{notice}</p>}
+    {error && <p className="bot-alert-inline" role="alert">{error}</p>}
+    {profileForm && <BotProfileForm
+      key={profileForm.id ?? "draft"} initial={profileForm} projects={projects} builtInSkills={data.builtInSkills}
+      onSave={async form => {
+        const saved = await botsClient.saveProfile(form);
+        setData(current => current && { ...current, profiles: current.profiles.some(entry => entry.id === saved.id)
+          ? current.profiles.map(entry => entry.id === saved.id ? saved : entry) : [...current.profiles, saved] });
+        if (draft && saved.id) { setDraft(undefined); setTarget({ scope: { kind: "bot", id: saved.id } }); setTab("details"); }
+        setNotice("已保存 Bot");
+      }}
+      onCopy={!draft && profile?.id && !loadingDraft ? () => void showDraft(() => botsClient.copy(profile.id!).then(value => ({ ...value, name: `${value.name} 副本`.slice(0, 80) }))) : undefined}
+      onExport={!draft && profile?.id && !loadingDraft ? () => void invoke("save_bot_template_as", { id: profile.id }).catch(reason => setError(String(reason))) : undefined}
+    />}
+    {!draft && group && tab === "details" && <BotGroupForm key={group.id} initial={group} profiles={data.profiles} projects={projects}
+      onSave={async form => {
+        const saved = await botsClient.saveGroup(form);
+        setData(current => current && { ...current, groups: current.groups.map(entry => entry.id === saved.id ? saved : entry) });
+        setNotice("已保存群聊");
+      }} />}
+    {!draft && scope && item && tab === "memory" && (source ? <div className="bot-form">
+      <button type="button" className="btn secondary" onClick={() => setSource(undefined)}>返回记忆</button>
+      <BotMemorySource source={source} />
+    </div> : <BotMemoryPanel key={scope.id} scope={scope} onSource={setSource} />)}
+    {!draft && scope && item && tab === "routines" && <BotRoutines key={scope.id} scope={scope}
+      onMessage={onOpenConversation && (messageId => onOpenConversation({ scope, messageId }))} />}
+    {!draft && scope && item && tab === "github" && <BotGithub key={scope.id} scope={scope} />}
+  </section>;
+
+  return <div className="bot-form bot-settings-surface">
+    <BotDefaults initial={data.settings} onSaved={settings => setData(current => current && { ...current, settings })} />
+    <section className="bot-settings-section bot-management-section" aria-label="Bot 与群管理">
+      <header className="bot-settings-section-head">
+        <h3>Bot 与群管理{rows && rows.length > 0 && <span className="bot-settings-count">{rows.length}</span>}</h3>
+        <button type="button" className="btn secondary" disabled={loadingDraft} onClick={() => importFile.current?.click()}>
+          <UploadSimple size={14} aria-hidden="true" /> {loadingDraft ? "正在读取模板…" : "导入模板"}
+        </button>
+        <input ref={importFile} type="file" accept=".json,application/json" hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void showDraft(() => file.text().then(botsClient.importTemplate));
+        }} />
+      </header>
+      {error && <p className="bot-alert-inline" role="alert">{error}</p>}
+      {rowsError ? <div role="alert"><p>{rowsError}</p><button type="button" className="btn secondary" onClick={() => setLoadAttempt(value => value + 1)}>重新读取列表</button></div>
+        : !rows ? <p role="status">正在读取 Bot 与群聊…</p>
+          : rows.length === 0 ? <p className="bot-settings-empty">暂无 Bot 或群聊。可在 Bots 工作台通过「＋」创建。</p>
+            : <div className="bot-management-list" ref={list}>{rows.map(row => <article className="bot-management-row" key={`${row.scope.kind}:${row.scope.id}`}>
+              <div className="bot-management-info">
+                <div className="bot-management-title-line"><strong>{row.name}</strong><span className="bot-management-kind">{row.scope.kind === "group" ? "群聊" : "Bot"}</span></div>
+                <p>{row.repository ?? "未绑定 GitHub"} · {row.memories} 条记忆 · {row.routines.filter(routine => routine.enabled).length} 项定时任务已启用</p>
+                {row.routines.map((routine, index) => routine.lastError && <p key={index} className="bot-management-err">{routine.name} · {routine.lastError}</p>)}
+              </div>
+              <button type="button" className="btn secondary" aria-label={`管理 ${row.name}`} data-scope={`${row.scope.kind}:${row.scope.id}`} disabled={loadingDraft} onClick={event => {
+                backScope.current = event.currentTarget.dataset.scope;
+                setTarget({ scope: row.scope }); setTab("details"); setError("");
+              }}>管理</button>
+            </article>)}</div>}
+    </section>
+  </div>;
+}
+
+function BotDefaults({ initial, onSaved }: { initial: BotSettings; onSaved: (settings: BotSettings) => void }) {
+  const [settings, setSettings] = useState(initial);
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  return <form className="bot-settings-section bot-global-settings" onSubmit={event => {
+    event.preventDefault(); setSaving(true); setMessage("");
+    void botsClient.saveSettings(settings).then(saved => { setSettings(saved); onSaved(saved); setMessage("已保存"); })
+      .catch(reason => setMessage(String(reason))).finally(() => setSaving(false));
+  }}>
+    <header className="bot-settings-section-head"><div><h3>新建默认值</h3><p>新建 Bot 或群聊时默认使用的运行引擎、权限与分派方式。</p></div></header>
+    <AgentPermissions agent={settings.defaultAgent} permission={settings.defaultPermission}
+      onAgent={defaultAgent => setSettings({ ...settings, defaultAgent, defaultPermission: null })}
+      onPermission={defaultPermission => setSettings({ ...settings, defaultPermission })} />
+    <div className="bot-settings-footer-row">
+      <label className="bot-check"><input type="checkbox" checked={settings.autoAssignNewGroups}
+        onChange={event => setSettings({ ...settings, autoAssignNewGroups: event.target.checked })} />新建群默认允许负责人按职责分派</label>
+      <div className="bot-form-actions">{message && <span className="bot-muted" role="status">{message}</span>}
+        <button type="submit" className="btn primary" disabled={saving}>保存</button></div>
+    </div>
+  </form>;
+}

@@ -7,23 +7,19 @@ import {
   Check,
   CircleNotch,
   ClipboardText,
-  Clock,
   Copy,
   GearSix,
   GitDiff,
   GitPullRequest,
-  LinkSimple,
   MagnifyingGlass,
   Microphone,
   PencilSimple,
   Plus,
   Quotes,
   SidebarSimple,
-  SlidersHorizontal,
   Sparkle,
   Stop,
   ArrowClockwise,
-  UploadSimple,
   Users,
   Robot,
   X,
@@ -35,6 +31,7 @@ import {
   botsClient,
   type BotGroup,
   type BotInboxItem,
+  type BotManagementTarget,
   type BotMemory,
   type BotMessage,
   type BotProfile,
@@ -50,11 +47,12 @@ import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import { useRoundtableText } from "../roundtableText";
 import { useChatVoiceInput } from "../useChatVoiceInput";
 import type { Project } from "../types";
-import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm, type BotDrawerTab } from "./BotConfiguration";
+import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm } from "./BotConfiguration";
 import { BotContextGlance } from "./BotContextGlance";
-import { BotInbox } from "./BotInbox";
+import { BotInbox, needsBotAttention } from "./BotInbox";
+import { BotMemorySource } from "./BotMemorySource";
 import { BotLearningSuggestions } from "./BotLearningSuggestions";
-import { BotGithub, BotRoutines } from "./BotRoutines";
+import { BotGithub } from "./BotRoutines";
 import { InlineMessageEditor } from "./InlineMessageEditor";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
@@ -86,7 +84,7 @@ type Drawer =
   | { kind: "profile"; draft: BotProfile }
   | { kind: "group"; draft: BotGroup }
   | { kind: "memory"; initial?: BotMemory }
-  | { kind: "routines" | "inbox" }
+  | { kind: "inbox" }
   | { kind: "github"; comment?: string }
   | { kind: "source"; source: RoundtableMessageLocation }
   | { kind: "evidence"; source: RoundtableEvidenceSelection };
@@ -96,18 +94,14 @@ type Props = {
   projects: Project[];
   initialDirectory?: string;
   onBack: () => void;
-  onSettings: () => void;
+  onSettings: (target?: BotManagementTarget) => void;
   onOpenVoiceSettings?: () => void;
   onOpenFile?: RoundtableOpenFile;
   initialTarget?: BotTarget;
 };
 
 function targetDrawer(target?: BotTarget): Drawer | undefined {
-  const panel = target?.panel;
-  if (!panel) return;
-  if (panel === "memory") return { kind: "memory" };
-  if (panel === "new") return { kind: "new" };
-  return { kind: panel };
+  return target?.panel === "github" ? { kind: "github" } : undefined;
 }
 
 function runStatus(run: BotRun) {
@@ -132,23 +126,6 @@ function statusTone(status: string) {
   if (status === "已完成") return "done";
   if (status === "失败" || status === "已中断") return "failed";
   return "neutral";
-}
-
-function SourceCard({ source }: { source: RoundtableMessageLocation }) {
-  const [result, setResult] = useState<{ text: string }>();
-  useEffect(() => {
-    let alive = true;
-    void nativeRoundtableClient.messageSource?.(source).then(value => {
-      if (alive) setResult({ text: value.reply || value.request });
-    }).catch(reason => { if (alive) setResult({ text: String(reason) }); });
-    return () => { alive = false; };
-  }, [source]);
-  return (
-    <div className="bot-card">
-      <strong className="bot-muted">记忆来源原文</strong>
-      <p className="bot-prewrap">{result?.text ?? "正在读取来源…"}</p>
-    </div>
-  );
 }
 
 async function copyBotText(text: string): Promise<boolean> {
@@ -425,9 +402,9 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [skillSource, setSkillSource] = useState<SkillDraftSource>();
   const [learning, setLearning] = useState<{ scope: BotScope; id: string; examples: Pick<SkillDraftSource, "request" | "reply">[] }>();
   const [suggestionsCount, setSuggestionsCount] = useState(0);
-  const [inboxState, setInboxState] = useState<{ tasks: BotInboxItem[]; github: GithubWrite[] }>({ tasks: [], github: [] });
-  const [scopeGhBound, setScopeGhBound] = useState(false);
-  const [showGlance, setShowGlance] = useState(true);
+  const [inboxState, setInboxState] = useState<{ tasks: BotInboxItem[]; github: GithubWrite[] }>();
+  const [inboxError, setInboxError] = useState("");
+  const [showGlance, setShowGlance] = useState(false);
   const [headerHovered, setHeaderHovered] = useState(false);
   const headerLeaveTimer = useRef<number>();
   const [recipients, setRecipients] = useState<string[]>([]);
@@ -440,7 +417,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const timeline = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const composerMenusRef = useRef<HTMLDivElement>(null);
-  const importFile = useRef<HTMLInputElement>(null);
   const [draftDescription, setDraftDescription] = useState("");
   const [generating, setGenerating] = useState(false);
 
@@ -449,7 +425,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const refreshConversation = () => setRefreshToken(value => value + 1);
   const closeDrawer = () => setDrawer(undefined);
 
-  useEffect(() => { void refreshWorkspace().catch(fail); }, []);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    void botsClient.workspace().then(next => { if (live) setData({ ...next }); })
+      .catch(reason => { if (live) fail(reason); });
+    return () => { live = false; };
+  }, [active]);
 
   useEffect(() => {
     if (!scope && data) {
@@ -488,24 +470,25 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     let active = true;
     void botsClient.suggestions(scope).then(items => { if (active) setSuggestionsCount(items?.length ?? 0); }).catch(() => {});
     return () => { active = false; };
-  }, [scope, completedRuns, drawer?.kind === "memory"]);
+  }, [scope, active, completedRuns, drawer?.kind === "memory"]);
 
   useEffect(() => {
-    let active = true;
-    void botsClient.inbox().then(result => {
-      if (active && result) setInboxState(result);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [scope, messages.length, drawer?.kind, refreshToken]);
-
-  useEffect(() => {
-    if (!scope) { setScopeGhBound(false); return; }
-    let active = true;
-    void invoke<string | null>("get_bot_github", { scope }).then(repo => {
-      if (active) setScopeGhBound(Boolean(repo));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [scope, drawer?.kind, refreshToken]);
+    if (!active) return;
+    let live = true;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const result = await botsClient.inbox();
+        if (live && result) { setInboxState(result); setInboxError(""); }
+      } catch (reason) {
+        if (live) setInboxError(String(reason));
+      } finally {
+        if (live) timer = window.setTimeout(() => void poll(), drawer?.kind === "inbox" ? 2500 : 8000);
+      }
+    };
+    void poll();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [active, drawer?.kind, refreshToken, messages.length, completedRuns]);
 
   useEffect(() => {
     if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
@@ -672,11 +655,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
       .finally(() => setGenerating(false));
   };
 
-  const toggleQuickDispatch = (memberId: string) => {
-    setRecipients(ids => (ids.includes(memberId) ? ids.filter(id => id !== memberId) : [...ids, memberId]));
-    setShowMembers(true);
-  };
-
   const submitEditedMessage = async (nextText: string) => {
     if (!scope || !nextText.trim() || submitting.current || group?.archived || !directory || voice.phase) return;
     submitting.current = true;
@@ -700,11 +678,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
       submitting.current = false;
       setComposerBusy(false);
     }
-  };
-
-  const openDetailDrawer = () => {
-    if (group) setDrawer({ kind: "group", draft: group });
-    else if (profile) setDrawer({ kind: "profile", draft: profile });
   };
 
   const activeGroups = (data?.groups ?? []).filter(item => item.id && !item.archived);
@@ -734,10 +707,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     return tb - ta;
   });
 
-  const inboxTotal = inboxState.tasks.length + inboxState.github.length;
-  const scopeGhPending = scope
-    ? inboxState.github.filter(item => item.scope.kind === scope.kind && item.scope.id === scope.id).length
-    : 0;
+  const inboxTotal = (inboxState?.tasks.filter(needsBotAttention).length ?? 0) + (inboxState?.github.length ?? 0);
 
   const badgeByScope = useMemo(() => {
     const map = new Map<string, { waiting: number; running: number }>();
@@ -746,12 +716,12 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
       cur[kind] += 1;
       map.set(key, cur);
     };
-    for (const item of inboxState.github) {
+    for (const item of inboxState?.github ?? []) {
       bump(`${item.scope.kind}:${item.scope.id}`, "waiting");
     }
-    for (const task of inboxState.tasks) {
+    for (const task of inboxState?.tasks ?? []) {
       const key = `${task.scope.kind}:${task.scope.id}`;
-      if (task.state === "approval" || task.state === "question" || task.state === "failed" || task.state === "interrupted") {
+      if (needsBotAttention(task)) {
         bump(key, "waiting");
       } else {
         bump(key, "running");
@@ -765,45 +735,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   for (const item of allProfiles.slice(0, 3 - pinnedItems.length)) {
     pinnedItems.push({ kind: "bot", item });
   }
-
-  const contextTabs: BotDrawerTab[] | undefined = useMemo(() => {
-    if (!scope || !drawer) return undefined;
-    const isExistingDetail =
-      (drawer.kind === "profile" && Boolean(drawer.draft.id)) ||
-      (drawer.kind === "group" && Boolean(drawer.draft.id)) ||
-      drawer.kind === "memory" ||
-      drawer.kind === "routines" ||
-      drawer.kind === "github";
-    if (!isExistingDetail) return undefined;
-    return [
-      {
-        key: "detail",
-        label: "详情",
-        active: drawer.kind === "profile" || drawer.kind === "group",
-        onSelect: openDetailDrawer,
-      },
-      {
-        key: "memory",
-        label: "记忆",
-        active: drawer.kind === "memory",
-        dot: suggestionsCount > 0 ? "info" : undefined,
-        onSelect: () => setDrawer({ kind: "memory" }),
-      },
-      {
-        key: "routines",
-        label: "定时",
-        active: drawer.kind === "routines",
-        onSelect: () => setDrawer({ kind: "routines" }),
-      },
-      {
-        key: "github",
-        label: "GitHub",
-        active: drawer.kind === "github",
-        dot: scopeGhPending > 0 ? "warn" : undefined,
-        onSelect: () => setDrawer({ kind: "github" }),
-      },
-    ];
-  }, [scope, drawer, group, profile, suggestionsCount, scopeGhPending]);
 
   const openHeader = () => {
     if (headerLeaveTimer.current) {
@@ -824,7 +755,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   }, []);
 
   const headerExpanded = headerHovered || Boolean(drawer);
-  const headerHasAlert = inboxTotal > 0 || scopeGhPending > 0 || suggestionsCount > 0;
+  const headerHasAlert = inboxTotal > 0 || suggestionsCount > 0;
   const glanceRefreshKey = refreshToken + completedRuns + (drawer ? 1 : 0) * 1000;
 
   return (
@@ -971,15 +902,15 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                 <BotAvatar name={profile?.avatar} group={!!group} members={members} size={18} />
                 <span className="bots-island-pill-name">{targetName}</span>
                 {headerHasAlert && (
-                  <i className={`bots-island-pill-dot${inboxTotal > 0 || scopeGhPending > 0 ? " warn" : " info"}`} />
+                  <i className={`bots-island-pill-dot${inboxTotal > 0 ? " warn" : " info"}`} />
                 )}
               </div>
 
               <header className="bots-conversation-head">
-                <div className="bots-island-left" onClick={openDetailDrawer} title="点击打开会话详情">
+                <div className="bots-island-left">
                   <BotAvatar name={profile?.avatar} group={!!group} members={members} size={34} />
                   <div className="bots-island-title">
-                    <h2>{targetName}</h2>
+                    <h2><button type="button" className="bots-title-button" title="打开会话详情" onClick={() => scope && onSettings({ scope })}>{targetName}</button></h2>
                     <p>
                       {group
                         ? `${group.members.length} 位 Bot · ${members.find(item => item.id === group.lead)?.name ?? ""} 负责${group.archived ? " · 已归档" : ""}`
@@ -988,29 +919,12 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                   </div>
                 </div>
 
-                {group && members.length > 0 && (
-                  <div className="bots-island-members" title="点击成员快速加入 @派发名单">
-                    {members.map(member => member.id && (
-                      <button
-                        key={member.id}
-                        type="button"
-                        className="bots-island-member-btn"
-                        aria-label={`快捷选择成员 ${member.name}`}
-                        aria-pressed={recipients.includes(member.id)}
-                        onClick={() => toggleQuickDispatch(member.id!)}
-                      >
-                        <BotAvatar name={member.avatar} size={20} />
-                        <span>{member.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 <nav aria-label="会话工具">
                   <button
                     type="button"
                     className="btn ghost bot-icon bots-nav-tip"
                     aria-label="待处理"
+                    aria-description={inboxTotal > 0 ? `${inboxTotal} 项需要处理` : undefined}
                     aria-pressed={drawer?.kind === "inbox"}
                     data-tooltip={inboxTotal > 0 ? `待处理（${inboxTotal}）` : "待处理"}
                     onClick={() => setDrawer({ kind: "inbox" })}
@@ -1018,59 +932,17 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                     <ClipboardText size={16} aria-hidden="true" />
                     {inboxTotal > 0 && <i className="bots-nav-dot pending" aria-hidden="true" />}
                   </button>
-                  <button
-                    type="button"
-                    className="btn ghost bot-icon bots-nav-tip"
-                    aria-label={suggestionsCount > 0 ? "记忆 · 有建议" : "记忆"}
-                    aria-pressed={drawer?.kind === "memory"}
-                    data-tooltip={suggestionsCount > 0 ? "记忆 · 有建议" : "记忆"}
-                    onClick={() => setDrawer({ kind: "memory" })}
-                  >
-                    <BookmarkSimple size={16} aria-hidden="true" />
-                    {suggestionsCount > 0 && <i className="bots-nav-dot info" aria-hidden="true" />}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost bot-icon bots-nav-tip"
-                    aria-label="定时任务"
-                    data-tooltip="定时任务"
-                    aria-pressed={drawer?.kind === "routines"}
-                    onClick={() => setDrawer({ kind: "routines" })}
-                  >
-                    <Clock size={16} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost bot-icon bots-nav-tip"
-                    aria-label="连接器"
-                    data-tooltip={scopeGhPending > 0 ? `连接器（${scopeGhPending} 项待审批）` : "连接器"}
-                    aria-pressed={drawer?.kind === "github"}
-                    onClick={() => setDrawer({ kind: "github" })}
-                  >
-                    <LinkSimple size={16} aria-hidden="true" />
-                    {scopeGhPending > 0 ? (
-                      <i className="bots-nav-dot pending" aria-hidden="true" />
-                    ) : scopeGhBound ? (
-                      <i className="bots-nav-dot online" aria-hidden="true" />
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost bot-icon bots-nav-tip"
-                    aria-label="会话详情"
-                    data-tooltip="会话详情"
-                    aria-pressed={drawer?.kind === "group" || drawer?.kind === "profile"}
-                    onClick={openDetailDrawer}
-                  >
-                    <SlidersHorizontal size={16} aria-hidden="true" />
-                  </button>
+                  {suggestionsCount > 0 && !showGlance && <button type="button" className="btn ghost bot-icon bots-nav-tip"
+                    aria-label="记忆 · 有建议" data-tooltip={`${suggestionsCount} 条记忆建议`} onClick={() => setDrawer({ kind: "memory" })}>
+                    <Sparkle size={16} aria-hidden="true" /><i className="bots-nav-dot info" aria-hidden="true" />
+                  </button>}
                   <span className="bots-nav-sep" aria-hidden="true" />
                   <button
                     type="button"
                     className="btn ghost bot-icon bots-nav-tip"
                     aria-label="Bots 设置"
                     data-tooltip="Bots 设置"
-                    onClick={onSettings}
+                    onClick={() => onSettings()}
                   >
                     <GearSix size={16} aria-hidden="true" />
                   </button>
@@ -1088,7 +960,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                     className="btn ghost bot-icon bots-nav-tip bots-glance-toggle"
                     aria-label="切换右侧上下文速览"
                     data-tooltip={showGlance ? "收起右侧栏" : "展开右侧栏"}
-                    aria-pressed={showGlance}
+                    aria-expanded={showGlance}
                     onClick={() => setShowGlance(value => !value)}
                   >
                     <SidebarSimple size={16} aria-hidden="true" />
@@ -1445,7 +1317,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               <button type="button" className="btn secondary" onClick={() => newProfile()}>
                 <Robot size={15} /> 空白 Bot
               </button>
-              <button type="button" className="btn ghost" onClick={onSettings}>
+              <button type="button" className="btn ghost" onClick={() => onSettings()}>
                 <GearSix size={15} /> Bots 设置
               </button>
               <button type="button" className="btn ghost" onClick={onBack}>
@@ -1465,7 +1337,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         )}
 
         {drawer?.kind === "new" && (
-          <BotDrawer title="新建" onClose={closeDrawer}>
+          <BotDrawer title="新建" onClose={closeDrawer} active={active}>
             <div className="bot-form">
               <div className="bot-new-quick-grid">
                 <button type="button" className="btn secondary" onClick={() => newProfile()}>
@@ -1474,20 +1346,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                 <button type="button" className="btn secondary" disabled={!data?.profiles.length} onClick={newGroup}>
                   <Users size={15} /> 新建群聊
                 </button>
-                <button type="button" className="btn secondary" onClick={() => importFile.current?.click()}>
-                  <UploadSimple size={15} /> 导入模板
-                </button>
-                <input
-                  ref={importFile}
-                  type="file"
-                  accept=".json,application/json"
-                  hidden
-                  onChange={event => {
-                    const file = event.target.files?.[0];
-                    if (file) void file.text().then(botsClient.importTemplate).then(newProfile).catch(fail);
-                    event.target.value = "";
-                  }}
-                />
               </div>
               <h4 className="bot-drawer-subtitle">内置模板</h4>
               <div className="bot-tpl-list">
@@ -1523,7 +1381,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         )}
 
         {drawer?.kind === "profile" && (
-          <BotDrawer title={drawer.draft.id ? "Bot 详情" : "创建 Bot"} tabs={contextTabs} onClose={closeDrawer}>
+          <BotDrawer title="创建 Bot" onClose={closeDrawer} active={active}>
             <BotProfileForm
               key={drawer.draft.id ?? `draft-${drawer.draft.name}`}
               initial={drawer.draft}
@@ -1534,16 +1392,12 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                 await refreshWorkspace();
                 if (saved.id) choose({ kind: "bot", id: saved.id });
               }}
-              onCopy={drawer.draft.id ? () => void botsClient.copy(drawer.draft.id!).then(draft => {
-                setDrawer({ kind: "profile", draft: { ...draft, name: `${draft.name} 副本`.slice(0, 80) } });
-              }).catch(fail) : undefined}
-              onExport={drawer.draft.id ? () => void invoke("save_bot_template_as", { id: drawer.draft.id }).catch(fail) : undefined}
             />
           </BotDrawer>
         )}
 
         {drawer?.kind === "group" && data && (
-          <BotDrawer title={drawer.draft.id ? "群聊详情" : "新建群聊"} tabs={contextTabs} onClose={closeDrawer}>
+          <BotDrawer title="新建群聊" onClose={closeDrawer} active={active}>
             <BotGroupForm
               initial={drawer.draft}
               profiles={data.profiles}
@@ -1558,7 +1412,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         )}
 
         {drawer?.kind === "memory" && scope && (
-          <BotDrawer title={group ? "群共享记忆" : "Bot 私有记忆"} tabs={contextTabs} onClose={closeDrawer}>
+          <BotDrawer title={group ? "群共享记忆" : "Bot 私有记忆"} onClose={closeDrawer} active={active}>
             <BotLearningSuggestions
               key={scope.id}
               scope={scope}
@@ -1575,6 +1429,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               key={drawer.initial?.source?.roundId ?? scope.id}
               scope={scope}
               initial={drawer.initial}
+              contextual
               onSource={source => setDrawer({ kind: "source", source })}
               onChanged={refreshConversation}
             />
@@ -1582,36 +1437,31 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         )}
 
         {drawer?.kind === "inbox" && (
-          <BotDrawer title="待处理任务" onClose={closeDrawer}>
-            <BotInbox onOpen={target => { if (target.scope) choose(target.scope, target); }} />
-          </BotDrawer>
-        )}
-
-        {drawer?.kind === "routines" && scope && (
-          <BotDrawer title="定时任务" tabs={contextTabs} onClose={closeDrawer}>
-            <BotRoutines
-              key={scope.id}
-              scope={scope}
-              onRun={refreshConversation}
-              onMessage={id => { closeDrawer(); setJump(id); }}
-            />
+          <BotDrawer title="待处理任务" onClose={closeDrawer} active={active}>
+            <BotInbox inbox={inboxState} error={inboxError} onOpen={target => {
+              if (!target.scope) return;
+              if (target.scope.kind === scope?.kind && target.scope.id === scope.id) {
+                setJump(target.messageId);
+                setDrawer(targetDrawer(target));
+              } else choose(target.scope, target);
+            }} />
           </BotDrawer>
         )}
 
         {drawer?.kind === "github" && scope && (
-          <BotDrawer title="GitHub 连接器" tabs={contextTabs} onClose={closeDrawer}>
-            <BotGithub key={scope.id} scope={scope} initialComment={drawer.comment} />
+          <BotDrawer title="GitHub 写入审批" onClose={closeDrawer} active={active}>
+            <BotGithub key={scope.id} scope={scope} initialComment={drawer.comment} conversationActions onManage={() => onSettings({ scope, tab: "github" })} />
           </BotDrawer>
         )}
 
         {drawer?.kind === "source" && (
-          <BotDrawer title="记忆来源" onClose={closeDrawer}>
-            <SourceCard source={drawer.source} />
+          <BotDrawer title="记忆来源" onClose={closeDrawer} active={active}>
+            <BotMemorySource source={drawer.source} />
           </BotDrawer>
         )}
 
         {drawer?.kind === "evidence" && directory && (
-          <BotDrawer title="任务回执" wide onClose={closeDrawer}>
+          <BotDrawer title="任务回执" wide onClose={closeDrawer} active={active}>
             <RoundtableEvidence
               t={t}
               client={nativeRoundtableClient}
@@ -1648,19 +1498,16 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
 
       {targetName && scope && showGlance && (
         <BotContextGlance
+          key={`${scope.kind}:${scope.id}`}
           scope={scope}
           profile={profile}
           group={group}
           members={members}
-          recipients={recipients}
           suggestionsCount={suggestionsCount}
-          refreshKey={glanceRefreshKey}
-          onQuickDispatch={toggleQuickDispatch}
-          onOpenPanel={panel => {
-            if (panel === "group" && group) setDrawer({ kind: "group", draft: group });
-            else if (panel === "profile" && profile) setDrawer({ kind: "profile", draft: profile });
-            else if (panel === "memory" || panel === "routines" || panel === "github") setDrawer({ kind: panel });
-          }}
+          refreshKey={glanceRefreshKey + (active ? 1 : 0)}
+          onManage={tab => onSettings({ scope, tab })}
+          onMemorySuggestions={() => setDrawer({ kind: "memory" })}
+          onGithubApprovals={() => setDrawer({ kind: "github" })}
           onRunRoutine={async routineId => {
             try {
               await invoke("run_bot_routine", { scope, id: routineId });

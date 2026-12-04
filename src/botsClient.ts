@@ -91,7 +91,9 @@ export interface BotMessage {
   runs: BotRun[];
 }
 
-export type BotTarget = { scope?: BotScope; panel?: "github" | "routines" | "memory" | "inbox" | "new"; messageId?: string };
+export type BotTarget = { scope?: BotScope; panel?: "github"; messageId?: string };
+export type BotManagementTab = "details" | "memory" | "routines" | "github";
+export type BotManagementTarget = { scope: BotScope; tab?: BotManagementTab };
 export interface BotInboxItem {
   scope: BotScope; name: string; id: string; at: number; text: string; bot: string;
   state: "question" | "approval" | "running" | "queued" | "failed" | "interrupted";

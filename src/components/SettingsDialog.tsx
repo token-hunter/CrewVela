@@ -61,8 +61,8 @@ import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { RoundtableMcpPanel } from "./RoundtableMcpPanel";
 import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
-import { BotsSettingsPanel } from "./BotConfiguration";
-import type { BotTarget } from "../botsClient";
+import { BotsSettingsPanel } from "./BotsSettingsPanel";
+import type { BotManagementTarget, BotTarget } from "../botsClient";
 import { RuntimeManagementSettings } from "./RuntimeManagementDialog";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
@@ -101,6 +101,7 @@ interface Props {
   onViewArchivedTranscript: (session: SessionRecord) => void;
   onClose: () => void;
   onOpenBots?: (target: BotTarget) => void;
+  botManagementTarget?: BotManagementTarget;
   initialSection?: SettingsSection;
   initialControl?: SettingControl | null;
 }
@@ -147,6 +148,7 @@ export function SettingsDialog({
   onViewArchivedTranscript,
   onClose,
   onOpenBots,
+  botManagementTarget,
   initialSection = "generalSettings",
   initialControl,
 }: Props) {
@@ -670,7 +672,7 @@ export function SettingsDialog({
                 onOpenAppearanceSettings={() => setActiveSection("appearance")}
               />
             ) : activeSection === "bots" ? (
-              <BotsSettingsPanel onOpen={onOpenBots} />
+              <BotsSettingsPanel projects={projects} initialTarget={botManagementTarget} onOpenConversation={onOpenBots} />
             ) : activeSection === "projectManagement" ? (
               <ProjectManagementPanel
                 projects={projects}

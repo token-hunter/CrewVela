@@ -27,7 +27,7 @@ function fresh(scope: BotScope): Routine {
   return { scope, name: "", prompt: "", trigger: { kind: "interval", minutes: 60 }, enabled: true, github: false, quiet: false };
 }
 
-export function BotRoutines({ scope, onRun, onMessage }: { scope: BotScope; onRun: () => void; onMessage: (id: string) => void }) {
+export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?: (id: string) => void }) {
   const [rows, setRows] = useState<Routine[]>([]);
   const [draft, setDraft] = useState<Routine>();
   const [repo, setRepo] = useState("");
@@ -172,7 +172,7 @@ export function BotRoutines({ scope, onRun, onMessage }: { scope: BotScope; onRu
                 {routine.recent.map((entry, index) => (
                   <p key={`${entry.at}-${index}`}>
                     <span>{formatTime(entry.at)} · {entry.manual ? "手动" : "定时"} · {entry.error ?? (entry.messageId ? "已派发" : "无变化")}</span>
-                    {entry.messageId && (
+                    {entry.messageId && onMessage && (
                       <button type="button" className="btn ghost" onClick={() => onMessage(entry.messageId!)}>查看会话</button>
                     )}
                   </p>
@@ -188,7 +188,6 @@ export function BotRoutines({ scope, onRun, onMessage }: { scope: BotScope; onRu
               disabled={pending}
               onClick={() => void execute(async () => {
                 await invoke("run_bot_routine", { scope, id: routine.id });
-                onRun();
               })}
             >
               <Play size={12} /> 试跑
@@ -235,8 +234,10 @@ const writePhaseTones: Record<GithubWrite["phase"], string> = {
   unconfirmed: "failed",
 };
 
-export function BotGithub({ scope, initialComment }: { scope: BotScope; initialComment?: string }) {
-  const [bound, setBound] = useState("");
+export function BotGithub({ scope, initialComment, conversationActions = false, onManage }: {
+  scope: BotScope; initialComment?: string; conversationActions?: boolean; onManage?: () => void;
+}) {
+  const [bound, setBound] = useState<string>();
   const [repo, setRepo] = useState("");
   const [result, setResult] = useState<{ pullRequests: { number: number; title: string }[]; workflowRuns: { id: number; name: string; status: string; conclusion?: string }[] }>();
   const [error, setError] = useState("");
@@ -277,6 +278,11 @@ export function BotGithub({ scope, initialComment }: { scope: BotScope; initialC
 
   return (
     <div className="bot-form">
+      {conversationActions && bound === "" && <div className="bot-card">
+        <p>当前会话还未绑定 GitHub 仓库。</p>
+        {onManage && <button className="btn secondary" type="button" onClick={onManage}>前往连接器设置</button>}
+      </div>}
+      {!conversationActions && <>
       <p className="bot-muted">使用本机 GitHub CLI 的登录读取指定仓库的 PR 和 CI。绑定后可在定时任务中启用巡检。</p>
       <form className="bot-form bot-card" onSubmit={event => { event.preventDefault(); void bind(repo); }}>
         <label>
@@ -341,6 +347,7 @@ export function BotGithub({ scope, initialComment }: { scope: BotScope; initialC
           </div>
         </fieldset>
       )}
+      </>}
 
       {bound && (
         <fieldset className="bot-card">

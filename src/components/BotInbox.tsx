@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
 import { ShieldWarning } from "@phosphor-icons/react";
-import { botsClient, type BotInboxItem, type BotTarget, type GithubWrite } from "../botsClient";
+import type { BotInboxItem, BotTarget, GithubWrite } from "../botsClient";
 
 const labels: Record<BotInboxItem["state"], string> = {
   question: "等待回答",
@@ -20,26 +19,15 @@ const tones: Record<BotInboxItem["state"], string> = {
   interrupted: "failed",
 };
 
-export function BotInbox({ onOpen }: { onOpen: (target: BotTarget) => void }) {
-  const [inbox, setInbox] = useState<{ tasks: BotInboxItem[]; github: GithubWrite[] }>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    let timer = 0;
-    const refresh = async () => {
-      try {
-        const result = await botsClient.inbox();
-        if (active) { setInbox(result); setError(""); }
-      } catch (reason) {
-        if (active) setError(String(reason));
-      } finally {
-        if (active) timer = window.setTimeout(refresh, 2500);
-      }
-    };
-    void refresh();
-    return () => { active = false; window.clearTimeout(timer); };
-  }, []);
+export function needsBotAttention(item: BotInboxItem): boolean {
+  return item.state !== "running" && item.state !== "queued";
+}
 
+export function BotInbox({ inbox, error, onOpen }: {
+  inbox?: { tasks: BotInboxItem[]; github: GithubWrite[] };
+  error: string;
+  onOpen: (target: BotTarget) => void;
+}) {
   if (error) return <p className="bot-alert-inline" role="alert">{error}</p>;
   if (!inbox) return <p className="bot-muted" role="status">正在读取待处理任务…</p>;
   if (!inbox.tasks.length && !inbox.github.length) {
@@ -74,7 +62,7 @@ export function BotInbox({ onOpen }: { onOpen: (target: BotTarget) => void }) {
               </p>
               <div className="bot-form-actions">
                 <button type="button" className="btn primary" onClick={() => onOpen({ scope: item.scope, panel: "github" })}>
-                  打开连接器
+                  查看写入审批
                 </button>
               </div>
             </article>
