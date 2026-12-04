@@ -616,6 +616,37 @@ function RoundtableWorkspace({
       acceptResponse(result, selected);
     }, () => requestId);
   };
+  const sendEdited = (nextText: string) => {
+    if (!nextText.trim() || workspaceStore.snapshot().busy || !activeRef.current || !directory
+      || !current || !worktreeReady || deepSeekBlocked) return;
+    const editedDraft: RoundtableDraft = { ...draft, text: nextText, quote: undefined, attachments: undefined, projectMemory: undefined };
+    const editedResponders = roundtableResponders(editedDraft, primary);
+    if (editedResponders.some(agent => agentStatus[agent]?.available === false)) return;
+    const editedParallel = editedDraft.parallel === true && editedResponders.length > 1;
+    const editedMessage = roundtableMessage(editedDraft, editedResponders);
+    const editedPermissionSnapshot = ROUNDTABLE_AGENTS.flatMap(agent => {
+      const choice = permissions[agent];
+      return !editedParallel && choice && editedResponders.includes(agent) ? [[agent, choice] as const] : [];
+    });
+    const editedPerAgent = { ...editedMessage.perAgent };
+    for (const [agent, permission] of editedPermissionSnapshot) editedPerAgent[agent] = { ...editedPerAgent[agent], permission };
+    const requestId = crypto.randomUUID();
+    const request: RoundtableRequest = {
+      requestId,
+      threadId: current.id,
+      ...editedMessage,
+      primary,
+      recipients: editedResponders,
+      mode: "reply",
+      ...(editedParallel && { parallel: true }),
+      ...(editedPermissionSnapshot.length ? { perAgent: editedPerAgent } : {}),
+    };
+    void dispatch(
+      () => (queued ? client.queueMessage(request) : client.send(request)),
+      result => acceptResponse(result, selected),
+      () => requestId,
+    );
+  };
   function handleQueueAction(messageId: string, action: "remove" | "resume") {
     if (!current || workspaceStore.snapshot().busy || !activeRef.current) return;
     void dispatch(() => action === "remove" ? client.removeQueued(current.id, messageId) : client.resumeQueue(current.id, messageId),
@@ -907,16 +938,7 @@ function RoundtableWorkspace({
               onDiff={updateEvidence}
               onStop={roundId => handleRoundAction(roundId, "stop")}
               onRetry={roundId => handleRoundAction(roundId, "retry")}
-              onEdit={text => {
-                updateDraft({ ...draft, text });
-                inputRef.current?.focus();
-                requestAnimationFrame(() => {
-                  const input = inputRef.current;
-                  if (!input) return;
-                  const end = input.value.length;
-                  input.setSelectionRange(end, end);
-                });
-              }} />}
+              onEdit={sendEdited} />}
           </div>
           {excerpt && current?.rounds.some(round => round.id === excerpt.roundId) && <RelatedOpenButton
             className="roundtable-selection-side" style={{ left: excerpt.x, top: excerpt.y }} onMouseDown={event => event.preventDefault()}

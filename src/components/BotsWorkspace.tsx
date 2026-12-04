@@ -55,6 +55,7 @@ import { BotContextGlance } from "./BotContextGlance";
 import { BotInbox } from "./BotInbox";
 import { BotLearningSuggestions } from "./BotLearningSuggestions";
 import { BotGithub, BotRoutines } from "./BotRoutines";
+import { InlineMessageEditor } from "./InlineMessageEditor";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
 import { ApprovalCard, ReplyMarkdown } from "./RoundtableTimeline";
@@ -418,6 +419,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [conversationReady, setConversationReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [text, setText] = useState("");
+  const [editingMessageId, setEditingMessageId] = useState<string>();
   const [replyTo, setReplyTo] = useState<BotMessage>();
   const [reportBack, setReportBack] = useState(false);
   const [skillSource, setSkillSource] = useState<SkillDraftSource>();
@@ -592,6 +594,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     setMessages([]);
     setConversationReady(false);
     setText("");
+    setEditingMessageId(undefined);
     setReplyTo(undefined);
     setSkill("");
     setRecipients([]);
@@ -674,15 +677,29 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     setShowMembers(true);
   };
 
-  const editMessage = (content: string) => {
-    setText(content);
-    composerInputRef.current?.focus();
-    requestAnimationFrame(() => {
-      const input = composerInputRef.current;
-      if (!input) return;
-      const end = input.value.length;
-      input.setSelectionRange(end, end);
-    });
+  const submitEditedMessage = async (nextText: string) => {
+    if (!scope || !nextText.trim() || submitting.current || group?.archived || !directory || voice.phase) return;
+    submitting.current = true;
+    setComposerBusy(true);
+    setError("");
+    try {
+      await botsClient.send({
+        id: crypto.randomUUID(),
+        scope,
+        text: nextText,
+        recipients,
+        skill: skill || undefined,
+        reportBack: false,
+      });
+      setEditingMessageId(undefined);
+      refreshConversation();
+      void refreshWorkspace().catch(fail);
+    } catch (reason) {
+      fail(reason);
+    } finally {
+      submitting.current = false;
+      setComposerBusy(false);
+    }
   };
 
   const openDetailDrawer = () => {
@@ -1102,32 +1119,42 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                       </time>
                     )}
 
-                    <div className="bot-user-row">
-                      <div className="bot-user-message" title={new Date(message.createdAt).toLocaleString()}>
-                        <p className="bot-prompt-text">{message.text}</p>
+                    {editingMessageId === message.id ? (
+                      <InlineMessageEditor
+                        initialText={message.text}
+                        ariaLabel="编辑"
+                        disabled={!directory || !!group?.archived || composerBusy || !!voice.phase}
+                        onCancel={() => setEditingMessageId(undefined)}
+                        onSubmit={submitEditedMessage}
+                      />
+                    ) : (
+                      <div className="bot-user-row">
+                        <div className="bot-user-message" title={new Date(message.createdAt).toLocaleString()}>
+                          <p className="bot-prompt-text">{message.text}</p>
+                        </div>
+                        <div className="bot-user-meta">
+                          <BotCopyButton text={message.text} size={14} />
+                          <button
+                            type="button"
+                            className="bot-action-btn bot-icon-action"
+                            aria-label="编辑"
+                            data-tooltip="编辑"
+                            onClick={() => setEditingMessageId(message.id)}
+                          >
+                            <PencilSimple size={14} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="bot-action-btn bot-icon-action"
+                            aria-label="引用"
+                            data-tooltip="引用"
+                            onClick={() => setReplyTo(message)}
+                          >
+                            <Quotes size={14} aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="bot-user-meta">
-                        <BotCopyButton text={message.text} size={14} />
-                        <button
-                          type="button"
-                          className="bot-action-btn bot-icon-action"
-                          aria-label="编辑"
-                          data-tooltip="编辑"
-                          onClick={() => editMessage(message.text)}
-                        >
-                          <PencilSimple size={14} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="bot-action-btn bot-icon-action"
-                          aria-label="引用"
-                          data-tooltip="引用"
-                          onClick={() => setReplyTo(message)}
-                        >
-                          <Quotes size={14} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
+                    )}
 
                     {message.runs.length > 0 && (
                       <div className="bot-runs-stack">

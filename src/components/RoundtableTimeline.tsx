@@ -8,6 +8,7 @@ import { Children, isValidElement } from "react";
 import type { ReactNode, RefObject } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
+import { InlineMessageEditor } from "./InlineMessageEditor";
 import { WorkspaceMarkdownImage } from "./MarkdownFilePreview";
 import { RoundtableAgentMark, RoundtableMentionText } from "./RoundtableComposer";
 import {
@@ -488,7 +489,14 @@ function RoundtableReply({ t, step, config, collaborate, selected, onDiff, direc
   </div>;
 }
 
-function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, onOpenReferenceTerminal, foundRoundId, onDecideApproval, onSaveMemory, onGenerateSkill, onOpenMemorySource, onOpenNativeChild, onBringBack, onFork, forking }: Props & { round: RoundtableRound; inherited: boolean }) {
+function RoundtableTurn({ t, thread, round, inherited, editing, onStartEdit, onCancelEdit, onSubmitEdit, evidence, busy, onDiff, onStop, onRetry, onEdit, directory, onOpenFile, onOpenReferenceTerminal, foundRoundId, onDecideApproval, onSaveMemory, onGenerateSkill, onOpenMemorySource, onOpenNativeChild, onBringBack, onFork, forking }: Props & {
+  round: RoundtableRound;
+  inherited: boolean;
+  editing: boolean;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSubmitEdit: (text: string) => void;
+}) {
   const active = isRoundActive(round.status);
   const retryable = !inherited && !round.goal && round.mode === "reply" && ["failed", "cancelled", "interrupted"].includes(round.status)
     && !round.steps.some(step => step.submissionUncertain)
@@ -504,6 +512,17 @@ function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, o
     </div>}
     {round.retryOf ? <div className="roundtable-handoff"><ArrowsClockwise size={14} />
       {t(round.goal ? round.goal.action === "clear" ? "结束目标" : "继续目标" : "继续执行未完成步骤")}</div>
+      : editing ? <div className="roundtable-user-editing">
+        <InlineMessageEditor
+          initialText={round.text}
+          ariaLabel={t("编辑")}
+          cancelLabel={t("取消")}
+          sendLabel={t("发送")}
+          disabled={busy}
+          onCancel={onCancelEdit}
+          onSubmit={onSubmitEdit}
+        />
+      </div>
       : <div className="roundtable-user-message">
         <div className="roundtable-user-body">
           <p className="roundtable-user-bubble"><RoundtableMentionText text={message} /></p>
@@ -517,7 +536,7 @@ function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, o
                   className="roundtable-message-action"
                   title={t("编辑")}
                   aria-label={t("编辑")}
-                  onClick={() => onEdit(round.text)}
+                  onClick={onStartEdit}
                 >
                   <PencilSimple size={14} aria-hidden="true" />
                 </button>
@@ -561,6 +580,23 @@ function RoundtableTurn({ t, thread, round, inherited, evidence, busy, onDiff, o
 }
 
 export function RoundtableTimeline(props: Props) {
-  return <>{props.thread.rounds.map((round, index) =>
-    <RoundtableTurn key={round.id} {...props} round={round} inherited={index < (props.thread.forkedRoundCount ?? 0)} />)}</>;
+  const [editingRoundId, setEditingRoundId] = useState<string>();
+  useEffect(() => {
+    setEditingRoundId(undefined);
+  }, [props.thread.id]);
+  return <>{props.thread.rounds.map((round, index) => (
+    <RoundtableTurn
+      key={round.id}
+      {...props}
+      round={round}
+      inherited={index < (props.thread.forkedRoundCount ?? 0)}
+      editing={editingRoundId === round.id}
+      onStartEdit={() => setEditingRoundId(round.id)}
+      onCancelEdit={() => setEditingRoundId(undefined)}
+      onSubmitEdit={nextText => {
+        setEditingRoundId(undefined);
+        props.onEdit?.(nextText);
+      }}
+    />
+  ))}</>;
 }

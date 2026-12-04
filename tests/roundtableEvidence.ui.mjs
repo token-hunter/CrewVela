@@ -89,8 +89,14 @@ try {
   await firstUserMsg.getByRole("button", { name: "已复制", exact: true }).waitFor();
   await firstUserMsg.getByRole("button", { name: "编辑", exact: true }).click();
   const integratedInput = integrated.getByRole("textbox", { name: "消息" });
-  assert.equal(await integratedInput.inputValue(), "修复导出表头后，请一起确认列顺序。");
-  assert.equal(await integratedInput.evaluate(el => el === document.activeElement), true);
+  const inlineEditor = integrated.locator(".inline-msg-editor");
+  const inlineInput = inlineEditor.getByRole("textbox", { name: "编辑", exact: true });
+  await inlineInput.waitFor();
+  assert.equal(await inlineInput.inputValue(), "修复导出表头后，请一起确认列顺序。");
+  assert.equal(await inlineInput.evaluate(el => el === document.activeElement), true);
+  assert.equal(await integratedInput.inputValue(), "");
+  await inlineEditor.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(await inlineEditor.count(), 0);
   const firstReply = integrated.locator(".roundtable-reply").first();
   await firstReply.getByRole("button", { name: "复制", exact: true }).click();
   await firstReply.getByRole("button", { name: "已复制", exact: true }).waitFor();

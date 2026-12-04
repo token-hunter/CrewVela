@@ -1,0 +1,126 @@
+.inline-msg-editor {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 18px;
+  padding: 13px 15px 11px;
+  background: #20222b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 140ms ease;
+}
+.inline-msg-editor:focus-within {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.inline-msg-editor > textarea,
+.roundtable .inline-msg-editor > textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 240px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  resize: none;
+  background: transparent;
+  color: #f2f3f7;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  box-sizing: border-box;
+}
+.inline-msg-editor > textarea:focus,
+.inline-msg-editor > textarea:focus-visible,
+.roundtable .inline-msg-editor > textarea:focus,
+.roundtable .inline-msg-editor > textarea:focus-visible {
+  border: 0;
+  outline: none;
+  outline-offset: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.inline-msg-editor textarea::placeholder {
+  color: #828799;
+}
+
+.inline-msg-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.inline-msg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 540;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+.inline-msg-btn.cancel {
+  background: rgba(255, 255, 255, 0.06);
+  color: #cfd3de;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.inline-msg-btn.cancel:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+.inline-msg-btn.send {
+  padding: 0 16px;
+  background: #f2f3f7;
+  color: #121318;
+  border: 1px solid transparent;
+  font-weight: 580;
+}
+.inline-msg-btn.send:hover:not(:disabled) {
+  background: #ffffff;
+}
+.inline-msg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.roundtable-user-editing {
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+/* Light theme parity (exact Figure 1 Codex card feel) */
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-editor {
+  background: #eff0f3;
+  border-color: rgba(15, 23, 42, 0.07);
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-editor:focus-within {
+  border-color: rgba(15, 23, 42, 0.18);
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-editor textarea {
+  color: #141519;
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-btn.cancel {
+  background: #ffffff;
+  color: #343844;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-btn.cancel:hover:not(:disabled) {
+  background: #f6f7f9;
+  color: #111318;
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-btn.send {
+  background: #141519;
+  color: #ffffff;
+}
+:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .inline-msg-btn.send:hover:not(:disabled) {
+  background: #272930;
+}
