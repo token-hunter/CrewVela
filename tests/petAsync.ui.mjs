@@ -18,11 +18,13 @@ try {
   await page.getByRole("button", { name: "删除 Old pet", exact: true }).click();
   await page.locator(".pet-size-control input").press("End");
   await page.locator(".pet-choice-main").nth(1).click();
+  await page.getByRole("combobox", { name: "空工作区宠物", exact: true }).selectOption("banana");
   await page.getByRole("switch", { name: "显示桌宠", exact: true }).uncheck();
   await page.evaluate(() => window.petMock.readPet());
   await page.waitForFunction(() => JSON.parse(document.querySelector("#pet-state").textContent).customPets.some(item => item.name === "new-pet"));
   const saved = await state("#pet-state");
   assert.equal(saved.size, 192); assert.equal(saved.enabled, false); assert.equal(saved.selectedId, "orange-sleepy");
+  assert.equal(saved.workspacePetId, "banana");
   assert.deepEqual(saved.customPets.map(item => item.name), ["new-pet"]);
   await input.setInputFiles({ ...file, name: "normal-pet.png" });
   await page.evaluate(() => window.petMock.readPet());

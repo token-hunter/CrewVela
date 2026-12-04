@@ -536,8 +536,8 @@ body {
   --ews-line: color-mix(in srgb, var(--text) 11%, transparent);
   justify-content: flex-start;
   overflow-y: auto;
-  /* 保留卡片偏上的布局，收回原吉祥物占用的 52px 顶部空间。 */
-  padding: clamp(24px, calc(26vh - 52px), 188px) 24px 24px;
+  /* 在较矮的窗口也为卡片上方的宠物留出空间。 */
+  padding: clamp(64px, calc(26vh - 52px), 188px) 24px 24px;
   background: transparent;
   text-align: start;
 }
@@ -551,6 +551,22 @@ body {
   border-radius: 12px;
   background: var(--bg-popover);
   box-shadow: var(--shadow-md);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.ews-card:is(:hover, :focus-within, [data-expanded="true"]) {
+  border-color: var(--border-strong);
+}
+
+.ews-mascot {
+  position: absolute;
+  top: -52px;
+  right: 22px;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* 项目多时在卡片内滚动，约 6 行 */
@@ -618,6 +634,50 @@ body {
 
 .ews-row.is-other {
   color: var(--text-dim);
+}
+
+.ews-peek-cue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  margin-top: 2px;
+  opacity: 0.72;
+  overflow: hidden;
+  pointer-events: none;
+  transition: height 180ms ease, margin-top 180ms ease, opacity 140ms ease;
+}
+
+.ews-peek-bar {
+  width: 26px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.ews-card:is(:hover, :focus-within, [data-expanded="true"]) .ews-peek-cue {
+  height: 0;
+  margin-top: 0;
+  opacity: 0;
+}
+
+.ews-actions-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease;
+}
+
+.ews-actions-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ews-card:is(:hover, :focus-within, [data-expanded="true"]) .ews-actions-collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .ews-divider {

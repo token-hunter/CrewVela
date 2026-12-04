@@ -3,7 +3,7 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { useEffect, useRef, useState } from "react";
 import { ArrowCounterClockwiseIcon, CheckIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import type { PetDefinition, PetSettings } from "../petSettings";
-import { BUILTIN_PETS, clampPetSize } from "../petSettings";
+import { BUILTIN_PETS, DEFAULT_WORKSPACE_PET, clampPetSize, resolveWorkspacePet } from "../petSettings";
 import {
   PET_ANIMATION_COLUMNS,
   PET_ANIMATION_FRAME_COUNT,
@@ -65,6 +65,7 @@ export function PetSettingsPanel({ settings, onChange }: Props) {
 
   const pets = [...BUILTIN_PETS, ...settings.customPets];
   const activePet = pets.find((pet) => pet.id === settings.selectedId) ?? pets[0];
+  const workspacePet = resolveWorkspacePet(settings);
 
   useEffect(() => {
     setAnimationFrame(0);
@@ -149,6 +150,7 @@ export function PetSettingsPanel({ settings, onChange }: Props) {
       ...settings,
       customPets: remaining,
       selectedId: settings.selectedId === petId ? BUILTIN_PETS[0].id : settings.selectedId,
+      workspacePetId: settings.workspacePetId === petId ? DEFAULT_WORKSPACE_PET.id : settings.workspacePetId,
     });
   };
 
@@ -281,6 +283,24 @@ export function PetSettingsPanel({ settings, onChange }: Props) {
           </div>
         </section>
       )}
+
+      <section className="pet-settings-card workspace-pet-settings" aria-labelledby="workspace-pet-title">
+        <div>
+          <h3 id="workspace-pet-title">{t("空工作区宠物")}</h3>
+          <p id="workspace-pet-description">{t("显示在工作目录卡片右上角。")}</p>
+        </div>
+        <div className="workspace-pet-picker">
+          <img src={workspacePet.src} alt="" draggable={false} />
+          <select
+            value={workspacePet.id}
+            aria-labelledby="workspace-pet-title"
+            aria-describedby="workspace-pet-description"
+            onChange={(event) => onChange({ ...settings, workspacePetId: event.currentTarget.value })}
+          >
+            {pets.map((pet) => <option key={pet.id} value={pet.id}>{pet.custom ? pet.name : t(pet.name)}</option>)}
+          </select>
+        </div>
+      </section>
 
       <section className="pet-settings-section pet-gallery-section">
         <div className="pet-settings-section-heading">

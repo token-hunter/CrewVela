@@ -61,6 +61,7 @@ try {
  mkdirSync('output/playwright',{recursive:true});
  await page.screenshot({path:'output/playwright/empty-workspace-directory.png',fullPage:true});
  const dialogCalls=await page.evaluate(()=>window.directoryMock.calls.length);
+ await card.hover();
  await card.getByRole('button',{name:'新建CLI',exact:true}).click();
  const cliLaunch = page.getByRole('dialog',{name:'新建会话',exact:true});
  await cliLaunch.getByRole('combobox',{name:'启动 Agent',exact:true}).selectOption('codex');
@@ -79,6 +80,7 @@ try {
   await cliPage.goto('http://127.0.0.1:1489/tests/fixtures/empty-workspace-directory-ui.html?ui-preview=1&sessions=empty');
   await cliPage.getByRole('button',{name:'选择其他目录…',exact:true}).click();
   await cliPage.evaluate(value=>window.directoryMock.resolve(value),custom);
+  await cliPage.locator('.ews-card').hover();
   await cliPage.getByRole('button',{name:'新建CLI',exact:true}).click();
   await cliPage.getByRole('dialog',{name:'新建会话',exact:true}).getByRole('combobox',{name:'启动 Agent',exact:true})
     .selectOption(agent==='Codex CLI'?'codex':'claude_code');

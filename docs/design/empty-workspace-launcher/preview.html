@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>空工作区启动卡片 — 悬停展开可交互原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif;
+    --bg: #111215;
+    --sidebar: #141519;
+    --popover: #1c1d22;
+    --hover: rgba(255, 255, 255, 0.06);
+    --hover-strong: rgba(255, 255, 255, 0.11);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.13);
+    --text: #ededf1;
+    --text-dim: #8a8f9e;
+    --text-faint: #5e6372;
+    --accent: #6e8efb;
+    --shadow: 0 18px 46px rgba(0, 0, 0, 0.44);
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f7fa;
+    --sidebar: #ffffff;
+    --popover: #ffffff;
+    --hover: rgba(15, 23, 42, 0.045);
+    --hover-strong: rgba(15, 23, 42, 0.08);
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.13);
+    --text: #141519;
+    --text-dim: #676d7c;
+    --text-faint: #9aa0ae;
+    --accent: #3e63dd;
+    --shadow: 0 14px 36px rgba(15, 23, 42, 0.1);
+  }
+
+  html, body {
+    height: 100%;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Top Prototype Control Bar */
+  .proto-bar {
+    height: 44px;
+    padding: 0 16px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .proto-left { display: flex; align-items: center; gap: 10px; }
+  .proto-badge {
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: rgba(110, 142, 251, 0.15);
+    color: #93b4ff;
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  :root[data-theme="light"] .proto-badge { color: #2e4ec2; }
+  .proto-hint { color: var(--text-dim); font-size: 12px; }
+  .proto-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+  }
+  .proto-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .proto-seg button.active {
+    background: var(--popover);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.16);
+  }
+
+  /* Mock CrewVela Shell */
+  .shell {
+    height: calc(100vh - 44px);
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr) 268px;
+  }
+  .sb-left, .sb-right {
+    background: var(--sidebar);
+    padding: 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: var(--text-dim);
+    font-size: 13px;
+  }
+  .sb-left { border-right: 1px solid var(--border); }
+  .sb-right { border-left: 1px solid var(--border); align-items: center; justify-content: center; }
+  .sb-pill {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: var(--hover);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .sb-line { padding: 5px 10px; font-size: 12.5px; }
+  .sb-head { font-size: 11px; color: var(--text-faint); padding: 10px 10px 2px; }
+  .right-stub {
+    width: 100%;
+    max-width: 196px;
+    display: grid;
+    gap: 8px;
+    text-align: center;
+  }
+  .right-chip {
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--popover);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 9px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+  }
+
+  /* Center Empty Stage */
+  .stage {
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    position: relative;
+  }
+  .stage-caption {
+    position: absolute;
+    bottom: 22px;
+    font-size: 12px;
+    color: var(--text-faint);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* =========================================================================
+     COMPACT HOVER-EXPANDABLE EMPTY WORKSPACE LAUNCHER CARD
+     ========================================================================= */
+  .ews-card {
+    width: 292px;
+    padding: 8px;
+    border-radius: 14px;
+    background: var(--popover);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+    transition: border-color 180ms ease, box-shadow 220ms ease;
+  }
+  .ews-card:hover,
+  .ews-card:focus-within,
+  .ews-card.force-open {
+    border-color: color-mix(in srgb, var(--text) 20%, var(--border-strong));
+  }
+
+  .ews-projects {
+    display: grid;
+    gap: 2px;
+  }
+  .ews-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .ews-row:hover { background: var(--hover); }
+  .ews-row.is-other { color: var(--text-dim); }
+  .ews-row svg { flex: none; color: var(--text-dim); }
+  .ews-row .ews-check { color: var(--text); }
+  .ews-row-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Subtle Collapsed Indicator Bar (Minimal 16px handle that dissolves on hover) */
+  .ews-peek-cue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 18px;
+    margin-top: 2px;
+    color: var(--text-faint);
+    font-size: 11px;
+    opacity: 0.78;
+    overflow: hidden;
+    transition: height 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease, margin-top 200ms ease;
+  }
+  .ews-peek-bar {
+    width: 26px;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--border-strong);
+  }
+  .ews-card:hover .ews-peek-cue,
+  .ews-card:focus-within .ews-peek-cue,
+  .ews-card.force-open .ews-peek-cue {
+    height: 0;
+    margin-top: 0;
+    opacity: 0;
+  }
+
+  /* Smooth Collapsible Actions Drawer (0fr -> 1fr) */
+  .ews-actions-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 160ms ease;
+  }
+  .ews-card:hover .ews-actions-collapse,
+  .ews-card:focus-within .ews-actions-collapse,
+  .ews-card.force-open .ews-actions-collapse {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .ews-actions-inner {
+    overflow: hidden;
+  }
+
+  .ews-divider {
+    height: 1px;
+    margin: 6px 4px;
+    background: var(--border);
+  }
+  .ews-actions {
+    display: grid;
+    gap: 2px;
+  }
+  .ews-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .ews-pill svg { flex: none; color: var(--text-dim); }
+  .ews-pill:hover { background: var(--hover-strong); }
+
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--popover);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 12.5px;
+    box-shadow: var(--shadow);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="proto-left">
+      <span class="proto-badge">空工作区卡片 · 悬停展开原型</span>
+      <span class="proto-hint">把鼠标移到中间卡片上，即可体验「新建聊天 / 新建CLI / 打开Bots」平滑展开与收起</span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <div class="proto-seg">
+        <button class="active" data-pin="auto">自动悬停</button>
+        <button data-pin="open">锁定展开态</button>
+      </div>
+      <div class="proto-seg">
+        <button class="active" data-set-theme="dark">深色主题</button>
+        <button data-set-theme="light">浅色主题</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="shell">
+    <aside class="sb-left">
+      <div class="sb-pill">+ 新建</div>
+      <div class="sb-line">⌕ 搜索</div>
+      <div class="sb-line">▽ 筛选</div>
+      <div class="sb-head">项目</div>
+      <div class="sb-line">› 📁 CrewVela-public</div>
+      <div class="sb-line">› 📁 tmp</div>
+    </aside>
+
+    <main class="stage">
+      <section class="ews-card" id="ews-card" aria-label="新建会话">
+        <div class="ews-projects" role="radiogroup" aria-label="工作目录">
+          <button type="button" class="ews-row" data-dir="tmp">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="ews-row-label">tmp</span>
+            <svg class="ews-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+          </button>
+
+          <button type="button" class="ews-row" data-dir="CrewVela-public">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="ews-row-label">CrewVela-public</span>
+          </button>
+
+          <button type="button" class="ews-row is-other" data-action="选择其他目录…">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="ews-row-label">选择其他目录…</span>
+          </button>
+        </div>
+
+        <!-- Subtle resting indicator handle (collapses away cleanly on hover) -->
+        <div class="ews-peek-cue" aria-hidden="true">
+          <span class="ews-peek-bar"></span>
+        </div>
+
+        <!-- Smoothly expandable action section -->
+        <div class="ews-actions-collapse">
+          <div class="ews-actions-inner">
+            <div class="ews-divider"></div>
+            <div class="ews-actions">
+              <button type="button" class="ews-pill" data-action="新建聊天">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                <span>新建聊天</span>
+              </button>
+              <button type="button" class="ews-pill" data-action="新建CLI">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                <span>新建CLI</span>
+              </button>
+              <button type="button" class="ews-pill" data-action="打开Bots">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg>
+                <span>打开Bots</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="stage-caption">默认收起仅保留目录与底部微指示条 · 鼠标悬停卡片平滑展开启动项</div>
+    </main>
+
+    <aside class="sb-right">
+      <div class="right-stub">
+        <div class="right-chip">改动</div>
+        <div class="right-chip">文件</div>
+        <div class="right-chip">终端</div>
+        <div class="right-chip">浏览器</div>
+        <div class="right-chip">Git</div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+  const card = document.getElementById("ews-card");
+  const toast = document.getElementById("toast");
+  let selectedDir = "tmp";
+  let toastTimer;
+  const showToast = (msg) => {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
+  };
+
+  document.querySelectorAll("[data-dir]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      selectedDir = btn.dataset.dir;
+      document.querySelectorAll("[data-dir]").forEach(b => {
+        const old = b.querySelector(".ews-check");
+        if (old) old.remove();
+        if (b === btn) {
+          b.insertAdjacentHTML("beforeend", '<svg class="ews-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>');
+        }
+      });
+      showToast(`已切换工作目录：${selectedDir}`);
+    });
+  });
+
+  document.querySelectorAll("[data-action]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      showToast(`${btn.dataset.action}（目录：${selectedDir}）`);
+    });
+  });
+
+  document.querySelectorAll("[data-pin]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-pin]").forEach(b => b.classList.toggle("active", b === btn));
+      card.classList.toggle("force-open", btn.dataset.pin === "open");
+    });
+  });
+
+  document.querySelectorAll("[data-set-theme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.dataset.theme = btn.dataset.setTheme;
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+</script>
+</body>
+</html>

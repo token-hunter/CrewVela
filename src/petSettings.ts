@@ -29,15 +29,24 @@ export interface PetDefinition {
 export interface PetSettings {
   enabled: boolean;
   selectedId: string;
+  workspacePetId: string;
   size: number;
   customPets: PetDefinition[];
   position: { x: number; y: number } | null;
 }
 
+export const DEFAULT_WORKSPACE_PET: PetDefinition = {
+  id: "orange-coder",
+  name: "码农橙",
+  description: "和 Agent 一起敲代码",
+  src: orangeCoder,
+  actionAtlas: orangeCoderActions,
+};
+
 export const BUILTIN_PETS: readonly PetDefinition[] = [
   { id: "orange-spark", name: "元气橙", description: "元气满满的默认伙伴", src: orangeSpark, actionAtlas: orangeSparkActions },
   { id: "orange-sleepy", name: "困困橙", description: "安静陪伴，适合专注时刻", src: orangeSleepy, actionAtlas: orangeSleepyActions },
-  { id: "orange-coder", name: "码农橙", description: "和 Agent 一起敲代码", src: orangeCoder, actionAtlas: orangeCoderActions },
+  DEFAULT_WORKSPACE_PET,
   { id: "orange-astro", name: "星航橙", description: "探索新项目的小宇航员", src: orangeAstro, actionAtlas: orangeAstroActions },
   { id: "banana", name: "香蕉仔", description: "轻快活泼的工作搭子", src: banana, actionAtlas: bananaActions },
   { id: "apple", name: "苹果派", description: "稳定完成每一次交付", src: apple, actionAtlas: appleActions },
@@ -48,6 +57,7 @@ export const BUILTIN_PETS: readonly PetDefinition[] = [
 export const DEFAULT_PET_SETTINGS: PetSettings = {
   enabled: false,
   selectedId: BUILTIN_PETS[0].id,
+  workspacePetId: DEFAULT_WORKSPACE_PET.id,
   size: 112,
   customPets: [],
   position: null,
@@ -76,6 +86,9 @@ export function loadPetSettings(): PetSettings {
     return {
       enabled: parsed.enabled === true,
       selectedId: knownIds.has(parsed.selectedId ?? "") ? parsed.selectedId! : BUILTIN_PETS[0].id,
+      workspacePetId: parsed.workspacePetId && knownIds.has(parsed.workspacePetId)
+        ? parsed.workspacePetId
+        : DEFAULT_WORKSPACE_PET.id,
       size: clampPetSize(parsed.size ?? DEFAULT_PET_SETTINGS.size),
       customPets,
       position:
@@ -92,10 +105,14 @@ export function savePetSettings(settings: PetSettings): void {
   window.localStorage.setItem(PET_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
 }
 
+function findPet(id: string, customPets: PetDefinition[]): PetDefinition | undefined {
+  return BUILTIN_PETS.find((pet) => pet.id === id) ?? customPets.find((pet) => pet.id === id);
+}
+
 export function resolvePet(settings: PetSettings): PetDefinition {
-  return (
-    BUILTIN_PETS.find((pet) => pet.id === settings.selectedId) ??
-    settings.customPets.find((pet) => pet.id === settings.selectedId) ??
-    BUILTIN_PETS[0]
-  );
+  return findPet(settings.selectedId, settings.customPets) ?? BUILTIN_PETS[0];
+}
+
+export function resolveWorkspacePet(settings: PetSettings): PetDefinition {
+  return findPet(settings.workspacePetId, settings.customPets) ?? DEFAULT_WORKSPACE_PET;
 }

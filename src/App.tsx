@@ -96,6 +96,7 @@ import { AppUpdateNotice } from "./components/AppUpdateNotice";
 import { DesktopPet } from "./components/DesktopPet";
 import {
   loadPetSettings,
+  resolveWorkspacePet,
   savePetSettings,
   type PetSettings,
 } from "./petSettings";
@@ -1417,8 +1418,8 @@ export default function App() {
       opencode: "OpenCode",
       zcode_cli: "ZCode CLI",
       antigravity: "Antigravity CLI",
-    }[runtimeKind];
       mcode_cli: "MiniMax Code",
+    }[runtimeKind];
     if (UI_PREVIEW) {
       if (selection?.saveAsDefault) await setRuntimeLaunchDefault(runtimeKind, selection.mode);
       const launched: SessionRecord = { ...PREVIEW_SESSIONS[0], id: `preview-${runtimeKind}-${Date.now()}`, kind: "terminal", shell: null, agentRuntimeKind: runtimeKind, claudeSessionId: "", providerId: `local-runtime-${runtimeKind}`, providerName: runtimeLabel, title: `${runtimeLabel}${project ? ` · ${project.name}` : ""}`, cwd: project?.path ?? current?.cwd ?? PREVIEW_SESSIONS[0].cwd, projectId: project?.id ?? null, ptyId: 999, status: "running", yolo: false, autoMode: false, worktree: null, cliLaunchMode: selection?.mode ?? "cli_default" };
@@ -2414,6 +2415,7 @@ export default function App() {
                     key={workspace.activeTabId}
                     projects={activeProjects}
                     directory={emptyDirectory}
+                    workspacePet={resolveWorkspacePet(petSettings)}
                     onDirectoryChange={(directory) => setEmptyDirectories(current => ({ ...current, [workspace.activeTabId]: directory }))}
                     onNewChat={openNewChat}
                     onOpenBots={directory => openBotsWorkspace(undefined, directory)}

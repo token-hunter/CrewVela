@@ -146,6 +146,7 @@ try {
   await empty.getByRole("radio", { name: "临时项目", exact: true }).waitFor();
   assert.deepEqual(await empty.locator(".ews-actions button").allTextContents(), ["新建聊天", "新建CLI", "打开Bots"]);
   if (process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT) await emptyPage.screenshot({ path: process.env.CREWVELA_EMPTY_WORKSPACE_SCREENSHOT });
+  await empty.hover();
   await empty.getByRole("button", { name: "打开Bots", exact: true }).click();
   const emptyBots = emptyPage.getByRole("region", { name: "Bots 工作台" });
   await emptyBots.getByRole("heading", { name: "创建你的第一个 Bot" }).waitFor();
@@ -155,6 +156,7 @@ try {
   assert.equal(await emptyBots.getByLabel("工作目录", { exact: true }).inputValue(), directory);
   await emptyBots.getByRole("button", { name: "关闭", exact: true }).click();
   await emptyBots.getByRole("button", { name: "返回工作区" }).click();
+  await empty.hover();
   await empty.getByRole("button", { name: "新建聊天", exact: true }).click();
   await emptyPage.getByRole("textbox", { name: "消息", exact: true }).waitFor();
   assert.equal(await emptyPage.getByRole("button", { name: "选择目录", exact: true }).getAttribute("title"), directory);

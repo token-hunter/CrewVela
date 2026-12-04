@@ -56,6 +56,7 @@ try {
  await codex.check();
  await management.getByRole('button',{name:'上移 Codex',exact:true}).click();
  await closeManagement();
+ await card.hover();
  await start.click();
  assert.equal(await agent.inputValue(),'codex','re-enabled Agent is the default');
  assert.equal(await agent.locator('option[value="claude_code"]').evaluate(option=>option.disabled),true);
@@ -84,6 +85,7 @@ try {
  await page.screenshot({path:'output/playwright/empty-workspace-agent-list.png',fullPage:true});
  // Retain the chosen directory when launching after management.
  const calls=await page.evaluate(()=>window.directoryMock.calls.length);
+ await card.hover();
  await start.click();
  await cliLaunch.getByRole('button',{name:'启动',exact:true}).click();
  await page.locator('.main-terminal-host:not([hidden]) .pane:not(.pane-hidden)').first().waitFor();
