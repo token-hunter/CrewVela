@@ -113,7 +113,7 @@ pub(super) fn run(
     cancelled: &AtomicBool, selection: &Selection, live: &LiveTurn,
 ) -> Result<TurnOutput> {
     let mcp_agent = if kind == AgentRuntimeKind::Pi { McpAgent::Pi } else { McpAgent::OpenCode };
-    let mcp = if live.parallel_read_only { McpSnapshot::default() } else { McpSnapshot::scoped(mcp_agent, live.bot_mcp.as_deref()) };
+    let mcp = if live.parallel_read_only { McpSnapshot::default() } else { McpSnapshot::scoped(mcp_agent, live.bot_mcp.as_deref()).with_bot_memory(live) };
     let (launch, pi_sessions, bridge) = before_native_turn((|| {
         ensure!(cwd.is_absolute() && cwd.is_dir(), "工作区目录不存在或无法访问");
         ensure!(mode == TurnMode::Development, "此 Agent 支持在聊天中独立回复");

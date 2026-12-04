@@ -1436,6 +1436,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               scope={scope}
               initial={drawer.initial}
               onSource={source => setDrawer({ kind: "source", source })}
+              onChanged={refreshConversation}
             />
           </BotDrawer>
         )}

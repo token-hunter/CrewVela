@@ -35,6 +35,7 @@ pub(crate) struct LiveTurn {
     pub(crate) permission: Option<permission::ChatPermission>,
     pub(crate) parallel_read_only: bool,
     pub(crate) bot_mcp: Option<Vec<uuid::Uuid>>,
+    pub(crate) bot_memory: Option<Arc<crate::bots::memory_tools::Bridge>>,
 }
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);

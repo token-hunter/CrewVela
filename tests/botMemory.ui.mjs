@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error => errors.push(error.message));
+  const base = process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460";
+  await page.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark", base).href);
+  await page.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Bot", exact: true }).click();
+  const workspace = page.getByRole("region", { name: "Bots 工作台" });
+  await workspace.getByRole("button", { name: "空白 Bot", exact: true }).click();
+  await workspace.getByLabel("名称", { exact: true }).fill("发布检查 Bot");
+  await workspace.getByLabel("职责", { exact: true }).fill("检查发布");
+  await workspace.getByRole("button", { name: "保存 Bot", exact: true }).click();
+  await workspace.getByRole("navigation", { name: "会话工具" }).getByRole("button", { name: "记忆", exact: true }).click();
+  const drawer = workspace.getByRole("complementary", { name: "Bot 私有记忆" });
+  await drawer.getByRole("button", { name: "添加记忆", exact: true }).click();
+  await drawer.getByLabel("标题", { exact: true }).fill("人工约定");
+  await drawer.getByLabel("内容", { exact: true }).fill("CSV 表头必须保持原始列顺序");
+  await drawer.getByRole("button", { name: "保存", exact: true }).click();
+  await drawer.getByText("CSV 表头必须保持原始列顺序").waitFor();
+  const search = drawer.getByRole("searchbox", { name: "搜索记忆" });
+  await search.fill("不存在的条目");
+  await drawer.getByText("没有找到相关记忆").waitFor();
+  await search.fill("列顺序");
+  await drawer.getByText("CSV 表头必须保持原始列顺序").waitFor();
+  await search.clear();
+  await drawer.getByText("后台回顾", { exact: true }).click();
+  await drawer.getByLabel("回顾模式").selectOption("suggest");
+  await drawer.getByRole("button", { name: "保存回顾设置" }).click();
+  await drawer.getByRole("button", { name: "立即回顾" }).click();
+  await drawer.getByText("添加记忆 · 后台回顾").waitFor();
+  await drawer.getByRole("button", { name: "采纳建议" }).click();
+  await drawer.getByText("添加记忆 · 后台回顾").waitFor({ state: "hidden" });
+  await drawer.getByText("发布留档", { exact: true }).waitFor();
+  await drawer.getByText("人工约定", { exact: true }).waitFor();
+  await workspace.getByRole("complementary", { name: "当前会话上下文速览" }).getByText("Bot 私有记忆（2）", { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log("PASS: Bot memory content search, review settings, review proposal and approval");
+} finally { await browser.close(); }

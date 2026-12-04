@@ -8,6 +8,7 @@ import { permissionChoices, type ChatPermission } from "../roundtablePermissions
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
 import { BOT_AVATAR_META, BotAvatar, resolveAvatarKey, type BotAvatarKey } from "./BotAvatarVisual";
+import { BotMemoryControls } from "./BotMemoryControls";
 import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
 
 export { BotAvatar };
@@ -418,19 +419,42 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   );
 }
 
-export function BotMemoryPanel({ scope, initial, onSource }: { scope: BotScope; initial?: BotMemory; onSource: (source: RoundtableMessageLocation) => void }) {
+export function BotMemoryPanel({ scope, initial, onSource, onChanged }: {
+  scope: BotScope;
+  initial?: BotMemory;
+  onSource: (source: RoundtableMessageLocation) => void;
+  onChanged: () => void;
+}) {
   const [memories, setMemories] = useState<BotMemory[]>([]);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<{ query: string; memories: BotMemory[] }>();
+  const [refreshSearch, setRefreshSearch] = useState(0);
   const [form, setForm] = useState<BotMemory | undefined>(initial);
   const [error, setError] = useState("");
-  const refresh = () => botsClient.memories(scope).then(setMemories).catch(reason => setError(String(reason)));
+  const refresh = () => botsClient.memories(scope).then(items => { setMemories(items ?? []); setRefreshSearch(value => value + 1); }).catch(reason => setError(String(reason)));
+  const memoryChanged = () => { onChanged(); void refresh(); };
 
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (!query.trim()) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void botsClient.searchMemories(scope, query.trim()).then(items => {
+        if (active) setResults({ query, memories: items ?? [] });
+      }).catch(reason => { if (active) setError(String(reason)); });
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [scope, query, refreshSearch]);
+  const searching = !!query.trim();
+  const displayed = searching ? (results?.query === query ? results.memories : []) : memories;
 
   const duplicate = memories.find((memory, index) => memories.slice(index + 1).some(other =>
     memory.title.trim().toLowerCase() === other.title.trim().toLowerCase() && memory.body.trim() === other.body.trim()));
 
   return (
     <div className="bot-form">
+      <label>搜索记忆<input type="search" value={query} maxLength={256} placeholder="按标题、内容或相关词搜索" onChange={event => setQuery(event.target.value)} /></label>
+      <BotMemoryControls scope={scope} onChanged={memoryChanged} onSource={onSource} />
       {duplicate && (
         <div className="bot-card bot-card-warn" role="status">
           <strong className="bot-warn-title"><Warning size={14} /> 发现重复记忆「{duplicate.title}」</strong>
@@ -448,7 +472,7 @@ export function BotMemoryPanel({ scope, initial, onSource }: { scope: BotScope; 
           onSubmit={event => {
             event.preventDefault();
             setError("");
-            void botsClient.saveMemory(scope, form).then(() => { setForm(undefined); return refresh(); }).catch(reason => setError(String(reason)));
+            void botsClient.saveMemory(scope, form).then(() => { setForm(undefined); memoryChanged(); }).catch(reason => setError(String(reason)));
           }}
         >
           <label>
@@ -465,7 +489,8 @@ export function BotMemoryPanel({ scope, initial, onSource }: { scope: BotScope; 
           </div>
         </form>
       )}
-      {memories.map(memory => (
+      {searching && results?.query === query && !displayed.length && <p role="status">没有找到相关记忆</p>}
+      {displayed.map(memory => (
         <article className="bot-card bot-note" key={memory.id}>
           <strong>{memory.title}</strong>
           <p>{memory.body}</p>
@@ -477,7 +502,7 @@ export function BotMemoryPanel({ scope, initial, onSource }: { scope: BotScope; 
               className="btn ghost bot-btn-danger-text"
               onClick={() => {
                 if (memory.id && window.confirm("删除这条记忆？")) {
-                  void botsClient.deleteMemory(scope, memory.id).then(refresh).catch(reason => setError(String(reason)));
+                  void botsClient.deleteMemory(scope, memory.id).then(memoryChanged).catch(reason => setError(String(reason)));
                 }
               }}
             >

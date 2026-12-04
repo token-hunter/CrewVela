@@ -30,6 +30,7 @@ pub use messaging::run_cli as run_messaging_cli;
 pub use session_mcp::run_stdio as run_session_message_mcp;
 mod roundtable_approval;
 pub use roundtable_approval::run_stdio as run_roundtable_approval_mcp;
+pub use bots::memory_tools::run_stdio as run_bot_memory_mcp;
 pub mod general_settings;
 mod native_language;
 mod terminal_fonts;
@@ -3433,6 +3434,12 @@ pub fn run() {
             bots::import_bot_template,
             bots::save_bot_group,
             bots::list_bot_memories,
+            bots::memory::search_bot_memories,
+            bots::memory::list_bot_memory_proposals,
+            bots::memory::decide_bot_memory_proposal,
+            bots::memory_review::bot_memory_review,
+            bots::memory_review::save_bot_memory_review,
+            bots::memory_review::run_bot_memory_review,
             bots::save_bot_memory,
             bots::delete_bot_memory,
             bots::send_bot_message,

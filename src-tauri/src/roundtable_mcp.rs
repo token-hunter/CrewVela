@@ -219,6 +219,7 @@ impl Entry {
 #[derive(Default)]
 pub(crate) struct Snapshot {
     entries: Vec<Entry>,
+    bot_memory: Option<McpServerConfig>,
 }
 
 impl Snapshot {
@@ -226,7 +227,7 @@ impl Snapshot {
         if cfg!(test) || crate::test_profile::active() { return Self::default(); }
         let mut entries = registry_path().and_then(|path| read(&path)).unwrap_or_default();
         entries.retain_mut(|entry| entry.config.enabled && entry.config.agents.contains(&agent) && entry.config.validate().is_ok());
-        Self { entries }
+        Self { entries, bot_memory: None }
     }
 
     pub(crate) fn scoped(agent: Agent, allowed: Option<&[Uuid]>) -> Self {
@@ -237,10 +238,15 @@ impl Snapshot {
         snapshot
     }
 
-    pub(crate) fn active(&self) -> bool { !self.entries.is_empty() }
+    pub(crate) fn with_bot_memory(mut self, live: &crate::roundtable_runtime::LiveTurn) -> Self {
+        self.bot_memory = live.bot_memory.as_ref().map(|bridge| bridge.config());
+        self
+    }
+
+    pub(crate) fn active(&self) -> bool { !self.entries.is_empty() || self.bot_memory.is_some() }
 
     pub(crate) fn configurations(&self, agent: Agent) -> serde_json::Map<String, Value> {
-        self.entries.iter().filter_map(|entry| {
+        let mut configured: serde_json::Map<String,Value> = self.entries.iter().filter_map(|entry| {
             let server = match entry.resolve() {
                 Ok(server) => server,
                 Err(state) => {
@@ -248,14 +254,24 @@ impl Snapshot {
                     return None;
                 }
             };
-            let value = match agent {
-                Agent::ClaudeCode => mcp::claude_settings_entry(&server),
+            let value = Self::configuration(agent, &server, entry.config.bearer_token_env.as_deref());
+            Some((entry.config.key.clone(), value))
+        }).collect();
+        if let Some(server) = &self.bot_memory {
+            configured.insert(server.name.clone(), Self::configuration(agent, server, None));
+        }
+        configured
+    }
+
+    fn configuration(agent: Agent, server: &McpServerConfig, bearer_token_env: Option<&str>) -> Value {
+        match agent {
+                Agent::ClaudeCode => mcp::claude_settings_entry(server),
                 Agent::Codex if server.transport == McpTransport::Stdio => json!({
                     "command": server.command, "args": server.args, "env": server.env,
                 }),
                 Agent::Codex => {
                     let mut value = json!({"url": server.url});
-                    if let Some(reference) = &entry.config.bearer_token_env {
+                    if let Some(reference) = bearer_token_env {
                         value["bearer_token_env_var"] = json!(reference);
                     }
                     value
@@ -273,14 +289,12 @@ impl Snapshot {
                     let pairs = |values: &BTreeMap<String, String>| values.iter()
                         .map(|(name, value)| json!({"name":name,"value":value})).collect::<Vec<_>>();
                     if server.transport == McpTransport::Stdio {
-                        json!({"name":entry.config.key,"command":server.command,"args":server.args,"env":pairs(&server.env)})
+                        json!({"name":server.name,"command":server.command,"args":server.args,"env":pairs(&server.env)})
                     } else {
-                        json!({"name":entry.config.key,"type":"http","url":server.url,"headers":pairs(&server.headers)})
+                        json!({"name":server.name,"type":"http","url":server.url,"headers":pairs(&server.headers)})
                     }
                 },
-            };
-            Some((entry.config.key.clone(), value))
-        }).collect()
+        }
     }
 
     pub(crate) fn report(&self, agent: Agent, key: &str, status: Observation) {
@@ -382,7 +396,7 @@ mod tests {
         })).unwrap();
         config.validate().unwrap();
         assert_eq!(config.agents, agents);
-        let snapshot = |config| Snapshot { entries: vec![Entry { id: Uuid::new_v4(), revision: Uuid::new_v4(), config }] };
+        let snapshot = |config| Snapshot { entries: vec![Entry { id: Uuid::new_v4(), revision: Uuid::new_v4(), config }], ..Snapshot::default() };
         let http = snapshot(config.clone());
         assert_eq!(http.configurations(Agent::OpenCode)["docs"]["type"], "remote");
         assert_eq!(http.configurations(Agent::Pi)["docs"]["exposure"], "direct");

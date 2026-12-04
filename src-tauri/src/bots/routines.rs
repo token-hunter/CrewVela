@@ -340,6 +340,9 @@ pub(crate) fn tick(
     };
     let connection = store.connect()?;
     let now = now_millis();
+    if let Err(error) = super::memory_review::schedule(store, manager) {
+        tracing::warn!("无法安排 Bot 记忆回顾：{error:#}");
+    }
     super::github::poll_due(store, now)?;
     let routines: Vec<Routine> = list_json(&connection,
         "SELECT payload FROM bot_routines WHERE json_extract(payload, '$.enabled') = 1 AND json_extract(payload, '$.nextRunAt') <= ?1 ORDER BY rowid", [i64::try_from(now)?])?;

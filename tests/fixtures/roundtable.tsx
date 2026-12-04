@@ -4,7 +4,7 @@ import { Roundtable } from "../../src/components/Roundtable";
 import { ProjectManagementPanel } from "../../src/components/ProjectManagementPanel";
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
-import type { BotGroup, BotMemory, BotMessage, BotProfile, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
+import type { BotGroup, BotMemory, BotMemoryProposal, BotMemoryReview, BotMessage, BotProfile, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
 import {
   ROUNDTABLE_AGENTS, isRoundActive, roundtableProjectKey, type RoundtableAgent, type RoundtableGoalInput, type RoundtableHandoffBrief, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
@@ -36,6 +36,8 @@ const botWorkspace: BotWorkspaceData = {
 };
 const botConversations = new Map<string, BotMessage[]>();
 const botNotes = new Map<string, BotMemory[]>();
+const botReview = new Map<string, BotMemoryReview>();
+const botMemoryProposals = new Map<string, BotMemoryProposal[]>();
 const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
 const botRepositories = new Map<string, string>();
 const githubWatches = new Map<string, GithubWatch>();
@@ -314,6 +316,36 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return;
     }
     case "list_bot_memories": return botNotes.get((payload.scope as { id: string }).id) ?? [];
+    case "search_bot_memories": {
+      const query = String(payload.query).toLowerCase();
+      return (botNotes.get((payload.scope as BotScope).id) ?? []).filter(note => `${note.title} ${note.body}`.toLowerCase().includes(query));
+    }
+    case "list_bot_memory_proposals": return botMemoryProposals.get((payload.scope as BotScope).id) ?? [];
+    case "bot_memory_review": return botReview.get((payload.scope as BotScope).id) ?? { mode: "off", agent: "codex" };
+    case "save_bot_memory_review": {
+      const settings = payload.settings as BotMemoryReview;
+      botReview.set((payload.scope as BotScope).id, settings);
+      return settings;
+    }
+    case "run_bot_memory_review": {
+      const id = (payload.scope as BotScope).id;
+      const state: BotMemoryReview = { ...botReview.get(id)!, lastReview: stamp };
+      botReview.set(id, state);
+      botMemoryProposals.set(id, [{ id: crypto.randomUUID(), origin: "后台回顾",
+        operation: { kind: "remember", title: "发布留档", body: "保留最近一次测试回执。" },
+      }]);
+      return state;
+    }
+    case "decide_bot_memory_proposal": {
+      const id = (payload.scope as BotScope).id;
+      const items = botMemoryProposals.get(id) ?? [];
+      const item = items.find(proposal => proposal.id === payload.id);
+      if (payload.accept && item?.operation.kind === "remember") {
+        botNotes.set(id, [...botNotes.get(id) ?? [], { id: crypto.randomUUID(), title: item.operation.title, body: item.operation.body }]);
+      }
+      botMemoryProposals.set(id, items.filter(proposal => proposal.id !== payload.id));
+      return;
+    }
     case "save_bot_memory": {
       const id = (payload.scope as { id: string }).id;
       const memory = { ...payload.memory as BotMemory, id: (payload.memory as BotMemory).id ?? crypto.randomUUID() };

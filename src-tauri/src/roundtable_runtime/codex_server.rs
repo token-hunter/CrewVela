@@ -144,7 +144,7 @@ fn turn(
     } else {
         "thread/start"
     };
-    let mcp = if read_only { Snapshot::default() } else { Snapshot::scoped(McpAgent::Codex, live.bot_mcp.as_deref()) };
+    let mcp = if read_only { Snapshot::default() } else { Snapshot::scoped(McpAgent::Codex, live.bot_mcp.as_deref()).with_bot_memory(live) };
     let expected = config.clone();
     let isolated_mcp = live.bot_mcp.is_some();
     let bot_servers = isolated_mcp.then(|| mcp.configurations(McpAgent::Codex));

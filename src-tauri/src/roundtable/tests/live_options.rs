@@ -55,6 +55,7 @@ fn live_roundtable_model_reasoning_and_skill_selection() {
                 permission: None,
                 bot_mcp: None,
                 bot_read_only: false,
+                bot_memory: None,
             },
         );
     }

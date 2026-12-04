@@ -34,6 +34,12 @@ fn main() {
             if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
             return;
         }
+        Some("--bot-memory-mcp") => {
+            let result = if args.next().is_none() { crewvela_lib::run_bot_memory_mcp() }
+                else { Err(anyhow::anyhow!("Bot 记忆 MCP 不接受参数")) };
+            if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
+            return;
+        }
         Some(command @ ("sessions" | "send" | "message-status" | "--session-message-mcp")) => {
             let result = if command == "--session-message-mcp" {
                 match (args.next(), args.next()) {

@@ -108,6 +108,7 @@ pub(super) fn start_plan(
             permission: None,
             mcp: Vec::new(),
             read_only: true,
+            memory: None,
         },
         sessions.clone(),
     )?;

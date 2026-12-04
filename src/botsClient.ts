@@ -55,6 +55,21 @@ export interface BotMemory {
   source?: RoundtableMessageLocation | null;
 }
 
+export type BotMemoryReviewPreferences = {
+  mode: "off" | "suggest" | "automatic";
+  agent: "codex" | "claude_code" | "pi";
+};
+
+export type BotMemoryReview = BotMemoryReviewPreferences & { lastReview?: number | null; lastError?: string | null };
+
+export interface BotMemoryProposal {
+  id: string;
+  origin: string;
+  operation: { kind: "remember"; title: string; body: string; id?: string | null } | { kind: "forget"; id: string };
+  previous?: BotMemory | null;
+  source?: RoundtableMessageLocation | null;
+}
+
 export interface BotRun {
   id: string;
   botId: string;
@@ -113,6 +128,12 @@ export const botsClient = {
   changeRun: (scope: BotScope, id: string, retry: boolean, assignee?: string) =>
     invoke<void>("change_bot_run", { scope, id, retry, assignee }),
   memories: (scope: BotScope) => invoke<BotMemory[]>("list_bot_memories", { scope }),
+  searchMemories: (scope: BotScope, query: string) => invoke<BotMemory[]>("search_bot_memories", { scope, query }),
+  memoryProposals: (scope: BotScope) => invoke<BotMemoryProposal[]>("list_bot_memory_proposals", { scope }),
+  decideMemoryProposal: (scope: BotScope, id: string, accept: boolean) => invoke<void>("decide_bot_memory_proposal", { scope, id, accept }),
+  memoryReview: (scope: BotScope) => invoke<BotMemoryReview>("bot_memory_review", { scope }),
+  saveMemoryReview: (scope: BotScope, settings: BotMemoryReviewPreferences) => invoke<BotMemoryReview>("save_bot_memory_review", { scope, settings }),
+  runMemoryReview: (scope: BotScope) => invoke<BotMemoryReview>("run_bot_memory_review", { scope }),
   saveMemory: (scope: BotScope, memory: BotMemory) => invoke<BotMemory>("save_bot_memory", { scope, memory }),
   deleteMemory: (scope: BotScope, id: string) => invoke<void>("delete_bot_memory", { scope, id }),
   inbox: () => invoke<{ tasks: BotInboxItem[]; github: GithubWrite[] }>("list_bot_inbox"),
