@@ -727,13 +727,6 @@
   gap: 3px;
   flex-shrink: 0;
 }
-.bots-nav-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
-  background: var(--ob-border-strong);
-  flex-shrink: 0;
-}
 .bots-nav-tip {
   position: relative;
 }

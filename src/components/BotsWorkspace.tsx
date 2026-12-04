@@ -936,7 +936,6 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                     aria-label="记忆 · 有建议" data-tooltip={`${suggestionsCount} 条记忆建议`} onClick={() => setDrawer({ kind: "memory" })}>
                     <Sparkle size={16} aria-hidden="true" /><i className="bots-nav-dot info" aria-hidden="true" />
                   </button>}
-                  <span className="bots-nav-sep" aria-hidden="true" />
                   <button
                     type="button"
                     className="btn ghost bot-icon bots-nav-tip"
