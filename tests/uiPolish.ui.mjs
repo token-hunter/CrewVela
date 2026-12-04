@@ -148,7 +148,7 @@ try {
     assert.doesNotMatch(await settingsNav.innerText(), /赛博女友|Benchmark|工作台|工作流画布|运行环境/);
     assert.equal(await settingsNav.getByRole("button", { name: "语音", exact: true }).count(), 1);
     await settingsNav.getByRole("button", { name: "Runtime", exact: true }).click();
-    assert.equal(await page.locator(".runtime-management-content").getByRole("combobox").count(), 7);
+    assert.equal(await page.locator(".runtime-management-content").getByRole("combobox").count(), 8);
     await settingsNav.getByRole("button", { name: "陪伴", exact: true }).click();
     await page.locator(".pet-settings-panel").waitFor();
     assert.equal(await page.getByText("赛博女友", { exact: true }).count(), 0);
@@ -158,7 +158,7 @@ try {
     await direct.click();
     await menu.getByRole("menuitem", { name: "CLI", exact: true }).click();
     const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
-    assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 7);
+    assert.equal(await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).locator("option").count(), 8);
     await launch.getByRole("combobox", { name: "启动 Agent", exact: true }).selectOption("codex");
     await launch.getByRole("button", { name: "启动", exact: true }).click();
     await page.locator(".main-terminal-host:not([hidden]) .pane.pane-maximized").waitFor();

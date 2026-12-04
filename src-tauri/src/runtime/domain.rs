@@ -9,6 +9,8 @@ pub enum AgentRuntimeKind {
     /// Historical persistence sentinel only; no executable adapter remains.
     #[serde(rename = "minimax_code")]
     MiniMaxCode,
+    #[serde(rename = "mcode_cli")]
+    MCodeCli,
     Pi,
     OhMyPi,
     #[serde(rename = "opencode")]
@@ -51,6 +53,7 @@ impl AgentRuntimeKind {
             Self::Codex => "codex",
             Self::KimiCode => "kimi_code",
             Self::MiniMaxCode => "minimax_code",
+            Self::MCodeCli => "mcode_cli",
             Self::Pi => "pi",
             Self::OhMyPi => "oh_my_pi",
             Self::OpenCode => "opencode",

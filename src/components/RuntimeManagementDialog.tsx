@@ -13,7 +13,7 @@ import { Modal } from "./ui/Modal";
 import "../styles/runtime-management.css";
 import "../styles/cli-launch.css";
 import { RuntimeInstallWizard } from "./RuntimeInstallWizard";
-import { isCliRuntime, launchChoices, type CliRuntime } from "../runtimeLaunch";
+import { defaultLaunchMode, isCliRuntime, launchChoices, type CliRuntime } from "../runtimeLaunch";
 
 function runtimeVersion(value: string | null | undefined): string {
   return value?.match(/\d+(?:\.\d+)+/)?.[0] ?? value ?? "—";
@@ -161,7 +161,9 @@ export function RuntimeManagementPanel({ order, onReorder, orderError }: Runtime
     await Promise.allSettled(candidates.map((runtime) => upgradeOneRuntime(runtime.kind, true)));
   };
 
-  const renderItem = (kind: CliRuntime, index: number) => <div
+  const renderItem = (kind: CliRuntime, index: number) => {
+    const mode = defaultLaunchMode(kind, availability.prefs.defaultLaunchModes?.[kind]);
+    return <div
     className={`runtime-management-row cli-mode-row${dragging === kind ? " dragging" : ""}`} key={kind}
     data-runtime-order={kind} data-drop-position={dropTarget?.kind === kind ? dropTarget.position : undefined}
     draggable
@@ -200,8 +202,8 @@ export function RuntimeManagementPanel({ order, onReorder, orderError }: Runtime
       <small>{pending === kind ? t("保存中…") : availability.ready ? availability.isRuntimeEnabled(kind) ? t("已启用") : t("已禁用") : t("加载中…")}</small>
       <input type="checkbox" id={`settings-runtime-${kind}`} aria-label={t("启用 {runtime}", { runtime: RUNTIME_LABELS[kind] })} checked={availability.ready && availability.isRuntimeEnabled(kind)} disabled={!availability.ready || pending !== null} onChange={(event) => void toggle(kind, event.target.checked)} />
     </label>
-    <select className="runtime-default-mode" aria-label={t("默认启动模式 · {runtime}", { runtime: RUNTIME_LABELS[kind] })} value={availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default"} disabled={!availability.ready || pending !== null} onChange={event => void saveMode(kind, event.target.value)}>
-      {!launchChoices(kind).some(choice => choice.id === (availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default")) && <option disabled value={availability.prefs.defaultLaunchModes?.[kind]}>{t("已保存模式不可用")}</option>}
+    <select className="runtime-default-mode" aria-label={t(kind === "mcode_cli" ? "默认权限 · {runtime}" : "默认启动模式 · {runtime}", { runtime: RUNTIME_LABELS[kind] })} value={mode} disabled={!availability.ready || pending !== null} onChange={event => void saveMode(kind, event.target.value)}>
+      {!launchChoices(kind).some(choice => choice.id === mode) && <option disabled value={mode}>{t("已保存模式不可用")}</option>}
       {launchChoices(kind).map(choice => <option key={choice.id} value={choice.id}>{t(choice.label)}</option>)}
     </select>
     <button type="button" className="btn secondary runtime-install-entry" onClick={() => setInstalling(kind)}>{t("安装与版本")}</button>
@@ -210,6 +212,7 @@ export function RuntimeManagementPanel({ order, onReorder, orderError }: Runtime
       <button type="button" aria-label={t("下移 {runtime}", { runtime: RUNTIME_LABELS[kind] })} title={t("下移")} disabled={index === managed.length - 1} onClick={() => onReorder(kind, managed[index + 1], "after")}><ArrowDown size={14} aria-hidden="true" /></button>
     </div>
   </div>;
+  };
   return <div className={`runtime-management-content${installing ? " runtime-installation-modal" : ""}`}>
     {installing ? <RuntimeInstallWizard key={installing} kind={installing} onBack={() => setInstalling(null)} /> : <>
     {(error || availability.error) && <p role="alert" className="runtime-settings-error"><LocalizedErrorText source={error || availability.error || ""} /></p>}
@@ -241,7 +244,8 @@ export function RuntimeManagementPanel({ order, onReorder, orderError }: Runtime
         {!collapsed && managed.map(renderItem)}
       </section>
     </div>
-    <p className="runtime-launch-footnote">{t("默认模式用于之后新建的 CLI 会话；已打开的会话保持原设置。")}</p>
+    <p className="runtime-launch-footnote">{t("默认模式用于之后新建的 CLI 会话。")}</p>
+    <p className="runtime-launch-footnote">{t("新建 MiniMax Code 会话时，所选权限也会写入 mcode 共用的本机配置。")}</p>
     </>}
   </div>;
 }

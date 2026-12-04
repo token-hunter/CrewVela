@@ -31,7 +31,10 @@ fn kind(s: &SessionRecord) -> Option<&'static str> {
     if s.kind == SessionKind::Claude {
         Some("claude_code")
     } else {
-        crate::standalone_runtime_kind(s).ok().map(|k| k.as_str())
+        crate::standalone_runtime_kind(s)
+            .ok()
+            .filter(|kind| *kind != crate::runtime::AgentRuntimeKind::MCodeCli)
+            .map(|kind| kind.as_str())
     }
 }
 pub(crate) fn is_agent(s: &SessionRecord) -> bool {

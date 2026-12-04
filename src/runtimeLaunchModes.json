@@ -40,5 +40,11 @@
   "pi": [
     {"id":"cli_default","label":"CLI 默认","description":"沿用原生工具、扩展及 MCP 配置。Pi 没有原生 YOLO 开关。"},
     {"id":"read_tools","label":"仅文件读取工具","description":"仅启用 read、grep、find、ls，关闭自动扩展和 MCP。这是工具限制，不是系统沙箱。"}
+  ],
+  "mcode_cli": [
+    {"id":"cli_default","label":"CLI 默认","description":"沿用本机 MiniMax Code 的账号、模型和权限。"},
+    {"id":"ask","label":"Ask","description":"由你确认需要审批的操作。启动后会更新本机 MiniMax Code 的原生权限设置。"},
+    {"id":"auto","label":"Auto","description":"由 MiniMax Code 自动审核操作，需要时仍会询问。启动后会更新本机 MiniMax Code 的原生权限设置。"},
+    {"id":"full","label":"Full access","description":"跳过常规工具审批，原生安全规则仍适用。启动后会更新本机 MiniMax Code 的原生权限设置。"}
   ]
 }

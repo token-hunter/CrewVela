@@ -13,6 +13,9 @@ test("范围依据工作区与项目身份筛选，不会把相同目录的其�
   assert.equal(scopeSessions(rows, "workspace", {}, "send").length, 0);
   assert.equal(scopeSessions(rows, "project", {}, "send").length, 0);
   assert.equal(scopeSessions(rows, "all", {}, "delete").length, 3);
+  const mcode = session("mcode", { agentRuntimeKind: "mcode_cli" });
+  assert.deepEqual(scopeSessions([mcode], "all", {}, "send"), []);
+  assert.deepEqual(scopeSessions([mcode], "all", {}, "stop"), [mcode]);
 });
 test("连接中的 CLI 可以投递；失败、停止和退役会话不能伪装为运行中", () => {
   assert.ok(isQuickSessionLive(session("native")));

@@ -10,6 +10,7 @@ const agents = new Map([
   ["opencode", "launch_runtime_session"],
   ["pi", "launch_runtime_session"],
   ["antigravity", "launch_runtime_session"],
+  ["mcode_cli", "launch_runtime_session"],
 ]);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 
@@ -173,7 +174,7 @@ try {
   assert.deepEqual(calls.filter(call => call.command === "worktree_lifecycle_prepare").map(call => call.args), [{ sessionId: "archived" }, { sessionId: "archived" }]);
   assert.deepEqual(calls.filter(call => call.command === "worktree_clean").map(call => call.args), [{ sessionId: "archived" }]);
   assert.deepEqual(errors, []);
-  console.log("PASS: all seven CLI launch requests, branch switching, root selection, preparation retry, protected cleanup and restoration");
+  console.log("PASS: all eight CLI launch requests, branch switching, root selection, preparation retry, protected cleanup and restoration");
 } finally {
   await browser.close();
 }

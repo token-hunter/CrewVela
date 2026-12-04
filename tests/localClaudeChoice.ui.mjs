@@ -34,7 +34,7 @@ try {
     await projectRow.hover();
     await page.getByTitle('在「Fixture project」下新建会话').click();
     dialog=page.getByRole('dialog',{name:'新建会话',exact:true}); await dialog.waitFor();
-    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),7);
+    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(),8);
     assert.equal(await dialog.getByRole('combobox',{name:'工作目录',exact:true}).inputValue(),'fixture-project');
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('codex');
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).inputValue(),'read_only');
@@ -84,5 +84,5 @@ try {
   await empty.keyboard.press('Escape'); await form.waitFor({state:'detached'});
   await empty.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: direct Claude/project entry, seven CLI terminals, project/temp mapping, cancel/error/pending retention, no repeated folder picker, dark/light/narrow UI');
+  console.log('PASS: direct Claude/project entry, eight CLI terminals, project/temp mapping, cancel/error/pending retention, no repeated folder picker, dark/light/narrow UI');
 } finally {await browser.close();}

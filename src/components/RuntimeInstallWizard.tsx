@@ -3,6 +3,7 @@ import { useTranslation } from "../useInterfaceLanguage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, CheckCircle, Circle, WarningCircle, CaretDown, ArrowClockwise } from "@phosphor-icons/react";
 import type { CliRuntime } from "../runtimeLaunch";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
@@ -35,7 +36,8 @@ export function RuntimeInstallWizard({ kind, onBack }: {
   const latestRequest = useRef<Promise<void> | null>(null);
   const lastPolledJob = useRef<RuntimeInstallJob | null>(null);
   const label = RUNTIME_LABELS[kind];
-  const isLocalCli = kind === "zcode_cli";
+  const isMCode = kind === "mcode_cli";
+  const isLocalCli = kind === "zcode_cli" || isMCode;
   const info = runtimeInstallationInfo(kind);
   const running = installationRunning(job);
   const busy = running || starting;
@@ -155,17 +157,19 @@ export function RuntimeInstallWizard({ kind, onBack }: {
     : latestVersion === environment?.version ? "修复安装" : "更新";
   if (isLocalCli) return <div className="runtime-installer" aria-busy={loading || selectingCli}>
     <button type="button" className="runtime-install-back" onClick={onBack}><ArrowLeft size={19} />{t("返回 Runtime 列表")}</button>
-    <div className="runtime-install-identity"><img src={RUNTIME_LOGOS[kind]} alt="" /><div><h2>{t("管理")} {label}</h2><p>{t("使用本机 ZCode CLI")}</p></div></div>
+    <div className="runtime-install-identity"><img src={RUNTIME_LOGOS[kind]} alt="" /><div><h2>{t("管理")} {label}</h2><p>{t(isMCode ? "使用本机 MiniMax Code" : "使用本机 ZCode CLI")}</p></div></div>
     <dl className="runtime-install-facts">
       <div><dt>{t("当前版本")}</dt><dd>{loading ? t("正在检查…") : environment?.version ?? t("尚未确认")}</dd></div>
       <div><dt>{t("当前来源")}</dt><dd>{environment?.source ?? t("尚未确认")}</dd></div>
       <div><dt>{t("启动路径")}</dt><dd>{environment?.executable ?? t("未检测到可用 CLI")}</dd></div>
-      <div><dt>{t("诊断结果")}</dt><dd>{loading ? t("正在检查…") : environment?.localCli?.diagnosis ?? environment?.error ?? t("尚未完成")}</dd></div>
+      <div><dt>{t("诊断结果")}</dt><dd>{loading ? t("正在检查…") : environment?.localCli?.diagnosis ?? environment?.error ?? t(isMCode && installed ? "已检测到可用 CLI" : "尚未完成")}</dd></div>
     </dl>
     {error && <p role="alert" className="runtime-install-error"><WarningCircle size={18} />{error}</p>}
+    {isMCode && <p className="runtime-install-note">{t("安装与升级请使用 MiniMax 官方渠道。首次使用可在 CLI 中输入")} <code>/login</code>。</p>}
     {environment?.localCli?.canSelect === false && <p className="runtime-install-note">{t("当前路径由 CREWVELA_ZCODE_CLI_EXECUTABLE 指定。")}</p>}
     <footer className="runtime-install-footer">
       <button type="button" className="btn secondary" disabled={loading || selectingCli} onClick={() => void refresh()}><ArrowClockwise size={16} />{t("重新检查")}</button>
+      {isMCode && <button type="button" className="btn secondary" onClick={() => void openUrl("https://github.com/MiniMax-AI/minimax-code#1-install-mcode").catch(reason => setError(String(reason)))}>{t("打开官方安装指南")}</button>}
       {environment?.localCli?.canSelect && environment.localCli.hasSelection && <button type="button" className="btn secondary" disabled={loading || selectingCli} onClick={() => void changeLocalCli(true)}>{t("恢复自动检测")}</button>}
       {environment?.localCli?.canSelect && <button type="button" className="btn runtime-install-primary" disabled={loading || selectingCli} onClick={() => void changeLocalCli()}>{t("选择已有 CLI")}</button>}
     </footer>

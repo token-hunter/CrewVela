@@ -46,7 +46,7 @@ try {
     const launchStep = page.getByRole("dialog", { name: "新建会话", exact: true });
     await pill.click();
     await launchStep.waitFor();
-    assert.equal(await launchStep.getByRole("combobox", { name: "启动 Agent" }).locator("option").count(), 7);
+    assert.equal(await launchStep.getByRole("combobox", { name: "启动 Agent" }).locator("option").count(), 8);
     assert.equal(await card.getByRole("button", { name: "前往 Runtime" }).count(), 0);
     assert.ok(inside(await launchStep.boundingBox(), { x: 0, y: 0, width, height }));
     await page.keyboard.press("Escape");

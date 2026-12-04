@@ -45,7 +45,7 @@ struct RuntimeDefinition {
     capabilities: &'static [&'static str],
 }
 
-const DEFINITIONS: [RuntimeDefinition; 7] = [
+const DEFINITIONS: [RuntimeDefinition; 8] = [
     RuntimeDefinition {
         kind: AgentRuntimeKind::Antigravity,
         command: "agy",
@@ -111,6 +111,12 @@ const DEFINITIONS: [RuntimeDefinition; 7] = [
             "mcp",
         ],
     },
+    RuntimeDefinition {
+        kind: AgentRuntimeKind::MCodeCli,
+        command: "mcode",
+        protocol: "pty",
+        capabilities: &["interrupt"],
+    },
 ];
 
 pub(crate) fn capabilities_for_runtime(kind: AgentRuntimeKind) -> Vec<String> {
@@ -136,6 +142,10 @@ pub(crate) fn capabilities_for_runtime(kind: AgentRuntimeKind) -> Vec<String> {
 
 pub fn probe_all_runtimes() -> Vec<RuntimeProbe> {
     DEFINITIONS.iter().map(probe_runtime).collect()
+}
+
+pub(crate) fn probe_runtime_kind(kind: AgentRuntimeKind) -> Option<RuntimeProbe> {
+    executable_definition(kind).map(probe_runtime)
 }
 
 pub fn check_runtime_updates() -> Vec<RuntimeProbe> {
@@ -304,6 +314,12 @@ fn update_spec(kind: AgentRuntimeKind) -> UpdateSpec {
             display: "opencode upgrade",
             automatic: true,
         },
+        AgentRuntimeKind::MCodeCli => UpdateSpec {
+            package: Some("@minimax-ai/code"),
+            args: &[],
+            display: "mcode update",
+            automatic: false,
+        },
         _ => unreachable!("已退役的运行环境不在可用清单中"),
     }
 }
@@ -422,6 +438,7 @@ mod update_tests {
                 AgentRuntimeKind::KimiCode,
                 AgentRuntimeKind::Pi,
                 AgentRuntimeKind::OpenCode,
+                AgentRuntimeKind::MCodeCli,
             ]
         );
         assert!(resolve_runtime_executable(AgentRuntimeKind::OhMyPi).is_none());
@@ -497,6 +514,9 @@ fn resolve_definition_executable(
     if definition.kind == AgentRuntimeKind::Codex {
         return resolve_codex_definition(definition).ok();
     }
+    if definition.kind == AgentRuntimeKind::MCodeCli {
+        return resolve_mcode_executable().map(|path| (path, None));
+    }
 
     if let Ok(path) = which::which(definition.command) {
         return Some((path, None));
@@ -507,6 +527,24 @@ fn resolve_definition_executable(
         return path.is_file().then_some((path, None));
     }
     None
+}
+
+fn resolve_mcode_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let from_path = which::which("mcode.cmd").or_else(|_| which::which("mcode.exe"));
+    #[cfg(not(windows))]
+    let from_path = which::which("mcode");
+
+    from_path.ok().or_else(|| {
+        let custom = std::env::var_os("MCODE_INSTALL_DIR").map(PathBuf::from);
+        let default = dirs::home_dir().map(|home| home.join(".minimax-code"));
+        [custom, default].into_iter().flatten()
+            .filter(|root| root.is_absolute())
+            .find_map(|root| {
+                let path = root.join(if cfg!(windows) { "mcode.cmd" } else { "bin/mcode" });
+                path.is_file().then_some(path)
+            })
+    })
 }
 
 fn resolve_codex_definition(definition: &RuntimeDefinition) -> Result<(PathBuf, Option<String>), String> {

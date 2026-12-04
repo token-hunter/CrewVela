@@ -34,7 +34,9 @@ try {
   await page.screenshot({ path: ".scratch/minimax-retirement/new-menu.png" });
   await menu.getByRole("menuitem", { name: "CLI", exact: true }).click();
   const launch = page.getByRole("dialog", { name: "新建会话", exact: true });
-  assert.equal(await launch.getByRole("option", { name: /MiniMax|MCode/ }).count(), 0);
+  const agents = launch.getByRole("combobox", { name: "启动 Agent" });
+  assert.equal(await agents.locator('option[value="minimax_code"]').count(), 0);
+  assert.equal(await agents.locator('option[value="mcode_cli"]').textContent(), "MiniMax Code");
   assert.deepEqual(errors, []);
-  console.log("PASS: stale runtime order is filtered in management and new-session menus");
+  console.log("PASS: legacy MiniMax stays retired and the new mcode is offered as a separate CLI");
 } finally { await browser.close(); }

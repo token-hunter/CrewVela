@@ -1,8 +1,99 @@
 use super::*;
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+#[test]
+#[ignore = "starts the locally installed MCode TUI with disposable configuration and no model prompts"]
+fn installed_mcode_applies_selected_permissions() -> Result<()> {
+    let executable = runtime::resolve_runtime_executable_checked(AgentRuntimeKind::MCodeCli)
+        .map_err(anyhow::Error::msg)?;
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().join("权限测试");
+    std::fs::create_dir(&workspace)?;
+    for (mode, previous, expected) in [
+        ("ask", "auto", "default"),
+        ("auto", "default", "auto"),
+        ("full", "default", "bypassPermissions"),
+    ] {
+        let profile = root.path().join(mode);
+        std::fs::create_dir(&profile)?;
+        let config = profile.join("config.yaml");
+        std::fs::write(&config, format!("permissionMode: {previous}\n"))?;
+        let mut command = runtime::command_for_path(&executable);
+        command.current_dir(&workspace).env("MINIMAX_DATA_DIR", &profile).env("TERM", "xterm-256color");
+        runtime_launch::configure(&mut command, "mcode_cli", mode)?;
+        let ptys = PtyManager::new();
+        let pty = ptys.open_agent_program(&command, mode, false)?;
+        let result = (|| -> Result<()> {
+            ptys.resize(pty, 45, 135)?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < deadline && ptys.is_running(pty) {
+                if std::fs::read_to_string(&config)?.lines().any(|line|
+                    line.split_once(':').is_some_and(|(key, value)| key == "permissionMode" && value.trim() == expected)) {
+                    println!("PASS mcode {mode}: native configuration changed from {previous} to {expected}");
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let transcript = ptys.transcript_tail(pty, 128 * 1024)?;
+            let mut parser = vt100::Parser::new(NonZeroU16::new(45).unwrap(), NonZeroU16::new(135).unwrap(), 0);
+            parser.process(&transcript);
+            bail!("mcode did not apply {mode} in the disposable profile:\n{}", parser.screen().contents())
+        })();
+        result.and(ptys.kill(pty))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "starts two locally installed MCode TUIs without model prompts"]
+fn installed_mcode_opens_two_independent_terminals_in_a_unicode_directory() -> Result<()> {
+    let kind = AgentRuntimeKind::MCodeCli;
+    let probe = runtime::probe_runtime_kind(kind).context("missing MiniMax Code Runtime")?;
+    ensure!(probe.installed && probe.error.is_none() && probe.version.is_some(),
+        "MiniMax Code probe did not confirm a working executable: {:?}", probe.error);
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().join("MiniMax 测试项目");
+    std::fs::create_dir(&workspace)?;
+    let sessions = SessionManager::open_at(root.path().join("sessions.json"), root.path().join("events"))?;
+    let ptys = PtyManager::new();
+    let mut opened = Vec::new();
+    let result = (|| -> Result<()> {
+        for _ in 0..2 {
+            let record = sessions.create_runtime_with_launch_mode(NewRuntimeSession {
+                runtime_kind: kind.as_str().into(), cwd: workspace.display().to_string(), project_id: None,
+            }, "cli_default")?;
+            let started = open_runtime_session_checked(&record, &ptys, &sessions, false, None)
+                .map_err(anyhow::Error::msg)?;
+            let pty = started.pty_id.context("missing MiniMax Code PTY")?;
+            opened.push(pty);
+            ensure!(started.id == record.id && started.cwd == workspace.display().to_string(), "incorrect session binding");
+        }
+        ensure!(opened[0] != opened[1], "the two MiniMax Code terminals used the same PTY");
+        for &pty in &opened {
+            ptys.resize(pty, 42, 115)?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                let raw = ptys.transcript_tail(pty, 128 * 1024)?;
+                let plain = runtime::strip_terminal_control_sequences(&String::from_utf8_lossy(&raw)).to_lowercase();
+                if ["minimax", "mcode", "select language", "trust this"].iter().any(|marker| plain.contains(marker)) {
+                    break;
+                }
+                ensure!(Instant::now() < deadline && ptys.is_running(pty), "MiniMax Code did not render a startup screen on PTY {pty} ({} bytes)", raw.len());
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
+        ptys.write(opened[0], b"\t")?;
+        ensure!(ptys.is_running(opened[1]), "input to the first terminal affected the second process");
+        println!("PASS mcode {}: two independent PTYs rendered in a Unicode path with spaces", probe.version.as_deref().unwrap());
+        Ok(())
+    })();
+    let cleanup = opened.into_iter().map(|pty| ptys.kill(pty)).collect::<Vec<_>>();
+    let cleanup = cleanup.into_iter().collect::<Result<Vec<_>>>().map(|_| ());
+    result.and(cleanup)
+}
 
 #[test]
 #[ignore = "opens installed CLI TUIs in temporary projects, without submitting prompts"]
@@ -54,7 +145,11 @@ fn installed_cli_terminal_launches_attach_and_draw_their_first_screen() -> Resul
 
     let mut failures = Vec::new();
     for (kind, markers) in installed {
-        if let Err(error) = check_terminal(&root, kind, markers) {
+        let mode = match kind {
+            AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex => "auto",
+            _ => "cli_default",
+        };
+        if let Err(error) = check_terminal(&root, kind, mode, markers) {
             println!("FAIL {}: {error}", kind.as_str());
             failures.push(kind.as_str());
         }
@@ -73,16 +168,12 @@ fn installed_cli_terminal_launches_attach_and_draw_their_first_screen() -> Resul
     Ok(())
 }
 
-fn check_terminal(root: &Path, kind: AgentRuntimeKind, markers: &[&str]) -> Result<()> {
+fn check_terminal(root: &Path, kind: AgentRuntimeKind, mode: &str, markers: &[&str]) -> Result<()> {
     let folder = root.join(kind.as_str());
     std::fs::create_dir_all(&folder)?;
     let sessions = SessionManager::open_at(folder.join("sessions.json"), folder.join("events"))?;
     let workspace = folder.join("project");
     std::fs::create_dir(&workspace)?;
-    let mode = match kind {
-        AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Codex => "auto",
-        _ => "cli_default",
-    };
     let record = sessions.create_runtime_with_launch_mode(
         NewRuntimeSession {
             runtime_kind: kind.as_str().into(),

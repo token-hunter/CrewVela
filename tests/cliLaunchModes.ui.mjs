@@ -15,7 +15,7 @@ async function choose(page, kind) {
   return dialog;
 }
 try {
-  for (const kind of ['claude_code', 'codex', 'antigravity']) {
+  for (const kind of ['claude_code', 'codex', 'antigravity', 'mcode_cli']) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.setDefaultTimeout(8000);
     await page.goto(`${base}/tests/fixtures/app-session-async-ui.html?cli-launch&cli-project-owner`);
@@ -26,17 +26,40 @@ try {
         host.invoke = (name, args) => name === 'cli_session_model_options' ? new Promise(() => {}) : invoke(name, args);
       });
     }
+    if (kind === 'mcode_cli') {
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: '设置', exact: true });
+      await settings.getByRole('button', { name: 'Runtime', exact: true }).click();
+      const defaultPermission = settings.getByRole('combobox', { name: '默认权限 · MiniMax Code', exact: true });
+      assert.deepEqual(await defaultPermission.locator('option').allTextContents(), ['CLI 默认', 'Ask', 'Auto', 'Full access']);
+      const codexModes = settings.getByRole('combobox', { name: '默认启动模式 · Codex', exact: true });
+      assert.ok((await codexModes.locator('option').allTextContents()).includes('Approve for me'));
+      await defaultPermission.selectOption('auto');
+      await page.waitForFunction(() => window.appSessionMock.cliLaunch.defaults.mcode_cli === 'auto');
+      await settings.getByText(/所选权限也会写入 mcode 共用的本机配置/).waitFor();
+      await settings.screenshot({ path: `${output}/mcode-runtime-permissions.png` });
+      await settings.getByRole('button', { name: '关闭设置', exact: true }).click();
+    }
     const dialog = await choose(page, kind);
     const directory = dialog.getByRole('combobox', { name: '工作目录' });
     await directory.selectOption('fixture-project');
     if (kind === 'claude_code') {
       await dialog.getByRole('status').filter({ hasText: '可直接使用 Agent 默认值启动' }).waitFor();
     }
+    if (kind === 'mcode_cli') {
+      assert.equal(await dialog.getByRole('combobox', { name: '模型', exact: true }).count(), 0);
+      const modes = dialog.getByRole('combobox', { name: '启动权限' });
+      assert.deepEqual(await modes.locator('option').allTextContents(), ['CLI 默认', 'Ask', 'Auto', 'Full access']);
+      assert.equal(await modes.inputValue(), 'auto');
+      await modes.selectOption('ask');
+      await dialog.getByText(/启动后会更新本机 MiniMax Code 的原生权限设置/).waitFor();
+    }
     await dialog.getByRole('button', { name: '启动', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     const launched = await page.evaluate(runtime => window.appSessionMock.bulkSessions()
       .find(session => session.agentRuntimeKind === runtime), kind);
     assert.ok(launched?.ptyId, `${kind} returned a terminal process`);
+    if (kind === 'mcode_cli') assert.equal(launched.cliLaunchMode, 'ask');
     assert.equal(launched.projectId, 'fixture-project');
     await page.locator('.main-terminal-host .pane:not(.pane-hidden) .xterm').waitFor();
     const tabs = await page.evaluate(currentWorkspace);
@@ -255,7 +278,7 @@ try {
     const settings=page.getByRole('dialog',{name:'设置',exact:true});
     await settings.getByRole('button',{name:'Runtime',exact:true}).click();
     const management=settings.locator('.runtime-management-content');
-    assert.equal(await management.locator('.runtime-default-mode').count(),7);
+    assert.equal(await management.locator('.runtime-default-mode').count(),8);
     await management.getByRole('combobox',{name:'默认启动模式 · Claude Code'}).selectOption('manual');
     await page.waitForFunction(()=>window.appSessionMock.cliLaunch.defaults.claude_code==='manual');
     await management.screenshot({path:`${output}/management-${theme}.png`});
@@ -272,7 +295,7 @@ try {
     await settings.getByRole('button',{name:'关闭设置',exact:true}).click();
     dialog=await choose(page,'claude_code');
     assert.equal(await dialog.getByRole('combobox',{name:'本次启动模式'}).inputValue(),'manual');
-    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(), 7);
+    assert.equal(await dialog.getByRole('combobox',{name:'启动 Agent'}).locator('option').count(), 8);
     await dialog.getByRole('combobox',{name:'启动 Agent'}).selectOption('pi');
     assert.equal(await dialog.getByRole('button',{name:'前往 Runtime'}).count(),0);
     assert.equal(await dialog.locator('option[value="yolo"]').count(),0);
@@ -334,5 +357,5 @@ try {
     await page.close();
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS: real App launch routes for seven CLI terminals, directory selection, mode controls, pending dedup/close guard, saved defaults, dark/light and narrow layouts');
+  console.log('PASS: real App CLI launch routes, including mcode modes, project selection, saved defaults and responsive layouts');
 } finally { await browser.close(); }

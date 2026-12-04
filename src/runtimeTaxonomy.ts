@@ -10,6 +10,7 @@ export const TERMINAL_RUNTIMES: readonly CliRuntime[] = [
   "opencode",
   "zcode_cli",
   "antigravity",
+  "mcode_cli",
 ];
 
 /** 已停用、仍可查看历史的原生聊天记录类型。 */

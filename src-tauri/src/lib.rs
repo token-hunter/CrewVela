@@ -1839,6 +1839,7 @@ fn standalone_runtime_kind(record: &SessionRecord) -> Result<AgentRuntimeKind, S
         Some("codex") => Ok(AgentRuntimeKind::Codex),
         Some("kimi_code") => Ok(AgentRuntimeKind::KimiCode),
         Some("minimax_code") => Err("MiniMax CLI 已移除，历史会话不能启动或恢复".into()),
+        Some("mcode_cli") => Ok(AgentRuntimeKind::MCodeCli),
         Some("pi") => Ok(AgentRuntimeKind::Pi),
         Some("oh_my_pi") => Err("该 CLI 已移除，历史会话不能启动或恢复".to_string()),
         Some("opencode") => Ok(AgentRuntimeKind::OpenCode),
@@ -2005,6 +2006,8 @@ fn open_runtime_session_with_resume_policy(
     }
     configure_runtime_hooks(kind, &mut command, record, session_state)?;
         if let Some(mode) = record.cli_launch_mode.as_deref() {
+            let new_session = record.status == sessions::SessionStatus::Pending && record.created_at == record.updated_at;
+            let mode = runtime_launch::session_mode(kind.as_str(), mode, new_session);
             runtime_launch::configure(&mut command, kind.as_str(), mode).map_err(to_err)?;
         }
         if let Some(models) = launch_models {
@@ -2555,6 +2558,9 @@ fn delete_all_sessions(
 fn ensure_session_message_target(target: &SessionRecord) -> Result<(), String> {
     if target.retired_agent_runtime { return Err("目标会话已因 Runtime 切换退役，请重新选择成员当前会话".into()); }
     if target.archived_at.is_some() { return Err("目标会话已归档，请恢复会话或选择当前会话".into()); }
+    if target.agent_runtime_kind.as_deref() == Some("mcode_cli") {
+        return Err("请在 MiniMax Code 的独立终端中输入消息".into());
+    }
     runtime_preferences::ensure_session_available(target).map_err(to_err)
 }
 
@@ -2664,6 +2670,9 @@ fn dispatch_session_event_automations(
                 transition.to,
                 SessionStatus::Completed | SessionStatus::Error
             )
+                && !session_state.get(&transition.session_id).is_some_and(|session| {
+                    session.agent_runtime_kind.as_deref() == Some("mcode_cli")
+                })
         })
         .collect();
     let now = automation::now_millis();
@@ -3057,7 +3066,7 @@ fn mark_interactive_runtime_prompts(
             // Lifecycle hooks/bridges own readiness for these runtimes; redraws must not revoke it.
             if matches!(
                 kind,
-                AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Pi
+                AgentRuntimeKind::ClaudeCode | AgentRuntimeKind::Pi | AgentRuntimeKind::MCodeCli
             ) {
                 continue;
             }

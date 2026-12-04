@@ -87,7 +87,8 @@ export function isQuickSessionLive(s: SessionRecord): boolean {
   return isQuickAgentSession(s) && isPtySession(s) && s.status !== "stopped" && s.status !== "error";
 }
 export function scopeSessions(sessions: readonly SessionRecord[], scope: QuickScope, context: QuickContext, action: QuickAction): SessionRecord[] {
-  const candidates = sessions.filter(action === "delete" ? isQuickAgentSession : isQuickSessionLive);
+  const candidates = sessions.filter(action === "delete" ? isQuickAgentSession : isQuickSessionLive)
+    .filter(session => action !== "send" || sessionRuntime(session) !== "mcode_cli");
   if (scope === "workspace") return context.workspaceSessionIds === undefined ? [] : candidates.filter(s => context.workspaceSessionIds!.includes(s.id));
   if (scope === "project") return context.projectId ? candidates.filter(s => s.projectId === context.projectId) : [];
   return candidates;
@@ -97,6 +98,7 @@ export function quickCommandCatalog(probes: RuntimeProbe[], providers: ProviderC
     { id: "builtin:send", title: t("向会话发送消息"), action: "send", body: t("检查当前项目并给出下一步建议"), scope: "workspace" },
   ];
   for (const kind of TERMINAL_RUNTIMES) {
+    if (kind === "mcode_cli") continue;
     if (!enabled(kind) || !probes.some(p => p.kind === kind && p.installed && !p.error)) continue;
     commands.push({ id: `runtime:${kind}`, title: t("启动 {agent}", { agent: RUNTIME_LABELS[kind] ?? kind }), action: "launch", runtimeKind: kind, scope: "workspace", body: "" });
     if (kind === "codex") commands.push({ id: "builtin:review", title: t("请 Codex 审查当前改动"), action: "send", runtimeKind: "codex", scope: "workspace", body: t("请审查当前工作目录的未提交改动，按严重程度列出有依据的问题、文件位置及验证建议。不要修改代码。") });

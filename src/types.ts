@@ -402,6 +402,7 @@ export type AgentRuntimeKind =
   | "codex"
   | "kimi_code"
   | "minimax_code" // Historical persistence sentinel; never offered as an active runtime.
+  | "mcode_cli"
   | "pi"
   | "oh_my_pi"
   | "unsupported"

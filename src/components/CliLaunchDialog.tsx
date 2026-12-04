@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { X } from "@phosphor-icons/react";
 import { IS_MAC } from "../platform";
 import { RUNTIME_LABELS, RUNTIME_LOGOS } from "../runtimeLogos";
-import { launchChoices, launchModeLabel, type RuntimeLaunchSelection } from "../runtimeLaunch";
+import { defaultLaunchMode, launchChoices, launchModeLabel, type RuntimeLaunchSelection } from "../runtimeLaunch";
 import { TERMINAL_AGENTS, type NewSessionAgent } from "../newSessionAgents";
 import { resolveSessionDirectory } from "../sessionDirectory";
 import type { Project, SessionDirectory } from "../types";
@@ -88,7 +88,7 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
     }).catch(() => { if (current) setModelStatus("error"); });
     return () => { current = false; };
   }, [canChooseModels, runtimeEnabled, kind, catalogModel, modelAttempt]);
-  const defaultMode = availability.prefs.defaultLaunchModes?.[kind] ?? "cli_default";
+  const defaultMode = defaultLaunchMode(kind, availability.prefs.defaultLaunchModes?.[kind]);
   const mode = override ?? defaultMode;
   const choice = launchChoices(kind).find(choice => choice.id === mode);
   const busy = pending || picking;
@@ -182,12 +182,12 @@ export function CliLaunchDialog({ initialRuntime, initialDirectory, projects, on
           {branches?.error && <div className="cli-launch-error" role="alert">{branches.error} <button type="button" className="btn secondary" onClick={() => setBranchAttempt(n => n + 1)}>重试</button></div>}
         </>}
       </section>
-      <label>启动模式<select aria-label="本次启动模式" value={mode} disabled={!availability.ready || busy} onChange={event => setOverride(event.target.value)}>
+      <label>{kind === "mcode_cli" ? t("权限") : "启动模式"}<select aria-label={kind === "mcode_cli" ? t("启动权限") : "本次启动模式"} value={mode} disabled={!availability.ready || busy} onChange={event => setOverride(event.target.value)}>
         {!choice && <option value={mode} disabled>不支持的已保存模式：{mode}</option>}
-        {launchChoices(kind).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+        {launchChoices(kind).map(choice => <option key={choice.id} value={choice.id}>{kind === "mcode_cli" ? t(choice.label) : choice.label}</option>)}
       </select></label>
       <p className="cli-launch-default">当前默认：{launchModeLabel(kind, defaultMode)}</p>
-      {choice && <p className="cli-launch-description">{choice.description}</p>}
+      {choice && <p className="cli-launch-description">{kind === "mcode_cli" ? t(choice.description) : choice.description}</p>}
       <label className="cli-launch-save"><input type="checkbox" checked={saveAsDefault} disabled={busy} onChange={event => setSaveAsDefault(event.target.checked)} />设为 {RUNTIME_LABELS[kind]} 的默认模式</label>
       {(error || availability.error) && <p className="cli-launch-error" role="alert">{error || availability.error}</p>}
       {!availability.ready && <button type="button" className="btn secondary" onClick={() => void availability.refresh()}>重新读取配置</button>}

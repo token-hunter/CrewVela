@@ -23,10 +23,24 @@ pub(crate) fn label(runtime: &str, mode: &str) -> Option<&'static str> {
     catalog().get(runtime)?.iter().find(|choice| choice.id == mode).map(|choice| choice.label.as_str())
 }
 
+fn retired_mcode_mode(runtime: &str, mode: &str) -> bool {
+    runtime == "mcode_cli" && matches!(mode, "plan" | "permission_picker" | "fullscreen" | "continue_latest" | "session_picker")
+}
+
 pub fn resolve(runtime: &str, requested: Option<&str>, defaults: &BTreeMap<String, String>) -> Result<String> {
-    let mode = requested.or_else(|| defaults.get(runtime).map(String::as_str)).unwrap_or("cli_default");
+    let mode = requested.or_else(|| defaults.get(runtime).map(String::as_str)
+        .filter(|mode| !retired_mcode_mode(runtime, mode))).unwrap_or("cli_default");
     validate(runtime, mode)?;
     Ok(mode.into())
+}
+
+pub(crate) fn session_mode<'a>(runtime: &str, saved: &'a str, new_session: bool) -> &'a str {
+    // MCode changes its native configuration. Reopening a saved session must not reapply it.
+    if retired_mcode_mode(runtime, saved) || (runtime == "mcode_cli" && !new_session) {
+        "cli_default"
+    } else {
+        saved
+    }
 }
 
 pub fn configure(command: &mut Command, runtime: &str, mode: &str) -> Result<()> {
@@ -49,6 +63,9 @@ pub fn configure(command: &mut Command, runtime: &str, mode: &str) -> Result<()>
         ("opencode", "build" | "plan") => vec!["--agent", mode],
         ("opencode", "auto") => vec!["--auto"],
         ("pi", "read_tools") => vec!["--no-extensions", "--no-mcp", "--tools", "read,grep,find,ls"],
+        ("mcode_cli", "ask") => vec!["/permission ask"],
+        ("mcode_cli", "auto") => vec!["/permission auto"],
+        ("mcode_cli", "full") => vec!["/permission full"],
         _ => bail!("CLI 启动模式尚未接通：{runtime} / {mode}"),
     };
     command.args(args);
@@ -100,6 +117,32 @@ pub(crate) fn configure_models(command: &mut Command, runtime: &str, selection: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcode_modes_use_interactive_cli_arguments() {
+        for (mode, expected) in [
+            ("cli_default", vec![]),
+            ("ask", vec!["/permission ask"]),
+            ("auto", vec!["/permission auto"]),
+            ("full", vec!["/permission full"]),
+        ] {
+            let mut command = Command::new("mcode");
+            configure(&mut command, "mcode_cli", mode).unwrap();
+            assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
+        }
+    }
+    #[test]
+    fn mcode_legacy_modes_fall_back_and_existing_sessions_do_not_reapply_permissions() {
+        for old in ["plan", "permission_picker", "fullscreen", "continue_latest", "session_picker"] {
+            let defaults = BTreeMap::from([("mcode_cli".into(), old.into())]);
+            assert_eq!(resolve("mcode_cli", None, &defaults).unwrap(), "cli_default");
+            assert!(resolve("mcode_cli", Some(old), &defaults).is_err());
+            assert_eq!(session_mode("mcode_cli", old, true), "cli_default");
+        }
+        assert_eq!(session_mode("mcode_cli", "full", true), "full");
+        assert_eq!(session_mode("mcode_cli", "full", false), "cli_default");
+        assert_eq!(session_mode("claude_code", "auto", false), "auto");
+    }
     #[test]
     fn explicit_model_settings_reach_the_selected_cli_without_changing_launch_mode() {
         let models = Selection { model: Some("provider/model-v2".into()), reasoning: Some("high".into()) };
@@ -125,6 +168,7 @@ mod tests {
         assert!(validate_models("kimi_code", &models).is_err());
         assert!(validate_models("opencode", &models).is_err());
         assert!(validate_models("zcode_cli", &model_only).is_err());
+        assert!(validate_models("mcode_cli", &model_only).is_err());
         assert!(validate_models("claude_code", &Selection { model: Some("--help".into()), reasoning: None }).is_err());
         assert!(validate_models("codex", &Selection { model: None, reasoning: Some("ultracode".into()) }).is_err());
         let mut codex = Command::new("fixture-cli");
@@ -144,7 +188,7 @@ mod tests {
     }
     #[test]
     fn every_advertised_choice_is_wired_and_defaults_preserve_native_configuration() {
-        assert_eq!(catalog().len(), 7);
+        assert_eq!(catalog().len(), 8);
         for (kind, choices) in catalog() {
             for choice in choices {
                 assert!(!choice.label.is_empty() && !choice.description.is_empty());

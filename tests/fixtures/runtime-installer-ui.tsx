@@ -60,6 +60,8 @@ Object.assign(window, { isTauri: true });
     if (params.get('slow-local') === '1') await new Promise(resolve => setTimeout(resolve, 1500));
     if (state.environmentError) { state.environmentError = false; throw new Error('fixture network offline'); }
     if (args.kind === 'zcode_cli') return zcodeEnvironment();
+    if (args.kind === 'mcode_cli') return { kind: 'mcode_cli', supported: false,
+      executable: 'C:/fixture/.minimax-code/mcode.cmd', version: '0.6.3', source: '本机 CLI 安装', auth: 'unverified', error: null };
     return { kind: args.kind, supported: params.get('scenario') !== 'dependency', executable: state.installed ? `C:/fixture/official/${args.kind}.exe` : null, version: state.installed ? args.kind === 'antigravity' && params.has('old-agy') && !state.agyUpdated ? '1.5.14' : versions[args.kind] : null,
       latestVersion: versions[args.kind], source: state.installed ? 'CrewVela 用户级安装' : '未安装或安装异常', installDirectory: `C:/fixture/runtime-installations/${args.kind}`,
       dependencyMessage: params.get('scenario') === 'dependency' ? 'Kimi Code 需要 Git for Windows / Git Bash；安装后重新检查' : args.kind === 'kimi_code' ? '已检测到 Git Bash，不需要 Node/npm' : '当前平台支持，不需要 Node/npm',
@@ -90,6 +92,7 @@ Object.assign(window, { isTauri: true });
   if (command === 'runtime_open_login') { if (state.loginError) throw Error('fixture login window failed'); state.auth = 'authenticated'; return; }
   if (command === 'plugin:event|listen') return 1;
   if (command === 'plugin:event|unlisten') return;
+  if (command === 'plugin:opener|open_url') return;
   throw Error(`unsupported fixture IPC: ${command}`);
 } };
 function Fixture() {

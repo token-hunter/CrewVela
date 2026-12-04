@@ -10,7 +10,7 @@ const labels = { claude_code: 'Claude Code', codex: 'Codex', opencode: 'OpenCode
 async function open(page, kind, query = '') {
   await page.goto(`${base}/tests/fixtures/runtime-installer-ui.html?${query}`);
   const dialog = page.getByRole('dialog', { name: '管理 Runtime', exact: true });
-  assert.equal(await dialog.getByRole('button', { name: '安装与版本', exact: true }).count(), 7);
+  assert.equal(await dialog.getByRole('button', { name: '安装与版本', exact: true }).count(), 8);
   const row = dialog.locator('[data-runtime-order]').filter({ has: page.getByRole('checkbox', { name: `启用 ${labels[kind]}`, exact: true }) });
   await row.getByRole('button', { name: '安装与版本' }).click();
   await dialog.getByRole('button', { name: '开始安装', exact: true }).waitFor();
@@ -95,6 +95,16 @@ try {
   assert.equal(zcodeCalls.filter(call => ['runtime_install_start','runtime_install_latest_version'].includes(call.command)).length, 0);
   assert.equal(zcodeCalls.filter(call => call.command === 'runtime_set_zcode_cli_path').length, 3);
   await zcodePage.close();
+  const mcodePage = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+  await mcodePage.goto(`${base}/tests/fixtures/runtime-installer-ui.html`);
+  await mcodePage.locator('[data-runtime-order="mcode_cli"]').getByRole('button', { name: '安装与版本' }).click();
+  await mcodePage.getByText('C:/fixture/.minimax-code/mcode.cmd', { exact: true }).waitFor();
+  await mcodePage.getByText('0.6.3', { exact: true }).waitFor();
+  await mcodePage.getByText('已检测到可用 CLI', { exact: true }).waitFor();
+  await mcodePage.getByRole('button', { name: '打开官方安装指南' }).click();
+  await mcodePage.waitForFunction(() => window.runtimeInstallerFixture.calls.some(call => call.command === 'plugin:opener|open_url' && call.args.url.includes('MiniMax-AI/minimax-code')));
+  assert.equal(await mcodePage.evaluate(() => window.runtimeInstallerFixture.calls.some(call => call.command === 'runtime_install_start')), false);
+  await mcodePage.close();
   const page = await browser.newPage({ viewport: { width: 760, height: 650 } });
   const dialog = await open(page, 'kimi_code', 'scenario=dependency');
   await dialog.getByText(/Kimi Code 需要 Git for Windows/).waitFor();
@@ -105,10 +115,10 @@ try {
   manage.on('pageerror', error => errors.push(error.message));
   await manage.goto(`${base}/tests/fixtures/runtime-installer-ui.html?all-disabled`);
   const registry = manage.getByRole('dialog', { name: '管理 Runtime', exact: true });
-  assert.equal(await registry.getByRole('button', { name: '安装与版本', exact: true }).count(), 7);
+  assert.equal(await registry.getByRole('button', { name: '安装与版本', exact: true }).count(), 8);
   assert.equal(await registry.getByRole('checkbox', { checked: true }).count(), 0);
   assert.equal(await registry.getByText(/原生聊天|Claude Code Chat|Codex Chat|ZCode Desktop|DeepSeek Harness/).count(), 0);
-  const cliToggle = registry.getByRole('button', { name: 'CLI 终端 Agent（7）', exact: true });
+  const cliToggle = registry.getByRole('button', { name: 'CLI 终端 Agent（8）', exact: true });
   await cliToggle.press('Space');
   assert.equal(await cliToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await registry.getByRole('checkbox').count(), 0);

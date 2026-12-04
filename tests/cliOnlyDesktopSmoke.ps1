@@ -49,7 +49,7 @@ try {
     Press '选择 Agent'
     $null = Wait-Button '管理 Agent'
     $names = @(Read-Controls | ForEach-Object { $_.Current.Name })
-    foreach ($cli in 'Claude Code','Codex','Kimi Code','OpenCode','Pi','ZCode CLI','Antigravity CLI') {
+    foreach ($cli in 'Claude Code','Codex','Kimi Code','OpenCode','Pi','ZCode CLI','Antigravity CLI','MiniMax Code') {
         if ($names -notcontains $cli) { throw "Missing CLI: $cli" }
     }
     $retired = '原生聊天','Claude Code Chat','Codex Chat','Kimi Code Chat','OpenCode Chat','Pi Chat','DeepSeek Harness','ZCode Desktop'
@@ -57,9 +57,9 @@ try {
     Press '管理 Agent'
     $null = Wait-Button '检查更新'
     $names = @(Read-Controls | ForEach-Object { $_.Current.Name })
-    if (($names | Where-Object { $_ -eq '安装与版本' }).Count -ne 7) { throw 'Expected seven CLI installer entries' }
+    if (($names | Where-Object { $_ -eq '安装与版本' }).Count -ne 8) { throw 'Expected eight CLI installer entries' }
     if ($names | Where-Object { $_ -in $retired -or $_ -like '原生聊天 Agent*' }) { throw 'Retired chat in management' }
-    Write-Output 'PASS: packaged launcher and management list seven CLIs, and Settings has no runtime page.'
+    Write-Output 'PASS: packaged launcher and management list eight CLIs, and Settings has no runtime page.'
 } finally {
     $process.Refresh()
     if (!$process.HasExited) { $process.Kill(); $process.WaitForExit(5000) | Out-Null }

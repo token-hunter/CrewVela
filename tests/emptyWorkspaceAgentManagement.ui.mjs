@@ -34,7 +34,7 @@ try {
  const cliLaunch=page.getByRole('dialog',{name:'新建会话',exact:true});
  const agent=cliLaunch.getByRole('combobox',{name:'启动 Agent',exact:true});
  await openManagement();
- assert.equal(await management.getByRole('button',{name:'安装与版本',exact:true}).count(),7);
+ assert.equal(await management.getByRole('button',{name:'安装与版本',exact:true}).count(),8);
  assert.equal(await management.getByText(/原生聊天 Agent/).count(),0);
  assert.equal(await page.getByRole('heading',{name:'模型设置',exact:true}).count(),0);
  const codex=management.getByRole('checkbox',{name:'启用 Codex',exact:true});

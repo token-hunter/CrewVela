@@ -861,6 +861,7 @@ impl SessionManager {
             "codex" => ("codex", "Codex CLI"),
             "kimi_code" => ("kimi_code", "Kimi Code"),
             "minimax_code" => return Err(anyhow!("MiniMax CLI 已移除，不能新建会话")),
+            "mcode_cli" => ("mcode_cli", "MiniMax Code"),
             "pi" => ("pi", "Pi Agent"),
             "oh_my_pi" => return Err(anyhow!("Oh My Pi 已移除，不能新建会话")),
             "opencode" => ("opencode", "OpenCode"),

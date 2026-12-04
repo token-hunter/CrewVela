@@ -6,7 +6,7 @@ import ts from "typescript";
 import * as launch from "../src/runtimeLaunch.ts";
 import { reorderRuntimeOrder, persistRuntimeOrder, loadRuntimeOrder } from "../src/runtimePreferences.ts";
 
-const labels = { claude_code: "Claude Code", codex: "Codex", kimi_code: "Kimi Code", pi: "Pi", opencode: "OpenCode", zcode_cli: "ZCode CLI", antigravity: "Antigravity CLI", zcode: "ZCode Desktop", codex_chat: "Codex Chat" };
+const labels = { claude_code: "Claude Code", codex: "Codex", kimi_code: "Kimi Code", pi: "Pi", opencode: "OpenCode", zcode_cli: "ZCode CLI", antigravity: "Antigravity CLI", mcode_cli: "MiniMax Code", zcode: "ZCode Desktop", codex_chat: "Codex Chat" };
 function harness() {
   const disabled = new Set(["kimi_code"]);
   const toggles = [];
@@ -94,13 +94,13 @@ test("排序保存错误在 Runtime页内展示，按钮不嵌套在开关标签
   }
 });
 
-test("七种 CLI 管理入口进入和返回不改变开关或排序", () => {
+test("八种 CLI 管理入口进入和返回不改变开关或排序", () => {
   const h = harness();
-  const order = Object.freeze(["claude_code", "codex", "kimi_code", "pi", "opencode", "zcode_cli", "antigravity"]);
+  const order = Object.freeze(["claude_code", "codex", "kimi_code", "pi", "opencode", "zcode_cli", "antigravity", "mcode_cli"]);
   const props = { order, onReorder() { assert.fail("opening installation must not reorder runtimes"); } };
   let tree = h.render(props);
   const entries = nodes(tree).filter(node => node.type === "button" && node.props.className?.includes("runtime-install-entry"));
-  assert.equal(entries.length, 7);
+  assert.equal(entries.length, 8);
   for (const kind of order) {
     nodes(row(tree, kind)).find(node => node.type === "button" && node.props.className?.includes("runtime-install-entry")).props.onClick();
     tree = h.render(props);

@@ -183,6 +183,15 @@ pub(crate) async fn environment(kind: AgentRuntimeKind) -> Result<Environment, S
 
 fn inspect_environment(kind: AgentRuntimeKind) -> Result<Environment, String> {
     if kind == AgentRuntimeKind::ZCodeCli { return zcode_cli::inspect().map_err(|error| error.to_string()); }
+    if kind == AgentRuntimeKind::MCodeCli {
+        let probe = crate::runtime::probe_runtime_kind(kind).ok_or("MiniMax Code Runtime 不可用")?;
+        return Ok(Environment {
+            kind, supported: false, version: probe.version, executable: probe.executable,
+            source: if probe.installed { "本机 CLI 安装" } else { "未检测到 mcode" }.into(),
+            auth: "unverified".into(), error: probe.error, dependency_message: String::new(),
+            install_directory: String::new(), latest_version: None, update_error: None, local_cli: None,
+        });
+    }
     if !supported_kind(kind) { return Err("此 Runtime 保留现有官方安装方式".into()); }
     let dependency = additional::dependencies(kind);
     let supported = platform().is_ok() && dependency.is_ok();

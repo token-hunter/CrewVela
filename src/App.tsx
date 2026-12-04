@@ -55,7 +55,6 @@ import type {
   SessionTypeFilter,
   SessionUsage,
   TerminalShell,
-  AgentRuntimeKind,
 } from "./types";
 import {
   applyAppearanceToRoot,
@@ -1401,16 +1400,7 @@ export default function App() {
   }, [activeProjects, refreshSessions, selectedSessionId, sessions, showError, showLaunchedTerminal, workspaceProject]);
 
   const launchRuntimeSession = useCallback(async (
-    runtimeKind: Extract<
-      AgentRuntimeKind,
-      | "claude_code"
-      | "codex"
-      | "kimi_code"
-      | "pi"
-      | "opencode"
-      | "zcode_cli"
-      | "antigravity"
-    >,
+    runtimeKind: NewSessionAgent,
     project?: SessionDirectory,
     selection?: RuntimeLaunchSelection,
   ) => {
@@ -1428,6 +1418,7 @@ export default function App() {
       zcode_cli: "ZCode CLI",
       antigravity: "Antigravity CLI",
     }[runtimeKind];
+      mcode_cli: "MiniMax Code",
     if (UI_PREVIEW) {
       if (selection?.saveAsDefault) await setRuntimeLaunchDefault(runtimeKind, selection.mode);
       const launched: SessionRecord = { ...PREVIEW_SESSIONS[0], id: `preview-${runtimeKind}-${Date.now()}`, kind: "terminal", shell: null, agentRuntimeKind: runtimeKind, claudeSessionId: "", providerId: `local-runtime-${runtimeKind}`, providerName: runtimeLabel, title: `${runtimeLabel}${project ? ` · ${project.name}` : ""}`, cwd: project?.path ?? current?.cwd ?? PREVIEW_SESSIONS[0].cwd, projectId: project?.id ?? null, ptyId: 999, status: "running", yolo: false, autoMode: false, worktree: null, cliLaunchMode: selection?.mode ?? "cli_default" };
