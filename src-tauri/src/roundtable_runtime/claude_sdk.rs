@@ -153,7 +153,7 @@ fn run_with_module(
     })())?;
     let bridge = before_native_turn(ApprovalBridge::start_sdk(live.approvals.clone()))?;
     let agent = crate::roundtable_mcp::Agent::ClaudeCode;
-    let mcp = if mode == TurnMode::Development { crate::roundtable_mcp::Snapshot::scoped(agent, live.bot_mcp.as_deref()).with_bot_memory(&live) }
+    let mcp = if mode == TurnMode::Development { crate::roundtable_mcp::Snapshot::for_turn(agent, &live) }
         else { crate::roundtable_mcp::Snapshot::default() };
     let input = before_native_turn(serde_json::to_vec(&json!({
         "modulePath": runtime::external_command_path(module),
@@ -164,7 +164,6 @@ fn run_with_module(
             .unwrap_or(if matches!(mode, TurnMode::Review | TurnMode::Test(Some(_))) { "plan" } else { "acceptEdits" }),
         "explicitPermission": live.permission.is_some() || live.parallel_read_only,
         "readOnly": live.parallel_read_only,
-        "isolatedMcp": live.bot_mcp.is_some(),
         "model": selection.model,
         "effort": selection.reasoning,
         "approval": bridge.sdk_connection(),

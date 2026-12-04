@@ -376,6 +376,11 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       return memory;
     }
     case "list_bot_routines": return botRoutines.get((payload.scope as { id: string }).id) ?? [];
+    case "roundtable_mcp_list": return params.has("bot-tools-fixture") ? [
+      { id: "fixture-inherited", config: { key: "inherited", name: "原生文档服务", agents: ["codex"], enabled: true } },
+      { id: "fixture-extra", config: { key: "extra", name: "附加资料服务", agents: ["claude_code"], enabled: true } },
+      { id: "fixture-disabled", config: { key: "disabled", name: "已停用的服务", agents: ["codex"], enabled: false } },
+    ] : [];
     case "list_bot_cli_installations": return [...botCliInstallations.values()];
     case "start_bot_cli_installation": {
       const kind = String(payload.kind);

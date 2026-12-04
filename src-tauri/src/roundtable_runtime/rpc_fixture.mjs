@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
+import { createConnection } from "node:net";
+import { execFileSync } from "node:child_process";
 
 const [scenario, protocol] = process.argv.slice(2);
 const deepseek = protocol === "deepseek";
 const acp = protocol === "acp" || deepseek;
 const explicitCodex = scenario === "codex-explicit-permission";
+const nativeInstall = scenario === "codex-native-install" || scenario === "codex-bot-native-install";
+const botInstall = scenario === "codex-bot-native-install";
 const explicitAgy = scenario === "antigravity-explicit-permission";
 const agyModes = [
   { id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "auto", name: "Auto" },
@@ -27,6 +31,22 @@ const send = frame => console.log(JSON.stringify(acp ? { jsonrpc: "2.0", ...fram
 const update = update => send({ method: "session/update", params: { sessionId: id, update } });
 const notify = (method, params) => send({ method, params: { ...scoped, ...params } });
 const reply = (id, result) => send({ id, result });
+
+async function listBotConnectors(env) {
+  const [host, port] = env.CREWVELA_BOT_MEMORY_ADDRESS.split(":");
+  assert.equal(host, "127.0.0.1");
+  const socket = createConnection({ host, port: Number(port) });
+  socket.setTimeout(4000, () => socket.destroy(new Error("Bot bridge timeout")));
+  socket.once("connect", () => socket.write(JSON.stringify({
+    token: env.CREWVELA_BOT_MEMORY_TOKEN, name: "list_connectors", arguments: {},
+  }) + "\n"));
+  try {
+    for await (const line of createInterface({ input: socket })) return JSON.parse(line);
+    throw new Error("Bot bridge closed without a result");
+  } finally {
+    socket.destroy();
+  }
+}
 
 function done(cancelled = false) {
   if (acp) {
@@ -55,6 +75,31 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       break;
     case "initialized":
+      break;
+    case "config/read":
+      assert.equal(botInstall, true);
+      reply(m.id, { config: { mcp_servers: { native_docs: { enabled: true } } } });
+      break;
+    case "mcpServerStatus/list":
+      assert.equal(botInstall, true);
+      reply(m.id, { data: [{ name: "crewvela_bot_memory", tools: { list_connectors: {} } }] });
+      break;
+    case "thread/start":
+      assert.equal(nativeInstall, true);
+      assert.deepEqual(process.argv.slice(3), ["app-server"]);
+      assert.equal(p.sandbox, "workspace-write");
+      assert.equal(p.approvalPolicy, "on-request");
+      assert.equal(p.approvalsReviewer, "user");
+      assert.equal(p.config?.mcp_servers, undefined);
+      assert.equal(p.config?.["mcp_servers.native_docs"], undefined);
+      if (botInstall) {
+        const bridge = p.config["mcp_servers.crewvela_bot_memory"];
+        assert.deepEqual(bridge.args, ["--bot-memory-mcp"]);
+        assert.deepEqual(await listBotConnectors(bridge.env), { value: [] });
+      } else {
+        assert.equal(p.config?.["mcp_servers.crewvela_bot_memory"], undefined);
+      }
+      reply(m.id, { thread: { id }, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "workspaceWrite" } });
       break;
     case "thread/resume":
       assert.equal(p.threadId, id);
@@ -120,6 +165,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     case "turn/start":
     case "session/prompt":
       requestId = m.id;
+      if (nativeInstall) {
+        assert.equal(p.approvalPolicy, "on-request");
+        assert.equal(p.approvalsReviewer, "user");
+        assert.equal(p.sandboxPolicy.type, "workspaceWrite");
+        assert.match(p.input[0].text, /安装本机测试 CLI/);
+        reply(m.id, { turn: { id: "turn-1", status: "inProgress" } });
+        send({ id: 74, method: "item/commandExecution/requestApproval", params: {
+          ...scoped, itemId: "install-fixture", command: "fixture-cli install",
+          availableDecisions: ["accept", "decline"],
+        } });
+        break;
+      }
       assert.equal(p.input?.[0]?.text ?? p.prompt?.[0]?.text, "保持中文\n& literal");
       if (scenario === "failed-after-dispatch") {
         send({ id: m.id, error: { code: -32000, message: "failed after dispatch" } });
@@ -183,6 +240,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       done(true);
       break;
     case undefined:
+      if (nativeInstall && m.id === 74) {
+        assert.deepEqual(m.result, { decision: "accept" });
+        execFileSync(process.execPath, ["-e", "require('node:fs').writeFileSync('installed-fixture.txt', 'ok')"]);
+        done();
+        break;
+      }
       if (explicitCodex && m.id === 72) {
         assert.deepEqual(m.result, { scope: "turn", permissions: { network: { enabled: true } } });
         send({ id: 73, method: "item/commandExecution/requestApproval", params: {

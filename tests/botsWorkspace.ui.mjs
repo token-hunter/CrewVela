@@ -6,7 +6,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
+  await page.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark&bot-tools-fixture", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
   await page.getByRole("button", { name: "新建", exact: true }).click();
   const menu = page.locator("#sidebar-new-session-menu");
   const options = await menu.getByRole("menuitem").allTextContents();
@@ -61,6 +61,22 @@ try {
       await editor.getByText("未找到匹配「不存在的技能」的 Skill。", { exact: true }).waitFor();
       await editor.getByRole("button", { name: "清空 Skills 搜索", exact: true }).click();
       await editor.getByRole("checkbox", { name: "代码审查", exact: true }).waitFor();
+      const mcp = editor.getByRole("region", { name: "可调用的 MCP" });
+      const inherited = mcp.getByRole("checkbox", { name: /原生文档服务/ });
+      await inherited.waitFor();
+      assert.equal(await inherited.isChecked(), true);
+      assert.equal(await inherited.isDisabled(), true);
+      assert.equal(await mcp.getByRole("checkbox", { name: /已停用的服务/ }).count(), 0);
+      const extraMcp = mcp.getByRole("checkbox", { name: /附加资料服务/ });
+      await extraMcp.check();
+      await mcp.getByText("继承 1 · 附加 1").waitFor();
+      await editor.getByRole("button", { name: "保存 Bot", exact: true }).click();
+      await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "save_bot_profile"
+        && call.payload.profile?.mcpServers?.join(",") === "fixture-extra"));
+      if (process.env.CREWVELA_BOT_TOOLS_SCREENSHOT) {
+        await mcp.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.CREWVELA_BOT_TOOLS_SCREENSHOT });
+      }
       await editor.getByRole("button", { name: "复制", exact: true }).click();
       assert.equal(await editor.getByLabel("名称", { exact: true }).inputValue(), "发布检查 副本");
       await editor.getByRole("button", { name: "返回详情", exact: true }).click();

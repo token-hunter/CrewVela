@@ -166,7 +166,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   const [skillQuery, setSkillQuery] = useState("");
   const [options, setOptions] = useState<RoundtableModelOptions>();
   const [skills, setSkills] = useState<RoundtableSkill[]>([]);
-  const [services, setServices] = useState<{ id: string; config: { name: string; agents: string[]; enabled: boolean } }[]>([]);
+  const [services, setServices] = useState<{ id: string; config: { name: string; key: string; agents: string[]; enabled: boolean } }[]>([]);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -206,13 +206,15 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
 
   const currentAvatar = resolveAvatarKey(form.avatar);
   const currentAvatarLabel = BOT_AVATAR_OPTIONS.find(item => item.value === currentAvatar)?.label ?? "默认";
-  const enabledServices = services.filter(service => service.config.enabled && service.config.agents.includes(agent));
+  const enabledServices = services.filter(service =>
+    service.config.enabled && (agent !== "deepseek_harness" || service.config.key.length <= 32));
   const parsedKeywords = form.routingKeywords ?? [];
   const currentPermLabel = form.permission ? permissionLabel(t, form.permission) : "跟随 Agent";
   const permTone = !form.permission ? "neutral" : expandsChatPermission(form.permission) ? "warn" : "accent";
   const showSkills = builtInSkills.length > 0 || supportsRoundtableSkills(agent);
   const selectedSkillCount = form.skills.length;
-  const selectedMcpCount = form.mcpServers.filter(id => enabledServices.some(service => service.id === id)).length;
+  const inheritedMcpCount = enabledServices.filter(service => service.config.agents.includes(agent)).length;
+  const selectedMcpCount = enabledServices.filter(service => !service.config.agents.includes(agent) && form.mcpServers.includes(service.id)).length;
   const trimmedSkillQuery = skillQuery.trim().toLowerCase();
   const totalSkillsCount = builtInSkills.length + skills.length;
   const filteredBuiltInSkills = trimmedSkillQuery
@@ -382,11 +384,12 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
       {/* 4. 能力挂载：宽屏双栏并排（窄屏/抽屉自动折单列） */}
       <div className={showSkills ? "bot-studio-cap-grid" : "bot-studio-cap-single"}>
         {showSkills && (
-          <section className="bot-studio-card" aria-label="可调用的 Skills">
+          <section className="bot-studio-card" aria-label="Bot 快捷 Skills">
             <div className="bot-studio-card-head">
-              <h4 className="bot-studio-card-title">可调用的 Skills</h4>
+              <h4 className="bot-studio-card-title">Bot 快捷 Skills</h4>
               <span className="bot-settings-count">{selectedSkillCount} 已选</span>
             </div>
+            <p className="bot-muted">Agent 原生 Skills 可直接使用。勾选后会添加到此 Bot 的技能快捷入口。</p>
             {totalSkillsCount > 0 ? (
               <>
                 <div className="bot-skill-search">
@@ -470,17 +473,20 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <section className="bot-studio-card" aria-label="可调用的 MCP">
           <div className="bot-studio-card-head">
             <h4 className="bot-studio-card-title">可调用的 MCP</h4>
-            <span className="bot-settings-count">{selectedMcpCount} 已选</span>
+            <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>
           </div>
+          <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
           {enabledServices.length > 0 ? (
             <div className="bot-chip-grid bot-chip-scroll">
               {enabledServices.map(service => {
-                const checked = form.mcpServers.includes(service.id);
+                const inherited = service.config.agents.includes(agent);
+                const checked = inherited || form.mcpServers.includes(service.id);
                 return (
                   <label className="bot-toggle-chip" key={service.id}>
                     <input
                       type="checkbox"
                       checked={checked}
+                      disabled={inherited}
                       onChange={event => update({
                         mcpServers: event.target.checked ? [...form.mcpServers, service.id] : form.mcpServers.filter(id => id !== service.id),
                       })}
@@ -489,6 +495,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
                       {checked ? <Check size={11} weight="bold" /> : <Plus size={11} />}
                     </span>
                     <span>{service.config.name}</span>
+                    {inherited && <span className="bot-skill-builtin">继承</span>}
                   </label>
                 );
               })}

@@ -28,7 +28,7 @@ pub(super) fn run(
     command.arg("acp");
     if sandbox { command.arg("--sandbox"); }
     else { command.arg("--dangerously-skip-permissions"); }
-    let mcp = if mode == TurnMode::Development { McpSnapshot::scoped(McpAgent::Antigravity, live.bot_mcp.as_deref()).with_bot_memory(live) } else { McpSnapshot::default() };
+    let mcp = if mode == TurnMode::Development { McpSnapshot::for_turn(McpAgent::Antigravity, live) } else { McpSnapshot::default() };
     let Some(mut client) = rpc::begin(command, cwd, true, cancelled)? else {
         mcp.unavailable(McpAgent::Antigravity);
         return Ok(None);

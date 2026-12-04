@@ -35,7 +35,7 @@ fn run_command(
     check_before_native_turn(cancelled)?;
     let mut client = before_native_turn(Rpc::spawn(command, cwd, true))?;
     let result = (|| {
-        let mcp = McpSnapshot::scoped(agent, live.bot_mcp.as_deref()).with_bot_memory(live);
+        let mcp = McpSnapshot::for_turn(agent, live);
         let (id, session, can_close) = open(&mut client, cwd, prior, cancelled, agent, &mcp)?;
         let config = configure(&mut client, &id, &session, selection, cancelled)?;
         let model = models::option(&config, true).and_then(|item| item["currentValue"].as_str()).map(str::to_owned);

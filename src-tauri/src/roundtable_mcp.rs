@@ -224,23 +224,35 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn load(agent: Agent) -> Self {
+        Self::load_with_extras(agent, &[])
+    }
+
+    fn load_with_extras(agent: Agent, extra_ids: &[Uuid]) -> Self {
         if cfg!(test) || crate::test_profile::active() { return Self::default(); }
-        let mut entries = registry_path().and_then(|path| read(&path)).unwrap_or_default();
-        entries.retain_mut(|entry| entry.config.enabled && entry.config.agents.contains(&agent) && entry.config.validate().is_ok());
+        let entries = registry_path().and_then(|path| read(&path)).unwrap_or_default();
+        Self::from_entries(agent, extra_ids, entries)
+    }
+
+    fn from_entries(agent: Agent, extra_ids: &[Uuid], mut entries: Vec<Entry>) -> Self {
+        entries.retain_mut(|entry| {
+            if !entry.config.enabled { return false; }
+            if !entry.config.agents.contains(&agent) {
+                if !extra_ids.contains(&entry.id) { return false; }
+                // Validate the effective assignment, including agent-specific limits.
+                entry.config.agents.push(agent);
+            }
+            entry.config.validate().is_ok()
+        });
         Self { entries, bot_memory: None }
     }
 
-    pub(crate) fn scoped(agent: Agent, allowed: Option<&[Uuid]>) -> Self {
-        let mut snapshot = Self::load(agent);
-        if let Some(allowed) = allowed {
-            snapshot.entries.retain(|entry| allowed.contains(&entry.id));
+    pub(crate) fn for_turn(agent: Agent, live: &crate::roundtable_runtime::LiveTurn) -> Self {
+        if live.parallel_read_only {
+            return Self::default();
         }
+        let mut snapshot = Self::load_with_extras(agent, live.bot_mcp.as_deref().unwrap_or_default());
+        snapshot.bot_memory = live.bot_memory.as_ref().map(|bridge| bridge.config());
         snapshot
-    }
-
-    pub(crate) fn with_bot_memory(mut self, live: &crate::roundtable_runtime::LiveTurn) -> Self {
-        self.bot_memory = live.bot_memory.as_ref().map(|bridge| bridge.config());
-        self
     }
 
     pub(crate) fn active(&self) -> bool { !self.entries.is_empty() || self.bot_memory.is_some() }
@@ -386,6 +398,29 @@ pub(crate) async fn probe(id: Uuid, revision: Uuid) -> Result<Probe> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_mcp_adds_services_without_filtering_agent_assignments() {
+        let fixture = |key: &str, enabled: bool, agents: &[Agent]| Entry {
+            id: Uuid::new_v4(),
+            revision: Uuid::new_v4(),
+            config: serde_json::from_value(json!({
+                "name":key, "key":key, "transport":"http", "enabled":enabled,
+                "url":"http://127.0.0.1:36712/mcp", "agents":agents,
+            })).unwrap(),
+        };
+        let native = fixture("native", true, &[Agent::Codex]);
+        let extra = fixture("extra", true, &[Agent::ClaudeCode]);
+        let disabled = fixture("disabled", false, &[Agent::Codex]);
+        let unselected = fixture("unselected", true, &[]);
+        let ids = [native.id, extra.id, disabled.id];
+        let entries = vec![native, extra, disabled, unselected];
+        let inherited = Snapshot::from_entries(Agent::Codex, &[], entries.clone()).configurations(Agent::Codex);
+        let with_bot_extras = Snapshot::from_entries(Agent::Codex, &ids, entries).configurations(Agent::Codex);
+        assert_eq!(inherited.keys().map(String::as_str).collect::<Vec<_>>(), ["native"]);
+        assert_eq!(with_bot_extras.keys().map(String::as_str).collect::<Vec<_>>(), ["extra", "native"]);
+        assert_eq!(with_bot_extras["native"], inherited["native"]);
+    }
 
     #[test]
     fn settings_select_all_six_agents_and_encode_each_native_transport() {

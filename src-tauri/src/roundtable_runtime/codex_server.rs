@@ -45,8 +45,7 @@ pub(super) fn run(
         client.reap()?;
         return result.map(Some);
     }
-    if live.parallel_read_only || live.bot_mcp.is_some() { command.args(["--disable", "hooks", "--disable", "plugins"]); }
-    command.arg("app-server");
+    configure_app_server_command(&mut command, live.parallel_read_only);
     let Some(mut client) = rpc::begin(command, cwd, false, cancelled)? else {
         Snapshot::load(McpAgent::Codex).unavailable(McpAgent::Codex);
         return Ok(None);
@@ -62,6 +61,11 @@ pub(super) fn run(
         live,
     );
     if live.permission.is_some() || live.parallel_read_only { client.finish_explicit(result) } else { client.finish(result) }
+}
+
+fn configure_app_server_command(command: &mut Command, read_only: bool) {
+    if read_only { command.args(["--disable", "hooks", "--disable", "plugins"]); }
+    command.arg("app-server");
 }
 
 fn configure_mcp(client: &mut Rpc, config: &mut Value, cwd: &Path, mcp: &Snapshot, cancelled: &AtomicBool) -> Vec<String> {
@@ -144,11 +148,9 @@ fn turn(
     } else {
         "thread/start"
     };
-    let mcp = if read_only { Snapshot::default() } else { Snapshot::scoped(McpAgent::Codex, live.bot_mcp.as_deref()).with_bot_memory(live) };
+    let mcp = if read_only { Snapshot::default() } else { Snapshot::for_turn(McpAgent::Codex, live) };
     let expected = config.clone();
-    let isolated_mcp = live.bot_mcp.is_some();
-    let bot_servers = isolated_mcp.then(|| mcp.configurations(McpAgent::Codex));
-    if live.parallel_read_only || isolated_mcp {
+    if live.parallel_read_only {
         let native = before_native_turn(client.request("config/read", json!({"cwd":runtime::external_command_path(cwd)}), cancelled))?;
         before_native_turn((|| {
             ensure!(native["config"].is_object(), "无法核对 Codex 原生工具配置");
@@ -156,14 +158,11 @@ fn turn(
             if let Some(servers) = native["config"]["mcp_servers"].as_object() {
                 configured.extend(servers.keys().map(|name| (name.clone(), json!({"enabled": false}))));
             }
-            if let Some(servers) = &bot_servers { configured.extend(servers.clone()); }
             config["config"]["mcp_servers"] = Value::Object(configured);
             Ok(())
         })())?;
     }
-    let names = if let Some(servers) = bot_servers {
-        servers.into_iter().map(|(name, _)| name).collect()
-    } else { configure_mcp(client, &mut config, cwd, &mcp, cancelled) };
+    let names = configure_mcp(client, &mut config, cwd, &mcp, cancelled);
     let thread = client.request(method, config, cancelled)?;
     confirm_codex_policy(&expected, &thread)?;
     if live.parallel_read_only {

@@ -6,6 +6,47 @@ const SESSION: &str = "173c0542-60d0-4d88-aecb-507faef5f042";
 const FIXTURE_REPLY: &str = "正常完成 & 不把提示交给 shell";
 
 #[test]
+fn bot_without_connectors_uses_the_same_codex_command_approval_as_chat() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
+    for bot in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+        command.arg(&fixture).arg(if bot { "codex-bot-native-install" } else { "codex-native-install" });
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let approvals = Arc::new(crate::roundtable_approval::ApprovalInbox::default());
+        let bot_memory = bot.then(|| Arc::new(crate::bots::memory_tools::Bridge::start(
+            crate::bots::memory_tools::empty_connector_fixture(root.path().join("bots.db")),
+            crate::roundtable::MessageLocation { thread_id: "bot:fixture".into(), round_id: "round".into(), step_id: None },
+            cancelled.clone(), approvals.clone(),
+        ).unwrap()));
+        let live = LiveTurn {
+            permission: Some(permission::ChatPermission::CodexAsk),
+            bot_mcp: bot.then(Vec::new),
+            bot_memory,
+            approvals,
+            ..LiveTurn::default()
+        };
+        let result = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| protocol_turn(AgentRuntimeKind::Codex, command, root.path(),
+                "安装本机测试 CLI", None, TurnMode::Development, &cancelled, &live));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let request = loop {
+                if let Some(request) = live.approvals.pending() { break request; }
+                assert!(!worker.is_finished() && Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(15));
+            };
+            assert_eq!(request.tool, "Bash");
+            assert!(request.input.contains("fixture-cli install"));
+            assert!(!root.path().join("installed-fixture.txt").exists());
+            live.approvals.decide(&request.id, true, None).unwrap();
+            worker.join().unwrap()
+        }).unwrap().unwrap();
+        assert_eq!(result.text, "本轮完成");
+        assert_eq!(fs::read_to_string(root.path().join("installed-fixture.txt")).unwrap(), "ok");
+    }
+}
+
+#[test]
 fn roundtable_explicit_permission_is_confirmed_before_the_prompt() {
     use permission::ChatPermission;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
