@@ -243,6 +243,8 @@
 }
 .bot-avatar-image {
   display: block;
+}
+.bot-avatar-image[data-pixelated] {
   image-rendering: pixelated;
 }
 .bot-avatar-cluster {

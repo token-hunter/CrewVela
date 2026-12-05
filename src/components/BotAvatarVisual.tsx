@@ -13,10 +13,19 @@ import cinnabarAlchemist from "../assets/bots/pixel/cinnabar-alchemist.png";
 import inkTalismanist from "../assets/bots/pixel/ink-talismanist.png";
 import bambooWanderer from "../assets/bots/pixel/bamboo-wanderer.png";
 import stargazingDaoist from "../assets/bots/pixel/stargazing-daoist.png";
+import compassNavigator from "../assets/bots/cartoon/compass-navigator.png";
+import teapotWeatherkeeper from "../assets/bots/cartoon/teapot-weatherkeeper.png";
+import filmProjectionist from "../assets/bots/cartoon/film-projectionist.png";
 import avatarLabels from "../botAvatars.json";
 import type { BotProfile } from "../botsClient";
 
 type BotAvatarKey = keyof typeof avatarLabels;
+
+const cartoonImages = {
+  "compass-navigator": compassNavigator,
+  "teapot-weatherkeeper": teapotWeatherkeeper,
+  "film-projectionist": filmProjectionist,
+};
 
 const avatarImages: Record<BotAvatarKey, string> = {
   bot,
@@ -34,6 +43,7 @@ const avatarImages: Record<BotAvatarKey, string> = {
   "ink-talismanist": inkTalismanist,
   "bamboo-wanderer": bambooWanderer,
   "stargazing-daoist": stargazingDaoist,
+  ...cartoonImages,
 };
 
 export const BOT_AVATAR_OPTIONS = (Object.keys(avatarLabels) as BotAvatarKey[])
@@ -44,8 +54,9 @@ export function resolveAvatarKey(name?: string): BotAvatarKey {
   return "bot";
 }
 
-function PixelAvatar({ avatar, size }: { avatar: BotAvatarKey; size: number }) {
-  return <img className="bot-avatar-image" src={avatarImages[avatar]} alt="" width={size} height={size} draggable={false} />;
+function AvatarImage({ avatar, size }: { avatar: BotAvatarKey; size: number }) {
+  return <img className="bot-avatar-image" data-pixelated={!(avatar in cartoonImages) || undefined}
+    src={avatarImages[avatar]} alt="" width={size} height={size} draggable={false} />;
 }
 
 export function BotGroupCluster({ members, size = 38 }: { members: Pick<BotProfile, "id" | "avatar">[]; size?: number }) {
@@ -55,9 +66,9 @@ export function BotGroupCluster({ members, size = 38 }: { members: Pick<BotProfi
   if (shown.length === 0) {
     return (
       <span className="bot-avatar-cluster" aria-hidden="true" style={{ width: size, height: size }}>
-        <span className="bot-cluster-cell"><PixelAvatar avatar="review" size={faceSize} /></span>
-        <span className="bot-cluster-cell"><PixelAvatar avatar="release" size={faceSize} /></span>
-        <span className="bot-cluster-cell"><PixelAvatar avatar="bot" size={faceSize} /></span>
+        <span className="bot-cluster-cell"><AvatarImage avatar="review" size={faceSize} /></span>
+        <span className="bot-cluster-cell"><AvatarImage avatar="release" size={faceSize} /></span>
+        <span className="bot-cluster-cell"><AvatarImage avatar="bot" size={faceSize} /></span>
       </span>
     );
   }
@@ -68,7 +79,7 @@ export function BotGroupCluster({ members, size = 38 }: { members: Pick<BotProfi
     <span className="bot-avatar-cluster" aria-hidden="true" style={{ width: size, height: size }}>
       {shown.map((member, index) => (
         <span className="bot-cluster-cell" key={member.id ?? index}>
-          <PixelAvatar avatar={resolveAvatarKey(member.avatar)} size={faceSize} />
+          <AvatarImage avatar={resolveAvatarKey(member.avatar)} size={faceSize} />
         </span>
       ))}
       {extra > 0 && <span className="bot-cluster-count">+{extra}</span>}
@@ -93,7 +104,7 @@ export function BotAvatar({
   const key = resolveAvatarKey(name);
   return (
     <span aria-hidden="true" className="bot-avatar" data-avatar={key} style={{ width: size, height: size }}>
-      <PixelAvatar avatar={key} size={size} />
+      <AvatarImage avatar={key} size={size} />
     </span>
   );
 }

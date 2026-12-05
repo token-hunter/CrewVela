@@ -31,18 +31,28 @@ try {
     if (name === "发布检查") {
       await bots.getByRole("button", { name: "更换形象", exact: true }).click();
       const picker = bots.getByRole("group", { name: "快捷选择头像" });
-      const labels = ["默认", "审查", "发布", "简报", "排查", "霜辫领航员", "墨发接线员", "卷发机械师", "风暴飞行员", "赭色策士", "青霄剑修", "丹霞药师", "墨羽符师", "青竹散修", "观星道长"];
+      const labels = ["默认", "审查", "发布", "简报", "排查", "霜辫领航员", "墨发接线员", "卷发机械师", "风暴飞行员", "赭色策士", "青霄剑修", "丹霞药师", "墨羽符师", "青竹散修", "观星道长",
+        "罗盘领航员", "茶壶气象员", "发条放映员"];
       assert.deepEqual(await picker.getByRole("button").allTextContents(), labels);
       const urls = await picker.locator("img").evaluateAll(images => Promise.all(images.map(async img => {
         await img.decode();
         return img.src;
       })));
-      assert.equal(new Set(urls).size, 15);
+      assert.equal(new Set(urls).size, 18);
+      const rendering = await picker.locator("img").evaluateAll(images => images.map(img => getComputedStyle(img).imageRendering));
+      assert.deepEqual(rendering, [...Array(15).fill("pixelated"), ...Array(3).fill("auto")]);
+      if (process.env.CREWVELA_BOT_CARTOON_AVATAR_SCREENSHOT) {
+        await picker.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.CREWVELA_BOT_CARTOON_AVATAR_SCREENSHOT });
+      }
       await picker.getByRole("button", { name: "青竹散修", exact: true }).click();
       await bots.getByRole("button", { name: "更换形象", exact: true }).click();
       assert.equal(await picker.getByRole("button", { name: "青竹散修", exact: true }).getAttribute("aria-pressed"), "true");
       await picker.getByRole("button", { name: "墨羽符师", exact: true }).click();
       assert.equal(await bots.getByText("形象：墨羽符师", { exact: true }).count(), 1);
+    } else {
+      await bots.getByRole("button", { name: "更换形象", exact: true }).click();
+      await bots.getByRole("button", { name: "发条放映员", exact: true }).click();
     }
     await bots.getByRole("button", { name: "保存 Bot" }).click();
     await bots.getByRole("heading", { name, exact: true }).waitFor();
@@ -82,6 +92,10 @@ try {
       await editor.getByRole("button", { name: "返回详情", exact: true }).click();
       await editor.getByRole("button", { name: "导出模板", exact: true }).click();
       await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "save_bot_template_as"));
+      await closeSettings();
+    } else {
+      await openDetails(name);
+      await editor.getByText("形象：发条放映员", { exact: true }).waitFor();
       await closeSettings();
     }
   }
