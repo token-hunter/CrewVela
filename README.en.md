@@ -35,13 +35,16 @@ One minute. The film shows an earlier version of the collaboration workflow. [Pl
 
 ## Give your agents a shared workspace
 
-You may already use different agents for different jobs: building a feature, finding edge cases, or exploring another approach. CrewVela provides a place to organize those roles, pass messages, and hand work over.
+Preparing a release can involve sharing evidence, reviewing changes, checking progress, and handing work over. Use these workflows as needed.
 
 | Your workflow | How to organize it |
 | --- | --- |
-| Implement and review with different agents | Open standalone sessions and exchange changes and findings |
-| Try another approach when an agent gets stuck | Switch the primary agent in the same conversation, or branch a reply into a new chat |
-| Compare several approaches | Select multiple agents and use read-only parallel replies for independent analysis |
+| Split work among recurring roles | Add code review and project briefing Bots to one group and `@` mention whoever should reply |
+| Share reproduction materials | Drop or paste logs, screenshots, or archives into the composer in Chat or Bots, then send them with your message |
+| Implement and review with different agents | Open standalone CLI sessions and exchange changes and review findings |
+| Compare several approaches | In Chat, select at least two eligible members and enable read-only parallel replies |
+| Check release progress on a schedule | Bind a GitHub repository to a Bot and schedule daily PR and CI checks |
+| Continue with a different approach | Switch the primary agent in the same chat or branch a reply into a new chat |
 | Follow up on specific text | Select text in the conversation and open a side chat in the sidebar |
 | Continue in a later session | Resume the conversation or add a project handoff brief to your draft |
 
