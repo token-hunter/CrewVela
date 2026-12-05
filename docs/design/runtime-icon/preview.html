@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrewVela · Runtime 图标 6 版原型对比</title>
+  <style>
+    :root {
+      --font-sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --bg: #121214;
+      --card: #1a1a1d;
+      --sidebar: #161618;
+      --surface: rgba(255, 255, 255, 0.03);
+      --hover: rgba(255, 255, 255, 0.06);
+      --active: rgba(255, 255, 255, 0.1);
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f2f2f5;
+      --text-sec: #c8c8d2;
+      --text-dim: #8a8a96;
+      --text-faint: #62626e;
+      --accent: #e5834b;
+      --accent-soft: rgba(229, 131, 75, 0.15);
+    }
+    :root[data-theme="light"] {
+      --bg: #eff1f5;
+      --card: #ffffff;
+      --sidebar: #f7f8fa;
+      --surface: rgba(15, 23, 42, 0.028);
+      --hover: rgba(15, 23, 42, 0.05);
+      --active: rgba(15, 23, 42, 0.085);
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #15171c;
+      --text-sec: #3b404c;
+      --text-dim: #666d7b;
+      --text-faint: #9298a6;
+      --accent: #d96b2b;
+      --accent-soft: rgba(217, 107, 43, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 28px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .board {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .head h1 { margin: 0; font-size: 18px; font-weight: 640; }
+    .head p { margin: 3px 0 0; font-size: 12.5px; color: var(--text-dim); }
+    .theme-seg {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      gap: 2px;
+    }
+    .theme-seg button {
+      height: 27px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .theme-seg button.active {
+      background: var(--active);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      border-radius: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-num {
+      font-size: 11px;
+      font-weight: 620;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .card-name { font-size: 14px; font-weight: 620; }
+    .card-desc { margin: -6px 0 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+
+    /* Hero Zoom Stage */
+    .zoom-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+      padding: 18px 12px;
+      border-radius: 10px;
+      background: var(--sidebar);
+      border: 1px solid var(--border);
+    }
+    .zoom-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      color: var(--text);
+    }
+    .zoom-box span { font-size: 10.5px; color: var(--text-faint); }
+    .zoom-box.muted { color: var(--text-sec); }
+
+    /* Realistic Settings Sidebar Preview */
+    .mini-sidebar {
+      border-radius: 10px;
+      background: var(--sidebar);
+      border: 1px solid var(--border);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .mini-group {
+      padding: 2px 10px 5px;
+      font-size: 11px;
+      color: var(--text-faint);
+    }
+    .mini-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12.5px;
+      color: var(--text-sec);
+    }
+    .mini-item.is-active {
+      background: var(--active);
+      color: var(--text);
+      font-weight: 560;
+    }
+    .mini-item svg { flex: none; opacity: 0.88; }
+    .mini-item.is-active svg { opacity: 1; }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="board" id="board">
+    <header class="head">
+      <div>
+        <h1>Runtime 导航图标 · 6 版对比原型</h1>
+        <p>严格对齐 CrewVela 左侧导航 16px Phosphor 线性风格，直接对照相邻菜单（Bots / Agent诊断 / 项目管理）查看真实视觉和谐度</p>
+      </div>
+      <div class="theme-seg">
+        <button type="button" class="active" data-theme-btn="dark">深色</button>
+        <button type="button" data-theme-btn="light">浅色</button>
+      </div>
+    </header>
+    <section class="grid" id="grid"></section>
+  </main>
+
+  <script>
+    // Neighbor icons (matching Phosphor 16px regular style from screenshot)
+    const NEIGHBOR_BOTS = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4"/><circle cx="12" cy="3.5" r="1"/><circle cx="9.5" cy="12.5" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12.5" r="1" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg>`;
+    const NEIGHBOR_PULSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>`;
+    const NEIGHBOR_PROJ = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.5h16"/><path d="M9.5 9.5V20"/></svg>`;
+
+    const VARIANTS = [
+      {
+        id: 1,
+        name: "方案 1 · 算力芯片（CPU Core）",
+        desc: "最经典的运行时底座隐喻：圆角核心芯片与引脚，辨识度极高，专业研发工具感最强。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="6" y="6" width="12" height="12" rx="2.2"/>
+          <rect x="9.5" y="9.5" width="5" height="5" rx="0.8"/>
+          <path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>
+        </svg>`,
+      },
+      {
+        id: 2,
+        name: "方案 2 · 运行循环（Run Loop）",
+        desc: "直译 Runtime：外圈持续运转的循环箭头 + 中心运行三角，体现动态执行与生命周期管理。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 12a8 8 0 1 1-2.34-5.66"/>
+          <path d="M20 4v4.5h-4.5"/>
+          <path d="M10.2 9.2l4.8 2.8-4.8 2.8V9.2Z"/>
+        </svg>`,
+      },
+      {
+        id: 3,
+        name: "方案 3 · 引擎容器（Runtime Cube）",
+        desc: "等轴测 3D 立方体容器 + 内部核心节点，现代云原生 / 沙箱运行时的标志性几何符号。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6L12 3.2Z"/>
+          <path d="M12 12 19.6 7.6M12 12 4.4 7.6M12 12v8.8"/>
+          <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+        </svg>`,
+      },
+      {
+        id: 4,
+        name: "方案 4 · 六边形引擎核（Hex Engine）",
+        desc: "硬朗克制的六边形内核外框包裹启动三角，线条极简、16px 极小尺寸下最干净锐利。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6L12 3.2Z"/>
+          <path d="M10.2 9.1 15.2 12l-5 2.9V9.1Z"/>
+        </svg>`,
+      },
+      {
+        id: 5,
+        name: "方案 5 · 运行窗口（Run Frame）",
+        desc: "圆角执行面板内置启动三角与右上微状态点，视觉温和现代，与下方「快捷指令 >_」形成呼应。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="3"/>
+          <path d="M10 9.2 15 12l-5 2.8V9.2Z"/>
+          <circle cx="17.2" cy="8.2" r="1" fill="currentColor" stroke="none"/>
+        </svg>`,
+      },
+      {
+        id: 6,
+        name: "方案 6 · 分层运行栈（Runtime Stack）",
+        desc: "三层立体技术栈结构，传达「多 Agent CLI 运行时底座（统一管理安装、版本与启停）」的概念。",
+        svg: size => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4 20 8.5 12 13 4 8.5 12 4Z"/>
+          <path d="M4 12.5 12 17l8-4.5"/>
+          <path d="M4 16.5 12 21l8-4.5"/>
+        </svg>`,
+      },
+    ];
+
+    function render() {
+      const grid = document.getElementById("grid");
+      grid.innerHTML = VARIANTS.map(v => `
+        <article class="card">
+          <div class="card-top">
+            <span class="card-name">${v.name}</span>
+            <span class="card-num">#${v.id}</span>
+          </div>
+          <p class="card-desc">${v.desc}</p>
+
+          <div class="zoom-stage">
+            <div class="zoom-box">
+              ${v.svg(44)}
+              <span>44px 细节</span>
+            </div>
+            <div class="zoom-box muted">
+              ${v.svg(20)}
+              <span>20px 中号</span>
+            </div>
+            <div class="zoom-box muted">
+              ${v.svg(16)}
+              <span>16px 实寸</span>
+            </div>
+          </div>
+
+          <div class="mini-sidebar">
+            <div class="mini-group">智能体</div>
+            <div class="mini-item is-active">${v.svg(16)}<span>Runtime</span></div>
+            <div class="mini-item">${NEIGHBOR_BOTS}<span>Bots</span></div>
+            <div class="mini-item">${NEIGHBOR_PULSE}<span>Agent诊断</span></div>
+            <div class="mini-item">${NEIGHBOR_PROJ}<span>项目管理</span></div>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    document.querySelectorAll("[data-theme-btn]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const theme = btn.dataset.themeBtn;
+        document.documentElement.setAttribute("data-theme", theme);
+        document.querySelectorAll("[data-theme-btn]").forEach(b => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    window.__setTheme = theme => {
+      document.documentElement.setAttribute("data-theme", theme);
+      document.querySelectorAll("[data-theme-btn]").forEach(b => b.classList.toggle("active", b.dataset.themeBtn === theme));
+    };
+
+    render();
+  </script>
+</body>
+</html>
