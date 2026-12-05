@@ -1,5 +1,9 @@
 # 第三方声明
 
+## 代码文件图标
+
+语言和开发格式图标来自 [Devicon v2.18.0](https://github.com/devicons/devicon/tree/v2.18.0) 及 Python、TypeScript 的官方品牌素材。来源、商标说明和 MIT 许可原文见 [devicon-LICENSE.txt](THIRD_PARTY_NOTICES/devicon-LICENSE.txt)。
+
 ## Phosphor Icons
 
 界面中的通用图标及 `src/assets/neutral-agents/*.svg` 来自 [Phosphor Icons](https://github.com/phosphor-icons/react)，当前锁定版本为 `@phosphor-icons/react` 2.1.10。中性会话图标通过 `node scripts/generate-neutral-agent-icons.mjs` 生成；图标轮廓来自该库，颜色与运行时的对应关系由 CrewVela 设置，不是厂商品牌标识。

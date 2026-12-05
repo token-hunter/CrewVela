@@ -10,9 +10,31 @@ try {
   const chat = page.locator(".roundtable");
   const filePanel = page.locator(".right-sidebar-panel.active .file-explorer-panel");
   const openedFile = name => filePanel.locator(".file-preview-file-line").getByText(name, { exact: true });
+  const reply = chat.locator(".roundtable-markdown").filter({ hasText: "已修复表头顺序" });
+  const referencePath = name => `F:/fixture/worktrees/preview/${name}`;
+  const fileLink = reply.getByRole("button", { name: "export.ts:42:3", exact: true });
+  const folderLink = reply.getByRole("button", { name: "文件夹引用", exact: true });
+  const archive = reply.getByRole("button", { name: "压缩包引用", exact: true });
 
   const article = chat.getByRole("link", { name: "论文实验", exact: true });
   assert.equal(await article.getAttribute("data-reference-kind"), "web");
+  assert.equal(await article.locator("svg").count(), 1);
+  const linkColor = await article.evaluate(link => getComputedStyle(link).color);
+  assert.equal(await article.locator("svg").evaluate(icon => getComputedStyle(icon).fill), linkColor);
+  for (const link of [fileLink, folderLink, archive]) {
+    const style = await link.evaluate(button => ({ color: getComputedStyle(button).color, background: getComputedStyle(button).backgroundColor }));
+    assert.deepEqual(style, { color: linkColor, background: "rgba(0, 0, 0, 0)" });
+  }
+  await fileLink.locator('img[data-language="typescript"]').evaluate(image => image.decode());
+  assert.equal(await folderLink.locator('[data-reply-file-kind="folder"]').count(), 1);
+  assert.equal(await archive.locator('[data-reply-file-kind="archive"]').count(), 1);
+  const archivePath = reply.getByText(referencePath("交付资料.zip"), { exact: true });
+  assert.equal(await archivePath.count(), 1);
+  assert.equal(await archivePath.evaluate(element => getComputedStyle(element).userSelect), "text");
+  assert.equal(await reply.getByText(referencePath("src/export.ts"), { exact: true }).count(), 1);
+  const reportCard = chat.locator(".roundtable-deliverable").filter({ hasText: "验证报告.md" });
+  assert.equal(await reportCard.locator('.roundtable-deliverable-name [data-reply-file-kind="file"]').count(), 1);
+  assert.equal(await reportCard.getByText(referencePath("验证报告.md"), { exact: true }).count(), 1);
   await article.hover();
   const webCard = page.locator(".roundtable-web-card");
   await webCard.getByText("arxiv.org", { exact: true }).waitFor();
@@ -22,7 +44,7 @@ try {
   const openedUrl = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "plugin:opener|open_url").payload.url);
   assert.equal(openedUrl, "https://arxiv.org/pdf/2611.16223#page=6");
 
-  await chat.getByRole("button", { name: "src/export.ts:42:3", exact: true }).click();
+  await fileLink.click();
   await openedFile("export.ts").waitFor();
   await filePanel.locator(".source-target[data-source-line='42'] mark").waitFor();
   await chat.getByRole("button", { name: "复制代码", exact: true }).click();
@@ -43,6 +65,10 @@ try {
   await chat.getByRole("button", { name: "视频引用", exact: true }).click();
   await openedFile("操作演示.webm").waitFor();
   await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active video")?.readyState >= 2);
+  if (process.env.CREWVELA_CHAT_REFERENCES_SCREENSHOT) {
+    await reply.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.CREWVELA_CHAT_REFERENCES_SCREENSHOT });
+  }
   const audio = chat.getByRole("button", { name: "音频引用", exact: true });
   assert.equal(await audio.getAttribute("data-reference-kind"), "audio");
   await audio.click();
@@ -50,6 +76,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active audio")?.readyState >= 1);
   const excel = chat.getByRole("button", { name: "Excel 报价表", exact: true });
   assert.equal(await excel.getAttribute("data-reference-kind"), "spreadsheet");
+  assert.equal(await excel.locator(".reply-excel-icon").count(), 1);
   await excel.click();
   const sheet = filePanel.getByRole("region", { name: "电子表格预览" });
   await sheet.getByRole("cell", { name: "1200", exact: true }).waitFor();
@@ -67,8 +94,6 @@ try {
   assert.ok(paths.every(path => path === "F:/fixture/worktrees/preview"));
 
   const menu = page.getByRole("menu", { name: "文件链接操作" });
-  const fileLink = chat.getByRole("button", { name: "src/export.ts:42:3", exact: true });
-  const folderLink = chat.getByRole("button", { name: "文件夹引用", exact: true });
   const openMenu = async (link, name) => {
     await link.click({ button: "right" });
     await menu.getByRole("menuitem", { name, exact: true }).waitFor();
@@ -116,8 +141,20 @@ try {
   await article.hover();
   await webCard.getByText("arxiv.org", { exact: true }).waitFor();
 
+  await chat.locator(".roundtable-attach-trigger").click();
+  await chat.getByRole("menuitem", { name: "新建侧聊", exact: true }).click();
+  const side = page.locator('[data-side-chat="true"]:visible');
+  const sideDraft = side.getByRole("textbox", { name: "消息", exact: true });
+  await sideDraft.fill("在侧聊中看一下文件");
+  await sideDraft.press("Enter");
+  const sideCode = side.getByRole("button", { name: "export.ts:42:3", exact: true });
+  await sideCode.locator('img[data-language="typescript"]').evaluate(image => image.decode());
+  assert.equal(await sideCode.evaluate(button => getComputedStyle(button).color), linkColor);
+  assert.equal(await side.getByRole("button", { name: "Excel 报价表", exact: true }).locator(".reply-excel-icon").count(), 1);
+  assert.equal(await side.getByText(referencePath("src/export.ts"), { exact: true }).count(), 1);
+
   assert.deepEqual(errors, []);
-  process.stdout.write("PASS: file and folder context menus, hover link opening, safe URLs, file links, media previews, Excel tabs and workspace scoping\n");
+  process.stdout.write("PASS: shared resource rendering in main and side chats, file menus, safe links, previews, Excel tabs and workspace scoping\n");
 } finally {
   await browser.close();
 }

@@ -449,6 +449,87 @@ try {
   assert.equal(privateSend.parallel, undefined);
   assert.equal(privateSend.text, "");
   assert.deepEqual(privateSend.attachments, [privateFile]);
+
+  const resourceReply = [
+    "项目主页见 [GitHub 官网](https://github.com/)。", "",
+    `- 文档：[验证报告.md](<${creationDirectory}/验证报告.md>) — \`${creationDirectory}/验证报告.md\``,
+    "- 文件夹：[assets](assets)",
+    "- 图片：[导出预览.png](<导出预览.png>)",
+    "- 音频：[语音记录.wav](<语音记录.wav>)",
+    "- 视频：[操作演示.webm](<操作演示.webm>)",
+    "- 表格：[报价汇总.xlsx](<报价汇总.xlsx>)",
+    "- 压缩包：[交付资料.zip](<交付资料.zip>)",
+    `- PDF：[使用说明.pdf](<使用说明.pdf>) — ${creationDirectory}/使用说明.pdf`,
+    "", "源文件：`src/export.ts:42:3`。",
+    `[reader.PY](<${creationDirectory}/src/reader.PY>) — \`${creationDirectory}/src/reader.PY\``,
+    "", "其他代码：`src/export.dart`、`src/query.sql`。", "[目录外文件](../secret.txt)",
+  ].join("\n");
+  await page.evaluate(markdown => { window.roundtableFixture.nextBotReply = markdown; }, resourceReply);
+  await bots.getByRole("textbox", { name: "Bot 消息" }).fill("把项目链接和交付文件发我看看。");
+  await bots.getByRole("button", { name: "发送", exact: true }).click();
+  const reply = bots.locator(".bot-run-markdown").filter({ hasText: "GitHub 官网" });
+  const site = reply.getByRole("link", { name: "GitHub 官网", exact: true });
+  await site.waitFor();
+  assert.equal(await site.getAttribute("data-reference-kind"), "web");
+  assert.equal(await site.locator("svg").count(), 1);
+  assert.equal(await site.locator("svg").evaluate(icon => getComputedStyle(icon).fill), await site.evaluate(link => getComputedStyle(link).color));
+  assert.equal(await reply.getByRole("button", { name: "目录外文件" }).count(), 0);
+  const codeLinks = [
+    ["export.ts:42:3", "typescript", "src/export.ts"],
+    ["reader.PY", "python", "src/reader.PY"],
+    ["export.dart", "dart", "src/export.dart"],
+  ];
+  for (const [label, language, path] of codeLinks) {
+    const link = reply.getByRole("button", { name: label, exact: true });
+    const logo = link.locator(`img.reply-language-icon[data-language="${language}"]`);
+    await logo.evaluate(image => image.decode());
+    assert.equal(await logo.getAttribute("alt"), "");
+    assert.equal(await logo.evaluate(image => image.naturalWidth > 0 && new URL(image.src).origin === location.origin), true);
+    assert.equal(await link.evaluate(button => getComputedStyle(button).color), await site.evaluate(anchor => getComputedStyle(anchor).color));
+    assert.equal(await reply.getByText(`${creationDirectory}/${path}`, { exact: true }).count(), 1);
+  }
+  assert.equal(await reply.getByRole("button", { name: "query.sql", exact: true }).locator("svg.reply-language-icon").count(), 1);
+  assert.equal(await reply.locator("li").first().getByRole("button").count(), 1);
+  assert.equal(await reply.getByText(`${creationDirectory}/验证报告.md`, { exact: true }).count(), 1);
+  assert.equal((await reply.locator("li").last().textContent()).split(`${creationDirectory}/使用说明.pdf`).length, 2);
+  const types = ["file", "folder", "image", "audio", "video", "spreadsheet", "archive", "pdf"];
+  const fileIcons = reply.locator("li [data-reply-file-kind]");
+  await fileIcons.nth(1).and(reply.locator('[data-reply-file-kind="folder"]')).waitFor();
+  const iconStyles = await fileIcons.evaluateAll(icons => icons.map(icon => [icon.dataset.replyFileKind, getComputedStyle(icon).color]));
+  assert.deepEqual(iconStyles.map(([type]) => type), types);
+  assert.ok(new Set(iconStyles.map(([, color]) => color)).size >= 7);
+  const excelLink = reply.getByRole("button", { name: "报价汇总.xlsx", exact: true });
+  const excelIcon = excelLink.locator('svg.reply-excel-icon[data-reply-file-kind="spreadsheet"]');
+  assert.equal(await excelIcon.count(), 1);
+  assert.equal(await excelIcon.getAttribute("aria-hidden"), "true");
+  const videoLink = reply.getByRole("button", { name: "操作演示.webm", exact: true });
+  const fileStyles = await videoLink.evaluate(button => ({ color: getComputedStyle(button).color, background: getComputedStyle(button).backgroundColor }));
+  assert.equal(fileStyles.color, await site.evaluate(anchor => getComputedStyle(anchor).color));
+  assert.equal(fileStyles.background, "rgba(0, 0, 0, 0)");
+  const videoPath = reply.getByText(`${creationDirectory}/操作演示.webm`, { exact: true });
+  assert.equal(await videoPath.evaluate(element => getComputedStyle(element).userSelect), "text");
+  await site.click();
+  await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "plugin:opener|open_url" && call.payload.url === "https://github.com/"));
+  await reply.getByRole("button", { name: "assets", exact: true }).click();
+  await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "workspace_open_path" && call.payload.relativePath === "assets"));
+  await videoLink.press("Shift+F10");
+  await page.getByRole("menu", { name: "文件链接操作" }).getByRole("menuitem", { name: "复制路径", exact: true }).click();
+  await page.waitForFunction(path => window.roundtableFixture.calls.some(call => call.command === "plugin:clipboard-manager|write_text" && call.payload.text === path), `${creationDirectory}/操作演示.webm`);
+  await excelLink.click();
+  await page.locator(".right-sidebar-panel.active").getByRole("region", { name: "电子表格预览" })
+    .getByRole("cell", { name: "1200", exact: true }).waitFor();
+  await reply.getByRole("button", { name: "export.ts:42:3", exact: true }).click();
+  await page.locator(".right-sidebar-panel.active .source-target[data-source-line='42'] mark").waitFor();
+  await videoLink.click();
+  const video = page.locator(".right-sidebar-panel.active video");
+  await video.waitFor();
+  await page.waitForFunction(() => document.querySelector(".right-sidebar-panel.active video")?.readyState >= 2);
+  assert.ok(await reply.evaluate(element => element.scrollWidth <= element.clientWidth));
+  if (process.env.CREWVELA_BOT_REPLY_REFERENCES_SCREENSHOT) {
+    await page.setViewportSize({ width: 1536, height: 960 });
+    await reply.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.CREWVELA_BOT_REPLY_REFERENCES_SCREENSHOT });
+  }
   assert.deepEqual(errors, []);
   process.stdout.write("PASS: Bot templates and Skills, private and group attachments, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
 

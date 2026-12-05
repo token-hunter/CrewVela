@@ -132,7 +132,8 @@ const legacyThread: RoundtableThread = {
 };
 const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
 const previewDirectory = "F:/fixture/worktrees/preview";
-const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm", "语音记录.wav", "报价汇总.xlsx"];
+const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm", "语音记录.wav", "报价汇总.xlsx", "交付资料.zip"];
+const botReferenceFiles = [...demoFiles, "使用说明.pdf", "src/reader.PY", "src/export.dart"];
 const previewThread: RoundtableThread = {
   ...sample, title: "修复 CSV 导出", worktree: { cwd: previewDirectory, branch:"crewvela/preview", baseRef:"HEAD", baseCommit:"fixture" },
   rounds: [{
@@ -142,8 +143,12 @@ const previewThread: RoundtableThread = {
       "const headers = ['日期', '销售额'];", "writeCsv(headers, rows);", "```", "",
       "参考 [论文实验](https://arxiv.org/pdf/2611.16223#page=6) · [无效链接](javascript:alert%281%29) · [目录外文件](../secret.txt)", "",
       "![图片引用](<导出预览.png>)", "",
-      "[视频引用](<操作演示.webm>) · [音频引用](<语音记录.wav>) · [Excel 报价表](<报价汇总.xlsx>)",
-      "[文件夹引用](src/) · [不存在的文件](missing.txt)",
+      "- [视频引用](<操作演示.webm>)",
+      "- [音频引用](<语音记录.wav>)",
+      "- [Excel 报价表](<报价汇总.xlsx>)",
+      "- [文件夹引用](src/)",
+      `- [压缩包引用](<交付资料.zip>) — \`${previewDirectory}/交付资料.zip\``,
+      "", "[不存在的文件](missing.txt)",
     ].join("\n") }],
   }, sample.rounds[1]],
 };
@@ -172,6 +177,7 @@ const calls: { command: string; payload: unknown }[] = [];
 const attachmentUploads = new Map<string, number>();
 const fixture = {
   botInboxTaskState: "failed" as "running" | "queued" | "failed",
+  nextBotReply: undefined as string | undefined,
   calls,
   failNextSend: false,
   failNextRetry: false,
@@ -348,11 +354,13 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean };
       const group = botWorkspace.groups.find(group => group.id === input.scope.id);
       const members = input.recipients.length ? input.recipients : [group?.lead ?? input.scope.id];
+      const reply = fixture.nextBotReply;
+      fixture.nextBotReply = undefined;
       const runs = members.map(id => {
         const bot = botWorkspace.profiles.find(profile => profile.id === id)!;
         return { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
           round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
-            steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: `${bot.name}：已完成验证。`, hasChanges: true }] } };
+            steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: reply ?? `${bot.name}：已完成验证。`, hasChanges: true }] } };
       });
       botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], {
         id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, runs,
@@ -533,16 +541,20 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     }
     case "workspace_list_directory": return [];
     case "workspace_resolve_terminal_file": {
-      const path = String(payload.path);
-      if (payload.root !== previewDirectory || !demoFiles.includes(path)) throw new Error("文件不属于当前工作区");
+      const root = String(payload.root);
+      const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "");
+      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      if (!files.includes(path)) throw new Error("文件不属于当前工作区");
       return { name: path.split("/").pop(), relativePath: path, extension: path.split(".").pop(), size: 1024, directory: false };
     }
     case "workspace_reference_info": {
-      const path = String(payload.path).replace(/\/$/, "");
-      const directory = path === "src";
-      if (payload.root !== previewDirectory || (!directory && !demoFiles.includes(path))) throw new Error("文件不存在或不属于当前工作区");
-      return { relativePath: path, absolutePath: `${previewDirectory}/${path}`,
-        terminalDirectory: `${previewDirectory}/src`, directory, copyableText: path === "src/export.ts", wsl: directory };
+      const root = String(payload.root);
+      const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "").replace(/\/$/, "");
+      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      const directory = root === previewDirectory ? path === "src" : root === exampleDirectory && path === "assets";
+      if (!directory && !files.includes(path)) throw new Error("文件不存在或不属于当前工作区");
+      return { relativePath: path, absolutePath: `${root}/${path}`,
+        terminalDirectory: `${root}/src`, directory, copyableText: path === "src/export.ts", wsl: directory };
     }
     case "workspace_read_text": return payload.relativePath === "验证报告.md"
       ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
@@ -783,6 +795,9 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
         cwd: "F:/fixture/worktrees/chat-test",
       };
       const round = makeRound(request, thread, memorySnapshots(request.projectMemory));
+      if (params.has("file-preview") && thread.origin?.kind === "side_chat") {
+        round.steps[0].text = "侧聊文件：`src/export.ts:42:3` · [Excel 报价表](<报价汇总.xlsx>)";
+      }
       if (command === "roundtable_start_goal") {
         const goal = payload.goal as RoundtableGoalInput;
         round.goal = { ...goal, status: "active", action: "start", tokensUsed: 180, timeUsedSeconds: 3 };
