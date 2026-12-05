@@ -852,6 +852,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.bots-message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bot-prompt-text + .bots-message-attachments {
+  margin-top: 8px;
+}
 .bot-user-meta {
   display: inline-flex;
   align-items: center;
@@ -1247,6 +1255,10 @@
 .bots-composer:focus-within {
   border-color: color-mix(in srgb, var(--ob-accent) 48%, var(--ob-border-strong));
 }
+.bots-composer[data-attachment-drop] {
+  outline: 2px solid var(--ob-accent);
+  outline-offset: -2px;
+}
 
 .bots-composer-chips {
   display: flex;
@@ -1363,6 +1375,26 @@
 }
 .bots-composer-trigger[data-active] > svg { color: var(--ob-accent); }
 
+.bots-composer-trigger.bots-add-trigger {
+  width: 30px;
+  justify-content: center;
+  padding: 0;
+}
+.bots-add-trigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bots-add-trigger[aria-expanded="true"] {
+  background: var(--ob-hover);
+  color: var(--ob-text);
+}
+.bots-popup-option.bots-add-option {
+  justify-content: flex-start;
+}
+.bots-add-option > svg {
+  color: var(--ob-text-muted);
+}
+
 .bots-composer-popup {
   position: absolute;
   left: 0;
@@ -1474,9 +1506,28 @@
   cursor: pointer;
 }
 .bots-popup-check:hover { background: var(--ob-hover); }
-.bots-popup-check input[type="checkbox"] {
+.bots-popup-check input[type="checkbox"],
+.bots-popup-check input[type="radio"] {
   accent-color: var(--ob-accent);
   margin: 0;
+}
+.bots-reply-modes {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.bots-reply-modes legend,
+.bots-reply-modes small {
+  color: var(--ob-text-muted);
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.bots-reply-modes label:has(:disabled) {
+  opacity: 0.58;
+  cursor: default;
 }
 .bots-popup-option {
   width: 100%;

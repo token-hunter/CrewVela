@@ -1,15 +1,11 @@
 import {
-  ArrowsLeftRight, BookmarkSimple, ChatCircleText, Check, CircleNotch, FileCode, FileText, Image as ImageIcon, ListBullets, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
+  ArrowsLeftRight, BookmarkSimple, ChatCircleText, Check, CircleNotch, ListBullets, ListPlus, Microphone, Paperclip, Plus, Quotes, Stop, Target, UsersThree, X,
 } from "@phosphor-icons/react";
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { createPortal } from "react-dom";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { RUNTIME_LOGOS } from "../runtimeLogos";
 import {
   ROUNDTABLE_AGENTS, ROUNDTABLE_LABELS, completedSlashQuery, hasRoundtableMessage, mentionAtCursor, supportsRoundtableSkills,
-  roundtableMentions, roundtableResponders, roundtableTitle, slashAtCursor, supportsReadOnlyParallel,
+  roundtableMentions, roundtableResponders, slashAtCursor, supportsReadOnlyParallel,
   type RoundtableAgent, type RoundtableAgentStatus, type RoundtableAttachment, type RoundtableClient, type RoundtableDraft, type RoundtableSkill,
 } from "../roundtableModel";
 import type { RoundtableText } from "../roundtableText";
@@ -19,6 +15,8 @@ import { RelatedOpenButton } from "./RoundtableRelated";
 import { RoundtablePermissionPicker } from "./RoundtablePermissionPicker";
 import type { ChatPermission, ChatPermissions } from "../roundtablePermissions";
 import { useChatVoiceInput } from "../useChatVoiceInput";
+import { AttachmentVisual, ChatAttachmentDialog, mergeChatAttachments } from "./ChatAttachmentDialog";
+import { useChatAttachmentInput } from "../useChatAttachmentInput";
 
 function EnterSendIcon() {
   return (
@@ -27,15 +25,6 @@ function EnterSendIcon() {
       <path d="M7.5 8 4.5 11l3 3" />
     </svg>
   );
-}
-
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|heic)$/i;
-const CODE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|bat|cmd|sql|json|yaml|yml|toml|xml|html|css|scss|less|vue|svelte)$/i;
-
-function AttachmentIcon({ name }: { name: string }) {
-  if (IMAGE_EXT.test(name)) return <ImageIcon size={14} aria-hidden="true" />;
-  if (CODE_EXT.test(name)) return <FileCode size={14} aria-hidden="true" />;
-  return <FileText size={14} aria-hidden="true" />;
 }
 
 export function RoundtableAgentMark({ agent }: { agent: RoundtableAgent }) {
@@ -85,20 +74,16 @@ export function RoundtableComposer({
   onProjectMemory, onProjectHandoff, onOpenVoiceSettings, onGoal, onCreateSideChat, relatedBusy, sidePanel, permissions, onPermissionChange,
 }: Props) {
   const listId = useId();
-  const attachTitleId = useId();
   const menuId = useId();
   const menuControls = useRef<HTMLDivElement>(null);
   const addTrigger = useRef<HTMLElement>(null);
   const memberTrigger = useRef<HTMLButtonElement>(null);
   const [openMenu, setOpenMenu] = useState<"add" | "members">();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const inputHighlight = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [inputFocused, setInputFocused] = useState(false);
   const [attachModalOpen, setAttachModalOpen] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const [pickingFiles, setPickingFiles] = useState(false);
   const [preferredAgent, setPreferredAgent] = useState<RoundtableAgent>();
   const [skills, setSkills] = useState<{ key: string; items?: RoundtableSkill[] }>();
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -153,7 +138,6 @@ export function RoundtableComposer({
   const voice = useChatVoiceInput(active && !sending && !attachModalOpen, onOpenVoiceSettings);
   const voiceLabel = t(voice.phase === "starting" ? "正在启动语音输入…"
     : voice.phase === "recording" ? "停止录音" : voice.phase === "stopping" ? "正在转写…" : "语音输入");
-  const disabled = sending || !!voice.phase || (!goalCommand && (!hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked));
 
   useEffect(() => {
     setSkills(undefined);
@@ -319,21 +303,19 @@ export function RoundtableComposer({
   }
 
   function addAttachments(incoming: RoundtableAttachment[]) {
-    if (incoming.length === 0) return;
     const current = draftRef.current;
     const existing = current.attachments ?? [];
-    const seen = new Set(existing.map(item => item.path));
-    const merged = [...existing];
-    for (const file of incoming) {
-      const normalized = file.path.trim();
-      if (!normalized || seen.has(normalized)) continue;
-      seen.add(normalized);
-      merged.push({ path: normalized, name: file.name || roundtableTitle(normalized) });
-    }
-    if (merged.length !== existing.length) {
-      onChangeRef.current({ ...current, attachments: merged });
+    const merged = mergeChatAttachments(existing, incoming);
+    if (merged !== existing) {
+      const next = { ...current, attachments: merged };
+      draftRef.current = next;
+      onChangeRef.current(next);
     }
   }
+
+  const attachmentInput = useChatAttachmentInput(JSON.stringify([directory, threadId]), active && !sending, addAttachments);
+  const disabled = sending || attachmentInput.pending || !!voice.phase
+    || (!goalCommand && (!hasRoundtableMessage(draft, participants) || awaitingCompletedSkill || !directory || !!unavailable || blocked));
 
   function removeAttachment(path: string) {
     const next = (draft.attachments ?? []).filter(item => item.path !== path);
@@ -342,59 +324,12 @@ export function RoundtableComposer({
 
   function openAttachDialog() {
     setOpenMenu(undefined);
-    setDragOver(false);
     setAttachModalOpen(true);
   }
 
   function closeAttachDialog() {
     setAttachModalOpen(false);
-    setDragOver(false);
     requestAnimationFrame(() => inputRef.current?.focus());
-  }
-
-  async function chooseFiles() {
-    if (pickingFiles) return;
-    if (isTauri()) {
-      setPickingFiles(true);
-      try {
-        const selected = await openFileDialog({
-          multiple: true,
-          directory: false,
-          title: t("上传或添加文件"),
-          defaultPath: directory,
-        });
-        const paths = Array.isArray(selected) ? selected : typeof selected === "string" ? [selected] : [];
-        if (paths.length > 0) {
-          addAttachments(paths.map(path => ({ path, name: roundtableTitle(path) })));
-          closeAttachDialog();
-        }
-        return;
-      } catch {
-        // Fall through to native file input when dialog IPC is unavailable (e.g. fixture mocks).
-      } finally {
-        setPickingFiles(false);
-      }
-    }
-    fileInputRef.current?.click();
-  }
-
-  function handleBrowserFiles(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return;
-    const items: RoundtableAttachment[] = [];
-    for (const file of Array.from(fileList)) {
-      const withPath = file as File & { path?: string };
-      const path = typeof withPath.path === "string" && withPath.path.trim() ? withPath.path : file.name;
-      items.push({ path, name: file.name || roundtableTitle(path) });
-    }
-    addAttachments(items);
-    closeAttachDialog();
-  }
-
-  function handleDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-    setDragOver(false);
-    handleBrowserFiles(event.dataTransfer.files);
   }
 
   useEffect(() => {
@@ -405,50 +340,11 @@ export function RoundtableComposer({
         if (sidePanel ? focusedSide !== inputRef.current?.closest("[data-side-chat]") : focusedSide) return;
         event.preventDefault();
         openAttachDialog();
-        return;
-      }
-      if (attachModalOpen && event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeAttachDialog();
       }
     };
     window.addEventListener("keydown", onGlobalKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onGlobalKeyDown, { capture: true });
-  }, [active, attachModalOpen, inputRef, sidePanel]);
-
-  useEffect(() => {
-    if (!attachModalOpen || !isTauri()) return;
-    let activeListener = true;
-    let unlisten: (() => void) | undefined;
-    try {
-      void getCurrentWindow().onDragDropEvent(event => {
-        if (!activeListener) return;
-        const type = event.payload.type;
-        if (type === "enter" || type === "over") {
-          setDragOver(true);
-        } else if (type === "leave") {
-          setDragOver(false);
-        } else if (type === "drop") {
-          setDragOver(false);
-          const paths = event.payload.paths ?? [];
-          if (paths.length > 0) {
-            addAttachments(paths.map(path => ({ path, name: roundtableTitle(path) })));
-            closeAttachDialog();
-          }
-        }
-      }).then(fn => {
-        if (activeListener) unlisten = fn;
-        else fn();
-      }).catch(() => {});
-    } catch {
-      // Non-windowed mock environment.
-    }
-    return () => {
-      activeListener = false;
-      unlisten?.();
-    };
-  }, [attachModalOpen]);
+  }, [active, inputRef, sidePanel]);
 
   const memberOptions = <div className="roundtable-members">
     <fieldset>
@@ -485,9 +381,9 @@ export function RoundtableComposer({
     </fieldset>
   </div>;
 
-  return <form className="roundtable-composer" onSubmit={event => {
+  return <form className="roundtable-composer" {...attachmentInput.form} onSubmit={event => {
     event.preventDefault();
-    if (voice.phase) return;
+    if (voice.phase || attachmentInput.pending) return;
     if (goalCommand && !sending) onGoal?.(goalCommand[1]);
     else if (!disabled) onSend();
   }}>
@@ -519,7 +415,7 @@ export function RoundtableComposer({
     {!!draft.attachments?.length && <div className="roundtable-attachments" aria-label={t("上传或添加文件")}>
       {draft.attachments.map(file => (
         <span key={file.path} className="roundtable-attachment-chip" title={file.path}>
-          <AttachmentIcon name={file.name} />
+          <AttachmentVisual file={file} />
           <span className="roundtable-attachment-name">{file.name}</span>
           <button
             type="button"
@@ -700,50 +596,14 @@ export function RoundtableComposer({
     {voice.error && <p className="roundtable-composer-note" role="alert">{t(voice.error)}</p>}
     {!directory && hasRoundtableMessage(draft, participants) && <p className="roundtable-composer-note">{t("选择工作目录后发送首条消息")}</p>}
     {unavailable && <p className="roundtable-composer-note" role="status">{ROUNDTABLE_LABELS[unavailable]} · {t("运行时不可用")}{available[unavailable]?.detail ? ` · ${available[unavailable]?.detail}` : ""}</p>}
-    {attachModalOpen && createPortal(
-      <div className="roundtable-upload-backdrop" onClick={closeAttachDialog}>
-        <div
-          className="roundtable-upload-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={attachTitleId}
-          onClick={event => event.stopPropagation()}
-        >
-          <div className="roundtable-upload-header">
-            <h2 id={attachTitleId}>{t("上传或添加文件")}</h2>
-            <button type="button" className="roundtable-upload-close" aria-label={t("关闭")} title={t("关闭")} onClick={closeAttachDialog}>
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-          <div
-            className={`roundtable-upload-dropzone${dragOver ? " is-drag-over" : ""}`}
-            onDragEnter={event => { event.preventDefault(); setDragOver(true); }}
-            onDragOver={event => { event.preventDefault(); setDragOver(true); }}
-            onDragLeave={event => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false);
-            }}
-            onDrop={handleDrop}
-          >
-            <p className="roundtable-upload-title">{t("将文件或照片拖到此处")}</p>
-            <p className="roundtable-upload-subtitle">{t("文档、图片、电子表格和代码文件")}</p>
-            <button type="button" className="roundtable-upload-choose" disabled={pickingFiles} onClick={() => void chooseFiles()}>
-              {t("选择文件")}
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              aria-hidden="true"
-              onChange={event => {
-                handleBrowserFiles(event.currentTarget.files);
-                event.currentTarget.value = "";
-              }}
-            />
-          </div>
-        </div>
-      </div>,
-      document.body,
-    )}
+    {attachmentInput.pending && <p className="roundtable-composer-note" role="status">{t("正在添加附件…")}</p>}
+    {attachmentInput.error && <p className="roundtable-composer-note" role="alert">{t("添加附件失败")} · {attachmentInput.error}</p>}
+    {attachModalOpen && <ChatAttachmentDialog
+      t={t}
+      directory={directory}
+      onAdd={addAttachments}
+      onImport={files => void attachmentInput.receive(files)}
+      onClose={closeAttachDialog}
+    />}
   </form>;
 }

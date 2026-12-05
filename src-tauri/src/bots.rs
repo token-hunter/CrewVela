@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::Duration,
@@ -13,7 +13,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::{
-    roundtable::{Agent, BotTurnRequest, MessageLocation, RoundtableManager, RoundtableState},
+    roundtable::{Agent, BotTurnRequest, MessageLocation, ParallelBotReply, RoundtableManager, RoundtableState},
     roundtable_runtime::permission::ChatPermission,
     sessions::SessionManager,
 };
@@ -123,6 +123,10 @@ struct BotRun {
 struct BotMessage {
     id: Uuid,
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
     created_at: i64,
     directory: PathBuf,
     reply_to: Option<Uuid>,
@@ -134,6 +138,24 @@ struct BotMessage {
     #[serde(default)]
     delegation: Option<Uuid>,
     runs: Vec<BotRun>,
+}
+
+impl BotMessage {
+    fn prompt_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.attachments.is_empty() {
+            return self.text.as_str().into();
+        }
+        let mut text = if self.text.is_empty() {
+            "请查看以下附件文件：".to_owned()
+        } else {
+            format!("{}\n\n附件文件：", self.text)
+        };
+        for path in &self.attachments {
+            text.push_str("\n- ");
+            text.push_str(path);
+        }
+        text.into()
+    }
 }
 
 #[derive(Serialize)]
@@ -149,6 +171,10 @@ struct BotRunView {
 pub(crate) struct BotMessageView {
     id: Uuid,
     text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    parallel: bool,
     created_at: i64,
     reply_to: Option<Uuid>,
     runs: Vec<BotRunView>,
@@ -160,6 +186,10 @@ pub(crate) struct BotMessageInput {
     id: Uuid,
     scope: MemoryScope,
     text: String,
+    #[serde(default)]
+    attachments: Vec<String>,
+    #[serde(default)]
+    parallel: bool,
     #[serde(default)]
     recipients: Vec<Uuid>,
     reply_to: Option<Uuid>,
@@ -425,7 +455,11 @@ impl BotStore {
                 Ok((
                     scope,
                     BotPreview {
-                        text: message.text.chars().take(140).collect(),
+                        text: if message.text.is_empty() {
+                            format!("{} 个附件", message.attachments.len())
+                        } else {
+                            message.text.chars().take(140).collect()
+                        },
                         created_at: message.created_at,
                     },
                 ))
@@ -568,7 +602,22 @@ impl BotStore {
     }
 
     fn send(&self, mut input: BotMessageInput) -> Result<()> {
-        clean_text(&mut input.text, 12_000, "消息")?;
+        if !input.attachments.is_empty() && input.text.trim().is_empty() {
+            input.text.clear();
+        } else {
+            clean_text(&mut input.text, 12_000, "消息")?;
+        }
+        ensure!(
+            input.attachments.iter().all(|path| {
+                !path.trim().is_empty() && !path.contains(['\0', '\r', '\n'])
+            }) && input
+                .attachments
+                .iter()
+                .map(|path| path.chars().count() + 3)
+                .sum::<usize>()
+                <= 12_000,
+            "附件文件路径无效或总长度过长"
+        );
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::insert_message(&transaction, input, false)?;
@@ -596,6 +645,11 @@ impl BotStore {
         if existing {
             return Ok(());
         }
+        if input.parallel {
+            ensure!(matches!(input.scope, MemoryScope::Group { .. }), "并行问答仅用于 Bot 群聊");
+            ensure!(input.recipients.iter().collect::<HashSet<_>>().len() > 1, "并行问答至少需要两位回复成员");
+            ensure!(input.skill.is_none() && !input.report_back, "并行问答仅支持只读的独立回复");
+        }
         let history = Self::messages(&transaction, input.scope)?;
         let previous = input
             .reply_to
@@ -606,8 +660,8 @@ impl BotStore {
                     .context("当前会话内找不到引用消息")
             })
             .transpose()?;
-        let read_only = force_read_only
-            || previous.is_some_and(|message| message.runs.iter().any(|run| run.read_only));
+        let read_only = input.parallel || force_read_only
+            || previous.is_some_and(|message| !message.parallel && message.runs.iter().any(|run| run.read_only));
         let report = if input.report_back {
             let MemoryScope::Group { id } = input.scope else {
                 anyhow::bail!("只有群聊任务可以回报给负责人");
@@ -677,12 +731,13 @@ impl BotStore {
                 (group.directory, recipients)
             }
         };
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let runs = recipients
             .into_iter()
             .filter(|id| seen.insert(*id))
             .map(|bot_id| {
                 let profile = find_profile(&transaction, bot_id)?.context("Bot 不存在")?;
+                ensure!(!input.parallel || profile.agent.supports_read_only_parallel(), "当前所选 Agent 请使用按顺序回复");
                 let mut run = new_run(profile, input.scope, &directory, bot_id);
                 if read_only {
                     run.read_only = true;
@@ -702,6 +757,8 @@ impl BotStore {
         let message = BotMessage {
             id: input.id,
             text: input.text,
+            attachments: input.attachments,
+            parallel: input.parallel,
             created_at: chrono::Utc::now().timestamp_millis(),
             directory,
             reply_to: input.reply_to,
@@ -749,7 +806,9 @@ impl BotStore {
         'dispatch: for index in 0..messages.len() {
             let (history, current) = messages.split_at_mut(index);
             let message = &mut current[0];
-            for run in &mut message.runs {
+            let mut active_threads = HashSet::new();
+            for run_index in 0..message.runs.len() {
+                let run = &message.runs[run_index];
                 if !enabled || run.cancelled || run.error.is_some() {
                     continue;
                 }
@@ -757,11 +816,16 @@ impl BotStore {
                     manager.bot_round_snapshot(&run.thread_id, &run.id.to_string())?
                 {
                     if !run.dispatched {
-                        run.dispatched = true;
+                        message.runs[run_index].dispatched = true;
                         Self::update_message(&connection, scope, message)?;
-                        break 'dispatch;
+                        if !message.parallel { break 'dispatch; }
                     }
+                    let run = &message.runs[run_index];
                     if matches!(round["status"].as_str(), Some("queued" | "running")) {
+                        if message.parallel {
+                            active_threads.insert(run.thread_id.clone());
+                            continue;
+                        }
                         let expired =
                             round["steps"][0]["startedAt"]
                                 .as_i64()
@@ -776,25 +840,28 @@ impl BotStore {
                                 &run.thread_id,
                                 round["id"].as_str().context("找不到规划轮次")?,
                             )?;
-                            run.error = Some("按职责分派超时".into());
+                            message.runs[run_index].error = Some("按职责分派超时".into());
                             Self::update_message(&connection, scope, message)?;
                         }
                         break 'dispatch;
                     }
                     continue;
                 }
+                // An explicit reassignment can target a member who is already answering
+                // this message. Its existing native thread still processes one turn at a time.
+                if active_threads.contains(&run.thread_id) {
+                    continue;
+                }
                 let result = self.start_run(
                     &connection,
                     scope,
-                    &message.directory,
-                    &message.text,
-                    message.skill.as_deref(),
-                    message.reply_to,
+                    message,
                     history,
                     run,
                     manager,
                     sessions,
                 );
+                let run = &mut message.runs[run_index];
                 if let Err(error) = result {
                     if error.to_string().contains("当前目录已有回复正在执行") {
                         break 'dispatch;
@@ -802,10 +869,14 @@ impl BotStore {
                     run.error = Some(error.to_string());
                 } else {
                     run.dispatched = true;
+                    if message.parallel {
+                        active_threads.insert(run.thread_id.clone());
+                    }
                 }
                 Self::update_message(&connection, scope, message)?;
-                break 'dispatch;
+                if !message.parallel { break 'dispatch; }
             }
+            if !active_threads.is_empty() { break 'dispatch; }
         }
         messages.into_iter().filter_map(|mut message| {
             let runs = message.runs.iter().cloned().map(|run| {
@@ -837,8 +908,8 @@ impl BotStore {
                             "接手成员已结束本次任务。请根据引用任务和实际回执，把成功、失败和后续事项汇总给用户。"
                         };
                         let input = BotMessageInput {
-                            id, scope, text: text.into(), recipients: vec![lead],
-                            reply_to: Some(message.id), skill: None, report_back: false,
+                            id, scope, text: text.into(), attachments: Vec::new(), recipients: vec![lead],
+                            reply_to: Some(message.id), skill: None, report_back: false, parallel: false,
                         };
                         match Self::insert_message_with_tasks(&connection, input, false, &[], auto_delegated) {
                             Ok(()) => {
@@ -857,7 +928,15 @@ impl BotStore {
                     run.round.as_ref().is_some_and(|round| round["status"] == "completed"
                         && round["steps"][0]["text"].as_str().is_some_and(|text| text.trim() == "[[no-update]]"))
                 }) => None,
-                Ok(runs) => Some(Ok(BotMessageView { id: message.id, text: message.text, created_at: message.created_at, reply_to: message.reply_to, runs })),
+                Ok(runs) => Some(Ok(BotMessageView {
+                    id: message.id,
+                    text: message.text,
+                    attachments: message.attachments,
+                    parallel: message.parallel,
+                    created_at: message.created_at,
+                    reply_to: message.reply_to,
+                    runs,
+                })),
                 Err(error) => Some(Err(error)),
             }
         }).collect()
@@ -868,24 +947,31 @@ impl BotStore {
         &self,
         connection: &Connection,
         scope: MemoryScope,
-        directory: &Path,
-        text: &str,
-        skill: Option<&str>,
-        reply_to: Option<Uuid>,
+        message: &BotMessage,
         history: &[BotMessage],
         run: &BotRun,
         manager: &RoundtableManager,
         sessions: &SessionManager,
     ) -> Result<()> {
+        let directory = &message.directory;
+        let text = &message.text;
+        let skill = message.skill.as_deref();
+        let reply_to = message.reply_to;
+        let prompt_text = message.prompt_text();
         let profile = find_profile(connection, run.bot_id)?.context("Bot 不存在")?;
+        let mut parallel_reply = None;
         if let MemoryScope::Group { id } = scope {
             let group = find_group(connection, id)?.context("群聊不存在")?;
             ensure!(group.members.contains(&run.bot_id), "该 Bot 已离开当前群");
             if run.plan_only {
                 ensure!(group.lead == run.bot_id, "群负责人已经变更");
                 return routing::start_plan(
-                    &group, connection, directory, text, run, &profile, manager, sessions,
+                    &group, connection, directory, &prompt_text, run, &profile, manager, sessions,
                 );
+            }
+            if message.parallel {
+                ensure!(profile.agent.supports_read_only_parallel(), "当前所选 Agent 请使用按顺序回复");
+                parallel_reply = Some(ParallelBotReply { group_id: id, message_id: message.id });
             }
         }
         ensure!(
@@ -899,12 +985,16 @@ impl BotStore {
             "你的 Bot 名称：{}\n你的职责：{}\n",
             profile.name, profile.instructions
         );
+        if message.parallel {
+            context.insert_str(0, "本轮为并行问答。请独立查阅资料并回答，使用只读操作。\n");
+        }
         if let Some(task) = &run.instruction {
             context.push_str(&format!("负责人为你分配的子任务：{task}\n"));
         }
         for skill in profile
             .skills
             .iter()
+            .filter(|_| !message.parallel)
             .filter_map(|key| routing::built_in_skill(key))
         {
             context.push_str(&format!(
@@ -983,14 +1073,21 @@ impl BotStore {
                 }
             }
         }
-        let prompt = format!("{context}\n用户的消息：\n{text}");
+        let user_prompt = format!("\n用户的消息：\n{prompt_text}");
+        if !message.attachments.is_empty() {
+            let context_limit = 32_000_usize.saturating_sub(user_prompt.chars().count());
+            if let Some((byte, _)) = context.char_indices().nth(context_limit) {
+                context.truncate(byte);
+            }
+        }
+        context.push_str(&user_prompt);
         manager.bot_turn(
             &run.thread_id,
             &profile.name,
             directory.to_owned(),
             BotTurnRequest {
                 request_id: run.id.to_string(),
-                message: prompt.chars().take(32_000).collect(),
+                message: context.chars().take(32_000).collect(),
                 agent: profile.agent,
                 model: profile.model,
                 reasoning: profile.reasoning,
@@ -1000,6 +1097,7 @@ impl BotStore {
                 permission: profile.permission,
                 mcp: profile.mcp_servers,
                 read_only: run.read_only,
+                parallel_reply,
                 memory: (!run.read_only).then(|| memory_tools::Binding { path: self.path.clone(), scope, bot: run.bot_id }),
             },
             sessions.clone(),
@@ -1037,11 +1135,8 @@ impl BotStore {
             .into_iter()
             .find(|message| message.runs.iter().any(|run| run.id == id))
             .context("找不到这一项任务")?;
-        let run = message
-            .runs
-            .iter_mut()
-            .find(|run| run.id == id)
-            .context("找不到这一项任务")?;
+        let run_index = message.runs.iter().position(|run| run.id == id).context("找不到这一项任务")?;
+        let run = &message.runs[run_index];
         let status = manager.bot_round_snapshot(&run.thread_id, &run.id.to_string())?;
         if retry {
             ensure!(
@@ -1059,6 +1154,7 @@ impl BotStore {
                     Some("failed" | "cancelled" | "interrupted")
                 );
             ensure!(retryable, "只能重试已失败或取消的任务");
+            ensure!(!message.parallel || message.runs.iter().all(|attempt| attempt.supersedes != Some(id)), "这一项任务已重试");
             let target = assignee.unwrap_or(run.bot_id);
             if let MemoryScope::Group { id } = scope {
                 let group = find_group(&connection, id)?.context("群聊不存在")?;
@@ -1071,6 +1167,7 @@ impl BotStore {
             }
             let profile = find_profile(&connection, target)?.context("Bot 不存在")?;
             ensure!(!run.plan_only, "请引用原请求重新分派");
+            ensure!(!message.parallel || profile.agent.supports_read_only_parallel(), "当前所选 Agent 请使用按顺序回复");
             let mut retry = new_run(profile, scope, &message.directory, target);
             if run.read_only {
                 retry.read_only = true;
@@ -1085,7 +1182,7 @@ impl BotStore {
                 round["id"].as_str().context("找不到任务轮次")?,
             )?;
         } else {
-            run.cancelled = true;
+            message.runs[run_index].cancelled = true;
         }
         Self::update_message(&connection, scope, &message)
     }
@@ -1590,6 +1687,41 @@ mod tests {
     }
 
     #[test]
+    fn bot_accepts_an_attachment_without_text_and_keeps_it_in_history() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("bots.db");
+        let store = BotStore::new(database.clone());
+        let mut profile = templates().remove(0);
+        profile.directory = Some(root.path().to_owned());
+        let scope = MemoryScope::Bot {
+            id: store.save_profile(profile).unwrap().id.unwrap(),
+        };
+        let path = root
+            .path()
+            .join("发布 清单.csv")
+            .to_string_lossy()
+            .into_owned();
+        store
+            .send(BotMessageInput {
+                id: Uuid::new_v4(),
+                scope,
+                text: " ".into(),
+                attachments: vec![path.clone()],
+                recipients: Vec::new(),
+                reply_to: None,
+                skill: None,
+                parallel: false,
+                report_back: false,
+            })
+            .unwrap();
+        let connection = BotStore::new(database).connect().unwrap();
+        let message = BotStore::messages(&connection, scope).unwrap().remove(0);
+        assert_eq!(message.text, "");
+        assert_eq!(message.attachments, [path.clone()]);
+        assert_eq!(message.prompt_text(), format!("请查看以下附件文件：\n- {path}"));
+    }
+
+    #[test]
     fn bot_group_runs_each_member_and_can_return_a_handoff_to_the_lead_once() {
         use crate::roundtable_runtime::TurnOutput;
         use std::sync::Arc;
@@ -1647,6 +1779,11 @@ mod tests {
             store.save_memory(memory_scope, BotMemory { id: None, title: "职责检查".into(), body: body.into(), source: None }).unwrap();
         }
         let root_message = Uuid::new_v4();
+        let attachment = root
+            .path()
+            .join("测试清单.md")
+            .to_string_lossy()
+            .into_owned();
         store
             .send(BotMessageInput {
                 id: root_message,
@@ -1655,6 +1792,8 @@ mod tests {
                 recipients: Vec::new(),
                 reply_to: None,
                 skill: None,
+                attachments: vec![attachment.clone()],
+                parallel: false,
                 report_back: false,
             })
             .unwrap();
@@ -1667,6 +1806,8 @@ mod tests {
                 recipients: vec![members[1]],
                 reply_to: Some(root_message),
                 skill: None,
+                attachments: Vec::new(),
+                parallel: false,
                 report_back: true,
             })
             .unwrap();
@@ -1688,6 +1829,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(views[0].runs.len(), 2);
+        assert_eq!(views[0].attachments, [attachment.clone()]);
         assert_ne!(
             views[0].runs[0].run.thread_id,
             views[0].runs[1].run.thread_id
@@ -1703,6 +1845,14 @@ mod tests {
         );
         assert!(runner.list_threads(None, false).unwrap().is_empty());
         let prompts = observed.lock().unwrap();
+        let attachment_context = format!("附件文件：\n- {attachment}");
+        assert_eq!(
+            prompts
+                .iter()
+                .filter(|prompt| prompt.contains(&attachment_context))
+                .count(),
+            2
+        );
         assert!(prompts.iter().any(|prompt| prompt.contains("使用群内测试流程")));
         assert!(prompts.iter().all(|prompt| !prompt.contains("个人测试清单")));
         assert!(
@@ -1712,6 +1862,155 @@ mod tests {
                     && prompt.contains("带编号的测试回执")),
             "{prompts:#?}"
         );
+    }
+
+    #[test]
+    fn parallel_bot_replies_keep_two_codex_sessions_and_isolate_failure_stop_and_retry() {
+        use crate::roundtable_runtime::TurnOutput;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc, Arc,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let store = BotStore::new(root.path().join("bots.db"));
+        let sessions = SessionManager::open_at(root.path().join("sessions.json"), root.path().join("events")).unwrap();
+        let a_done = Arc::new(AtomicBool::new(false));
+        let b_done = Arc::new(AtomicBool::new(false));
+        let release_sequence = Arc::new(AtomicBool::new(false));
+        let (started, observed) = mpsc::channel();
+        let gates = (a_done.clone(), b_done.clone(), release_sequence.clone());
+        let attempts = Arc::new(Mutex::new(0));
+        let runner = RoundtableManager::with_configured_runner(
+            &root.path().join("chat.db"),
+            Arc::new(move |kind, _, prompt, _, _, cancelled, _, live| {
+                assert_eq!(kind, Agent::Codex.kind());
+                let bot_a = prompt.contains("你的 Bot 名称：并行甲");
+                let parallel = prompt.contains("本轮为并行问答。");
+                assert_eq!(live.parallel_read_only, parallel);
+                if parallel {
+                    assert!(live.permission.is_none());
+                    assert!(live.bot_mcp.as_ref().is_some_and(Vec::is_empty));
+                    assert!(prompt.contains("附件文件：\n- 共享资料.txt"));
+                } else {
+                    assert_eq!(live.permission, Some(ChatPermission::CodexFull));
+                }
+                let attempt = if parallel && bot_a {
+                    let mut count = attempts.lock().unwrap();
+                    *count += 1;
+                    *count
+                } else {
+                    0
+                };
+                started.send((parallel, bot_a, attempt)).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(8);
+                let gate = match (parallel, bot_a, attempt) {
+                    (true, true, 1) => &gates.0,
+                    (true, false, _) => &gates.1,
+                    _ => &gates.2,
+                };
+                while !gate.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire) {
+                    assert!(std::time::Instant::now() < deadline, "测试 Bot 未收到结束信号");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if (parallel && bot_a && attempt == 1) || cancelled.load(Ordering::Acquire) {
+                    anyhow::bail!("模拟单个 Bot 失败或停止");
+                }
+                Ok(TurnOutput {
+                    text: "验证完成".into(),
+                    native_session_id: Some(Uuid::new_v4().to_string()),
+                    checks: Vec::new(),
+                    permissions_limited: false,
+                    usage: None,
+                })
+            }),
+        ).unwrap();
+        let members = ["并行甲", "并行乙"].map(|name| {
+            let mut profile = templates().remove(0);
+            profile.name = name.into();
+            profile.agent = Agent::Codex;
+            profile.permission = Some(ChatPermission::CodexFull);
+            profile.directory = Some(root.path().to_owned());
+            store.save_profile(profile).unwrap().id.unwrap()
+        });
+        let make_group = |name: &str| MemoryScope::Group { id: store.save_group(BotGroup {
+            id: None,
+            name: name.into(),
+            directory: root.path().to_owned(),
+            members: members.to_vec(),
+            lead: members[0],
+            auto_assign: true,
+            archived: false,
+        }).unwrap().id.unwrap() };
+        let scope = make_group("同一条并行消息");
+        let another_group = make_group("相同目录的另一群");
+        let make_message = |scope, text: &str, parallel| BotMessageInput {
+            id: Uuid::new_v4(),
+            scope,
+            text: text.into(),
+            attachments: if parallel { vec!["共享资料.txt".into()] } else { Vec::new() },
+            parallel,
+            recipients: members.to_vec(),
+            reply_to: None,
+            skill: None,
+            report_back: false,
+        };
+        let mut duplicated = make_message(scope, "只有一个人", true);
+        duplicated.recipients = vec![members[0], members[0]];
+        assert!(store.send(duplicated).is_err());
+        assert!(store.send(make_message(MemoryScope::Bot { id: members[0] }, "私聊", true)).is_err());
+        let original = store.workspace().unwrap().profiles.into_iter().find(|profile| profile.id == Some(members[1])).unwrap();
+        let mut unsupported = original.clone();
+        unsupported.agent = Agent::MCodeCli;
+        unsupported.permission = None;
+        store.save_profile(unsupported).unwrap();
+        assert!(store.send(make_message(scope, "不支持只读的 Agent", true)).unwrap_err().to_string().contains("按顺序回复"));
+        store.save_profile(original).unwrap();
+        store.send(make_message(scope, "比较同一份资料", true)).unwrap();
+        let mut next = make_message(scope, "按顺序开始后续任务", false);
+        let views = store.conversations(scope, &runner, &sessions).unwrap();
+        next.reply_to = Some(views[0].id);
+        store.send(next).unwrap();
+        store.send(make_message(another_group, "比较同一份资料", true)).unwrap();
+        let (a, b) = (&views[0].runs[0].run, &views[0].runs[1].run);
+        assert!(views[0].parallel);
+        assert_ne!(a.thread_id, b.thread_id);
+        let receive = || observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut first = [receive(), receive()];
+        first.sort_unstable();
+        assert_eq!(first, [(true, false, 0), (true, true, 1)]);
+        let other = store.conversations(another_group, &runner, &sessions).unwrap();
+        assert!(other[0].runs.iter().all(|run| run.round.is_none() && run.run.error.is_none()));
+
+        let wait = |check: &dyn Fn(&[BotMessageView]) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let views = store.conversations(scope, &runner, &sessions).unwrap();
+                if check(&views) { return views; }
+                assert!(std::time::Instant::now() < deadline, "Bot 未进入预期状态");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        a_done.store(true, Ordering::Release);
+        let failed = wait(&|views| views[0].runs[0].round.as_ref().is_some_and(|r| r["status"] == "failed"));
+        assert_eq!(failed[0].runs[1].round.as_ref().unwrap()["status"], "running");
+        assert!(failed[1].runs.iter().all(|run| run.round.is_none()));
+        store.change_run(scope, a.id, true, None, &runner).unwrap();
+        let retry = store.conversations(scope, &runner, &sessions).unwrap()[0].runs[2].run.id;
+        assert_eq!(receive(), (true, true, 2));
+        store.change_run(scope, retry, false, None, &runner).unwrap();
+        let stopped = wait(&|views| views[0].runs[2].round.as_ref().is_some_and(|r| r["status"] == "cancelled"));
+        assert_eq!(stopped[0].runs[1].round.as_ref().unwrap()["status"], "running");
+        b_done.store(true, Ordering::Release);
+        let after = wait(&|views| views[1].runs[0].round.is_some());
+        assert_eq!(after[0].runs[1].round.as_ref().unwrap()["status"], "completed");
+        assert!(!after[1].parallel);
+        assert!(!after[1].runs[0].run.read_only);
+        assert_eq!(receive(), (false, true, 0));
+        assert!(after[1].runs[1].round.is_none());
+        release_sequence.store(true, Ordering::Release);
+        wait(&|views| views[1].runs[1].round.as_ref().is_some_and(|r| r["status"] == "completed"));
+        assert_eq!(receive(), (false, false, 0));
     }
 
     fn release_group(root: &Path, store: &BotStore) -> (MemoryScope, Uuid, Uuid) {
@@ -1759,7 +2058,7 @@ mod tests {
             let id = Uuid::new_v4();
             store.send(BotMessageInput {
                 id, scope, text: "请委派负责检查代码差异的成员核对发布。只用文字回执 RELEASE-CHECK-OK，不运行命令。".into(),
-                recipients: Vec::new(), reply_to: None, skill: None, report_back: false,
+                attachments: Vec::new(), recipients: Vec::new(), reply_to: None, skill: None, report_back: false, parallel: false,
             }).unwrap();
             let views = loop {
                 let views = store.conversations(scope, manager, sessions).unwrap();

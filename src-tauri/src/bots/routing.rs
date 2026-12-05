@@ -108,6 +108,7 @@ pub(super) fn start_plan(
             permission: None,
             mcp: Vec::new(),
             read_only: true,
+            parallel_reply: None,
             memory: None,
         },
         sessions.clone(),
@@ -195,6 +196,8 @@ pub(super) fn finish(
             recipients,
             reply_to: Some(origin.id),
             skill: origin.skill.clone(),
+            attachments: origin.attachments.clone(),
+            parallel: false,
             report_back,
         },
         false,
@@ -260,6 +263,8 @@ mod tests {
                 recipients: Vec::new(),
                 reply_to: None,
                 skill: None,
+                attachments: vec!["代码差异.txt".into()],
+                parallel: false,
                 report_back: false,
             })
             .unwrap();
@@ -277,5 +282,6 @@ mod tests {
         let messages = BotStore::messages(&conn, scope).unwrap();
         assert_eq!(messages[1].runs[0].bot_id, members[0]);
         assert!(messages[1].text.contains("已按关键词分派"));
+        assert_eq!(messages[1].attachments, ["代码差异.txt"]);
     }
 }

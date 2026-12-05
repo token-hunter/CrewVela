@@ -169,6 +169,7 @@ const seed = approvalPreview || params.has("activity-preview") ? [activityThread
 const load = (): RoundtableThread[] => JSON.parse(localStorage.getItem(book) ?? JSON.stringify(seed));
 const save = (threads: RoundtableThread[]) => localStorage.setItem(book, JSON.stringify(threads));
 const calls: { command: string; payload: unknown }[] = [];
+const attachmentUploads = new Map<string, number>();
 const fixture = {
   botInboxTaskState: "failed" as "running" | "queued" | "failed",
   calls,
@@ -182,6 +183,11 @@ const fixture = {
   voiceModelReady: false,
   voiceModelDownload: null as { progress: (percent: number) => void; finish: () => void; fail: () => void } | null,
   directoryToPick: exampleDirectory,
+  filesToPick: undefined as string[] | undefined,
+  clipboardPaths: [] as string[],
+  clipboardBitmapPath: undefined as string | undefined,
+  holdAttachmentWrite: false,
+  releaseAttachmentWrite: undefined as (() => void) | undefined,
   extraSkills: [] as Array<{ id: string; name: string; description: string }>,
   available: ROUNDTABLE_AGENTS.filter(agent => (agent !== "antigravity" || !params.has("without-antigravity"))
     && (agent !== "deepseek_harness" || params.has("deepseek-test"))),
@@ -283,7 +289,19 @@ const openDiff = {
   limited: false,
 };
 
-const invoke = async (command: string, payload: Record<string, unknown>) => {
+const invoke = async (command: string, payload: Record<string, unknown>, options?: { headers?: Record<string, string> }) => {
+  if (command === "append_chat_attachment") {
+    const id = options?.headers?.["x-crewvela-attachment"] ?? "";
+    const offset = Number(options?.headers?.["x-crewvela-offset"]);
+    if (!(payload instanceof ArrayBuffer) || attachmentUploads.get(id) !== offset) throw new Error("附件测试数据无效");
+    if (fixture.holdAttachmentWrite) {
+      fixture.holdAttachmentWrite = false;
+      await new Promise<void>(resolve => { fixture.releaseAttachmentWrite = resolve; });
+    }
+    attachmentUploads.set(id, offset + payload.byteLength);
+    calls.push({ command, payload: { id, offset, size: payload.byteLength } });
+    return;
+  }
   calls.push({ command, payload });
   const threads = load();
   switch (command) {
@@ -327,7 +345,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
     }
     case "load_bot_conversation": return botConversations.get((payload.scope as { id: string }).id) ?? [];
     case "send_bot_message": {
-      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; recipients: string[] };
+      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean };
       const group = botWorkspace.groups.find(group => group.id === input.scope.id);
       const members = input.recipients.length ? input.recipients : [group?.lead ?? input.scope.id];
       const runs = members.map(id => {
@@ -336,7 +354,9 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
           round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
             steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: `${bot.name}：已完成验证。`, hasChanges: true }] } };
       });
-      botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], { id: input.id, text: input.text, createdAt: stamp, runs }]);
+      botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], {
+        id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, runs,
+      }]);
       return;
     }
     case "list_bot_memories": return botNotes.get((payload.scope as { id: string }).id) ?? [];
@@ -690,7 +710,26 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       && (thread.pendingMessages?.some(item => item.id === payload.requestId)
         || thread.rounds.some(round => round.requestId === payload.requestId))) ?? null;
     case "roundtable_status": return ROUNDTABLE_AGENTS.map(agent => ({ agent, available: fixture.available.includes(agent) }));
-    case "plugin:dialog|open": return fixture.directoryToPick;
+    case "plugin:dialog|open":
+      return (payload.options as { multiple?: boolean } | undefined)?.multiple && fixture.filesToPick
+        ? fixture.filesToPick : fixture.directoryToPick;
+    case "read_chat_clipboard_attachments": {
+      if (fixture.clipboardPaths.length) return fixture.clipboardPaths;
+      return payload.captureBitmap && fixture.clipboardBitmapPath ? [fixture.clipboardBitmapPath] : [];
+    }
+    case "begin_chat_attachment": {
+      const id = crypto.randomUUID();
+      attachmentUploads.set(id, 0);
+      return id;
+    }
+    case "finish_chat_attachment": {
+      if (attachmentUploads.get(String(payload.id)) !== payload.size) throw new Error("附件测试数据不完整");
+      attachmentUploads.delete(String(payload.id));
+      return `F:/fixture/chat-attachments/${payload.id}/${payload.name}`;
+    }
+    case "discard_chat_attachment":
+      attachmentUploads.delete(String(payload.id));
+      return;
     case "roundtable_diff": return openDiff;
     case "roundtable_telemetry": {
       const agent = String(payload.agent) as RoundtableAgent;
@@ -866,7 +905,12 @@ function memorySnapshots(references?: ProjectMemoryReference[]) {
 
 Object.assign(window, {
   isTauri: params.has("app"),
-  __TAURI_INTERNALS__: { invoke, metadata: { currentWindow: { label: "main" } }, transformCallback: () => ++callback, convertFileSrc: (path: string) => path },
+  __TAURI_INTERNALS__: {
+    invoke,
+    metadata: { currentWindow: { label: "main" } },
+    transformCallback: () => ++callback,
+    convertFileSrc: (path: string) => path.startsWith("F:/fixture/chat-attachments/") ? "/src/assets/agent-codex.png" : path,
+  },
   __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
   roundtableFixture: fixture,
 });

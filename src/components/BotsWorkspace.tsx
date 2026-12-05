@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   At,
@@ -7,12 +7,15 @@ import {
   Check,
   CircleNotch,
   ClipboardText,
+  GitFork,
   Copy,
   GearSix,
   GitDiff,
   GitPullRequest,
+  ListBullets,
   MagnifyingGlass,
   Microphone,
+  Paperclip,
   PencilSimple,
   Plus,
   Quotes,
@@ -42,13 +45,15 @@ import {
   type GithubWrite,
 } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
-import type { RoundtableMessageLocation, RoundtableSkillDraft } from "../roundtableModel";
+import { roundtableTitle, supportsReadOnlyParallel, type RoundtableAttachment, type RoundtableMessageLocation, type RoundtableSkillDraft } from "../roundtableModel";
 import type { RoundtableEvidenceSelection } from "../roundtableStorage";
 import { useRoundtableText } from "../roundtableText";
 import { useChatVoiceInput } from "../useChatVoiceInput";
 import type { Project } from "../types";
 import { BotAvatar, BotDrawer, BotGroupForm, BotMemoryPanel, BotProfileForm, newBotGroupDraft, newBotProfileDraft } from "./BotConfiguration";
 import { BotContextGlance } from "./BotContextGlance";
+import { AttachmentIcon, AttachmentVisual, ChatAttachmentDialog, mergeChatAttachments } from "./ChatAttachmentDialog";
+import { useChatAttachmentInput } from "../useChatAttachmentInput";
 import { BotInbox, needsBotAttention } from "./BotInbox";
 import { BotMemorySource } from "./BotMemorySource";
 import { BotLearningSuggestions } from "./BotLearningSuggestions";
@@ -225,7 +230,8 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
   const text = run.planOnly ? null : step?.text || "";
   const preview = run.planOnly ? null : step?.progress?.preview || "";
   const source = round && step && { threadId: run.threadId, roundId: round.id, stepId: step.id };
-  const retryable = !run.planOnly && ["失败", "已中断", "已取消"].includes(status) && !step?.submissionUncertain;
+  const retryable = !run.planOnly && ["失败", "已中断", "已取消"].includes(status) && !step?.submissionUncertain
+    && (!message.parallel || !message.runs.some(attempt => attempt.supersedes === run.id));
   const active = ["排队中", "执行中", "等待审批", "等待回答"].includes(status);
   const isAttentionStatus = status !== "已完成";
   const showSender = isGroup || isAttentionStatus;
@@ -398,6 +404,9 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [conversationReady, setConversationReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [text, setText] = useState("");
+  const [attachments, setAttachments] = useState<RoundtableAttachment[]>([]);
+  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [attachmentDialogOpen, setAttachmentDialogOpen] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string>();
   const [replyTo, setReplyTo] = useState<BotMessage>();
   const [reportBack, setReportBack] = useState(false);
@@ -410,6 +419,8 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [headerHovered, setHeaderHovered] = useState(false);
   const headerLeaveTimer = useRef<number>();
   const [recipients, setRecipients] = useState<string[]>([]);
+  const [parallel, setParallel] = useState(false);
+  const replyModeId = useId();
   const [showMembers, setShowMembers] = useState(false);
   const [showSkillsMenu, setShowSkillsMenu] = useState(false);
   const [skill, setSkill] = useState("");
@@ -507,19 +518,20 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   }, [jump, messages]);
 
   useEffect(() => {
-    if (!showMembers && !showSkillsMenu) return;
+    if (!showAddMenu && !showMembers && !showSkillsMenu) return;
     const container = composerMenusRef.current;
     if (!container) return;
     const dismissOutside = (event: PointerEvent) => {
       const path = event.composedPath();
       if (path.includes(container)) return;
+      setShowAddMenu(false);
       if (path.some(node => node instanceof HTMLElement && node.classList.contains("bots-island-members"))) return;
       setShowMembers(false);
       setShowSkillsMenu(false);
     };
     container.ownerDocument.addEventListener("pointerdown", dismissOutside, true);
     return () => container.ownerDocument.removeEventListener("pointerdown", dismissOutside, true);
-  }, [showMembers, showSkillsMenu]);
+  }, [showAddMenu, showMembers, showSkillsMenu]);
 
   useLayoutEffect(() => {
     const textarea = composerInputRef.current;
@@ -537,12 +549,34 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const optionSkills = profile?.skills ?? [];
   const matches = (name: string) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
-  const voiceEnabled = Boolean(active && targetName && directory && !group?.archived && !composerBusy && !drawer && !skillSource);
+  const canAttach = Boolean(directory && !group?.archived && !composerBusy);
+  const hasMessage = Boolean(text.trim() || attachments.length);
+  const selectedMembers = members.filter(member => member.id && recipients.includes(member.id));
+  const parallelHint = selectedMembers.length < 2 ? t("并行问答至少需要两位回复成员")
+    : selectedMembers.some(member => !supportsReadOnlyParallel(member.agent)) ? t("当前所选 Agent 请使用按顺序回复")
+    : reportBack ? t("汇报给负责人时请使用按顺序回复") : undefined;
+  const parallelBlocked = parallel && Boolean(parallelHint);
+  const addAttachments = (incoming: RoundtableAttachment[]) => setAttachments(current => mergeChatAttachments(current, incoming));
+  const attachmentInput = useChatAttachmentInput(JSON.stringify([scope?.kind, scope?.id, directory]),
+    active && canAttach, addAttachments);
+  const voiceEnabled = Boolean(active && targetName && canAttach && !drawer && !skillSource && !attachmentDialogOpen);
   const voice = useChatVoiceInput(voiceEnabled, onOpenVoiceSettings);
   const voiceLabel = t(voice.phase === "starting" ? "正在启动语音输入…"
     : voice.phase === "recording" ? "停止录音" : voice.phase === "stopping" ? "正在转写…" : "语音输入");
   const textRef = useRef(text);
   textRef.current = text;
+
+  const openAttachmentDialog = () => {
+    setShowAddMenu(false);
+    setShowMembers(false);
+    setShowSkillsMenu(false);
+    setAttachmentDialogOpen(true);
+  };
+
+  const closeAttachmentDialog = () => {
+    setAttachmentDialogOpen(false);
+    requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
 
   const toggleVoice = () => {
     const textarea = composerInputRef.current;
@@ -579,10 +613,14 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     setMessages([]);
     setConversationReady(false);
     setText("");
+    setAttachments([]);
+    setShowAddMenu(false);
+    setAttachmentDialogOpen(false);
     setEditingMessageId(undefined);
     setReplyTo(undefined);
     setSkill("");
     setRecipients([]);
+    setParallel(false);
     setShowMembers(false);
     setShowSkillsMenu(false);
     setReportBack(false);
@@ -604,14 +642,21 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!scope || !text.trim() || submitting.current || group?.archived || voice.phase) return;
+    if (!scope || !canAttach || !hasMessage || parallelBlocked || attachmentInput.pending || submitting.current || voice.phase) return;
     submitting.current = true;
     setComposerBusy(true);
     setError("");
     try {
-      await botsClient.send({ id: crypto.randomUUID(), scope, text, recipients, replyTo: replyTo?.id, skill: skill || undefined, reportBack });
+      await botsClient.send({
+        id: crypto.randomUUID(), scope, text, recipients, replyTo: replyTo?.id, skill: skill || undefined, reportBack,
+        ...(parallel && { parallel: true }),
+        ...(attachments.length > 0 && { attachments: attachments.map(file => file.path) }),
+      });
       setText("");
+      setAttachments([]);
+      setShowAddMenu(false);
       setRecipients([]);
+      setParallel(false);
       setReplyTo(undefined);
       setShowMembers(false);
       setShowSkillsMenu(false);
@@ -639,7 +684,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
       .finally(() => setGenerating(false));
   };
 
-  const submitEditedMessage = async (nextText: string) => {
+  const submitEditedMessage = async (nextText: string, original: BotMessage) => {
     if (!scope || !nextText.trim() || submitting.current || group?.archived || !directory || voice.phase) return;
     submitting.current = true;
     setComposerBusy(true);
@@ -649,8 +694,11 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         id: crypto.randomUUID(),
         scope,
         text: nextText,
-        recipients,
-        skill: skill || undefined,
+        attachments: original.attachments,
+        recipients: original.parallel ? original.runs.filter(run => !run.supersedes).map(run => run.botId) : recipients,
+        ...(original.parallel
+          ? { parallel: true, replyTo: original.replyTo ?? undefined }
+          : { skill: skill || undefined }),
         reportBack: false,
       });
       setEditingMessageId(undefined);
@@ -980,15 +1028,25 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                         ariaLabel="编辑"
                         disabled={!directory || !!group?.archived || composerBusy || !!voice.phase}
                         onCancel={() => setEditingMessageId(undefined)}
-                        onSubmit={submitEditedMessage}
+                        onSubmit={nextText => submitEditedMessage(nextText, message)}
                       />
                     ) : (
                       <div className="bot-user-row">
                         <div className="bot-user-message" title={new Date(message.createdAt).toLocaleString()}>
-                          <p className="bot-prompt-text">{message.text}</p>
+                          {message.text && <p className="bot-prompt-text">{message.text}</p>}
+                          {!!message.attachments?.length && (
+                            <div className="bots-message-attachments" aria-label={t("上传或添加文件")}>
+                              {message.attachments.map(path => (
+                                <span key={path} className="bots-composer-chip" title={path}>
+                                  <AttachmentIcon name={roundtableTitle(path)} />
+                                  <span className="bots-composer-chip-text">{roundtableTitle(path)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <div className="bot-user-meta">
-                          <BotCopyButton text={message.text} size={14} />
+                          {message.text && <BotCopyButton text={message.text} size={14} />}
                           <button
                             type="button"
                             className="bot-action-btn bot-icon-action"
@@ -1030,6 +1088,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                             onGithubComment={comment => setDrawer({ kind: "github", comment: comment.slice(0, 8000) })}
                             onHandoff={!run.planOnly && group && members.length > 1 ? () => {
                               setReplyTo(message);
+                              setParallel(false);
                               setShowMembers(true);
                               setReportBack(true);
                             } : undefined}
@@ -1051,13 +1110,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
             </div>
 
             <div className="bots-composer-wrap">
-              <form className="bots-composer" onSubmit={event => void send(event)}>
-                {(replyTo || skill) && (
+              <form className="bots-composer" {...attachmentInput.form} onSubmit={event => void send(event)}>
+                {(replyTo || skill || attachments.length > 0) && (
                   <div className="bots-composer-chips">
                     {replyTo && (
                       <span className="bots-composer-chip bots-quote-chip">
                         <Quotes size={13} aria-hidden="true" />
-                        <span className="bots-composer-chip-text" title={replyTo.text}>引用：{replyTo.text}</span>
+                        <span className="bots-composer-chip-text" title={replyTo.text}>引用：{replyTo.text || replyTo.attachments?.map(roundtableTitle).join("、")}</span>
                         <button
                           type="button"
                           className="bots-composer-chip-remove"
@@ -1068,6 +1127,20 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                         </button>
                       </span>
                     )}
+                    {attachments.map(file => (
+                      <span key={file.path} className="bots-composer-chip" title={file.path}>
+                        <AttachmentVisual file={file} />
+                        <span className="bots-composer-chip-text">{file.name}</span>
+                        <button
+                          type="button"
+                          className="bots-composer-chip-remove"
+                          aria-label={`${t("移除文件")} · ${file.name}`}
+                          onClick={() => setAttachments(current => current.filter(item => item.path !== file.path))}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
                     {skill && (
                       <span className="bots-composer-chip bots-skill-chip">
                         <Sparkle size={12} aria-hidden="true" />
@@ -1115,15 +1188,16 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                         if (voice.phase === "recording") toggleVoice();
                         return;
                       }
-                      if (event.key === "Escape" && (showMembers || showSkillsMenu)) {
+                      if (event.key === "Escape" && (showAddMenu || showMembers || showSkillsMenu)) {
                         event.preventDefault();
+                        setShowAddMenu(false);
                         setShowMembers(false);
                         setShowSkillsMenu(false);
                         return;
                       }
                       if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
-                        if (!directory || !!group?.archived || composerBusy || !text.trim()) return;
+                        if (!canAttach || !hasMessage || parallelBlocked || attachmentInput.pending) return;
                         event.currentTarget.form?.requestSubmit();
                       }
                     }}
@@ -1132,6 +1206,31 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
 
                 <div className="bots-composer-toolbar">
                   <div className="bots-composer-left" ref={composerMenusRef}>
+                    <div className="bots-composer-anchor">
+                      <button
+                        type="button"
+                        className="bots-composer-trigger bots-add-trigger"
+                        aria-label={t("添加内容")}
+                        title={t("添加内容")}
+                        aria-expanded={showAddMenu}
+                        disabled={!canAttach || !!voice.phase}
+                        onClick={() => {
+                          setShowMembers(false);
+                          setShowSkillsMenu(false);
+                          setShowAddMenu(value => !value);
+                        }}
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                      </button>
+                      {showAddMenu && (
+                        <div className="bots-composer-popup bots-skill-popup" role="menu" aria-label={t("添加内容")}>
+                          <button type="button" role="menuitem" className="bots-popup-option bots-add-option" onClick={openAttachmentDialog}>
+                            <Paperclip size={16} aria-hidden="true" />
+                            <span>{t("上传或添加文件")}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     {group && (
                       <div className="bots-composer-anchor">
                         <button
@@ -1139,10 +1238,10 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                           type="button"
                           aria-expanded={showMembers}
                           data-active={recipients.length > 0 || showMembers || undefined}
-                          onClick={() => { setShowSkillsMenu(false); setShowMembers(value => !value); }}
+                          onClick={() => { setShowAddMenu(false); setShowSkillsMenu(false); setShowMembers(value => !value); }}
                         >
                           <At size={15} aria-hidden="true" />
-                          <span>{recipients.length ? `${recipients.length} 位成员` : "选成员"}</span>
+                          <span>{recipients.length ? `${recipients.length} ${t("位成员")}` : "选成员"}{parallel && ` · ${t("并行")}`}</span>
                         </button>
                         {showMembers && (
                           <fieldset className="bots-composer-popup bots-member-popup">
@@ -1169,11 +1268,27 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                                 </label>
                               ))}
                             </div>
+                            <div className="bots-popup-divider" aria-hidden="true" />
+                            <fieldset className="bots-reply-modes">
+                              <legend>{t("回复方式")}</legend>
+                              <label className="bots-popup-check">
+                                <input type="radio" name={replyModeId} checked={!parallel} onChange={() => setParallel(false)} />
+                                <ListBullets size={15} aria-hidden="true" />
+                                <span>{t("按顺序回复")}</span>
+                              </label>
+                              <label className="bots-popup-check" title={parallelHint ?? t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}>
+                                <input type="radio" name={replyModeId} checked={parallel} disabled={Boolean(parallelHint)}
+                                  aria-describedby={`${replyModeId}-hint`} onChange={() => setParallel(true)} />
+                                <GitFork size={15} aria-hidden="true" />
+                                <span>{t("并行问答")}</span>
+                              </label>
+                              <small id={`${replyModeId}-hint`}>{parallelHint ?? t("并行问答允许查看资料，不能修改工作区文件或运行技能。")}</small>
+                            </fieldset>
                             {replyTo && (
                               <>
                                 <div className="bots-popup-divider" aria-hidden="true" />
                                 <label className="bots-popup-check">
-                                  <input type="checkbox" checked={reportBack} onChange={event => setReportBack(event.target.checked)} />
+                                  <input type="checkbox" checked={reportBack} disabled={parallel} onChange={event => setReportBack(event.target.checked)} />
                                   <span>完成后汇报给负责人</span>
                                 </label>
                               </>
@@ -1190,7 +1305,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                           aria-label="调用 Skill"
                           aria-expanded={showSkillsMenu}
                           data-active={Boolean(skill) || showSkillsMenu || undefined}
-                          onClick={() => { setShowMembers(false); setShowSkillsMenu(value => !value); }}
+                          onClick={() => { setShowAddMenu(false); setShowMembers(false); setShowSkillsMenu(value => !value); }}
                         >
                           <Sparkle size={14} aria-hidden="true" />
                           <span>调用 Skill</span>
@@ -1248,13 +1363,23 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                       className="bots-composer-send"
                       aria-label="发送"
                       title="发送（Enter）"
-                      disabled={!directory || !!group?.archived || composerBusy || !!voice.phase || !text.trim()}
+                      disabled={!canAttach || parallelBlocked || attachmentInput.pending || !!voice.phase || !hasMessage}
                     >
                       <EnterSendIcon />
                     </button>
                   </div>
                 </div>
                 {voice.error && <p className="bots-composer-note" role="alert">{t(voice.error)}</p>}
+                {parallelBlocked && <p className="bots-composer-note" role="status">{parallelHint}</p>}
+                {attachmentInput.pending && <p className="bots-composer-note" role="status">{t("正在添加附件…")}</p>}
+                {attachmentInput.error && <p className="bots-composer-note" role="alert">{t("添加附件失败")} · {attachmentInput.error}</p>}
+                {active && attachmentDialogOpen && <ChatAttachmentDialog
+                  t={t}
+                  directory={directory}
+                  onAdd={addAttachments}
+                  onImport={files => void attachmentInput.receive(files)}
+                  onClose={closeAttachmentDialog}
+                />}
               </form>
             </div>
           </>

@@ -13,6 +13,7 @@ mod browser_panel;
 #[cfg(target_os = "macos")]
 mod browser_panel_macos;
 mod clipboard_image;
+mod chat_attachments;
 mod codex_accounts;
 mod codex_storage;
 #[cfg(all(test, windows))]
@@ -3583,6 +3584,11 @@ pub fn run() {
             paste_clipboard_image,
             clipboard_has_image,
             clipboard_file_paths,
+            chat_attachments::begin_chat_attachment,
+            chat_attachments::append_chat_attachment,
+            chat_attachments::finish_chat_attachment,
+            chat_attachments::discard_chat_attachment,
+            chat_attachments::read_chat_clipboard_attachments,
             write_pasted_files_to_temp,
             clipboard_image_file,
             paste_dropped_image,

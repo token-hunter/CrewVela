@@ -338,7 +338,7 @@ impl RoundtableManager {
     ) -> Result<(Execution, Thread)> {
         let thread = &stored.data;
         stored.ensure_open()?;
-        inner.check_scope(Some(&thread.summary.id), &project.scope, replacing_round)?;
+        inner.check_scope(Some(&thread.summary.id), &project.scope, replacing_round, None)?;
         ensure!(
             thread.rounds.iter().all(|round| !round.status.active()),
             "该对话仍有执行状态需要处理，请重开应用恢复"
@@ -354,7 +354,7 @@ impl RoundtableManager {
         // The persisted transition and the lease replacement are both hidden
         // behind the same manager lock.
         save_thread(&inner.connection, &stored)?;
-        inner.reserve(&execution, scope);
+        inner.reserve(&execution, scope, None);
         Ok((execution, stored.data))
     }
 

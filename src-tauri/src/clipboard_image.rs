@@ -161,6 +161,17 @@ pub fn write_dropped_image_to_clipboard(
 /// 剪贴板没有位图时返回 `Ok(None)`，调用方应回落到 `read_text`。
 /// 任意环节出错返回 `Err`，调用方仍可自行决定是否回落。
 pub fn write_clipboard_image_to_temp(app: &AppHandle) -> Result<Option<String>> {
+    let Some(png_bytes) = clipboard_png_bytes(app)? else {
+        return Ok(None);
+    };
+    let filename = clip_image_filename(now_ms(), &random_nonce());
+    let path: PathBuf = std::env::temp_dir().join(filename);
+    std::fs::write(&path, &png_bytes)
+        .with_context(|| format!("写入剪贴板临时图片失败: {}", path.display()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+pub(crate) fn clipboard_png_bytes(app: &AppHandle) -> Result<Option<Vec<u8>>> {
     let clipboard = app.clipboard();
     let image = match clipboard.read_image() {
         Ok(image) => image,
@@ -171,15 +182,7 @@ pub fn write_clipboard_image_to_temp(app: &AppHandle) -> Result<Option<String>> 
     if width == 0 || height == 0 {
         return Ok(None);
     }
-    let rgba = image.rgba();
-    let png_bytes = extract_png_bytes(&rgba, width, height)?;
-    let ts_ms = now_ms();
-    let nonce = random_nonce();
-    let filename = clip_image_filename(ts_ms, &nonce);
-    let path: PathBuf = std::env::temp_dir().join(filename);
-    std::fs::write(&path, &png_bytes)
-        .with_context(|| format!("写入剪贴板临时图片失败: {}", path.display()))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    extract_png_bytes(&image.rgba(), width, height).map(Some)
 }
 
 fn now_ms() -> u64 {

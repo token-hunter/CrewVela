@@ -397,6 +397,8 @@ mod tests {
                 recipients: Vec::new(),
                 reply_to: None,
                 skill: None,
+                attachments: Vec::new(),
+                parallel: false,
                 report_back: false,
             })
             .unwrap();

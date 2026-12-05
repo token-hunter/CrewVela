@@ -298,6 +298,7 @@ export interface RoundtableClient {
 export interface RoundtableAttachment {
   path: string;
   name: string;
+  preview?: boolean;
 }
 
 export interface RoundtableDraft {

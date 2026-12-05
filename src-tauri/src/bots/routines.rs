@@ -293,6 +293,8 @@ fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -
                         recipients: Vec::new(),
                         reply_to: None,
                         skill: None,
+                        attachments: Vec::new(),
+                        parallel: false,
                         report_back: false,
                     },
                     routine.quiet && !manual,

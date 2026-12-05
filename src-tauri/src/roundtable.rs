@@ -70,6 +70,10 @@ impl Agent {
         Self::KimiCode, Self::MCodeCli, Self::ZCodeCli,
     ];
 
+    pub(crate) fn supports_read_only_parallel(self) -> bool {
+        self != Self::ZCodeCli && !roundtable_runtime::native_acp::supports(self.kind())
+    }
+
     pub(crate) fn kind(self) -> AgentRuntimeKind {
         match self {
             Self::Codex => AgentRuntimeKind::Codex,
@@ -566,7 +570,14 @@ pub(crate) struct BotTurnRequest {
     pub permission: Option<roundtable_runtime::permission::ChatPermission>,
     pub mcp: Vec<Uuid>,
     pub read_only: bool,
+    pub parallel_reply: Option<ParallelBotReply>,
     pub memory: Option<crate::bots::memory_tools::Binding>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct ParallelBotReply {
+    pub group_id: uuid::Uuid,
+    pub message_id: uuid::Uuid,
 }
 
 impl From<BotTurnRequest> for SendRequest {
@@ -629,8 +640,8 @@ impl SendRequest {
             && !self.recipients.contains(&Agent::DeepSeekHarness)), "DeepSeek Harness 当前仅支持独立回复");
         if self.parallel {
             ensure!(self.mode == Mode::Reply && self.test_command.is_none(), "并行问答仅支持独立回复");
-            ensure!(!plan_steps(self.mode, self.primary, &self.recipients).iter().any(|(agent, _)|
-                roundtable_runtime::native_acp::supports(agent.kind()) || *agent == Agent::ZCodeCli), "当前所选 Agent 请使用按顺序回复");
+            ensure!(plan_steps(self.mode, self.primary, &self.recipients).iter().all(|(agent, _)|
+                agent.supports_read_only_parallel()), "当前所选 Agent 请使用按顺序回复");
             ensure!(plan_steps(self.mode, self.primary, &self.recipients).len() > 1, "并行问答至少需要两位回复成员");
             ensure!(!self.text.trim().is_empty(), "请输入并行问答的问题");
             for options in self.per_agent.values_mut() {
@@ -717,6 +728,7 @@ pub(crate) fn availability() -> Vec<Availability> {
 struct ActiveRound {
     thread_id: String,
     scope: String,
+    parallel_bot_reply: Option<ParallelBotReply>,
     cancelled: Arc<AtomicBool>,
     goal_end: Arc<AtomicBool>,
     live: BTreeMap<String, Arc<LiveTurn>>,
@@ -851,13 +863,17 @@ impl State {
         thread_id: Option<&str>,
         scope: &str,
         replacing_round: Option<&str>,
+        parallel_bot_reply: Option<ParallelBotReply>,
     ) -> Result<()> {
         ensure!(self.shutdowns == 0, "对话任务正在停止，请稍后再试");
         ensure!(
             self.active.iter().all(|(id, active)| {
                 Some(id.as_str()) == replacing_round
                     || (Some(active.thread_id.as_str()) != thread_id
-                        && !overlap(scope, &active.scope))
+                        && (!overlap(scope, &active.scope)
+                            || (parallel_bot_reply.is_some()
+                                && active.parallel_bot_reply == parallel_bot_reply
+                                && active.scope == scope)))
             }),
             "当前目录已有回复正在执行，请等待或先停止"
         );
@@ -871,12 +887,13 @@ impl State {
         Ok(())
     }
 
-    fn reserve(&mut self, execution: &Execution, scope: String) {
+    fn reserve(&mut self, execution: &Execution, scope: String, parallel_bot_reply: Option<ParallelBotReply>) {
         self.active.insert(
             execution.round_id.clone(),
             ActiveRound {
                 thread_id: execution.thread_id.clone(),
                 scope,
+                parallel_bot_reply,
                 cancelled: execution.cancelled.clone(),
                 goal_end: execution.goal_end.clone(),
                 live: BTreeMap::new(),
@@ -1085,6 +1102,11 @@ impl RoundtableManager {
             }),
             RuntimeAdmission::default(),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_configured_runner(path: &Path, run_turn: Arc<ConfiguredRunner>) -> Result<Self> {
+        Self::with_runner_and_admission(path, run_turn, RuntimeAdmission::default())
     }
 
     fn with_runner_and_admission(
@@ -1469,21 +1491,33 @@ impl RoundtableManager {
         sessions: SessionManager,
     ) -> Result<Thread> {
         validate_request_id(&request.request_id)?;
+        let parallel_reply = request.parallel_reply;
+        ensure!(
+            parallel_reply.is_none() || (thread_id.starts_with("bot:")
+                && request.read_only && request.agent.supports_read_only_parallel()),
+            "并行问答需要支持只读的 Bot"
+        );
         let mut request = SendRequest::from(request);
         request.normalize_agent_options()?;
-        let fingerprint = queue::request_digest(&serde_json::to_string(&(thread_id, &request))?);
+        let fingerprint = queue::request_digest(&if let Some(reply) = parallel_reply {
+            serde_json::to_string(&(thread_id, &request, reply))?
+        } else {
+            serde_json::to_string(&(thread_id, &request))?
+        });
         let mut message = queue::PendingMessage::new(&request)?;
         message.project_memory = self.memory.snapshot(&directory, &[])?;
         let round = message.into_round();
         let exists = self.lock()?.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM roundtable_threads WHERE id = ?1)", [thread_id], |row| row.get::<_, bool>(0),
         )?;
-        if exists {
-            return self.enqueue(Some(thread_id), directory, round, &fingerprint, sessions);
-        }
-        let mut stored = StoredThread::new(directory.to_string_lossy().into_owned(), request.primary, name);
-        stored.data.summary.id = thread_id.to_owned();
-        let (execution, thread) = self.register_round(None, directory, round, &fingerprint, Some(stored))?;
+        let new_thread = (!exists).then(|| {
+            let mut stored = StoredThread::new(directory.to_string_lossy().into_owned(), request.primary, name);
+            stored.data.summary.id = thread_id.to_owned();
+            stored
+        });
+        let (execution, thread) = self.register_round(
+            exists.then_some(thread_id), directory, round, &fingerprint, new_thread, parallel_reply,
+        )?;
         match execution {
             Some(execution) => self.start_worker(execution, sessions, thread),
             None => Ok(thread),
@@ -1587,7 +1621,7 @@ impl RoundtableManager {
         #[cfg(not(test))]
         let tree = crate::worktree::create_session_worktree(&source, &id, &options)?;
         let registration = stored.bind_worktree(tree.clone()).and_then(|directory| {
-            self.register_round(None, directory, round, fingerprint, Some(stored))
+            self.register_round(None, directory, round, fingerprint, Some(stored), None)
         });
         let (execution, thread) = match registration {
             Ok(registered) => registered,
@@ -1724,7 +1758,7 @@ impl RoundtableManager {
         fingerprint: &str,
         sessions: SessionManager,
     ) -> Result<Thread> {
-        let (execution, thread) = self.register_round(thread_id, directory, round, fingerprint, None)?;
+        let (execution, thread) = self.register_round(thread_id, directory, round, fingerprint, None, None)?;
         match execution {
             Some(execution) => self.start_worker(execution, sessions, thread),
             None => Ok(thread),
@@ -1738,6 +1772,7 @@ impl RoundtableManager {
         round: Round,
         fingerprint: &str,
         new_thread: Option<StoredThread>,
+        parallel_bot_reply: Option<ParallelBotReply>,
     ) -> Result<(Option<Execution>, Thread)> {
         let project = Project::new(directory);
         let mut inner = self.lock()?;
@@ -1746,7 +1781,8 @@ impl RoundtableManager {
         {
             return Ok((None, thread));
         }
-        inner.check_scope(thread_id, &project.scope, None)?;
+        let reservation_thread = thread_id.or_else(|| new_thread.as_ref().map(|stored| stored.data.summary.id.as_str()));
+        inner.check_scope(reservation_thread, &project.scope, None, parallel_bot_reply)?;
         let mut stored = if let Some(id) = thread_id {
             read_thread(&inner.connection, id)?
         } else if let Some(stored) = new_thread {
@@ -1803,7 +1839,7 @@ impl RoundtableManager {
             params![request_id, execution.thread_id, fingerprint],
         )?;
         transaction.commit()?;
-        inner.reserve(&execution, scope);
+        inner.reserve(&execution, scope, parallel_bot_reply);
         Ok((Some(execution), stored.data))
     }
 

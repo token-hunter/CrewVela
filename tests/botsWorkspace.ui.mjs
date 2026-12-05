@@ -17,6 +17,18 @@ try {
   const editor = settings.getByRole("region", { name: "管理 Bot 或群聊" });
   const tools = bots.getByRole("navigation", { name: "会话工具" });
   const closeSettings = () => settings.getByRole("button", { name: "关闭设置", exact: true }).click();
+  const attachmentMenu = bots.getByRole("button", { name: "添加内容", exact: true });
+  const attachmentDialog = page.getByRole("dialog", { name: "上传或添加文件" });
+  const openAttachmentMenu = async () => {
+    await attachmentMenu.click();
+    return bots.getByRole("menuitem", { name: "上传或添加文件", exact: true });
+  };
+  const pickAttachments = async paths => {
+    await page.evaluate(picked => { window.roundtableFixture.filesToPick = picked; }, paths);
+    await (await openAttachmentMenu()).click();
+    await attachmentDialog.getByRole("button", { name: "选择文件" }).click();
+    await attachmentDialog.waitFor({ state: "detached" });
+  };
   const openDetails = async name => {
     await bots.getByRole("heading", { name, exact: true }).getByRole("button").click();
     await editor.getByRole("heading", { name, exact: true }).waitFor();
@@ -111,15 +123,52 @@ try {
   const glanceToggle = tools.getByRole("button", { name: "切换右侧上下文速览" });
   const glance = bots.getByRole("complementary", { name: "当前会话上下文速览" });
   await glanceToggle.click();
+  assert.equal(await bots.locator(".bots-composer-left button").first().getAttribute("aria-label"), "添加内容");
+  const attachmentAction = await openAttachmentMenu();
+  await attachmentAction.waitFor();
+  if (process.env.CREWVELA_BOT_ATTACHMENT_SCREENSHOT) {
+    await page.screenshot({ path: process.env.CREWVELA_BOT_ATTACHMENT_SCREENSHOT });
+  }
+  await attachmentAction.click();
+  await attachmentDialog.waitFor();
+  await page.keyboard.press("Escape");
+  await attachmentDialog.waitFor({ state: "detached" });
+  const groupFile = "F:/fixture/发布 清单.csv";
+  await pickAttachments([groupFile, "F:/fixture/忽略.png", groupFile]);
+  assert.equal(await bots.getByRole("button", { name: "移除文件 · 发布 清单.csv", exact: true }).count(), 1);
+  await bots.getByRole("button", { name: "移除文件 · 忽略.png", exact: true }).click();
   await glance.getByText("群聊概况", { exact: true }).waitFor();
   assert.equal(await glance.getByRole("button", { name: /管理记忆|管理任务|连接器设置|快捷派发/ }).count(), 0);
   await glanceToggle.click();
   await bots.getByRole("button", { name: "选成员" }).click();
+  const mode = bots.getByRole("group", { name: "回复方式", exact: true });
+  const sequential = mode.getByRole("radio", { name: "按顺序回复", exact: true });
+  const parallel = mode.getByRole("radio", { name: "并行问答", exact: true });
+  assert.equal(await sequential.isChecked(), true);
+  assert.equal(await parallel.isDisabled(), true);
   await bots.getByRole("button", { name: "全选", exact: true }).click();
+  await parallel.check();
+  await bots.getByRole("button", { name: "2 位成员 · 并行", exact: true }).waitFor();
+  if (process.env.CREWVELA_BOT_PARALLEL_SCREENSHOT) {
+    await page.screenshot({ path: process.env.CREWVELA_BOT_PARALLEL_SCREENSHOT });
+  }
+  await bots.getByRole("checkbox", { name: "代码审查", exact: true }).uncheck();
+  assert.equal(await parallel.isDisabled(), true);
+  assert.equal(await bots.getByRole("button", { name: "发送", exact: true }).isDisabled(), true);
+  await bots.getByRole("checkbox", { name: "代码审查", exact: true }).check();
   await bots.getByRole("textbox", { name: "Bot 消息" }).fill("请分别检查发布准备情况");
   await bots.getByRole("button", { name: "发送", exact: true }).click();
   await bots.getByText("发布检查：已完成验证。", { exact: true }).waitFor();
   await bots.getByText("代码审查：已完成验证。", { exact: true }).waitFor();
+  await bots.locator(".bot-user-message").getByText("发布 清单.csv", { exact: true }).waitFor();
+  const groupSend = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "send_bot_message").payload.input);
+  assert.deepEqual(groupSend.attachments, [groupFile]);
+  assert.equal(groupSend.recipients.length, 2);
+  assert.equal(groupSend.parallel, true);
+  assert.equal(await bots.getByRole("button", { name: "移除文件 · 发布 清单.csv", exact: true }).count(), 0);
+  await bots.getByRole("button", { name: "选成员" }).click();
+  assert.equal(await sequential.isChecked(), true);
+  await bots.getByRole("button", { name: "选成员" }).click();
   const inboxButton = tools.getByRole("button", { name: "待处理", exact: true });
   await page.evaluate(() => { window.roundtableFixture.botInboxTaskState = "running"; });
   await inboxButton.click();
@@ -361,8 +410,19 @@ try {
   await editor.getByRole("button", { name: "连接器", exact: true }).waitFor();
   await editor.getByRole("button", { name: "打开会话", exact: true }).click();
   await bots.getByRole("heading", { name: "设置创建群", exact: true }).waitFor();
+  await bots.getByRole("button", { name: /设置创建 Bot/ }).first().click();
+  await bots.getByRole("heading", { name: "设置创建 Bot", exact: true }).waitFor();
+  const privateFile = "F:/fixture/线框.png";
+  await pickAttachments([privateFile]);
+  await bots.getByRole("textbox", { name: "Bot 消息" }).press("Enter");
+  await bots.locator(".bot-user-message").getByText("线框.png", { exact: true }).waitFor();
+  const privateSend = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "send_bot_message").at(-1).payload.input);
+  assert.equal(privateSend.scope.kind, "bot");
+  assert.equal(privateSend.parallel, undefined);
+  assert.equal(privateSend.text, "");
+  assert.deepEqual(privateSend.attachments, [privateFile]);
   assert.deepEqual(errors, []);
-  process.stdout.write("PASS: Bot templates and Skills, group chat, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
+  process.stdout.write("PASS: Bot templates and Skills, private and group attachments, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
 
   const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const directory = "F:/fixture/临时项目";

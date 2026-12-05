@@ -87,6 +87,8 @@ export interface BotRun {
 export interface BotMessage {
   id: string;
   text: string;
+  attachments?: string[];
+  parallel?: boolean;
   createdAt: number;
   replyTo?: string | null;
   runs: BotRun[];
@@ -126,7 +128,7 @@ export const botsClient = {
   importTemplate: (source: string) => invoke<BotProfile>("import_bot_template", { source }),
   saveGroup: (group: BotGroup) => invoke<BotGroup>("save_bot_group", { group }),
   load: (scope: BotScope) => invoke<BotMessage[]>("load_bot_conversation", { scope }),
-  send: (input: { id: string; scope: BotScope; text: string; recipients: string[]; replyTo?: string; skill?: string; reportBack?: boolean }) =>
+  send: (input: { id: string; scope: BotScope; text: string; attachments?: string[]; recipients: string[]; replyTo?: string; skill?: string; reportBack?: boolean; parallel?: boolean }) =>
     invoke<void>("send_bot_message", { input }),
   changeRun: (scope: BotScope, id: string, retry: boolean, assignee?: string) =>
     invoke<void>("change_bot_run", { scope, id, retry, assignee }),
