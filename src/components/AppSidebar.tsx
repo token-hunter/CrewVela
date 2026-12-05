@@ -2,7 +2,8 @@ import type { SettingControl } from "../settingsSearch";
 import { useTranslation } from "../useInterfaceLanguage";
 import { IS_MAC, terminalShells, shellLabel } from "../platform";
 import { useRuntimeAvailability } from "../runtimeAvailability";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { directoryKey } from "../roundtableModel";
 import { createPortal } from "react-dom";
 import type { ComponentProps, ReactNode } from "react";
 import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
@@ -114,10 +115,10 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   viewSwitchDisabled: boolean;
   onFocusView: () => void;
   onOverviewView: () => void;
-  stopAllDisabled: boolean;
-  onStopAll: () => void;
-  deleteAllDisabled: boolean;
-  onDeleteAll: () => void;
+  bulkChatDirectory?: string;
+  sidebarTerminalIds: readonly string[];
+  onStopAll: (sessions: readonly SessionRecord[], chats: readonly RoundtableSummary[]) => void;
+  onDeleteAll: (sessions: readonly SessionRecord[], chats: readonly RoundtableSummary[]) => Promise<void>;
   onOpenSection: (section: SettingsSection) => void;
   onOpenSettings: () => void;
   onOpenRoundtable?: () => void;
@@ -132,6 +133,12 @@ interface Props extends Pick<ComponentProps<typeof SessionList>, "onOpenProject"
   onOpenAttentionSession: (session: SessionRecord, kind: AttentionKind) => void;
   unreadCliCompletions?: ReadonlySet<string>;
   viewMenu?: AppViewMenuProps;
+}
+
+function sameIds(before: readonly { id: string }[], current: readonly { id: string }[]): boolean {
+  if (before.length !== current.length) return false;
+  const ids = new Set(before.map(item => item.id));
+  return current.every(item => ids.has(item.id));
 }
 
 export function AppSidebar(props: Props) {
@@ -172,17 +179,44 @@ export function AppSidebar(props: Props) {
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
   }, [newMenuOpen, toolsMenuOpen]);
-  const [deleteRequest, setDeleteRequest] = useState<{ workspaceId: string; sessionIds: string[] } | null>(null);
+  const bulkChatDirectoryKey = directoryKey(props.bulkChatDirectory);
+  const scopedChats = useMemo(() => bulkChatDirectoryKey
+    ? (props.chatThreads ?? []).filter(thread => thread.archivedAt == null && directoryKey(thread.directory) === bulkChatDirectoryKey)
+    : [], [bulkChatDirectoryKey, props.chatThreads]);
+  const deletableChats = useMemo(() => scopedChats.filter(thread => !thread.activeRoundId), [scopedChats]);
+  const [deleteRequest, setDeleteRequest] = useState<{
+    workspaceId: string;
+    chatDirectoryKey: string;
+    sessions: readonly SessionRecord[];
+    chats: readonly RoundtableSummary[];
+    stale?: boolean;
+  } | null>(null);
+  const [includeChats, setIncludeChats] = useState(false);
+  const [deletePhrase, setDeletePhrase] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const deleteCancelButton = useRef<HTMLButtonElement>(null);
   const deleteConfirmed = useRef(false);
   useEffect(() => { setDeleteRequest(null); }, [props.workspaceId]);
-  const deleteScopeCurrent = deleteRequest?.workspaceId === props.workspaceId
-    && deleteRequest.sessionIds.length === props.sessions.length
-    && props.sessions.every(session => deleteRequest.sessionIds.includes(session.id));
+  const deleteScopeCurrent = !!deleteRequest && !deleteRequest.stale && deleteRequest.workspaceId === props.workspaceId
+    && deleteRequest.chatDirectoryKey === bulkChatDirectoryKey
+    && sameIds(deleteRequest.sessions, props.sessions)
+    && sameIds(deleteRequest.chats, deletableChats);
+  useEffect(() => {
+    if (deleteRequest && !deleteScopeCurrent && !deleteRequest.stale) {
+      setDeleteRequest(current => current === deleteRequest ? { ...current, stale: true } : current);
+      setDeletePhrase("");
+    }
+  }, [deleteRequest, deleteScopeCurrent]);
+  const deleteAllDisabled = deleting || (!props.sessions.length && !deletableChats.length);
+  const confirmationWord = t("确认");
+  const deleteCount = deleteRequest ? deleteRequest.sessions.length + (includeChats ? deleteRequest.chats.length : 0) : 0;
+  const canDelete = deleteScopeCurrent && !deleting && deleteCount > 0 && deletePhrase === confirmationWord;
   const requestDeleteAll = () => {
-    if (props.deleteAllDisabled) return;
+    if (deleteAllDisabled) return;
     deleteConfirmed.current = false;
-    setDeleteRequest({ workspaceId: props.workspaceId, sessionIds: props.sessions.map(session => session.id) });
+    setIncludeChats(false);
+    setDeletePhrase("");
+    setDeleteRequest({ workspaceId: props.workspaceId, chatDirectoryKey: bulkChatDirectoryKey, sessions: props.sessions, chats: deletableChats });
   };
   const [shortcuts, setShortcuts] = useState<SettingsSection[]>(() =>
     loadSidebarShortcuts(),
@@ -386,7 +420,7 @@ export function AppSidebar(props: Props) {
 
       <div className="session-drawer unified-session-drawer">
         <SessionList
-          bulkActions={{ workspaceId: props.workspaceId, workspaceName: props.workspaceName, stopDisabled: props.stopAllDisabled, deleteDisabled: props.deleteAllDisabled, onStop: props.onStopAll, onDelete: requestDeleteAll }}
+          bulkActions={{ workspaceId: props.workspaceId, workspaceName: props.workspaceName, chatDirectory: props.bulkChatDirectory, scopedChats, sidebarTerminalIds: props.sidebarTerminalIds, deleteDisabled: deleteAllDisabled, onStop: props.onStopAll, onDelete: requestDeleteAll }}
           sessions={props.sessions}
           projects={props.projects}
           usages={props.usages}
@@ -496,21 +530,35 @@ export function AppSidebar(props: Props) {
       </footer>
 
       {deleteRequest?.workspaceId === props.workspaceId && createPortal(
-          <Modal overlayClassName="editor-overlay" className="confirm-dialog" ariaLabel="删除当前工作区全部会话" initialFocusRef={deleteCancelButton} closeOnOverlayClick onClose={() => setDeleteRequest(null)}>
+          <Modal overlayClassName="editor-overlay" className="confirm-dialog session-bulk-delete-dialog" ariaLabel={t("删除当前工作区全部会话")} initialFocusRef={deleteCancelButton} closeOnOverlayClick onClose={() => setDeleteRequest(null)}>
             <div className="confirm-dialog-icon"><TrashIcon size={26} /></div>
             <h2>{t("删除当前工作区全部会话")}</h2>
-            <p>将删除「{props.workspaceName}」中的全部 {deleteRequest.sessionIds.length} 个会话，包含当前筛选中未显示的记录。此操作不可撤销。</p>
+            <p>{t("工作区「{workspace}」的 CLI 和终端会话：{count} 个，包含当前筛选中未显示的记录。", { workspace: props.workspaceName, count: deleteRequest.sessions.length })}</p>
+            {deleteRequest.chats.length > 0 && <label className="session-bulk-delete-option">
+              <input type="checkbox" checked={includeChats} disabled={!deleteScopeCurrent} onChange={event => { setIncludeChats(event.target.checked); setDeletePhrase(""); }} />
+              <span>{t("同时删除此目录的 {count} 个未运行普通聊天", { count: deleteRequest.chats.length })}<code>{props.bulkChatDirectory}</code>
+                <small>{t("普通聊天跨工作区共享，删除会影响所有工作区。")}</small>
+              </span>
+            </label>}
+            <p>{t("本次将删除 {count} 个会话。此操作不可撤销。", { count: deleteCount })}</p>
             {!deleteScopeCurrent && <p role="alert">{t("会话列表已变化，请取消并重新选择删除操作。")}</p>}
+            <label className="session-bulk-delete-input">
+              {t("请输入「{confirmation}」", { confirmation: confirmationWord })}
+              <input type="text" value={deletePhrase} disabled={!deleteScopeCurrent || deleteCount === 0} autoComplete="off" spellCheck={false}
+                onChange={event => setDeletePhrase(event.target.value)} />
+            </label>
             <div className="actions">
-              <button ref={deleteCancelButton} className="btn" onClick={() => setDeleteRequest(null)}>{t("取消")}</button>
+              <button type="button" ref={deleteCancelButton} className="btn" onClick={() => setDeleteRequest(null)}>{t("取消")}</button>
               <button
+                type="button"
                 className="btn danger-solid"
-                disabled={!deleteScopeCurrent || props.deleteAllDisabled}
+                disabled={!canDelete}
                 onClick={() => {
-                  if (!deleteScopeCurrent || props.deleteAllDisabled || deleteConfirmed.current) return;
+                  if (!canDelete || deleteConfirmed.current) return;
                   deleteConfirmed.current = true;
+                  setDeleting(true);
                   setDeleteRequest(null);
-                  props.onDeleteAll();
+                  void props.onDeleteAll(deleteRequest.sessions, includeChats ? deleteRequest.chats : []).finally(() => setDeleting(false));
                 }}
               >
                 {t("确认删除")}

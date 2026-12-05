@@ -55,9 +55,11 @@ interface Props {
   bulkActions?: {
     workspaceId: string;
     workspaceName: string;
-    stopDisabled: boolean;
+    chatDirectory?: string;
+    scopedChats: readonly RoundtableSummary[];
+    sidebarTerminalIds: readonly string[];
     deleteDisabled: boolean;
-    onStop: () => void;
+    onStop: (sessions: readonly SessionRecord[], chats: readonly RoundtableSummary[]) => void;
     onDelete: () => void;
   };
   sessions: SessionRecord[];
@@ -159,7 +161,9 @@ export function SessionList({
   onManageChatThread,
 }: Props) {
   const t = useTranslation();
-  const [filter, setFilter] = useState<SessionFilter>("running");
+  const [selectedStatusFilter, setFilter] = useState<SessionFilter>();
+  const defaultFilter: SessionFilter = chatThreads.length ? "all" : "running";
+  const filter = selectedStatusFilter ?? defaultFilter;
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
   const [pinnedSessions, setPinnedSessions] = useState(() => loadPins(PINNED_SESSIONS_STORAGE_KEY));
@@ -177,7 +181,6 @@ export function SessionList({
   const actionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const actionMenuRef = useRef<HTMLDivElement | null>(null);
   const actionMenuItemsRef = useRef<HTMLButtonElement[]>([]);
-  const liveCount = sessions.filter(isSessionActive).length;
   const stoppedCount = sessions.filter(session => !isSessionActive(session)).length;
   const favoriteCount = sessions.filter((session) => favorites.has(session.id)).length
     + (typeFilter === "terminal" ? 0 : chatThreads.filter(thread => favorites.has(chatKey(thread.id))).length);
@@ -400,12 +403,18 @@ export function SessionList({
     action();
   };
 
+  const typeSessions = useMemo(() => sessions.filter(
+    session => typeFilter === "all" || sessionType(session) === typeFilter,
+  ), [sessions, typeFilter]);
+  const runningSessions = useMemo(() => typeSessions.filter(
+    session => isSessionActive(session) && !bulkActions?.sidebarTerminalIds.includes(session.id),
+  ), [typeSessions, bulkActions?.sidebarTerminalIds]);
+  const runningChats = useMemo(() => typeFilter === "terminal" ? [] : (bulkActions?.scopedChats ?? chatThreads)
+    .filter(thread => Boolean(thread.activeRoundId)), [bulkActions?.scopedChats, chatThreads, typeFilter]);
+  const liveCount = runningSessions.length + runningChats.length;
   const visibleSessions = useMemo(() => {
-    const typeSessions = sessions.filter(
-      (session) => typeFilter === "all" || sessionType(session) === typeFilter,
-    );
     let filtered: SessionRecord[];
-    if (filter === "running") filtered = typeSessions.filter(isSessionActive);
+    if (filter === "running") filtered = runningSessions;
     else if (filter === "stopped") filtered = typeSessions.filter((session) => !isSessionActive(session));
     else if (filter === "favorites") {
       filtered = typeSessions.filter((session) => favorites.has(session.id));
@@ -413,7 +422,7 @@ export function SessionList({
       filtered = typeSessions;
     }
     return pinnedFirst(filtered, pinnedSessions, (session) => session.id);
-  }, [favorites, filter, sessions, typeFilter, pinnedSessions]);
+  }, [favorites, filter, typeSessions, runningSessions, pinnedSessions]);
 
   const orderedProjects = useMemo(() => pinnedFirst(projects, pinnedProjects, (project) => project.id), [projects, pinnedProjects]);
 
@@ -433,9 +442,9 @@ export function SessionList({
   const groupByProject = projects.length > 0 && typeFilter !== "terminal";
   const visibleChatThreads = useMemo(() => {
     if (typeFilter === "terminal" || filter === "stopped") return [];
-    return chatThreads.filter(thread => filter !== "favorites" || favorites.has(chatKey(thread.id)))
+    return (filter === "running" ? runningChats : chatThreads).filter(thread => filter !== "favorites" || favorites.has(chatKey(thread.id)))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [chatThreads, favorites, filter, typeFilter]);
+  }, [chatThreads, favorites, filter, runningChats, typeFilter]);
   const projectGroups = useMemo(() => {
     if (!groupByProject) return null;
     const knownProjectIds = new Set(projects.map((project) => project.id));
@@ -471,10 +480,10 @@ export function SessionList({
     return { byProject, ungrouped, chatsByProject, ungroupedChats };
   }, [groupByProject, projects, visibleSessions, visibleChatThreads]);
 
-  const selectFilter = (nextFilter: SessionFilter) => {
+  const selectFilter = (nextFilter?: SessionFilter) => {
     setFilter(nextFilter);
     setFilterMenuOpen(false);
-    if (nextFilter === "running") onSelect(null);
+    if ((nextFilter ?? defaultFilter) === "running") onSelect(null);
   };
 
   const toggleFavorite = (sessionId: string) => {
@@ -830,14 +839,14 @@ export function SessionList({
     }
   }
 
-  const isFiltered = typeFilter !== "all" || filter !== "running";
+  const isFiltered = typeFilter !== "all" || filter !== defaultFilter;
   const filterBadgeText = [
     typeFilter === "claude" ? t("会话") : typeFilter === "terminal" ? t("终端") : "",
-    filter !== "running" ? t(selectedFilter.label) : "",
+    filter !== defaultFilter ? t(selectedFilter.label) : "",
   ].filter(Boolean).join(" · ");
   const resetFilters = () => {
     onTypeFilter("all");
-    selectFilter("running");
+    selectFilter();
   };
 
   return (
@@ -961,9 +970,11 @@ export function SessionList({
               </button>
             ))}
             </div>
-            {bulkActions && <div className="session-filter-bulk-group" role="group" aria-label={t("批量操作")} aria-description={`仅作用于当前工作区「${bulkActions.workspaceName}」`}>
-                <button className="session-filter-option session-filter-action" type="button" role="menuitem" disabled={bulkActions.stopDisabled} title={`当前工作区「${bulkActions.workspaceName}」 · ${bulkActions.stopDisabled ? liveCount ? "操作暂不可用" : "暂无运行会话" : "停止运行中的会话"}`} onClick={() => { setFilterMenuOpen(false); filterTriggerRef.current?.focus(); bulkActions.onStop(); }}><StopIcon size={14} aria-hidden="true" /><span>{t("停止运行会话")}</span></button>
-                <button className="session-filter-option session-filter-action is-danger" type="button" role="menuitem" disabled={bulkActions.deleteDisabled} title={`删除当前工作区「${bulkActions.workspaceName}」的全部会话`} onClick={() => { setFilterMenuOpen(false); filterTriggerRef.current?.focus(); bulkActions.onDelete(); }}><TrashIcon size={14} aria-hidden="true" /><span>{t("删除全部会话")}</span></button>
+            {bulkActions && <div className="session-filter-bulk-group" role="group" aria-label={t("批量操作")} aria-description={bulkActions.chatDirectory
+              ? t("CLI 和终端：工作区「{workspace}」。普通聊天：目录「{directory}」。", { workspace: bulkActions.workspaceName, directory: bulkActions.chatDirectory })
+              : t("仅作用于当前工作区「{workspace}」", { workspace: bulkActions.workspaceName })}>
+                <button className="session-filter-option session-filter-action" type="button" role="menuitem" disabled={!liveCount} title={liveCount ? t("停止「运行中」筛选中的 {count} 个会话", { count: liveCount }) : t("暂无运行会话")} onClick={() => { setFilterMenuOpen(false); filterTriggerRef.current?.focus(); bulkActions.onStop(runningSessions, runningChats); }}><StopIcon size={14} aria-hidden="true" /><span>{t("停止运行会话")}</span></button>
+                <button className="session-filter-option session-filter-action is-danger" type="button" role="menuitem" disabled={bulkActions.deleteDisabled} title={t("查看「{workspace}」的批量删除范围", { workspace: bulkActions.workspaceName })} onClick={() => { setFilterMenuOpen(false); filterTriggerRef.current?.focus(); bulkActions.onDelete(); }}><TrashIcon size={14} aria-hidden="true" /><span>{t("删除全部会话")}</span></button>
               </div>
             }
           </div>
