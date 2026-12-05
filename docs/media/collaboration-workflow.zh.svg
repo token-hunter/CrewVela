@@ -1,22 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="330" viewBox="0 0 1000 330" role="img" aria-labelledby="title desc">
-<title id="title">从需求到协作的工作流程</title>
-<desc id="desc">你: 目标与约束 → Claude Code: 实现 → Codex: 审查; Codex → Claude Code: 问题与建议; Claude Code → 其他 Agent: 接手继续.</desc>
-<rect width="1000" height="330" fill="#fff"/>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#706a7a"/></marker></defs>
-<g fill="none" stroke="#706a7a" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)">
-<path d="M220 146H320"/><path d="M560 146H780"/>
-<path d="M880 110V48H440V110"/><path d="M560 166H660V264H780"/>
-</g>
-<g fill="#f2eefd" stroke="#b5a6d7" stroke-width="1.5">
-<rect x="20" y="110" width="200" height="72" rx="4"/>
-<rect x="320" y="110" width="240" height="72" rx="4"/>
-<rect x="780" y="110" width="200" height="72" rx="4"/>
-<rect x="780" y="228" width="200" height="72" rx="4"/>
-</g>
-<g font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" text-anchor="middle" fill="#322d3d">
-<text x="120" y="139" font-size="24">你</text><text x="120" y="166" font-size="20">目标与约束</text>
-<text x="440" y="139" font-size="24">Claude Code</text><text x="440" y="166" font-size="20">实现</text>
-<text x="880" y="139" font-size="24">Codex</text><text x="880" y="166" font-size="20">审查</text>
-<text x="880" y="257" font-size="24">其他 Agent</text><text x="880" y="284" font-size="20">接手继续</text>
-<text x="660" y="34" font-size="20" fill="#706a7a">问题与建议</text>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="276" viewBox="0 0 930 276" role="img" aria-labelledby="title desc">
+  <title id="title">CrewVela 的三种协作流程</title>
+  <desc id="desc">普通聊天中选择回复成员，按顺序回复或并行问答。Bots 群聊中设置常用角色，通过选成员或 @ 点名分派，再选择回复方式。使用独立 CLI 会话实现和审查，最后回传结果或交接。</desc>
+  <style>
+    .panel { fill: #fff; stroke: #d9d5e2; }
+    .rule { stroke: #e7e3ed; }
+    .heading, .step { fill: #2b2340; }
+    .caption { fill: #5f576d; }
+    .box { fill: #f3effb; stroke: #d4c8e9; }
+    .arrow { fill: none; stroke: #786b8c; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161420; stroke: #40384d; }
+      .rule { stroke: #362d44; }
+      .heading, .step { fill: #f5efff; }
+      .caption { fill: #c5b9d5; }
+      .box { fill: #2a223b; stroke: #56446f; }
+      .arrow { stroke: #ae9bc7; }
+    }
+  </style>
+  <rect class="panel" x="0.5" y="0.5" width="929" height="275" rx="12"/>
+  <path class="rule" d="M24 92h882M24 184h882"/>
+  <g font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">
+    <g transform="translate(0 0)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">普通聊天</text>
+      <text class="caption" x="24" y="63" font-size="14">临时请多位 Agent 回答</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">打开同一个聊天</text>
+        <text x="558" y="52">选择回复成员</text>
+        <text x="796.5" y="52">按顺序回复 / 并行问答</text>
+      </g>
+    </g>
+    <g transform="translate(0 92)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">Bots 群聊</text>
+      <text class="caption" x="24" y="63" font-size="14">让固定角色一起工作</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">配置角色并加入群聊</text>
+        <text x="558" y="52">选成员或 @ 点名</text>
+        <text x="796.5" y="52">按顺序回复 / 并行问答</text>
+      </g>
+    </g>
+    <g transform="translate(0 184)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">独立 CLI 会话</text>
+      <text class="caption" x="24" y="63" font-size="14">各自在终端里工作</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">一个 Agent 实现</text>
+        <text x="558" y="52">另一个 Agent 审查</text>
+        <text x="796.5" y="52">回传结果或交接</text>
+      </g>
+    </g>
+  </g>
+</svg>

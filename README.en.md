@@ -47,15 +47,15 @@ You may already use different agents for different jobs: building a feature, fin
 
 ## How multiple agents work together
 
-One possible division of work; you choose the roles:
+Use Chat when you need several agents to answer the same question. Use a Bot group for roles you work with regularly. Open standalone CLI sessions when each agent needs its own terminal for implementation, review, or handoff.
 
-![From one request to a collaboration](docs/media/collaboration-workflow.en.svg)
+![Three collaboration workflows: Chat, Bot groups, and standalone CLI sessions with handoffs](docs/media/collaboration-workflow.en.svg)
 
-**Implement → review → send findings back → hand off.** Keep work in each agent's own session, use explicit recipients, and preview the handoff material before switching.
+- **Chat.** Choose who replies from the composer. Use **Sequential replies** for work that should happen in order, or **Parallel replies** for independent, read-only answers from at least two eligible agents.
+- **Bot groups.** Put recurring roles such as code review and project briefing in the same group. Pick members or `@` mention them in the composer, then choose a reply mode.
+- **Standalone CLI sessions.** For example, ask Claude Code to implement, ask Codex to review, and send findings back to the implementation session. Preview the handoff brief before moving work to another agent. Cross-session messaging requires supported agents with the messaging tools loaded. Check the receiving session to confirm delivery.
 
-Messaging between standalone sessions requires supported agents with the communication tools loaded. Check the receiving session for delivery. See the [user guide (Chinese)](docs/user-guide.md) for the current entry points.
-
-For message flow and agent integration details, see the [technical architecture (Chinese)](docs/architecture.md).
+[User guide (Chinese)](docs/user-guide.md) · [Technical architecture (Chinese)](docs/architecture.md)
 
 ## What is in the workspace
 

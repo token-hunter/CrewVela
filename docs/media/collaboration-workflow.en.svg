@@ -1,22 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="330" viewBox="0 0 1000 330" role="img" aria-labelledby="title desc">
-<title id="title">From one request to a collaboration</title>
-<desc id="desc">You: Goal and constraints → Claude Code: Implement → Codex: Review; Codex → Claude Code: Findings and suggestions; Claude Code → Another agent: Continue.</desc>
-<rect width="1000" height="330" fill="#fff"/>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#706a7a"/></marker></defs>
-<g fill="none" stroke="#706a7a" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)">
-<path d="M220 146H320"/><path d="M560 146H780"/>
-<path d="M880 110V48H440V110"/><path d="M560 166H660V264H780"/>
-</g>
-<g fill="#f2eefd" stroke="#b5a6d7" stroke-width="1.5">
-<rect x="20" y="110" width="200" height="72" rx="4"/>
-<rect x="320" y="110" width="240" height="72" rx="4"/>
-<rect x="780" y="110" width="200" height="72" rx="4"/>
-<rect x="780" y="228" width="200" height="72" rx="4"/>
-</g>
-<g font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" text-anchor="middle" fill="#322d3d">
-<text x="120" y="139" font-size="24">You</text><text x="120" y="166" font-size="20">Goal and constraints</text>
-<text x="440" y="139" font-size="24">Claude Code</text><text x="440" y="166" font-size="20">Implement</text>
-<text x="880" y="139" font-size="24">Codex</text><text x="880" y="166" font-size="20">Review</text>
-<text x="880" y="257" font-size="24">Another agent</text><text x="880" y="284" font-size="20">Continue</text>
-<text x="660" y="34" font-size="20" fill="#706a7a">Findings and suggestions</text>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="276" viewBox="0 0 930 276" role="img" aria-labelledby="title desc">
+  <title id="title">Three ways to collaborate in CrewVela</title>
+  <desc id="desc">In Chat, choose reply members, then use sequential or parallel replies. In a Bot group, set up recurring roles, pick members or mention them, then choose a reply mode. In standalone CLI sessions, split implementation and review, then send findings back or hand off.</desc>
+  <style>
+    .panel { fill: #fff; stroke: #d9d5e2; }
+    .rule { stroke: #e7e3ed; }
+    .heading, .step { fill: #2b2340; }
+    .caption { fill: #5f576d; }
+    .box { fill: #f3effb; stroke: #d4c8e9; }
+    .arrow { fill: none; stroke: #786b8c; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161420; stroke: #40384d; }
+      .rule { stroke: #362d44; }
+      .heading, .step { fill: #f5efff; }
+      .caption { fill: #c5b9d5; }
+      .box { fill: #2a223b; stroke: #56446f; }
+      .arrow { stroke: #ae9bc7; }
+    }
+  </style>
+  <rect class="panel" x="0.5" y="0.5" width="929" height="275" rx="12"/>
+  <path class="rule" d="M24 92h882M24 184h882"/>
+  <g font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">
+    <g transform="translate(0 0)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">Chat</text>
+      <text class="caption" x="24" y="63" font-size="14">Get several perspectives</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">Open a shared chat</text>
+        <text x="558" y="52">Choose reply members</text>
+        <text x="796.5" y="52">Sequential / parallel replies</text>
+      </g>
+    </g>
+    <g transform="translate(0 92)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">Bot groups</text>
+      <text class="caption" x="24" y="63" font-size="14">Work with recurring roles</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">Set up roles in a group</text>
+        <text x="558" y="52">Pick or @mention Bots</text>
+        <text x="796.5" y="52">Sequential / parallel replies</text>
+      </g>
+    </g>
+    <g transform="translate(0 184)">
+      <text class="heading" x="24" y="42" font-size="18" font-weight="650">Standalone CLI sessions</text>
+      <text class="caption" x="24" y="63" font-size="14">Use separate terminals</text>
+      <g class="box">
+        <rect x="239" y="23" width="190" height="46" rx="7"/>
+        <rect x="463" y="23" width="190" height="46" rx="7"/>
+        <rect x="687" y="23" width="219" height="46" rx="7"/>
+      </g>
+      <path class="arrow" d="M436 46h19m-5-5 5 5-5 5m210-5h19m-5-5 5 5-5 5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="step" font-size="16" text-anchor="middle">
+        <text x="334" y="52">One agent implements</text>
+        <text x="558" y="52">Another agent reviews</text>
+        <text x="796.5" y="52">Send findings or hand off</text>
+      </g>
+    </g>
+  </g>
+</svg>
