@@ -87,9 +87,9 @@ CrewVela connects to nine agent families. Availability depends on the installed 
 | Claude Code | Supported | Supported |
 | Codex | Supported | Supported |
 | Google Antigravity | Supported | Supported |
-| ZCode CLI | Supported | Supported via app-server V4 |
-| Kimi Code | Supported | Supported via ACP |
-| MiniMax Code | Supported | Supported via ACP |
+| ZCode CLI | Supported | Supported |
+| Kimi Code | Supported | Supported |
+| MiniMax Code | Supported | Supported |
 | DeepSeek Harness | — | Supported |
 | OpenCode | Supported | Supported |
 | Pi | Supported | Supported |

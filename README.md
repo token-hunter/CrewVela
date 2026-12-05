@@ -87,9 +87,9 @@ Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连
 | Claude Code | 支持 | 支持 |
 | Codex | 支持 | 支持 |
 | Google Antigravity | 支持 | 支持 |
-| ZCode CLI | 支持 | 支持，通过 app-server V4 |
-| Kimi Code | 支持 | 支持，通过 ACP |
-| MiniMax Code | 支持 | 支持，通过 ACP |
+| ZCode CLI | 支持 | 支持 |
+| Kimi Code | 支持 | 支持 |
+| MiniMax Code | 支持 | 支持 |
 | DeepSeek Harness | — | 支持 |
 | OpenCode | 支持 | 支持 |
 | Pi | 支持 | 支持 |
