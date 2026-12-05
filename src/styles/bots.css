@@ -3827,3 +3827,20 @@
 .bot-cli-install-row > button {
   flex-shrink: 0;
 }
+.bot-douyin-auth,
+.bot-douyin-qr {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.bot-douyin-qr img {
+  display: block;
+  background: white;
+  padding: 8px;
+  border-radius: 8px;
+}
+.bot-douyin-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

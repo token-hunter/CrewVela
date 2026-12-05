@@ -149,7 +149,7 @@ try {
   const cliConnectors = editor.getByRole("region", { name: "CLI 连接器" });
   const pickCli = kind => cliConnectors.locator(`button[data-connector-kind="${kind}"]`).click();
   await cliConnectors.locator('button[data-connector-kind="firecrawl"]').waitFor();
-  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 10);
+  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 11);
   await pickCli("context7");
   const installContext = cliConnectors.getByRole("button", { name: "一键安装", exact: true });
   await installContext.waitFor();
@@ -174,6 +174,31 @@ try {
   if (process.env.CREWVELA_BOSS_CONNECTOR_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOSS_CONNECTOR_SCREENSHOT });
   await cliConnectors.getByRole("button", { name: "退出账号" }).click();
   await cliConnectors.getByText("已退出当前连接的 BOSS 账号").waitFor();
+  await pickCli("douyin");
+  assert.equal(await cliConnectors.getByLabel("API Key").count(), 0);
+  await cliConnectors.getByRole("button", { name: "一键安装", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "CLI 安装完成" }).waitFor();
+  await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
+  const douyin = cliConnectors.getByRole("region", { name: "抖音账号授权", exact: true });
+  await douyin.getByRole("button", { name: "扫码授权", exact: true }).click();
+  const qr = douyin.getByRole("img", { name: "抖音扫码授权二维码", exact: true });
+  await qr.waitFor();
+  await qr.evaluate(img => img.decode());
+  if (process.env.CREWVELA_DOUYIN_CONNECTOR_SCREENSHOT) {
+    await douyin.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.CREWVELA_DOUYIN_CONNECTOR_SCREENSHOT });
+  }
+  await douyin.getByRole("button", { name: "我已扫码，检查授权" }).click();
+  await douyin.getByText("抖音账号已授权", { exact: true }).waitFor();
+  assert.equal(await qr.count(), 0);
+  await cliConnectors.getByRole("button", { name: "测试连接", exact: true }).click();
+  await cliConnectors.getByText("抖音账号已授权", { exact: true }).last().waitFor();
+  await douyin.getByRole("button", { name: "退出抖音账号" }).click();
+  await douyin.getByText("已退出当前连接的抖音账号").waitFor();
+  const douyinCalls = await page.evaluate(() => window.roundtableFixture.calls
+    .filter(call => call.command === "authorize_bot_douyin_connector"));
+  assert.deepEqual(douyinCalls.map(call => call.payload.action), ["begin", "complete", "logout"]);
+  assert.ok(douyinCalls.every(call => call.payload.scope.kind === "group" && call.payload.scope.id === douyinCalls[0].payload.scope.id));
   await pickCli("agent_reach");
   await cliConnectors.getByText("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本", { exact: true }).waitFor();
   await cliConnectors.getByRole("checkbox", { name: "YouTube", exact: true }).uncheck();

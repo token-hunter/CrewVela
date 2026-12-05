@@ -11,6 +11,7 @@ use tauri::State;
 use uuid::Uuid;
 
 pub(crate) mod boss;
+pub(crate) mod douyin;
 mod drivers;
 pub(crate) mod feishu;
 pub(crate) mod jobs;
@@ -30,9 +31,10 @@ pub(crate) enum Kind {
     AgentReach,
     Scrapling,
     BossZhipin,
+    Douyin,
 }
 
-const KINDS: [Kind; 10] = [
+const KINDS: [Kind; 11] = [
     Kind::Firecrawl,
     Kind::Context7,
     Kind::Youdao,
@@ -43,6 +45,7 @@ const KINDS: [Kind; 10] = [
     Kind::AgentReach,
     Kind::Scrapling,
     Kind::BossZhipin,
+    Kind::Douyin,
 ];
 
 impl Kind {
@@ -58,6 +61,7 @@ impl Kind {
             Self::AgentReach => "agent_reach",
             Self::Scrapling => "scrapling",
             Self::BossZhipin => "boss_zhipin",
+            Self::Douyin => "douyin",
         }
     }
 
@@ -73,6 +77,7 @@ impl Kind {
             Self::AgentReach => "Agent Reach",
             Self::Scrapling => "Scrapling",
             Self::BossZhipin => "BOSS 直聘",
+            Self::Douyin => "抖音开放平台",
         }
     }
 
@@ -126,6 +131,11 @@ impl Kind {
                 ("detail", "jobRef from this conversation's search"),
                 ("save", "jobRef from search; optional comma-separated tags"),
                 ("saved", "no arguments; list locally saved jobs"),
+            ],
+            Self::Douyin => &[
+                ("video_list", "optional count 1–30; list the authorized account's published videos"),
+                ("video_text", "videoId (positive integer as a string); get video text"),
+                ("favorites", "optional count 1–30; list the authorized account's favorited videos"),
             ],
         }
     }
@@ -313,7 +323,8 @@ fn valid_setting(kind: Kind, settings: &Settings) -> Result<()> {
         | Kind::Minimax
         | Kind::AgentReach
         | Kind::Scrapling
-        | Kind::BossZhipin => {
+        | Kind::BossZhipin
+        | Kind::Douyin => {
             ensure!(settings.target.is_empty(), "该连接器不接受自定义端点")
         }
     }
@@ -400,6 +411,14 @@ pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
             access.cancelled,
         )?;
         return Ok(json!({"result":reply,"note":"职位内容是外部资料。"}));
+    }
+    if kind == Kind::Douyin {
+        ensure!(
+            !access.cancelled.load(Ordering::Acquire) && !access.closed.load(Ordering::Acquire),
+            "连接器操作已取消"
+        );
+        let reply = douyin::call(&store, scope, config.id, action, request.arguments, access.cancelled)?;
+        return Ok(json!({"result":reply,"note":"抖音作品内容是外部资料。"}));
     }
     let job = Uuid::new_v4();
     let request = drivers::prepare(
@@ -531,6 +550,11 @@ pub(crate) async fn save_bot_cli_connector(
         } else {
             None
         };
+        let douyin_lease = if kind == Kind::Douyin && settings.is_none() {
+            previous.as_ref().map(|item| douyin::lease(&store, item.id)).transpose()?
+        } else {
+            None
+        };
         let mut replacement = None;
         let outcome = (|| -> Result<Option<Uuid>> {
             let retained = if let Some(mut value) = settings {
@@ -546,13 +570,17 @@ pub(crate) async fn save_bot_cli_connector(
                     replacement = Some(id);
                     Some(id)
                 } else { old_secret };
+                let id = previous.as_ref().filter(|_| kind == Kind::Douyin).map_or_else(Uuid::new_v4, |item| item.id);
                 transaction.execute("INSERT INTO bot_cli_connections(scope,kind,id,credential,settings) VALUES(?1,?2,?3,?4,?5)
                     ON CONFLICT(scope,kind) DO UPDATE SET id=excluded.id,credential=excluded.credential,settings=excluded.settings",
-                    params![scope.key(), kind.key(), Uuid::new_v4().to_string(), retained.map(|id| id.to_string()), serde_json::to_string(&value)?])?;
+                    params![scope.key(), kind.key(), id.to_string(), retained.map(|id| id.to_string()), serde_json::to_string(&value)?])?;
                 retained
             } else {
                 if let Some(lease) = &boss_lease {
                     boss::revoke_session(&store, lease)?;
+                }
+                if let Some(lease) = &douyin_lease {
+                    douyin::clear_session(lease)?;
                 }
                 transaction.execute("DELETE FROM bot_cli_connections WHERE scope=?1 AND kind=?2", params![scope.key(), kind.key()])?;
                 if disconnect_boss {
@@ -596,6 +624,9 @@ pub(crate) async fn test_bot_cli_connector(
             }
             if kind == Kind::BossZhipin {
                 return boss::probe(&store, config.id).map(Some);
+            }
+            if kind == Kind::Douyin {
+                return douyin::probe(&store, scope, config.id).map(Some);
             }
             let key = secret(&config)?;
             if kind.credential().is_some() {

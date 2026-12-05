@@ -4,7 +4,7 @@ import { Check, Plus, X } from "@phosphor-icons/react";
 import type { BotScope } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
 
-type Kind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin";
+type Kind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin" | "douyin";
 type ReachChannel = "bilibili" | "youtube" | "v2ex";
 type FilterMode = "all" | "configured" | "available";
 interface ConnectorInstall {
@@ -58,19 +58,20 @@ const capabilities: Record<Kind, string> = {
   agent_reach: "读取和搜索公开视频与社区帖子",
   scrapling: "在本机提取公开网页正文，支持 CSS 选择器",
   boss_zhipin: "搜索职位、查看详情和管理本地收藏",
+  douyin: "查询已授权账号的作品、作品文本和收藏",
 };
 
 const names: Record<Kind, string> = {
   firecrawl: "Firecrawl", context7: "Context7", youdao: "有道云笔记",
   feishu: "飞书", minimax: "MiniMax", comfyui: "ComfyUI", agent_desktop: "agent-desktop",
   agent_reach: "Agent Reach", scrapling: "Scrapling",
-  boss_zhipin: "BOSS 直聘",
+  boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台",
 };
 
 const badges: Record<Kind, string> = {
   firecrawl: "FC", context7: "C7", youdao: "道", feishu: "飞",
   minimax: "MM", comfyui: "CF", agent_desktop: "AD",
-  agent_reach: "AR", scrapling: "SC", boss_zhipin: "BZ",
+  agent_reach: "AR", scrapling: "SC", boss_zhipin: "BZ", douyin: "抖",
 };
 
 const writeLabels: Partial<Record<Kind, string>> = {
@@ -219,7 +220,7 @@ export function BotCliConnectors({ scope }: { scope: BotScope }) {
 
       {connector && (
         <ConnectorForm
-          key={connector.kind}
+          key={`${scope.kind}:${scope.id}:${connector.kind}`}
           scope={scope}
           connector={connector}
           install={installs[connector.kind]}
@@ -347,6 +348,10 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
 
       {kind === "boss_zhipin" && (
         <p className="bot-muted">使用独立 Chrome 窗口。登录后请保留该窗口，供当前 Bot 或群聊查询职位。</p>
+      )}
+      {kind === "douyin" && (
+        connector.settings ? <DouyinAuthorization scope={scope} disabled={busy || !connector.available} />
+          : <p className="bot-muted">保存连接后，可以为当前 Bot 或群聊扫码授权。</p>
       )}
 
       {connector.needsKey && (
@@ -488,6 +493,67 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
         </button>
       </div>
     </form>
+  );
+}
+
+interface DouyinAuthorizationState {
+  status: "authorized" | "pending" | "expired" | "logged_out";
+  qrPng?: string | null;
+  expiresAt?: string | null;
+}
+
+function DouyinAuthorization({ scope, disabled }: { scope: BotScope; disabled: boolean }) {
+  const [state, setState] = useState<DouyinAuthorizationState>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (state?.status !== "pending" || !state.expiresAt) return;
+    const remaining = new Date(state.expiresAt).getTime() - Date.now();
+    if (!Number.isFinite(remaining) || remaining > 2_147_483_647) return;
+    const timer = setTimeout(() => setState(current => current === state ? { status: "expired" } : current), Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [state]);
+  async function authorize(action: "begin" | "complete" | "logout") {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await invoke<DouyinAuthorizationState>("authorize_bot_douyin_connector", { scope, action });
+      setState(previous => action === "complete" && next.status === "pending"
+        ? { ...next, qrPng: next.qrPng ?? previous?.qrPng, expiresAt: next.expiresAt ?? previous?.expiresAt }
+        : next);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const expiry = state?.expiresAt ? new Date(state.expiresAt) : undefined;
+  const labels: Record<DouyinAuthorizationState["status"], string> = {
+    authorized: "抖音账号已授权",
+    pending: "请用抖音 App 扫码确认授权",
+    expired: "二维码已过期，请重新获取",
+    logged_out: "已退出当前连接的抖音账号",
+  };
+  return (
+    <section className="bot-douyin-auth" aria-label="抖音账号授权">
+      {state && <p className="bot-muted" role="status">{labels[state.status]}</p>}
+      {state?.status === "pending" && state.qrPng && (
+        <div className="bot-douyin-qr">
+          <img src={`data:image/png;base64,${state.qrPng}`} alt="抖音扫码授权二维码" width={184} height={184} />
+          {expiry && !Number.isNaN(expiry.getTime()) && <span className="bot-muted">有效期至 {expiry.toLocaleTimeString()}</span>}
+        </div>
+      )}
+      <div className="bot-douyin-auth-actions">
+        <button type="button" className="btn secondary" disabled={disabled || busy} onClick={() => void authorize("begin")}>扫码授权</button>
+        {state?.status === "pending" && (
+          <button type="button" className="btn secondary" disabled={disabled || busy} onClick={() => void authorize("complete")}>我已扫码，检查授权</button>
+        )}
+        <button type="button" className="btn ghost" disabled={disabled || busy} onClick={() => void authorize("logout")}>退出抖音账号</button>
+      </div>
+      {busy && <p className="bot-muted" role="status">正在处理抖音授权…</p>}
+      {error && <p className="bot-alert-inline" role="alert">{error}</p>}
+    </section>
   );
 }
 

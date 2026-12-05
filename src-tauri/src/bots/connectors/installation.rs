@@ -40,6 +40,7 @@ enum Source {
     },
     Python(&'static str),
     Youdao,
+    Douyin,
 }
 
 fn source(kind: Kind) -> Source {
@@ -71,6 +72,7 @@ fn source(kind: Kind) -> Source {
         Kind::Scrapling => Source::Python("scrapling[shell]==0.5.2"),
         Kind::BossZhipin => Source::Python("boss-agent-cli==3.9.89"),
         Kind::Youdao => Source::Youdao,
+        Kind::Douyin => Source::Douyin,
     }
 }
 
@@ -104,6 +106,7 @@ fn entry(kind: Kind) -> PathBuf {
         Source::Npm { entry, .. } => PathBuf::from("node_modules").join(entry),
         Source::Python(_) => python_bin(drivers::executable(kind)),
         Source::Youdao => PathBuf::from(executable_name("youdaonote")),
+        Source::Douyin => PathBuf::from(executable_name(drivers::executable(kind))),
     }
 }
 
@@ -272,6 +275,10 @@ fn install(base: &Path, kind: Kind, publish_status: impl Fn(&'static str, &str))
                 extract_tar(&archive, &directory, Some(&name))?;
                 fs::remove_file(&archive)?;
             }
+            Source::Douyin => {
+                publish_status("downloading", "正在获取抖音开放平台 CLI…");
+                install_douyin(&directory)?;
+            }
         }
         let path = directory.join(managed_entry(kind));
         ensure!(path.is_file(), "安装包未生成 CLI 入口");
@@ -331,6 +338,60 @@ fn youdao_url() -> Result<String> {
     Ok(format!(
         "https://artifact.lx.netease.com/download/youdaonote-cli/youdaonote-cli-{asset}.tar.gz"
     ))
+}
+
+const DOUYIN_RELEASES: &str = "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli";
+const DOUYIN_VERSION: &str = "https://open.douyin.com/api/douyin/v1/cli/version/";
+
+fn douyin_artifact(version: &str, os: &str, arch: &str) -> Result<String> {
+    let version = semver::Version::parse(version.trim()).context("抖音 CLI 版本信息无效")?;
+    let (os, format) = match os {
+        "win" => ("windows", "zip"),
+        "darwin" => ("darwin", "tar.gz"),
+        "linux" => ("linux", "tar.gz"),
+        _ => bail!("当前系统暂无抖音 CLI 安装包"),
+    };
+    let arch = match arch {
+        "x64" => "amd64",
+        "arm64" => "arm64",
+        _ => bail!("当前架构暂无抖音 CLI 安装包"),
+    };
+    Ok(format!("douyin-open-cli-{version}-{os}-{arch}.{format}"))
+}
+
+fn archive_checksum(manifest: &str, archive_name: &str) -> Result<String> {
+    let mut matches = manifest.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let hash = fields.next()?;
+        (fields.next()?.trim_start_matches('*') == archive_name && fields.next().is_none()).then_some(hash)
+    });
+    let hash = matches.next().context("官方校验清单缺少当前平台的安装包")?;
+    ensure!(matches.next().is_none() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "官方安装包摘要无效");
+    Ok(hash.to_ascii_lowercase())
+}
+
+fn install_douyin(directory: &Path) -> Result<()> {
+    let version: serde_json::Value = serde_json::from_str(&asset_text(DOUYIN_VERSION).context("无法查询抖音 CLI 版本")?)?;
+    let version = version.pointer("/data/latest_version").or_else(|| version.get("latest_version"))
+        .and_then(serde_json::Value::as_str).context("官方接口未返回抖音 CLI 版本")?.trim();
+    let (os, arch) = platform()?;
+    let asset = douyin_artifact(version, os, arch)?;
+    let manifest = asset_text(&format!("{DOUYIN_RELEASES}/SHA256SUMS-{version}")).context("无法下载抖音 CLI 校验清单")?;
+    let expected = archive_checksum(&manifest, &asset)?;
+    let archive_path = directory.join(&asset);
+    download(&format!("{DOUYIN_RELEASES}/{asset}"), &archive_path, Some(&expected))?;
+    let name = executable_name(drivers::executable(Kind::Douyin));
+    if os == "win" {
+        let mut zip = zip::ZipArchive::new(File::open(&archive_path)?)?;
+        let mut binary = zip.by_name(&name).context("官方安装包中缺少抖音 CLI 程序")?;
+        ensure!(binary.is_file() && binary.size() <= MAX_EXTRACTED, "抖音 CLI 安装包内容无效");
+        let mut output = fs::OpenOptions::new().create_new(true).write(true).open(directory.join(&name))?;
+        std::io::copy(&mut binary, &mut output)?;
+    } else {
+        extract_tar(&archive_path, directory, Some(&name))?;
+    }
+    fs::remove_file(archive_path)?;
+    Ok(())
 }
 
 fn download(url: &str, path: &Path, expected_sha256: Option<&str>) -> Result<()> {
@@ -577,6 +638,21 @@ fn ensure_uv(base: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn douyin_packages_require_an_exact_platform_and_a_unique_checksum() {
+        let zip = douyin_artifact("1.0.12", "win", "x64").unwrap();
+        assert_eq!(zip, "douyin-open-cli-1.0.12-windows-amd64.zip");
+        assert_eq!(
+            douyin_artifact("1.0.12", "darwin", "arm64").unwrap(),
+            "douyin-open-cli-1.0.12-darwin-arm64.tar.gz"
+        );
+        assert!(douyin_artifact("../1.0.12", "win", "x64").is_err());
+        let hash = "A".repeat(64);
+        assert_eq!(archive_checksum(&format!("{hash}  {zip}"), &zip).unwrap(), "a".repeat(64));
+        assert!(archive_checksum(&format!("{hash} {zip}\n{hash} *{zip}"), &zip).is_err());
+        assert!(archive_checksum(&format!("{hash} {zip}.other"), &zip).is_err());
+    }
 
     #[test]
     #[ignore = "downloads the official packages and requires network access"]

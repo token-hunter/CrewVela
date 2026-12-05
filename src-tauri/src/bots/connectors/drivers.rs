@@ -18,6 +18,7 @@ pub(super) fn executable(kind: Kind) -> &'static str {
         Kind::AgentReach => "agent-reach",
         Kind::Scrapling => "scrapling",
         Kind::BossZhipin => "boss",
+        Kind::Douyin => "douyin-open-cli",
     }
 }
 
@@ -29,6 +30,9 @@ pub(super) fn command(store: &BotStore, kind: Kind) -> Result<Command> {
 
 pub(super) fn system_command(kind: Kind) -> Result<Command> {
     let name = executable(kind);
+    if kind == Kind::Douyin {
+        return super::douyin::system_command();
+    }
     let mut path = which::which(name).with_context(|| format!("找不到 {name} CLI"))?;
     #[cfg(windows)]
     {
@@ -524,7 +528,7 @@ pub(super) fn probe(
             words(&["--json", "jobs", "ls"])
         }
         Kind::AgentDesktop => words(&["status"]),
-        Kind::AgentReach | Kind::Scrapling | Kind::BossZhipin => {
+        Kind::AgentReach | Kind::Scrapling | Kind::BossZhipin | Kind::Douyin => {
             bail!("此连接器需检查 CLI 和连接状态")
         }
     };

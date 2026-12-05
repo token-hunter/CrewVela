@@ -51,6 +51,7 @@ const cliConnectors = [
   ["agent_reach", "Agent Reach", "agent-reach", false],
   ["scrapling", "Scrapling", "scrapling", false],
   ["boss_zhipin", "BOSS 直聘", "boss", false],
+  ["douyin", "抖音开放平台", "douyin-open-cli", false],
 ] as const;
 const githubWatches = new Map<string, GithubWatch>();
 const githubWrites: GithubWrite[] = [];
@@ -395,7 +396,7 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
       const scope = payload.scope as { kind: string; id: string };
       return cliConnectors.map(([kind, title, executable, needsKey]) => ({
         kind, title, executable, needsKey,
-        available: !["agent_reach", "context7"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
+        available: !["agent_reach", "context7", "douyin"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
         settings: null, hasKey: false,
         ...(kind === "agent_reach" ? { availabilityMessage: "检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本" } : {}),
         ...botCliSettings.get(`${scope.kind}:${scope.id}:${kind}`),
@@ -411,7 +412,15 @@ const invoke = async (command: string, payload: Record<string, unknown>) => {
     case "test_bot_cli_connector":
       if (payload.kind === "agent_reach") throw new Error("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本");
       if (payload.kind === "scrapling") return "Scrapling 0.5.2 正文提取 CLI 可用";
+      if (payload.kind === "douyin") return "抖音账号已授权";
       return;
+    case "authorize_bot_douyin_connector":
+      if (payload.action === "begin") return {
+        status: "pending",
+        qrPng: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        expiresAt: "2030-01-01T12:00:00+08:00",
+      };
+      return { status: payload.action === "complete" ? "authorized" : "logged_out" };
     case "login_bot_boss_connector":
     case "logout_bot_boss_connector": return;
     case "list_bot_cli_jobs": {
