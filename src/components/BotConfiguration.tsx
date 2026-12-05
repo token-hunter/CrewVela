@@ -7,7 +7,7 @@ import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
-import { BOT_AVATAR_OPTIONS, BotAvatar, resolveAvatarKey } from "./BotAvatarVisual";
+import { BOT_AVATAR_GROUPS, BotAvatar, botAvatarLabel, resolveAvatarKey } from "./BotAvatarVisual";
 import { BotMemoryProposalList, BotMemoryReviewPopover, useBotMemoryReview } from "./BotMemoryControls";
 import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
 
@@ -205,7 +205,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   };
 
   const currentAvatar = resolveAvatarKey(form.avatar);
-  const currentAvatarLabel = BOT_AVATAR_OPTIONS.find(item => item.value === currentAvatar)?.label ?? "默认";
+  const currentAvatarLabel = botAvatarLabel(currentAvatar);
   const enabledServices = services.filter(service =>
     service.config.enabled && (agent !== "deepseek_harness" || service.config.key.length <= 32));
   const parsedKeywords = form.routingKeywords ?? [];
@@ -277,22 +277,32 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
 
         <div className={`bot-avatar-drawer${avatarOpen ? " is-open" : ""}`} aria-hidden={!avatarOpen}>
           <div className="bot-avatar-drawer-inner">
-            <div className="bot-avatar-grid" role="group" aria-label="快捷选择头像">
-              {BOT_AVATAR_OPTIONS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="bot-avatar-grid-item"
-                  tabIndex={avatarOpen ? 0 : -1}
-                  aria-pressed={currentAvatar === value}
-                  onClick={() => {
-                    update({ avatar: value });
-                    setAvatarOpen(false);
-                  }}
-                >
-                  <BotAvatar name={value} size={48} />
-                  <span>{label}</span>
-                </button>
+            <div className="bot-avatar-catalog" role="group" aria-label="快捷选择头像">
+              {BOT_AVATAR_GROUPS.map(group => (
+                <div key={group.id} className="bot-avatar-group" data-avatar-group={group.id} role="group" aria-label={group.label}>
+                  <div className="bot-avatar-group-heading">
+                    <h5>{group.label}</h5>
+                    {group.description && <p>{group.description}</p>}
+                  </div>
+                  <div className="bot-avatar-grid">
+                    {group.options.map(({ value, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className="bot-avatar-grid-item"
+                        tabIndex={avatarOpen ? 0 : -1}
+                        aria-pressed={currentAvatar === value}
+                        onClick={() => {
+                          update({ avatar: value });
+                          setAvatarOpen(false);
+                        }}
+                      >
+                        <BotAvatar name={value} size={48} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </div>

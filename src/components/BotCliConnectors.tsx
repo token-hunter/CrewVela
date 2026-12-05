@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Plus, X } from "@phosphor-icons/react";
+import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import type { BotScope } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
 
@@ -68,11 +69,9 @@ const names: Record<Kind, string> = {
   boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台",
 };
 
-const badges: Record<Kind, string> = {
-  firecrawl: "FC", context7: "C7", youdao: "道", feishu: "飞",
-  minimax: "MM", comfyui: "CF", agent_desktop: "AD",
-  agent_reach: "AR", scrapling: "SC", boss_zhipin: "BZ", douyin: "抖",
-};
+function CliConnectorIcon() {
+  return <span className="bot-cli-ico" aria-hidden="true"><TerminalIcon size={20} weight="bold" focusable="false" /></span>;
+}
 
 const writeLabels: Partial<Record<Kind, string>> = {
   firecrawl: "允许提交多页抓取",
@@ -197,7 +196,7 @@ export function BotCliConnectors({ scope }: { scope: BotScope }) {
                 className={`bot-cli-tile${isSelected ? " is-selected" : ""}${!item.available && !item.settings ? " is-unavailable" : ""}`}
                 onClick={() => setSelected(current => current === item.kind ? "" : item.kind)}
               >
-                <span className="bot-cli-ico" aria-hidden="true">{badges[item.kind]}</span>
+                <CliConnectorIcon />
                 <span className="bot-cli-tile-body">
                   <span className="bot-cli-tile-top">
                     <strong className="bot-cli-tile-name">{item.title}</strong>
@@ -289,7 +288,7 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
     <form className="bot-form bot-cli-config-card" onSubmit={event => { event.preventDefault(); void update("save"); }}>
       <div className="bot-cli-config-head">
         <div className="bot-cli-config-title-wrap">
-          <span className="bot-cli-ico" aria-hidden="true">{badges[kind]}</span>
+          <CliConnectorIcon />
           <div className="bot-cli-config-meta">
             <div className="bot-cli-config-name-row">
               <strong>{connector.title}</strong>

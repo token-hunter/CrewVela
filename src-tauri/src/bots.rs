@@ -1595,7 +1595,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = BotStore::new(directory.path().join("bots.db"));
         let profile = templates().remove(0);
-        assert_eq!(bot_avatar_labels().len(), 18);
+        assert_eq!(bot_avatar_labels().len(), 30);
 
         for avatar in bot_avatar_labels().keys() {
             let mut draft = profile.clone();

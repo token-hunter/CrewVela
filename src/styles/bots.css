@@ -2057,17 +2057,52 @@
   min-height: 0;
   overflow: hidden;
 }
-.bot-avatar-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+.bot-avatar-catalog {
+  container: bot-avatar-catalog / inline-size;
   padding: 12px;
   border-radius: 10px;
   background: var(--ob-input-bg, var(--ob-stage));
   border: 1px solid var(--ob-border);
 }
-.bot-drawer .bot-avatar-grid {
+.bot-avatar-group {
+  display: grid;
+  grid-template-columns: minmax(92px, 18%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.bot-avatar-group + .bot-avatar-group {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ob-border);
+}
+.bot-avatar-group-heading {
+  padding: 8px 0;
+}
+.bot-avatar-group-heading h5 {
+  margin: 0;
+  color: var(--ob-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+.bot-avatar-group-heading p {
+  margin: 4px 0 0;
+  color: var(--ob-text-muted);
+  font-size: 11px;
+}
+.bot-avatar-group[data-avatar-group="cartoon"] h5 { color: light-dark(#8d4a17, #f2b974); }
+.bot-avatar-group[data-avatar-group="video-game"] h5 { color: light-dark(#255f87, #95c9f3); }
+.bot-avatar-group[data-avatar-group="anime"] h5 { color: light-dark(#933e67, #eda9cc); }
+.bot-avatar-grid {
+  display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@container bot-avatar-catalog (min-width: 560px) {
+  .bot-avatar-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container bot-avatar-catalog (max-width: 310px) {
+  .bot-avatar-group { grid-template-columns: 1fr; }
+  .bot-avatar-group-heading { padding: 2px 0; }
 }
 .bot-avatar-grid-item {
   display: flex;
@@ -2076,7 +2111,7 @@
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 6px 8px;
+  padding: 8px 3px 6px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
@@ -3216,11 +3251,9 @@
   border-radius: 8px;
   border: 1px solid var(--ob-border);
   background: var(--ob-input-bg, var(--ob-stage));
-  color: var(--ob-text-secondary);
+  color: var(--ob-text);
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 700;
 }
 .bot-cli-tile-body {
   flex: 1;
@@ -3866,7 +3899,6 @@
   .bot-gh-snap-grid,
   .bot-cli-grid,
   .bot-new-quick-grid { grid-template-columns: 1fr; }
-  .bot-avatar-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .bot-cli-install-row {
   display: flex;

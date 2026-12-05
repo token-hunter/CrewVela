@@ -43,18 +43,30 @@ try {
     if (name === "发布检查") {
       await bots.getByRole("button", { name: "更换形象", exact: true }).click();
       const picker = bots.getByRole("group", { name: "快捷选择头像" });
-      const labels = ["默认", "审查", "发布", "简报", "排查", "霜辫领航员", "墨发接线员", "卷发机械师", "风暴飞行员", "赭色策士", "青霄剑修", "丹霞药师", "墨羽符师", "青竹散修", "观星道长",
-        "罗盘领航员", "茶壶气象员", "发条放映员"];
-      assert.deepEqual(await picker.getByRole("button").allTextContents(), labels);
+      const groups = [
+        ["经典", ["默认", "审查", "发布", "简报", "排查"]],
+        ["复古冒险", ["霜辫领航员", "墨发接线员", "卷发机械师", "风暴飞行员", "赭色策士"]],
+        ["国风仙侠", ["青霄剑修", "丹霞药师", "墨羽符师", "青竹散修", "观星道长"]],
+        ["卡通风格", ["罗盘领航员", "火柴盒飞行员", "茶壶气象员", "蘑菇电台", "发条放映员"]],
+        ["电玩游戏风", ["蚀日裁判", "潮汐铸师", "琉璃卜师", "铜铃巨灵", "彗星巡官"]],
+        ["动漫风格", ["末班车长", "织影少年", "潜梦员", "纸鹤守园人", "四季修补师"]],
+      ];
+      assert.deepEqual(await picker.getByRole("heading").allTextContents(), groups.map(([label]) => label));
+      for (const [label, avatars] of groups) {
+        const group = picker.getByRole("group", { name: label, exact: true });
+        assert.deepEqual(await group.getByRole("button").allTextContents(), avatars);
+      }
       const urls = await picker.locator("img").evaluateAll(images => Promise.all(images.map(async img => {
         await img.decode();
         return img.src;
       })));
-      assert.equal(new Set(urls).size, 18);
+      assert.equal(new Set(urls).size, 30);
       const rendering = await picker.locator("img").evaluateAll(images => images.map(img => getComputedStyle(img).imageRendering));
-      assert.deepEqual(rendering, [...Array(15).fill("pixelated"), ...Array(3).fill("auto")]);
+      assert.deepEqual(rendering, [...Array(15).fill("pixelated"), ...Array(15).fill("auto")]);
+      const drawerColumns = await picker.locator(".bot-avatar-grid").first().evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+      assert.equal(drawerColumns, 3);
       if (process.env.CREWVELA_BOT_CARTOON_AVATAR_SCREENSHOT) {
-        await picker.scrollIntoViewIfNeeded();
+        await picker.getByRole("group", { name: "电玩游戏风" }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: process.env.CREWVELA_BOT_CARTOON_AVATAR_SCREENSHOT });
       }
       await picker.getByRole("button", { name: "青竹散修", exact: true }).click();
@@ -64,7 +76,10 @@ try {
       assert.equal(await bots.getByText("形象：墨羽符师", { exact: true }).count(), 1);
     } else {
       await bots.getByRole("button", { name: "更换形象", exact: true }).click();
-      await bots.getByRole("button", { name: "发条放映员", exact: true }).click();
+      await bots.getByRole("button", { name: "潜梦员", exact: true }).click();
+      assert.equal(await bots.getByText("形象：潜梦员", { exact: true }).count(), 1);
+      await bots.getByRole("button", { name: "更换形象", exact: true }).click();
+      await bots.getByRole("button", { name: "铜铃巨灵", exact: true }).click();
     }
     await bots.getByRole("button", { name: "保存 Bot" }).click();
     await bots.getByRole("heading", { name, exact: true }).waitFor();
@@ -74,6 +89,12 @@ try {
       await editor.getByRole("button", { name: "更换形象", exact: true }).click();
       const picker = editor.getByRole("group", { name: "快捷选择头像" });
       assert.equal(await picker.getByRole("button", { name: "墨羽符师", exact: true }).getAttribute("aria-pressed"), "true");
+      const settingsColumns = await picker.locator(".bot-avatar-grid").first().evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+      assert.equal(settingsColumns, 5);
+      if (process.env.CREWVELA_BOT_AVATAR_GROUPS_SCREENSHOT) {
+        await picker.getByRole("group", { name: "动漫风格" }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.CREWVELA_BOT_AVATAR_GROUPS_SCREENSHOT });
+      }
       await editor.getByRole("button", { name: "收起形象", exact: true }).click();
       const skillSearch = editor.getByRole("searchbox", { name: "搜索 Skills", exact: true });
       await skillSearch.fill("readme");
@@ -107,7 +128,7 @@ try {
       await closeSettings();
     } else {
       await openDetails(name);
-      await editor.getByText("形象：发条放映员", { exact: true }).waitFor();
+      await editor.getByText("形象：铜铃巨灵", { exact: true }).waitFor();
       await closeSettings();
     }
   }
@@ -199,9 +220,16 @@ try {
   const pickCli = kind => cliConnectors.locator(`button[data-connector-kind="${kind}"]`).click();
   await cliConnectors.locator('button[data-connector-kind="firecrawl"]').waitFor();
   assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 11);
+  const tileIcons = cliConnectors.locator('button[data-connector-kind] .bot-cli-ico[aria-hidden="true"] > svg');
+  assert.equal(await tileIcons.count(), 11);
+  const tileIconPaths = await tileIcons.locator("path").evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  assert.equal(tileIconPaths.length, 11);
+  assert.equal(new Set(tileIconPaths).size, 1);
   await pickCli("context7");
   const installContext = cliConnectors.getByRole("button", { name: "一键安装", exact: true });
   await installContext.waitFor();
+  const detailIcon = cliConnectors.locator('.bot-cli-config-head .bot-cli-ico[aria-hidden="true"] > svg');
+  assert.equal(await detailIcon.locator("path").getAttribute("d"), tileIconPaths[0]);
   if (process.env.CREWVELA_BOT_INSTALL_SCREENSHOT) {
     await installContext.scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.CREWVELA_BOT_INSTALL_SCREENSHOT });

@@ -14,40 +14,99 @@ import inkTalismanist from "../assets/bots/pixel/ink-talismanist.png";
 import bambooWanderer from "../assets/bots/pixel/bamboo-wanderer.png";
 import stargazingDaoist from "../assets/bots/pixel/stargazing-daoist.png";
 import compassNavigator from "../assets/bots/cartoon/compass-navigator.png";
+import matchboxPilot from "../assets/bots/cartoon/matchbox-pilot.png";
 import teapotWeatherkeeper from "../assets/bots/cartoon/teapot-weatherkeeper.png";
+import radioMushroom from "../assets/bots/cartoon/radio-mushroom.png";
 import filmProjectionist from "../assets/bots/cartoon/film-projectionist.png";
+import eclipseJurist from "../assets/bots/video-game/eclipse-jurist.png";
+import tideForger from "../assets/bots/video-game/tide-forger.png";
+import glassOracle from "../assets/bots/video-game/glass-oracle.png";
+import rattleColossus from "../assets/bots/video-game/rattle-colossus.png";
+import cometSurveyor from "../assets/bots/video-game/comet-surveyor.png";
+import nightTrainConductor from "../assets/bots/anime/night-train-conductor.png";
+import shadowWeaver from "../assets/bots/anime/shadow-weaver.png";
+import dreamDiver from "../assets/bots/anime/dream-diver.png";
+import paperBirdKeeper from "../assets/bots/anime/paper-bird-keeper.png";
+import seasonRepairer from "../assets/bots/anime/season-repairer.png";
 import avatarLabels from "../botAvatars.json";
 import type { BotProfile } from "../botsClient";
 
 type BotAvatarKey = keyof typeof avatarLabels;
 
-const cartoonImages = {
-  "compass-navigator": compassNavigator,
-  "teapot-weatherkeeper": teapotWeatherkeeper,
-  "film-projectionist": filmProjectionist,
-};
-
-const avatarImages: Record<BotAvatarKey, string> = {
+const classicImages = {
   bot,
   review,
   release,
   brief,
   diagnose,
+};
+
+const retroAdventureImages = {
   "frost-braid": frostBraid,
   "porcelain-operator": porcelainOperator,
   "copper-mechanic": copperMechanic,
   "storm-pilot": stormPilot,
   "ochre-strategist": ochreStrategist,
+};
+
+const xianxiaImages = {
   "jade-swordswoman": jadeSwordswoman,
   "cinnabar-alchemist": cinnabarAlchemist,
   "ink-talismanist": inkTalismanist,
   "bamboo-wanderer": bambooWanderer,
   "stargazing-daoist": stargazingDaoist,
-  ...cartoonImages,
 };
 
-export const BOT_AVATAR_OPTIONS = (Object.keys(avatarLabels) as BotAvatarKey[])
-  .map(value => ({ value, label: avatarLabels[value] }));
+const pixelImages = { ...classicImages, ...retroAdventureImages, ...xianxiaImages };
+
+const cartoonImages = {
+  "compass-navigator": compassNavigator,
+  "matchbox-pilot": matchboxPilot,
+  "teapot-weatherkeeper": teapotWeatherkeeper,
+  "radio-mushroom": radioMushroom,
+  "film-projectionist": filmProjectionist,
+};
+
+const videoGameImages = {
+  "eclipse-jurist": eclipseJurist,
+  "tide-forger": tideForger,
+  "glass-oracle": glassOracle,
+  "rattle-colossus": rattleColossus,
+  "comet-surveyor": cometSurveyor,
+};
+
+const animeImages = {
+  "night-train-conductor": nightTrainConductor,
+  "shadow-weaver": shadowWeaver,
+  "dream-diver": dreamDiver,
+  "paper-bird-keeper": paperBirdKeeper,
+  "season-repairer": seasonRepairer,
+};
+
+const avatarImages: Record<BotAvatarKey, string> = {
+  ...pixelImages,
+  ...cartoonImages,
+  ...videoGameImages,
+  ...animeImages,
+};
+
+export const BOT_AVATAR_GROUPS = [
+  { id: "classic", label: "经典", images: classicImages },
+  { id: "retro-adventure", label: "复古冒险", images: retroAdventureImages },
+  { id: "xianxia", label: "国风仙侠", images: xianxiaImages },
+  { id: "cartoon", label: "卡通风格", description: "定格动画质感", images: cartoonImages },
+  { id: "video-game", label: "电玩游戏风", description: "幻想英雄选角立绘", images: videoGameImages },
+  { id: "anime", label: "动漫风格", description: "二维幻想动画", images: animeImages },
+].map(({ id, label, description, images }) => ({
+  id,
+  label,
+  description,
+  options: (Object.keys(images) as BotAvatarKey[]).map(value => ({ value, label: avatarLabels[value] })),
+}));
+
+export function botAvatarLabel(avatar: BotAvatarKey) {
+  return avatarLabels[avatar];
+}
 
 export function resolveAvatarKey(name?: string): BotAvatarKey {
   if (name && Object.prototype.hasOwnProperty.call(avatarLabels, name)) return name as BotAvatarKey;
@@ -55,7 +114,7 @@ export function resolveAvatarKey(name?: string): BotAvatarKey {
 }
 
 function AvatarImage({ avatar, size }: { avatar: BotAvatarKey; size: number }) {
-  return <img className="bot-avatar-image" data-pixelated={!(avatar in cartoonImages) || undefined}
+  return <img className="bot-avatar-image" data-pixelated={avatar in pixelImages || undefined}
     src={avatarImages[avatar]} alt="" width={size} height={size} draggable={false} />;
 }
 
