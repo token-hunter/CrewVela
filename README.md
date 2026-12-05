@@ -8,7 +8,7 @@
 
 让 Claude Code 写代码，让 Codex 做审查，让其他 Agent 接着干。
 
-[![版本 0.1.14 Beta](https://img.shields.io/badge/version-0.1.14--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.14-beta.20261203)
+[![版本 0.1.15 Beta](https://img.shields.io/badge/version-0.1.15--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.15-beta.20261205)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React 与 TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT 许可](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@
 
 CrewVela 是一个基于 **Tauri 2 + React + Rust** 的桌面多 Agent 工作台，把多 Agent 聊天、独立终端、项目工具和工作交接放进同一个窗口。沿用各 Agent 的本机安装、账号与权限机制，让你围绕任务组织工具。
 
-> **Windows x64 最新版为 v0.1.14-beta.20261203。** 下载链接、校验文件和安装步骤见[下载与安装](docs/downloads.md)。
+> **Windows x64 最新版为 v0.1.15-beta.20261205。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.15-beta.20261205/CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
 > **Windows x64 已支持应用内一键更新。** 旧版用户手动覆盖安装一次最新版后，后续可直接在右下角的更新提醒中点击「更新」。
 
@@ -61,7 +61,10 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 
 | 能力 | 用来做什么 |
 | --- | --- |
-| **多 Agent 聊天** | 在原聊天切换主 Agent，选择按顺序回复或只读并行问答，并按 Agent 设置权限 |
+| **多 Agent 聊天** | 在原聊天切换主 Agent，从输入框底部选择回复成员和回复方式，按 Agent 设置权限，编辑并重发消息 |
+| **Bots 私聊与群聊** | 为每个 Bot 设置职责、工作目录、运行 Agent、权限和头像。群聊支持 `@` 点名、按顺序回复和只读并行问答 |
+| **Bot 管理与连接器** | 在「设置 → Bots」新建或管理 Bot 和群聊，配置记忆、定时任务、GitHub 和内置 CLI 连接器。适用的连接器 CLI 可从界面安装 |
+| **附件与文件预览** | 在聊天和 Bots 中用拖放、粘贴或文件选择器添加附件。回复中的文件链接显示类型图标和可复制路径，支持打开文件与跳转代码行 |
 | **跨 Agent 会话通信与交接** | 在受支持的独立 CLI 会话间互发消息、预览交接资料，再把接手期间的进展带回原会话 |
 | **聊天分支与侧聊** | 从一条回复分支到新聊天，或把追问放到侧栏单独聊 |
 | **工作交接与项目记忆** | 回看简报条目来源，将项目约定、验证记录和下一步带入草稿 |
@@ -69,22 +72,31 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 | **多 Agent Skills 管理** | 从聊天生成可编辑的 Skill 草稿，或导入已有 Skills，按全局或项目作用域批量部署给所选 Agent |
 | **多 Agent MCP 管理** | 搜索、导入 MCP 服务，将同一服务分配给多个 Agent，并查看各自的加载状态 |
 
+### 用 Bots 保存常用角色
+
+从「新建 → Bot」打开 Bots 工作台，或在「设置 → Bots」直接新建 Bot 和群聊。可以从「代码审查」或「项目简报」模板开始，为 Bot 选择目录、Agent 和权限。把多个 Bot 加入群聊后，发消息时用 `@` 指定回复成员。
+
+Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连接器。内置 GitHub 集成，以及 Firecrawl、Context7、有道云笔记、飞书、MiniMax、ComfyUI、agent-desktop、Agent Reach、Scrapling、BOSS 直聘和抖音开放平台 CLI 连接器。需要账号或 API Key 的服务可在对应连接器中配置。
+
 ## 接入你已经在用的 Agent
 
-当前提供 8 个 Agent 系列的接入。实际可用性取决于 CLI、适配器、账号与模型配置。
+当前提供 9 个 Agent 系列的接入。实际可用性取决于 CLI、适配器、账号与模型配置。
 
 | Agent | 独立终端 | 聊天 |
 | --- | --- | --- |
 | Claude Code | 支持 | 支持 |
 | Codex | 支持 | 支持 |
 | Google Antigravity | 支持 | 支持 |
-| ZCode | ZCode CLI | — |
-| Kimi | Kimi Code CLI | — |
+| ZCode CLI | 支持 | 支持，通过 app-server V4 |
+| Kimi Code | 支持 | 支持，通过 ACP |
+| MiniMax Code | 支持 | 支持，通过 ACP |
 | DeepSeek Harness | — | 支持 |
 | OpenCode | 支持 | 支持 |
 | Pi | 支持 | 支持 |
 
 CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「设置 → 智能体 → Runtime」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
+
+Kimi Code、MiniMax Code 和 ZCode CLI 在多成员聊天中使用按顺序回复。只读并行问答需要至少两位支持该模式的成员。
 
 ## 开始使用
 
@@ -116,9 +128,10 @@ npm run tauri -- dev
 
 ```sh
 npm run tauri -- build --no-bundle
+npm run bundle:windows
 ```
 
-输出：`src-tauri/target/release/CrewVela.exe`，为应用本体。NSIS 安装向导另见[安装说明](docs/downloads.md)。
+第一步生成应用本体 `src-tauri/target/release/CrewVela.exe`。第二步在 `src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装向导。详见[安装说明](docs/downloads.md)。
 
 **macOS：在 Apple Silicon Mac 上执行。**
 
@@ -139,8 +152,8 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 ### 三步让两个 Agent 一起回复
 
 1. 打开聊天，选择项目目录和主 Agent。
-2. 点击输入框左下角的「＋」，在「回复成员」里勾选两位 Agent。
-3. 发送问题。默认按顺序回复，也可以在「回复方式」中选择只读并行问答。
+2. 点击输入框底部的「1 位成员」，在「回复成员」里勾选两位 Agent。
+3. 在同一个菜单选择「回复方式」，然后发送问题。默认按顺序回复。
 
 ### 用 Codex 持续执行一个目标
 
@@ -150,7 +163,7 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 | 平台 | 当前验证范围 |
 | --- | --- |
-| Windows x64 | 提供未签名的 NSIS 安装包。验证范围见对应 Release |
+| Windows x64 | 提供 NSIS 安装包及 Tauri 更新签名。安装包暂未做 Windows Authenticode 签名，验证范围见对应 Release |
 | macOS Apple Silicon | 提供 ARM64 DMG，使用 ad-hoc 签名，未经 Apple 公证 |
 | macOS Intel / Linux | 未完成原生验收，当前不提供已验证安装包 |
 

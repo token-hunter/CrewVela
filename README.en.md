@@ -8,7 +8,7 @@
 
 Let Claude Code implement, Codex review, and another agent pick up the next step.
 
-[![Version 0.1.14 Beta](https://img.shields.io/badge/version-0.1.14--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.14-beta.20261203)
+[![Version 0.1.15 Beta](https://img.shields.io/badge/version-0.1.15--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.15-beta.20261205)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT license](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@ Let Claude Code implement, Codex review, and another agent pick up the next step
 
 CrewVela is a desktop workspace built with **Tauri 2, React, and Rust**. It brings multi-agent chat, standalone terminals, project tools, and work handoffs into one window. Each agent keeps its own local installation, accounts, and permissions.
 
-> **The latest Windows x64 build is v0.1.14-beta.20261203.** See [Download and install](docs/downloads.en.md) for links, checksums, and setup.
+> **The latest Windows x64 build is v0.1.15-beta.20261205.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.15-beta.20261205/CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
 > **Windows x64 supports one-click in-app updates.** If you're using an older build, run the latest installer once to upgrade. For future releases, click **Update** in the bottom-right notice.
 
@@ -61,7 +61,10 @@ For message flow and agent integration details, see the [technical architecture 
 
 | Capability | Purpose |
 | --- | --- |
-| **Multi-agent chat** | Switch the primary agent in one conversation, choose sequential or read-only parallel replies, and set permissions per agent |
+| **Multi-agent chat** | Switch the primary agent, choose reply members and reply mode from the composer, set per-agent permissions, and edit and resend messages |
+| **Bot direct messages and groups** | Give each Bot a role, working directory, runtime, permissions, and avatar. Groups support `@` mentions, sequential replies, and read-only parallel replies |
+| **Bot management and connectors** | Create Bots and groups in **Settings → Bots**, configure memory, schedules, GitHub, and built-in CLI connectors, and install supported connector CLIs from the interface |
+| **Attachments and file previews** | Add files to Chat and Bots by dropping, pasting, or picking them. File links in replies have type icons and copyable paths, with file previews and jumps to code lines |
 | **Cross-agent messaging and handoff** | Exchange messages between supported CLI sessions, preview a handoff, and bring the resulting progress back to the original session |
 | **Chat branches and side chats** | Start a new chat from a reply or take a follow-up question to the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
@@ -69,22 +72,31 @@ For message flow and agent integration details, see the [technical architecture 
 | **Multi-agent skill management** | Create editable skill drafts from chat or import existing skills, then deploy them in batches to selected agents at global or project scope |
 | **Multi-agent MCP management** | Search and import MCP servers, assign a server to several agents, and check whether it loaded for each one |
 
+### Save reusable roles with Bots
+
+Open the Bots workspace from **New → Bot**, or create a Bot or group in **Settings → Bots**. Start from a code review or project briefing template, then choose a working directory, agent, and permissions. Add Bots to a group and `@` mention the members you want to reply.
+
+Bots can use their selected agent's native tools under the same permissions. They can also use configured connectors. The built-in options include GitHub and CLI connectors for Firecrawl, Context7, Youdao Note, Feishu, MiniMax, ComfyUI, agent-desktop, Agent Reach, Scrapling, BOSS Zhipin, and the Douyin Open Platform. Use the connector settings to supply credentials or authorize the account when required.
+
 ## Bring the agents you already use
 
-CrewVela connects to eight agent families. Availability depends on the installed CLI, adapter, account, and model configuration.
+CrewVela connects to nine agent families. Availability depends on the installed CLI, adapter, account, and model configuration.
 
 | Agent | Standalone terminal | Chat |
 | --- | --- | --- |
 | Claude Code | Supported | Supported |
 | Codex | Supported | Supported |
 | Google Antigravity | Supported | Supported |
-| ZCode | ZCode CLI | — |
-| Kimi | Kimi Code CLI | — |
+| ZCode CLI | Supported | Supported via app-server V4 |
+| Kimi Code | Supported | Supported via ACP |
+| MiniMax Code | Supported | Supported via ACP |
 | DeepSeek Harness | — | Supported |
 | OpenCode | Supported | Supported |
 | Pi | Supported | Supported |
 
 CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Settings → Agents → Runtime** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
+
+Kimi Code, MiniMax Code, and ZCode CLI use sequential replies in multi-agent chats. Read-only parallel replies require at least two members that support this mode.
 
 ## Get started
 
@@ -116,9 +128,10 @@ npm run tauri -- dev
 
 ```sh
 npm run tauri -- build --no-bundle
+npm run bundle:windows
 ```
 
-Output: `src-tauri/target/release/CrewVela.exe`, the application executable. See [Download and install](docs/downloads.en.md) for the separate NSIS installer.
+The first command builds the app at `src-tauri/target/release/CrewVela.exe`. The second command packages the NSIS installer under `src-tauri/target/release/bundle/nsis/`. See [Download and install](docs/downloads.en.md).
 
 **macOS: run on an Apple Silicon Mac.**
 
@@ -139,8 +152,8 @@ This uses an ad-hoc test signature, without Developer ID signing or notarization
 ### Ask two agents to reply in three steps
 
 1. Open a chat and choose a project directory and primary agent.
-2. Open **+** in the composer and choose two agents under **Reply members**.
-3. Send your question. Replies run sequentially by default. For independent analysis, choose read-only parallel replies.
+2. Open **1 member** at the bottom of the composer and choose two agents under **Reply members**.
+3. Choose a **Reply mode** from the same menu and send your question. Replies run sequentially by default.
 
 ### Work toward a goal with Codex
 
@@ -150,7 +163,7 @@ Select Codex and open **+ → Goal**. For example, enter “Fix CSV exports that
 
 | Platform | Current validation |
 | --- | --- |
-| Windows x64 | An unsigned NSIS installer is available. See the release notes for verification details |
+| Windows x64 | NSIS installer with a Tauri updater signature. Windows Authenticode signing is pending. See the release notes for verification details |
 | macOS Apple Silicon | An ARM64 DMG is available. It is ad-hoc signed and has not been notarized by Apple |
 | macOS Intel / Linux | Native acceptance incomplete; no verified downloads offered |
 
