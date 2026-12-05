@@ -6,7 +6,7 @@
 
 ### 多个 Agent，一个工作台。
 
-让 Claude Code 写代码，让 Codex 做审查，让其他 Agent 接着干。
+把 Claude Code、Codex 等编程 Agent 放进同一个桌面工作台，从临时协作到固定分工都能用。
 
 [![版本 0.1.15 Beta](https://img.shields.io/badge/version-0.1.15--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.15-beta.20261205)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,11 +15,11 @@
 
 [![下载 Windows Beta](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.md)
 
-[宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](#多个-agent如何一起完成工作) · [使用手册](docs/user-guide.md) · [English](README.en.md)
+[宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](#多个-agent如何一起完成工作) · [Bots](#用-bots-保存常用角色) · [使用手册](docs/user-guide.md) · [English](README.en.md)
 
 </div>
 
-CrewVela 是一个基于 **Tauri 2 + React + Rust** 的桌面多 Agent 工作台，把多 Agent 聊天、独立终端、项目工具和工作交接放进同一个窗口。沿用各 Agent 的本机安装、账号与权限机制，让你围绕任务组织工具。
+在 **多 Agent 聊天**中切换主 Agent，或请多位成员按顺序回复、进行只读并行问答。用 **Bots** 保存常用角色，发起私聊或群聊，并按需配置 GitHub 和 CLI 连接器。CrewVela 基于 **Tauri 2 + React + Rust**，也提供独立终端、项目工具和会话交接。各 Agent 沿用自己的本机安装、账号和权限机制。
 
 > **Windows x64 最新版为 v0.1.15-beta.20261205。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.15-beta.20261205/CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >

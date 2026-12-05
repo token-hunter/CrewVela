@@ -6,7 +6,7 @@
 
 ### Multiple agents. One workspace.
 
-Let Claude Code implement, Codex review, and another agent pick up the next step.
+Bring Claude Code, Codex, and other coding agents into one desktop workspace for quick collaboration and recurring team roles.
 
 [![Version 0.1.15 Beta](https://img.shields.io/badge/version-0.1.15--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.15-beta.20261205)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,11 +15,11 @@ Let Claude Code implement, Codex review, and another agent pick up the next step
 
 [![Download Windows Beta](https://img.shields.io/badge/download-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.en.md)
 
-[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](#how-multiple-agents-work-together) · [User guide](docs/user-guide.md) · [简体中文](README.md)
+[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](#how-multiple-agents-work-together) · [Bots](#save-reusable-roles-with-bots) · [User guide](docs/user-guide.md) · [简体中文](README.md)
 
 </div>
 
-CrewVela is a desktop workspace built with **Tauri 2, React, and Rust**. It brings multi-agent chat, standalone terminals, project tools, and work handoffs into one window. Each agent keeps its own local installation, accounts, and permissions.
+In **multi-agent chat**, switch the primary agent or ask several members to reply sequentially or in read-only parallel mode. Use **Bots** to save recurring roles, start direct or group chats, and configure GitHub and CLI connectors. Built with **Tauri 2, React, and Rust**, CrewVela also provides standalone terminals, project tools, and session handoffs. Each agent uses its existing local installation, account, and permission controls.
 
 > **The latest Windows x64 build is v0.1.15-beta.20261205.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.15-beta.20261205/CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
