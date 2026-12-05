@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SessionList } from "../../src/components/SessionList";
+import type { RoundtableSummary } from "../../src/roundtableModel";
 import type { SessionRecord, SessionTypeFilter } from "../../src/types";
 import "../../src/styles.css";
 import "../../src/styles/session-desk.css";
@@ -37,6 +38,8 @@ const initialSessions = [
 ];
 
 const pinFixture = new URLSearchParams(location.search).has("pins");
+const chatFixture = new URLSearchParams(location.search).has("chat");
+const chatThread: RoundtableSummary = { id: "fixture-chat", title: "侧聊 · 文件预览", directory: "C:/example/crewvela", primary: "codex", updatedAt: 6 };
 const pinSessions = initialSessions.map((session, index) => ({
   ...session,
   projectId: index === 1 ? null : index === 4 ? "project-b" : "project-a",
@@ -69,6 +72,9 @@ function SessionListActionsFixture() {
         onDeleteProject={pinFixture ? project => setEvents(current => [...current, `delete-project:${project.id}`]) : undefined}
         onArchiveProjectSessions={pinFixture ? project => setEvents(current => [...current, `archive-project:${project.id}`]) : undefined}
         onSelect={setSelectedId}
+        chatThreads={chatFixture ? [chatThread] : undefined}
+        onSelectChatThread={chatFixture ? thread => setSelectedId(`chat:${thread.id}`) : undefined}
+        onManageChatThread={chatFixture ? (thread, action) => setEvents(current => [...current, `${action}:${thread.id}`]) : undefined}
         onRename={record("rename")}
         onStop={record("stop")}
         onArchive={record("archive")}
@@ -78,7 +84,7 @@ function SessionListActionsFixture() {
     </aside>
     <section className="fixture-context">
       <h1>窄侧栏会话操作验证</h1>
-      <p>标题需要省略显示，更多按钮有固定位置；菜单浮在滚动列表之外，删除操作放在分隔线下方。</p>
+      <p>菜单从更多按钮右下方展开，底部空间不足时向上弹出。</p>
       <button type="button" id="outside-control">侧栏外控件</button>
       <p id="selection-status">selected:{selectedId}</p>
       <p id="action-log" aria-live="polite">{events.join(" | ") || "暂无操作"}</p>

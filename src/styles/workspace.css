@@ -712,6 +712,10 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+.session-item[data-action-menu-open="true"]:not(.active) {
+  background: var(--bg-active, var(--bg-hover));
+}
+
 .session-title-row {
   padding-right: 36px;
 }
@@ -751,6 +755,7 @@
   width: max-content;
   min-width: 196px;
   max-width: min(280px, calc(100vw - 16px));
+  max-height: 380px;
   flex-direction: column;
   gap: 1px;
   box-sizing: border-box;
@@ -779,7 +784,8 @@
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .session-action-menu-item > :first-child {

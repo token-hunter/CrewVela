@@ -167,7 +167,6 @@ export function SessionList({
   const [pinSaveError, setPinSaveError] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(loadCollapsedProjects);
   const [actionMenuSessionId, setActionMenuSessionId] = useState<string | null>(null);
-  const [actionMenuPosition, setActionMenuPosition] = useState({ left: 8, top: 8, maxHeight: 380 });
   const [actionMenuInitialFocusIndex, setActionMenuInitialFocusIndex] = useState(0);
   const filterSelectRef = useRef<HTMLDivElement>(null);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
@@ -283,17 +282,9 @@ export function SessionList({
   };
 
   const openActionMenu = (sessionId: string, trigger: HTMLButtonElement, focusLast = false) => {
-    const row = trigger.closest(".session-item");
-    const rect = row?.getBoundingClientRect() ?? trigger.getBoundingClientRect();
-    const sidebarRect = trigger.closest(".sidebar, .session-section")?.getBoundingClientRect() ?? rect;
     actionMenuTriggerRef.current = trigger;
     actionMenuItemsRef.current = [];
     setActionMenuInitialFocusIndex(focusLast ? -1 : 0);
-    setActionMenuPosition({
-      left: sidebarRect.right + 8,
-      top: Math.max(8, rect.top),
-      maxHeight: Math.max(80, window.innerHeight - 16),
-    });
     setActionMenuSessionId(sessionId);
   };
 
@@ -316,29 +307,44 @@ export function SessionList({
       return;
     }
 
+    const sidebar = trigger.closest(".sidebar, aside") ?? trigger.closest(".session-section");
+    const list = trigger.closest(".session-list");
     const placeMenu = () => {
-      const rowRect = trigger.closest(".session-item")?.getBoundingClientRect() ?? trigger.getBoundingClientRect();
-      const sidebarRect = trigger.closest(".sidebar")?.getBoundingClientRect()
-        ?? trigger.closest(".session-section")?.getBoundingClientRect()
-        ?? rowRect;
-      const menuRect = menu.getBoundingClientRect();
+      const anchor = trigger.getBoundingClientRect();
+      const listRect = list?.getBoundingClientRect();
+      if (!trigger.isConnected || !anchor.width || (listRect && (anchor.bottom <= listRect.top || anchor.top >= listRect.bottom))) {
+        closeActionMenu();
+        return;
+      }
+
+      const bounds = sidebar?.getBoundingClientRect();
       const edge = 8;
-      const gap = 8;
-      const maxHeight = Math.max(0, Math.min(380, window.innerHeight - edge * 2));
-      const menuHeight = Math.min(menuRect.height, maxHeight);
-      const maxLeft = window.innerWidth - edge - menuRect.width;
-      const rightLeft = sidebarRect.right + gap;
-      const fallbackLeft = rowRect.left - gap - menuRect.width;
-      const left = Math.max(edge, Math.min(maxLeft, rightLeft <= maxLeft ? rightLeft : fallbackLeft));
-      const top = Math.max(edge, Math.min(rowRect.top, window.innerHeight - edge - menuHeight));
-      setActionMenuPosition((current) => (
-        current.left === left && current.top === top && current.maxHeight === maxHeight
-          ? current
-          : { left, top, maxHeight }
-      ));
+      const gap = 4;
+      const right = window.innerWidth - edge;
+      const top = Math.max(0, bounds?.top ?? 0) + edge;
+      const bottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - edge;
+      const width = Math.max(0, right - edge);
+      menu.style.minWidth = `${Math.min(196, width)}px`;
+      menu.style.maxWidth = `${Math.min(280, width)}px`;
+
+      const belowTop = Math.max(top, anchor.bottom + gap);
+      const aboveBottom = Math.min(bottom, anchor.top - gap);
+      const below = Math.max(0, bottom - belowTop);
+      const above = Math.max(0, aboveBottom - top);
+      const contentHeight = Math.min(380, menu.scrollHeight + menu.offsetHeight - menu.clientHeight);
+      const openAbove = contentHeight > below && (above >= contentHeight || above > below);
+      menu.style.maxHeight = `${Math.min(380, openAbove ? above : below)}px`;
+
+      const rect = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(edge, Math.min(anchor.right, right - rect.width))}px`;
+      menu.style.top = `${openAbove ? aboveBottom - rect.height : belowTop}px`;
     };
 
     placeMenu();
+    const observer = new ResizeObserver(placeMenu);
+    if (sidebar) observer.observe(sidebar);
+    observer.observe(menu);
+    observer.observe(trigger);
     const focusIndex = actionMenuInitialFocusIndex < 0
       ? actionMenuItemsRef.current.length - 1
       : actionMenuInitialFocusIndex;
@@ -359,6 +365,7 @@ export function SessionList({
     document.addEventListener("pointerdown", closeOnOutsideClick);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
+      observer.disconnect();
       window.cancelAnimationFrame(focusFrame);
       window.removeEventListener("resize", placeMenu);
       document.removeEventListener("scroll", placeMenu, true);
@@ -559,6 +566,7 @@ export function SessionList({
       <div
         key={session.id}
         className={`session-item${selectedId === session.id ? " active" : ""}`}
+        data-action-menu-open={actionMenuSessionId === session.id || undefined}
         onClick={() => onSelect(session.id)}
       >
         <div className="session-title-row">
@@ -622,6 +630,7 @@ export function SessionList({
       <div
         key={key}
         className={`session-item session-chat-item${active ? " active" : ""}`}
+        data-action-menu-open={actionMenuSessionId === key || undefined}
         onClick={() => onSelectChatThread?.(thread)}
       >
         <div className="session-title-row">
@@ -1022,11 +1031,6 @@ export function SessionList({
         className="session-action-menu"
         role="menu"
         aria-label={`${actionMenuTitle}${t("操作")}`}
-        style={{
-          left: actionMenuPosition.left,
-          top: actionMenuPosition.top,
-          maxHeight: actionMenuPosition.maxHeight,
-        }}
         onKeyDown={handleActionMenuKeyDown}
       >
         {actionMenuItems.map((item, index) => (

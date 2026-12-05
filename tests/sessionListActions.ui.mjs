@@ -17,6 +17,7 @@ try {
   const mainRow = rows.nth(0);
   const trigger = mainRow.locator(".session-actions-trigger");
   const mainTitle = mainRow.locator(".session-title");
+  const idleBackground = await mainRow.evaluate(row => getComputedStyle(row).backgroundColor);
   const titleLayout = await mainRow.evaluate((row) => {
     const title = row.querySelector(".session-title").getBoundingClientRect();
     const button = row.querySelector(".session-actions-trigger").getBoundingClientRect();
@@ -50,23 +51,32 @@ try {
 
   await openMenu();
   assert.deepEqual(await menuLabels(), expectedActions, "all eligible session actions should remain available in the menu");
-  const menuGeometry = await menu.evaluate(element => {
+  const menuGeometry = () => menu.evaluate(element => {
     const rect = element.getBoundingClientRect();
     const list = document.querySelector(".session-list");
+    const anchor = document.querySelector('.session-actions-trigger[aria-expanded="true"]');
+    const anchorRect = anchor.getBoundingClientRect();
+    const sidebarRect = anchor.closest("aside").getBoundingClientRect();
     return {
       portaledToBody: element.parentElement === document.body,
       outsideScrollList: !list.contains(element),
       insideViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
-      outsideSidebarRight: rect.left >= document.querySelector(".fixture-sidebar").getBoundingClientRect().right,
-      alignedWithRow: Math.abs(rect.top - document.querySelector(".session-item").getBoundingClientRect().top) <= 1,
+      withinSidebarHeight: rect.top >= sidebarRect.top && rect.bottom <= sidebarRect.bottom,
+      extendsRightOfSidebar: rect.right > sidebarRect.right,
+      alignedWithButton: Math.abs(rect.left - anchorRect.right) <= 1,
+      belowButton: Math.abs(rect.top - anchorRect.bottom - 4) <= 1,
+      aboveButton: Math.abs(anchorRect.top - rect.bottom - 4) <= 1,
       deleteHasDivider: getComputedStyle(element.querySelector(".has-divider-before")).borderTopWidth !== "0px",
     };
   });
-  assert.ok(menuGeometry.portaledToBody && menuGeometry.outsideScrollList, "the menu must escape sidebar scroll clipping");
-  assert.ok(menuGeometry.insideViewport, "the menu must stay inside the viewport");
-  assert.ok(menuGeometry.outsideSidebarRight, "the menu should open to the right outside the sidebar");
-  assert.ok(menuGeometry.alignedWithRow, "the menu top should align with the current row when there is room");
-  assert.ok(menuGeometry.deleteHasDivider, "delete must be visually separated from other actions");
+  const topPlacement = await menuGeometry();
+  assert.ok(topPlacement.portaledToBody && topPlacement.outsideScrollList, "the menu must escape sidebar scroll clipping");
+  assert.ok(topPlacement.insideViewport && topPlacement.extendsRightOfSidebar, "the menu should open rightward and fit within the viewport");
+  assert.ok(topPlacement.alignedWithButton && topPlacement.belowButton, "the menu's upper-left corner should sit just below the trigger's right edge");
+  assert.ok(topPlacement.deleteHasDivider, "delete must be visually separated from other actions");
+  await menu.getByRole("menuitem").first().hover();
+  assert.equal(await mainRow.getAttribute("data-action-menu-open"), "true");
+  assert.notEqual(await mainRow.evaluate(row => getComputedStyle(row).backgroundColor), idleBackground, "the menu's row remains highlighted away from the pointer");
   assert.equal(await page.locator("#selection-status").innerText(), "selected:session-shell", "opening the menu must not select the row");
 
   const runAction = async (label, expectedLog) => {
@@ -100,6 +110,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), expectedActions[0], "Home should focus the first menu item");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
+  assert.equal(await mainRow.getAttribute("data-action-menu-open"), null);
   await page.waitForFunction(() => document.activeElement?.classList.contains("session-actions-trigger"));
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("session-actions-trigger")), true, "Escape should restore focus to the trigger");
 
@@ -138,15 +149,17 @@ try {
   await page.keyboard.press("Escape");
 
   const sessionList = page.locator(".session-list");
+  await page.locator(".fixture-sidebar").evaluate(element => { element.style.height = "315px"; });
   await sessionList.evaluate(element => { element.scrollTop = element.scrollHeight; });
   const lastTrigger = rows.nth(4).locator(".session-actions-trigger");
   await lastTrigger.click();
   await menu.waitFor({ state: "visible" });
-  const scrolledMenuFits = await menu.evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    return rect.top >= 0 && rect.bottom <= innerHeight;
-  });
-  assert.ok(scrolledMenuFits, "the portaled menu should stay in the viewport when opened near the bottom of the scroll list");
+  const bottomPlacement = await menuGeometry();
+  assert.ok(bottomPlacement.withinSidebarHeight && bottomPlacement.aboveButton && bottomPlacement.alignedWithButton,
+    "the menu opens immediately above and to the right of a trigger near the bottom of the sidebar");
+  await page.screenshot({ path: resolve("output/playwright/session-list-actions-above.png"), fullPage: true });
+  await sessionList.evaluate(element => { element.scrollTop = 0; });
+  await menu.waitFor({ state: "hidden" });
 
   await trigger.click();
   await menu.waitFor({ state: "visible" });
@@ -159,6 +172,25 @@ try {
   assert.ok(await menu.isVisible(), "the fallback menu should remain usable in a narrow window");
   console.log("PASS: narrow titles, portal placement, preserved actions, outside click, Escape and keyboard navigation");
   await page.close();
+
+  const chatPage = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  await chatPage.goto(new URL("/tests/fixtures/session-list-actions-ui.html?chat", baseUrl).href);
+  const chatRow = chatPage.locator(".session-chat-item");
+  const chatTrigger = chatRow.locator(".session-actions-trigger");
+  await chatTrigger.click();
+  const chatMenu = chatPage.getByRole("menu", { name: "侧聊 · 文件预览操作" });
+  await chatMenu.waitFor();
+  const chatAnchor = await chatTrigger.boundingBox();
+  const chatPopup = await chatMenu.boundingBox();
+  assert.ok(Math.abs(chatPopup.x - chatAnchor.x - chatAnchor.width) <= 1);
+  assert.ok(Math.abs(chatPopup.y - chatAnchor.y - chatAnchor.height - 4) <= 1);
+  assert.equal(await chatRow.getAttribute("data-action-menu-open"), "true");
+  assert.equal(await chatPage.locator("#selection-status").innerText(), "selected:session-shell");
+  await chatPage.screenshot({ path: resolve("output/playwright/session-list-chat-menu.png"), fullPage: true });
+  await chatMenu.getByRole("menuitem", { name: "归档会话", exact: true }).click();
+  assert.equal(await chatPage.locator("#action-log").innerText(), "archive:fixture-chat");
+  assert.equal(await chatRow.getAttribute("data-action-menu-open"), null);
+  await chatPage.close();
 
   const appPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   appPage.setDefaultTimeout(10000);
@@ -175,9 +207,10 @@ try {
   await appPage.waitForFunction(() => {
     const menuRect = document.querySelector(".session-action-menu").getBoundingClientRect();
     const sidebarRect = document.querySelector(".sidebar").getBoundingClientRect();
-    return menuRect.left >= sidebarRect.right;
+    const anchorRect = document.querySelector('.session-actions-trigger[aria-expanded="true"]').getBoundingClientRect();
+    return menuRect.right > sidebarRect.right && Math.abs(menuRect.left - anchorRect.right) <= 1;
   });
-  await appPage.screenshot({ path: resolve("output/playwright/session-list-app-menu-right.png"), fullPage: true });
+  await appPage.screenshot({ path: resolve("output/playwright/session-list-app-menu-anchored.png"), fullPage: true });
   await appPage.keyboard.press("Escape");
   await appMenu.waitFor({ state: "hidden" });
   assert.equal(await selectedRow.evaluate(element => element.classList.contains("active")), true, "App's global Escape handler must leave the selected session active while the menu closes");
