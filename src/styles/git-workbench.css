@@ -2339,15 +2339,12 @@
   min-height: 100%;
   width: 100%;
   padding: 0 20px 56px;
-  background: var(--bg);
+  background: var(--bg-sidebar);
   overflow: hidden;
   transition: background-color 360ms ease;
 }
 .right-sidebar-start--lamp.is-lights-off .rs-lamp-stage {
   background: var(--bg-sunken);
-}
-:root[data-theme="light"] .right-sidebar-start--lamp.is-lights-on .rs-lamp-stage {
-  background: color-mix(in srgb, var(--accent) 4%, var(--bg));
 }
 .rs-lamp-beam {
   position: absolute;

@@ -1,10 +1,11 @@
 .roundtable {
   --rt-bg: var(--bg);
   --rt-surface: var(--bg-elev);
-  --rt-line: color-mix(in srgb, var(--border-strong) 54%, var(--bg));
-  --rt-accent: #b8a6ff;
-  --rt-action: #7653d8;
-  --rt-wash: #2d2644;
+  --rt-line: var(--border);
+  --rt-accent: var(--accent);
+  --rt-action: var(--accent);
+  --rt-action-ink: var(--on-accent);
+  --rt-wash: var(--bg-hover);
   --rt-text: var(--text);
   --rt-muted: var(--text-dim);
   container-type: inline-size;
@@ -21,14 +22,15 @@
 }
 
 :root[data-theme="light"] .roundtable {
-  --rt-bg: #f8f7fc;
-  --rt-surface: #fdfcff;
-  --rt-line: #e5dff0;
-  --rt-accent: #5e39bd;
-  --rt-action: #603ccd;
-  --rt-wash: #eee8fa;
-  --rt-text: #242036;
-  --rt-muted: #655e78;
+  --rt-bg: var(--bg);
+  --rt-surface: var(--bg-elev);
+  --rt-line: var(--border);
+  --rt-accent: var(--accent);
+  --rt-action: var(--accent);
+  --rt-action-ink: var(--on-accent);
+  --rt-wash: var(--bg-hover);
+  --rt-text: var(--text);
+  --rt-muted: var(--text-dim);
 }
 
 .roundtable[hidden] { display: none; }
@@ -1353,7 +1355,7 @@
   color: var(--rt-text);
   border: 1px solid var(--rt-line);
   border-radius: 12px;
-  box-shadow: 0 12px 32px #13101f27;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
   padding: 7px;
   z-index: 5;
 }
