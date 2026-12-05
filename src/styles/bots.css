@@ -14,10 +14,10 @@
 
 /* Scoped OpenBot Studio Hub Tokens (Dark default) */
 .bots-workspace {
-  --ob-sidebar: #121214;
-  --ob-stage: #141416;
-  --ob-surface: #19191d;
-  --ob-surface-raised: #202025;
+  --ob-sidebar: #1f1f1f;
+  --ob-stage: #191919;
+  --ob-surface: #222222;
+  --ob-surface-raised: #2a2a2a;
   --ob-hover: rgba(255, 255, 255, 0.055);
   --ob-control: rgba(255, 255, 255, 0.045);
   --ob-control-active: rgba(255, 255, 255, 0.105);
@@ -54,11 +54,11 @@
   --ob-info: #8da2fb;
   --ob-info-soft: rgba(141, 162, 251, 0.14);
 
-  --ob-code-bg: #101013;
-  --ob-user-bubble: #282c38;
-  --ob-user-bubble-fg: #f3f5fa;
-  --ob-bot-bubble: #1b1d24;
-  --ob-bot-bubble-fg: #e7e9f0;
+  --ob-code-bg: #141414;
+  --ob-user-bubble: #303030;
+  --ob-user-bubble-fg: #f3f3f3;
+  --ob-bot-bubble: #242424;
+  --ob-bot-bubble-fg: #ececec;
   --ob-shadow-island: 0 10px 30px rgba(0, 0, 0, 0.36);
   --ob-shadow-sheet: 0 22px 60px rgba(0, 0, 0, 0.56);
 
@@ -72,10 +72,10 @@
 
 /* Light theme parity across CrewVela light appearance presets */
 :is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .bots-workspace {
-  --ob-sidebar: #ffffff;
-  --ob-stage: #f8f9fc;
+  --ob-sidebar: #fafafa;
+  --ob-stage: #ffffff;
   --ob-surface: #ffffff;
-  --ob-surface-raised: #f2f4f7;
+  --ob-surface-raised: #f3f3f3;
   --ob-hover: rgba(15, 23, 42, 0.045);
   --ob-control: rgba(15, 23, 42, 0.04);
   --ob-control-active: #ffffff;
@@ -98,10 +98,10 @@
   --ob-accent-soft: rgba(62, 99, 221, 0.1);
   --ob-accent-text: #2e4ec2;
 
-  --ob-user-bubble: #eef0f4;
-  --ob-user-bubble-fg: #181a20;
-  --ob-bot-bubble: #eef0f4;
-  --ob-bot-bubble-fg: #181a20;
+  --ob-user-bubble: #f2f2f2;
+  --ob-user-bubble-fg: #141414;
+  --ob-bot-bubble: #f2f2f2;
+  --ob-bot-bubble-fg: #141414;
 
   --ob-action: #14161b;
   --ob-action-fg: #ffffff;

@@ -1,15 +1,15 @@
 :root {
   color-scheme: dark;
-  /* Cowork 深色：取自 Claude 桌面版 v2 配色（中性近黑页面 + 微暖抬升面） */
-  --bg: #151515;
-  --bg-elev: #1f1f1e;
-  --bg-sunken: #111111;
-  --bg-hover: #252524;
-  --border: #2c2c2b;
-  --border-strong: #454544;
-  --text: #f2f1ee;
-  --text-dim: #a3a19a;
-  --text-faint: #7d7b75;
+  /* Cowork 深色：对齐 Claude 桌面版纯中性灰调色板（R=G=B 无色偏） */
+  --bg: #191919;
+  --bg-elev: #1f1f1f;
+  --bg-sunken: #161616;
+  --bg-hover: #2a2a2a;
+  --border: #2e2e2e;
+  --border-strong: #454545;
+  --text: #f3f3f3;
+  --text-dim: #a3a3a3;
+  --text-faint: #787878;
   /* 默认强调色：陶土（clay）。其余强调色由 data-appearance-accent 覆盖。 */
   --accent: #d97757;
   --accent-rgb: 217, 119, 87;
@@ -26,17 +26,17 @@
   --signal: #d9a13b;
   --signal-soft: rgba(var(--warn-rgb), 0.14);
   /* 终端面 */
-  --terminal-bg: #161615;
-  --terminal-shell: #111111;
+  --terminal-bg: #191919;
+  --terminal-shell: #141414;
   /* 高程：hairline 环 + 柔和扩散阴影（Claude 桌面版 df-shadow-*） */
   --shadow-sm: 0 0 0 1px var(--border);
   --shadow-md: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.5);
   --shadow-card: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 4px 24px rgba(0, 0, 0, 0.16);
   --overlay: rgba(0, 0, 0, 0.55);
   /* 派生表面：随主题自动换算，深浅主题与其他配色主题共用。 */
-  --bg-sidebar: var(--bg-sunken);
-  --bg-active: color-mix(in srgb, var(--text) 9%, var(--bg));
-  --bg-popover: color-mix(in srgb, var(--text) 6%, var(--bg-elev));
+  --bg-sidebar: #1f1f1f;
+  --bg-active: #3b3b3b;
+  --bg-popover: #2a2a2a;
   /* 主按钮填充与品牌填充：默认跟随强调色；陶土强调色改用 Claude 的中性主按钮 + 陶土品牌色。 */
   --accent-fill: var(--accent);
   --on-accent-fill: var(--on-accent);
@@ -110,16 +110,16 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  /* Cowork 浅色：取自 Claude 桌面版 v2（微暖近白页面 + 纯白卡片 + 近黑文字） */
-  --bg: #f9f9f7;
+  /* Cowork 浅色：对齐 Claude 桌面版纯中性白灰调色板（纯净白主画布 + 极淡中性灰侧栏） */
+  --bg: #ffffff;
   --bg-elev: #ffffff;
-  --bg-sunken: #f3f3f0;
-  --bg-hover: #f0efec;
-  --border: #e5e4e0;
-  --border-strong: #cdccc7;
-  --text: #141413;
-  --text-dim: #5e5d59;
-  --text-faint: #8a8882;
+  --bg-sunken: #f3f3f3;
+  --bg-hover: #f2f2f2;
+  --border: #e6e6e6;
+  --border-strong: #cccccc;
+  --text: #141414;
+  --text-dim: #666666;
+  --text-faint: #8e8e8e;
   --accent: #ad5231;
   --accent-rgb: 173, 82, 49;
   --accent-soft: rgba(var(--accent-rgb), 0.1);
@@ -134,14 +134,14 @@
   --signal: #9a6700;
   --signal-soft: rgba(var(--warn-rgb), 0.12);
   --terminal-bg: #ffffff;
-  --terminal-shell: #f3f3f0;
+  --terminal-shell: #f3f3f3;
   --shadow-sm: 0 0 0 1px var(--border);
   --shadow-md: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.06), 0 16px 40px rgba(0, 0, 0, 0.08);
-  --shadow-card: 0 0 0 1px rgba(20, 20, 19, 0.06), 0 4px 24px rgba(20, 20, 19, 0.04);
-  --overlay: rgba(20, 20, 19, 0.28);
-  --bg-sidebar: color-mix(in srgb, var(--bg-elev) 55%, var(--bg));
-  --bg-active: color-mix(in srgb, var(--text) 8%, var(--bg));
-  --bg-popover: var(--bg-elev);
+  --shadow-card: 0 0 0 1px rgba(20, 20, 20, 0.06), 0 4px 24px rgba(20, 20, 20, 0.04);
+  --overlay: rgba(20, 20, 20, 0.28);
+  --bg-sidebar: #fafafa;
+  --bg-active: #e1e1e1;
+  --bg-popover: #ffffff;
 }
 
 /* 可编辑实战模型测评 */
@@ -219,6 +219,7 @@
   --bg: #202123;
   --bg-elev: #282a2d;
   --bg-sunken: #191a1c;
+  --bg-sidebar: var(--bg-sunken);
   --bg-hover: #35383c;
   --bg-active: #35383c;
   --border: #414449;
@@ -235,6 +236,8 @@
   --bg: #fbf5ea;
   --bg-elev: #fffaf2;
   --bg-sunken: #eee4d5;
+  --bg-sidebar: color-mix(in srgb, var(--bg-elev) 55%, var(--bg));
+  --bg-active: color-mix(in srgb, var(--text) 8%, var(--bg));
   --bg-hover: #f3e8d8;
   --border: #d8cab6;
   --border-strong: #b5a58e;
@@ -253,6 +256,8 @@
   --bg: #f5f1ed;
   --bg-elev: #fdfaf7;
   --bg-sunken: #ebe5e0;
+  --bg-sidebar: color-mix(in srgb, var(--bg-elev) 55%, var(--bg));
+  --bg-active: color-mix(in srgb, var(--text) 8%, var(--bg));
   --bg-hover: #ede6e0;
   --border: #d9d1ca;
   --border-strong: #a99c91;

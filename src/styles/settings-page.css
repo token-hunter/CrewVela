@@ -771,10 +771,10 @@
 }
 
 .appearance-theme-preview {
-  --preview-bg: #151515;
-  --preview-elev: #111111;
-  --preview-border: #2c2c2b;
-  --preview-text: #a3a19a;
+  --preview-bg: #191919;
+  --preview-elev: #1f1f1f;
+  --preview-border: #2e2e2e;
+  --preview-text: #a3a3a3;
   position: relative;
   height: 104px;
   display: grid;
@@ -797,10 +797,10 @@
 }
 
 .appearance-theme-preview[data-preview-theme="light"] {
-  --preview-bg: #f9f9f7;
-  --preview-elev: #fcfcfb;
-  --preview-border: #e5e4e0;
-  --preview-text: #8a8882;
+  --preview-bg: #ffffff;
+  --preview-elev: #fafafa;
+  --preview-border: #e6e6e6;
+  --preview-text: #8e8e8e;
 }
 
 .appearance-theme-preview[data-preview-theme="ocean"] {

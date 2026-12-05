@@ -46,21 +46,49 @@
   animation: none;
 }
 
+/* Default dark theme: align with Claude Desktop Settings (left #191919, right #1f1f1f, inputs #2a2a2a, active #3b3b3b). */
+:root:not([data-theme="light"]):not([data-appearance-theme="ocean"]):not([data-appearance-theme="purple"]) .settings-dialog.settings-native {
+  --settings-canvas: #1f1f1f;
+  --settings-panel: #1f1f1f;
+  --settings-row: #1f1f1f;
+  --settings-nav-bg: #191919;
+  --input-bg: #2a2a2a;
+}
+
+:root:not([data-theme="light"]):not([data-appearance-theme="ocean"]):not([data-appearance-theme="purple"]) .settings-native .settings-search {
+  background: #2a2a2a;
+  border-color: transparent;
+}
+
+:root:not([data-theme="light"]):not([data-appearance-theme="ocean"]):not([data-appearance-theme="purple"]) .settings-native .settings-nav-item.active {
+  background: #3b3b3b;
+}
+
 /* Warm light themes keep their own palettes instead of the neutral white override. */
 :root[data-theme="light"]:not([data-appearance-theme="sand"]):not([data-appearance-theme="aurora"]) .settings-dialog.settings-native {
-  --bg: #fff;
-  --bg-elev: #fff;
-  --bg-sunken: #f7f7f8;
-  --bg-hover: #f2f2f3;
-  --border: #e9e9eb;
-  --border-strong: #ceced2;
-  --text: #242426;
-  --text-dim: #717175;
-  --text-faint: #79797e;
+  --bg: #ffffff;
+  --bg-elev: #ffffff;
+  --bg-sunken: #f3f3f3;
+  --bg-hover: #f2f2f2;
+  --bg-active: #e5e5e5;
+  --border: #eaeaea;
+  --border-strong: #d0d0d0;
+  --text: #141414;
+  --text-dim: #666666;
+  --text-faint: #8e8e8e;
   --success: #21844b;
   --warn: #986400;
   --danger: #bf3838;
   color-scheme: light;
+}
+
+:root[data-theme="light"]:not([data-appearance-theme="sand"]):not([data-appearance-theme="aurora"]) .settings-native .settings-search {
+  background: #f3f3f3;
+  border-color: transparent;
+}
+
+:root[data-theme="light"]:not([data-appearance-theme="sand"]):not([data-appearance-theme="aurora"]) .settings-native .settings-nav-item.active {
+  background: #e5e5e5;
 }
 
 :root[data-appearance-theme="aurora"] .settings-dialog.settings-native {
