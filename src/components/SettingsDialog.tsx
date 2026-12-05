@@ -17,7 +17,6 @@ import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
 import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
-import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type {
   AppAppearance,
@@ -125,6 +124,16 @@ export type SettingsSection =
   | "companionship"
   | "archivedSessions"
   | "privacy";
+
+function RuntimeLoopIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+      <path d="M20 4v4.5h-4.5" />
+      <path d="M10.2 9.2l4.8 2.8-4.8 2.8V9.2Z" />
+    </svg>
+  );
+}
 
 export function SettingsDialog({
   quickContext,
@@ -269,7 +278,7 @@ export function SettingsDialog({
     {
       label: "智能体",
       items: [
-        { id: "agentManagement" as const, label: "Runtime", keywords: "Agent 管理 管理 Agent CLI 运行时 安装 版本 更新 启用 禁用 排序 默认启动模式", icon: <UsersIcon size={16} /> },
+        { id: "agentManagement" as const, label: "Runtime", keywords: "Agent 管理 管理 Agent CLI 运行时 安装 版本 更新 启用 禁用 排序 默认启动模式", icon: <RuntimeLoopIcon size={16} /> },
         { id: "bots" as const, label: "Bots", keywords: "机器人 群聊 默认 权限 bots", icon: <RobotIcon size={16} /> },
         {
           id: "agentDiagnostics" as const,
