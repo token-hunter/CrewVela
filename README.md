@@ -100,14 +100,14 @@ Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连
 | Claude Code | 支持 | 支持 | 支持 |
 | Codex | 支持 | 支持 | 支持 |
 | Google Antigravity | 支持 | 支持 | 支持 |
-| ZCode CLI | 支持 | 支持 | — |
-| Kimi Code | 支持 | 支持 | — |
-| MiniMax Code | 支持 | 支持 | — |
+| ZCode CLI | 支持 | 支持 | 支持（待合入） |
+| Kimi Code | 支持 | 支持 | 支持（待合入） |
+| MiniMax Code | 支持 | 支持 | 支持（待合入） |
 | DeepSeek Harness | — | 支持 | 支持 |
 | OpenCode | 支持 | 支持 | 支持 |
 | Pi | 支持 | 支持 | 支持 |
 
-Bots 列对应「新建 Bot」时可选择的运行 Agent。
+Kimi Code、MiniMax Code 和 ZCode CLI 已在开发中接入 Bots 私聊与群聊顺序回复，相关改动待合入默认分支。当前 Windows v0.1.16 Beta 安装包尚未包含这三项接入。
 
 CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「设置 → 智能体 → Runtime」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
 

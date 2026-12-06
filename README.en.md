@@ -100,14 +100,14 @@ CrewVela connects to nine agent families. Availability depends on the installed 
 | Claude Code | Supported | Supported | Supported |
 | Codex | Supported | Supported | Supported |
 | Google Antigravity | Supported | Supported | Supported |
-| ZCode CLI | Supported | Supported | — |
-| Kimi Code | Supported | Supported | — |
-| MiniMax Code | Supported | Supported | — |
+| ZCode CLI | Supported | Supported | Supported (pending merge) |
+| Kimi Code | Supported | Supported | Supported (pending merge) |
+| MiniMax Code | Supported | Supported | Supported (pending merge) |
 | DeepSeek Harness | — | Supported | Supported |
 | OpenCode | Supported | Supported | Supported |
 | Pi | Supported | Supported | Supported |
 
-The Bots column shows which agents you can select when creating a Bot.
+Bot direct messages and sequential group replies for Kimi Code, MiniMax Code, and ZCode CLI have been implemented in development and are pending merge into the default branch. The current Windows v0.1.16 Beta installer does not include these integrations.
 
 CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Settings → Agents → Runtime** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
 
