@@ -1720,6 +1720,8 @@
   "重启安装": "Restart to install",
   "更新已下载": "Update downloaded",
   "更新未完成": "Update incomplete",
+  "在浏览器下载安装包后，手动安装更新。": "Download the installer in your browser, then install the update manually.",
+  "手动下载安装包": "Download installer manually",
   "发布页": "Release page",
   "无法启动安装程序，请重试。": "Could not start the installer. Try again.",
   "会话正在启动或退出，请稍后重试。": "A session is starting or exiting. Try again shortly.",

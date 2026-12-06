@@ -306,6 +306,7 @@ const api = {
         update.checks++;
         return { currentVersion: "0.1.1-beta.20261128", latestVersion: "0.1.2-beta.1", status: "available",
           releaseUrl: "https://github.com/token-hunter/CrewVela/releases/tag/v0.1.2-beta.1",
+          installerAsset: new URLSearchParams(location.search).has("invalid-installer") ? "../CrewVela-x64-setup.exe" : "CrewVela-0.1.2-beta.1-windows-x64-setup.exe",
           releaseNotes: "", canInstall: update.canInstall };
       }
       if (command === "app_download_update") {

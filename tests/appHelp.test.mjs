@@ -5,10 +5,20 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {trustedReleaseUrl,APP_REPOSITORY_URL,APP_RELEASES_URL} from '../src/appHelp.ts';
+import {trustedReleaseUrl,releaseInstallerUrl,APP_REPOSITORY_URL,APP_RELEASES_URL} from '../src/appHelp.ts';
 test('update actions accept only a validated tag of the configured repository',()=>{
  for(const tag of ['v1.2.3','1.2.3+build.1','v0.1.1-beta.20261128','v1.2.3-beta.1+build.1'])assert.equal(trustedReleaseUrl(`${APP_RELEASES_URL}/tag/${tag}`),true,tag);
  for(const url of ['javascript:alert(1)','file:///tmp/test','https://evil.invalid/v1.2.3',`${APP_RELEASES_URL}/tag/v1.2.3?redirect=bad`,`${APP_RELEASES_URL}/tag/v1.2.3#x`,`${APP_RELEASES_URL}/tag/nested/v1.2.3`,`${APP_RELEASES_URL}/tag/v1.2.3-rc.1`,`${APP_RELEASES_URL}/tag/v1.2.3-beta.01`,`${APP_RELEASES_URL}/tag/v1.2.3-beta.1%2Ffile.exe`,'https://user:pass@github.com/token-hunter/CrewVela/releases/tag/v1.2.3'])assert.equal(trustedReleaseUrl(url),false,url);
+});
+test('manual update downloads a compatible installer asset from the selected official release', () => {
+ const tag = 'v0.1.15-beta.20261205';
+ const release = `${APP_RELEASES_URL}/tag/${tag}`;
+ const installer = 'CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe';
+ assert.equal(releaseInstallerUrl(release, installer), `${APP_RELEASES_URL}/download/${tag}/${installer}`);
+ for (const asset of [null, '../CrewVela-x64-setup.exe', 'CrewVela-%2F-x64-setup.exe', 'CrewVela-x64-setup.exe\n', 'CrewVela-x64-setup.exe.sig', 'CrewVela-macos.app.tar.gz']) {
+   assert.equal(releaseInstallerUrl(release, asset), undefined, String(asset));
+ }
+ assert.equal(releaseInstallerUrl('https://example.com/releases/tag/v1.2.3', installer), undefined);
 });
 test('backend and about links use the same project and privacy stays bundled',()=>{
  const backend=readFileSync('src-tauri/src/app_help.rs','utf8');assert.ok(backend.includes(`const REPOSITORY: &str = "${APP_REPOSITORY_URL}"`));

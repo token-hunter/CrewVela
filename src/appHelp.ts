@@ -6,6 +6,7 @@ export type AppUpdateCheck = {
   currentVersion: string;
   releaseNotes: string;
   canInstall?: boolean;
+  installerAsset?: string | null;
 } & (
   | { status: "available" | "current" | "ahead"; latestVersion: string; releaseUrl: string }
   | { status: "unavailable"; latestVersion: null; releaseUrl: null }
@@ -22,4 +23,11 @@ export function trustedReleaseUrl(raw: string): boolean {
       url.pathname.startsWith(RELEASE_TAG_PATH) && !url.search && !url.hash &&
       RELEASE_TAG.test(url.pathname.slice(RELEASE_TAG_PATH.length));
   } catch { return false; }
+}
+
+export function releaseInstallerUrl(releaseUrl: string, asset: string | null | undefined): string | undefined {
+  if (!asset || !/^crewvela[-_][a-z\d.+_-]+(?:-setup\.exe|\.msi|\.dmg|\.appimage|\.deb|\.rpm)$/i.test(asset)
+    || !trustedReleaseUrl(releaseUrl)) return undefined;
+  const tag = new URL(releaseUrl).pathname.slice(RELEASE_TAG_PATH.length);
+  return `${APP_RELEASES_URL}/download/${tag}/${asset}`;
 }

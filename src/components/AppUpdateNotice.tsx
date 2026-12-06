@@ -2,11 +2,16 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
-import { trustedReleaseUrl, type AppUpdateCheck } from "../appHelp";
+import { releaseInstallerUrl, trustedReleaseUrl, type AppUpdateCheck } from "../appHelp";
 import { useTranslation } from "../useInterfaceLanguage";
 import "../styles/app-update-notice.css";
 
 type Offer = Exclude<AppUpdateCheck, { status: "unavailable" }>;
+
+function actionableOffer(check: AppUpdateCheck): check is Offer {
+  return check.status === "available" && trustedReleaseUrl(check.releaseUrl)
+    && (check.canInstall === true || !!releaseInstallerUrl(check.releaseUrl, check.installerAsset));
+}
 type Progress = { phase: "downloading"; received: number; total: number } | { phase: "verifying" };
 const restartBlockerMessage = {
   runtimeTransition: "会话正在启动或退出，请稍后重试。",
@@ -37,8 +42,7 @@ export function AppUpdateNotice() {
       if (disposed || operating.current) return;
       try {
         const offer = await invoke<AppUpdateCheck>("app_check_update");
-        if (disposed || operating.current || offer.status !== "available"
-          || !trustedReleaseUrl(offer.releaseUrl) || dismissed.current.has(offer.latestVersion)) return;
+        if (disposed || operating.current || !actionableOffer(offer) || dismissed.current.has(offer.latestVersion)) return;
         setNotice(previous => previous && previous.step !== "available" ? previous : { offer, step: "available" });
       } catch {
         // Background checks are silent. The Help menu shows network errors on demand.
@@ -56,6 +60,7 @@ export function AppUpdateNotice() {
   if (!notice) return null;
   const { offer, step } = notice;
   const version = offer.latestVersion;
+  const installerUrl = releaseInstallerUrl(offer.releaseUrl, offer.installerAsset);
   function dismiss() {
     dismissed.current.add(version);
     setNotice(undefined);
@@ -79,17 +84,19 @@ export function AppUpdateNotice() {
       }
       if (step === "retry") {
         const latest = await invoke<AppUpdateCheck>("app_check_update");
-        if (latest.status !== "available" || !trustedReleaseUrl(latest.releaseUrl)) {
+        if (!actionableOffer(latest)) {
           dismiss();
           return;
         }
-        if (latest.latestVersion !== version || latest.canInstall !== offer.canInstall) {
+        if (latest.latestVersion !== version || latest.canInstall !== offer.canInstall
+          || latest.releaseUrl !== offer.releaseUrl || latest.installerAsset !== offer.installerAsset) {
           setNotice({ offer: latest, step: "available" });
           return;
         }
       }
       if (!offer.canInstall) {
-        await openUrl(offer.releaseUrl);
+        if (!installerUrl) return;
+        await openUrl(installerUrl);
         dismiss();
         return;
       }
@@ -124,8 +131,7 @@ export function AppUpdateNotice() {
   const heading = step === "downloading" ? "下载中" : step === "verifying" ? "正在校验更新"
     : step === "installing" ? "正在重启安装" : step === "ready" ? "更新已下载"
     : step === "retry" ? "更新未完成" : "有新版本";
-  const action = step === "ready" ? "重启安装" : step === "retry" ? "重试"
-    : offer.canInstall ? "更新" : "发布页";
+  const action = step === "ready" ? "重启安装" : step === "retry" ? "重试" : "更新";
 
   return (
     <section className="app-update-notice" aria-label={t("CrewVela 更新提醒")}>
@@ -142,8 +148,9 @@ export function AppUpdateNotice() {
           <button type="button" className="app-update-notice-action" onClick={() => void update()}>{t(action)}</button>
         </div>
       )}
+      {step === "available" && !offer.canInstall && <p>{t("在浏览器下载安装包后，手动安装更新。")}</p>}
       {step === "ready" && <p role="status">{t(notice.reason)}</p>}
-      {step === "retry" && <button className="app-update-notice-release" type="button" onClick={() => void openUrl(offer.releaseUrl).then(dismiss).catch(() => { setNotice({ offer, step: "retry" }); })}>{t("查看官方发布页")}</button>}
+      {step === "retry" && offer.canInstall && installerUrl && <button className="app-update-notice-release" type="button" onClick={() => void openUrl(installerUrl).then(dismiss).catch(() => { setNotice({ offer, step: "retry" }); })}>{t("手动下载安装包")}</button>}
     </section>
   );
 }
