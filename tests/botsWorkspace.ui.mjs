@@ -624,6 +624,29 @@ try {
   await emptyPage.getByRole("textbox", { name: "消息", exact: true }).waitFor();
   assert.equal(await emptyPage.getByRole("button", { name: "选择目录", exact: true }).getAttribute("title"), directory);
   process.stdout.write("PASS: empty workspace starts chat and opens Bots with the selected directory\n");
+
+  const populatedPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await populatedPage.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark&bot-workflows", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
+  const openCreateBot = async () => {
+    await populatedPage.getByRole("button", { name: "新建", exact: true }).click();
+    await populatedPage.locator("#sidebar-new-session-menu").getByRole("menuitem", { name: "Bot", exact: true }).click();
+  };
+  await openCreateBot();
+  const populatedBots = populatedPage.getByRole("region", { name: "Bots 工作台" });
+  const existingGroup = populatedBots.getByRole("button", { name: /发布工作群/ }).first();
+  await existingGroup.waitFor();
+  await populatedBots.getByRole("heading", { name: "创建 Bot", exact: true }).waitFor({ timeout: 4000 });
+  await populatedBots.getByRole("button", { name: "空白 Bot", exact: true }).click();
+  await populatedBots.getByLabel("名称", { exact: true }).waitFor();
+  await populatedBots.getByRole("button", { name: "关闭", exact: true }).click();
+  await existingGroup.click();
+  await populatedBots.getByRole("heading", { name: "发布工作群", exact: true }).waitFor();
+  await populatedBots.getByRole("button", { name: "返回工作区", exact: true }).click();
+  await openCreateBot();
+  await populatedBots.getByRole("heading", { name: "创建 Bot", exact: true }).waitFor();
+  const persisted = await populatedPage.evaluate(() => window.roundtableFixture.calls.some(call => call.command === "save_bot_profile"));
+  assert.equal(persisted, false, "opening the creation page must not create a bot automatically");
+  process.stdout.write("PASS: New → Bot opens creation with existing conversations and still permits opening a group\n");
 } finally {
   await browser.close();
 }

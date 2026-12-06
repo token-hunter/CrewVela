@@ -108,6 +108,7 @@ type Props = {
   onOpenFile?: RoundtableOpenFile;
   onOpenBrowser?: () => void;
   initialTarget?: BotTarget;
+  startOnCreate?: boolean;
 };
 
 function targetDrawer(target?: BotTarget): Drawer | undefined {
@@ -406,7 +407,7 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
   );
 }
 
-export function BotsWorkspace({ active = true, projects, initialDirectory, onBack, onSettings, onOpenVoiceSettings, onOpenFile, onOpenBrowser, initialTarget }: Props) {
+export function BotsWorkspace({ active = true, projects, initialDirectory, onBack, onSettings, onOpenVoiceSettings, onOpenFile, onOpenBrowser, initialTarget, startOnCreate = false }: Props) {
   const t = useRoundtableText();
   const [data, setData] = useState<BotWorkspaceData>();
   const [scope, setScope] = useState<BotScope | undefined>(initialTarget?.scope);
@@ -463,13 +464,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   }, [active]);
 
   useEffect(() => {
-    if (!scope && data) {
+    if (!startOnCreate && !scope && data) {
       const firstGroup = data.groups.find(item => item.id && !item.archived);
       const firstProfile = data.profiles.find(item => item.id);
       if (firstGroup?.id) setScope({ kind: "group", id: firstGroup.id });
       else if (firstProfile?.id) setScope({ kind: "bot", id: firstProfile.id });
     }
-  }, [scope, data]);
+  }, [startOnCreate, scope, data]);
 
   useEffect(() => {
     if (!scope) return;
@@ -1430,7 +1431,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
           <div className="bots-welcome" aria-hidden={Boolean(drawer) || undefined}>
             <div className="bots-welcome-hero">
               <BotAvatar name="bot" size={68} />
-              <h2>创建你的第一个 Bot</h2>
+              <h2>{data?.profiles.length ? "创建 Bot" : "创建你的第一个 Bot"}</h2>
               <p>给 Bot 一个明确的职责和工作目录，再和它私聊或加入已有群聊。</p>
             </div>
 
