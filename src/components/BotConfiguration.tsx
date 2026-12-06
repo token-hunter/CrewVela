@@ -127,7 +127,7 @@ export function AgentPermissions({ agent, permission, onAgent, onPermission }: {
       <label>
         运行 Agent
         <select value={agent} onChange={event => onAgent(event.target.value as RoundtableAgent)}>
-          {ROUNDTABLE_AGENTS.filter(value => value !== "zcode_cli").map(value => (
+          {ROUNDTABLE_AGENTS.map(value => (
             <option key={value} value={value}>{BOT_AGENT_NAMES[value]}</option>
           ))}
         </select>
@@ -172,6 +172,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   const [saving, setSaving] = useState(false);
   const update = (patch: Partial<BotProfile>) => setForm(old => ({ ...old, ...patch }));
   const { agent, directory, model } = form;
+  const isZcodeBot = agent === "zcode_cli";
   const enabledBuiltIns = form.skills.filter(id => builtInSkills.some(skill => skill.id === id));
 
   useEffect(() => {
@@ -201,7 +202,8 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
     event.preventDefault();
     setSaving(true);
     setError("");
-    try { await onSave(form); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
+    const profile = isZcodeBot ? { ...form, model: null, reasoning: null, mcpServers: [] } : form;
+    try { await onSave(profile); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
   const currentAvatar = resolveAvatarKey(form.avatar);
@@ -376,14 +378,14 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <div className="bot-form-row bot-studio-scope-row">
           <label>
             模型
-            <input list="bot-models" value={model ?? ""} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
+            <input list="bot-models" value={isZcodeBot ? "" : model ?? ""} disabled={isZcodeBot} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
             <datalist id="bot-models">
               {options?.model.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
             </datalist>
           </label>
           <label>
             推理等级
-            <input list="bot-reasoning" value={form.reasoning ?? ""} onChange={event => update({ reasoning: event.target.value || null })} placeholder="跟随 Agent" />
+            <input list="bot-reasoning" value={isZcodeBot ? "" : form.reasoning ?? ""} disabled={isZcodeBot} onChange={event => update({ reasoning: event.target.value || null })} placeholder="跟随 Agent" />
             <datalist id="bot-reasoning">
               {options?.reasoning.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
             </datalist>
@@ -483,10 +485,14 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <section className="bot-studio-card" aria-label="可调用的 MCP">
           <div className="bot-studio-card-head">
             <h4 className="bot-studio-card-title">可调用的 MCP</h4>
-            <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>
+            {!isZcodeBot && <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>}
           </div>
-          <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
-          {enabledServices.length > 0 ? (
+          {isZcodeBot ? (
+            <p className="bot-muted">ZCode CLI 沿用原生默认模型和审批，暂不支持附加 Bot 专属 MCP。</p>
+          ) : (
+            <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
+          )}
+          {!isZcodeBot && (enabledServices.length > 0 ? (
             <div className="bot-chip-grid bot-chip-scroll">
               {enabledServices.map(service => {
                 const inherited = service.config.agents.includes(agent);
@@ -512,7 +518,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
             </div>
           ) : (
             <p className="bot-muted">可在「设置 → MCP」为此 Agent 添加服务。</p>
-          )}
+          ))}
         </section>
       </div>
 

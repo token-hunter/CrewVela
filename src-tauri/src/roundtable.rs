@@ -582,6 +582,8 @@ pub(crate) struct ParallelBotReply {
 
 impl From<BotTurnRequest> for SendRequest {
     fn from(value: BotTurnRequest) -> Self {
+        let use_native_defaults = value.agent == Agent::ZCodeCli;
+        let use_bot_tools = !value.read_only && !use_native_defaults;
         Self {
             request_id: value.request_id,
             thread_id: None,
@@ -594,13 +596,13 @@ impl From<BotTurnRequest> for SendRequest {
             parallel: false,
             test_command: None,
             per_agent: BTreeMap::from([(value.agent, AgentOptions {
-                model: value.model,
-                reasoning: value.reasoning,
-                skills: if value.read_only { Vec::new() } else { value.skill.into_iter().collect() },
+                model: if use_native_defaults { None } else { value.model },
+                reasoning: if use_native_defaults { None } else { value.reasoning },
+                skills: if use_bot_tools { value.skill.into_iter().collect() } else { Vec::new() },
                 permission: if value.read_only { None } else { value.permission },
-                bot_mcp: Some(if value.read_only { Vec::new() } else { value.mcp }),
+                bot_mcp: Some(if use_bot_tools { value.mcp } else { Vec::new() }),
                 bot_read_only: value.read_only,
-                bot_memory: if value.read_only { None } else { value.memory },
+                bot_memory: if use_bot_tools { value.memory } else { None },
             })]),
             project_memory: Vec::new(),
         }

@@ -1918,35 +1918,44 @@ mod tests {
     }
 
     #[test]
-    fn acp_bots_resume_private_turns_and_reply_sequentially() {
+    fn cli_bots_resume_private_turns_and_reply_sequentially() {
         use crate::roundtable_runtime::{TurnMode, TurnOutput};
+        use crate::runtime::AgentRuntimeKind;
 
-        let root = tempfile::tempdir().unwrap();
-        let runner = RoundtableManager::with_configured_runner(
-            &root.path().join("chat.db"),
-            std::sync::Arc::new(|kind, _, prompt, previous, mode, _, _, live| {
-                assert!(matches!(kind, crate::runtime::AgentRuntimeKind::KimiCode | crate::runtime::AgentRuntimeKind::MCodeCli));
-                assert_eq!(mode, TurnMode::Development);
-                assert!(live.permission.is_none() && !live.parallel_read_only);
-                let marker = if prompt.contains("只回复 CV-BOT-GROUP") {
-                    assert!(previous.is_none(), "群聊必须使用独立的原生会话");
-                    "CV-BOT-GROUP"
-                } else {
-                    if prompt.contains("重复上一条回复") {
-                        assert!(previous.is_some(), "私聊追问必须继续原生会话");
+        for agents in [[Agent::KimiCode, Agent::MCodeCli], [Agent::ZCodeCli, Agent::MCodeCli]] {
+            let root = tempfile::tempdir().unwrap();
+            let runner = RoundtableManager::with_configured_runner(
+                &root.path().join("chat.db"),
+                std::sync::Arc::new(|kind, _, prompt, previous, mode, _, selection, live| {
+                    assert!(matches!(kind, AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli | AgentRuntimeKind::ZCodeCli));
+                    assert_eq!(mode, TurnMode::Development);
+                    assert!(live.permission.is_none() && !live.parallel_read_only);
+                    if kind == AgentRuntimeKind::ZCodeCli {
+                        assert!(!selection.is_custom());
+                        assert!(live.bot_mcp.as_ref().is_some_and(Vec::is_empty));
+                        assert!(live.bot_memory.is_none());
+                        assert!(prompt.contains("你是 CrewVela Bot") && prompt.contains("你的职责："));
                     }
-                    "CV-BOT-PRIVATE"
-                };
-                Ok(TurnOutput {
-                    text: marker.into(),
-                    native_session_id: Some(previous.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned)),
-                    checks: Vec::new(),
-                    permissions_limited: false,
-                    usage: None,
-                })
-            }),
-        ).unwrap();
-        exercise_sequential_acp_bots(root.path(), &runner, [Agent::KimiCode, Agent::MCodeCli], Duration::from_secs(8));
+                    let marker = if prompt.contains("只回复 CV-BOT-GROUP") {
+                        assert!(previous.is_none(), "群聊必须使用独立的原生会话");
+                        "CV-BOT-GROUP"
+                    } else {
+                        if prompt.contains("重复上一条回复") {
+                            assert!(previous.is_some(), "私聊追问必须继续原生会话");
+                        }
+                        "CV-BOT-PRIVATE"
+                    };
+                    Ok(TurnOutput {
+                        text: marker.into(),
+                        native_session_id: Some(previous.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned)),
+                        checks: Vec::new(),
+                        permissions_limited: false,
+                        usage: None,
+                    })
+                }),
+            ).unwrap();
+            exercise_sequential_cli_bots(root.path(), &runner, agents, Duration::from_secs(8));
+        }
     }
 
     #[test]
@@ -1954,7 +1963,7 @@ mod tests {
     fn installed_kimi_bots_reply_in_private_and_group() {
         let root = tempfile::tempdir().unwrap();
         let runner = RoundtableManager::open(&root.path().join("chat.db")).unwrap();
-        exercise_sequential_acp_bots(root.path(), &runner, [Agent::KimiCode; 2], Duration::from_secs(60));
+        exercise_sequential_cli_bots(root.path(), &runner, [Agent::KimiCode; 2], Duration::from_secs(60));
     }
 
     #[test]
@@ -1962,10 +1971,18 @@ mod tests {
     fn installed_minimax_bots_reply_in_private_and_group() {
         let root = tempfile::tempdir().unwrap();
         let runner = RoundtableManager::open(&root.path().join("chat.db")).unwrap();
-        exercise_sequential_acp_bots(root.path(), &runner, [Agent::MCodeCli; 2], Duration::from_secs(60));
+        exercise_sequential_cli_bots(root.path(), &runner, [Agent::MCodeCli; 2], Duration::from_secs(60));
     }
 
-    fn exercise_sequential_acp_bots(root: &Path, runner: &RoundtableManager, agents: [Agent; 2], timeout: Duration) {
+    #[test]
+    #[ignore = "requires a local ZCode CLI with an app-server default model; sends six text prompts"]
+    fn installed_zcode_bots_reply_in_private_and_group() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = RoundtableManager::open(&root.path().join("chat.db")).unwrap();
+        exercise_sequential_cli_bots(root.path(), &runner, [Agent::ZCodeCli; 2], Duration::from_secs(60));
+    }
+
+    fn exercise_sequential_cli_bots(root: &Path, runner: &RoundtableManager, agents: [Agent; 2], timeout: Duration) {
         let store = BotStore::new(root.join("bots.db"));
         let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
         let members: [Uuid; 2] = std::array::from_fn(|index| {
@@ -1976,6 +1993,12 @@ mod tests {
             profile.directory = Some(root.to_owned());
             profile.agent = agent;
             profile.permission = None;
+            if agent == Agent::ZCodeCli {
+                // Older imported profiles can contain settings from other runtimes.
+                profile.model = Some("fixture-model".into());
+                profile.reasoning = Some("high".into());
+                profile.mcp_servers = vec![Uuid::new_v4()];
+            }
             store.save_profile(profile).unwrap().id.unwrap()
         });
         let send = |scope, text: &str, recipients, parallel| {
@@ -1995,6 +2018,9 @@ mod tests {
                 for entry in &message.runs {
                     assert!(entry.run.error.is_none(), "Bot 派发失败：{:?}", entry.run.error);
                     if let Some(round) = &entry.round {
+                        if round["primary"] == "zcode_cli" {
+                            assert!(round["perAgent"]["zcode_cli"]["botMemory"].is_null());
+                        }
                         assert!(previous_completed, "上一位完成前启动了下一位");
                         let status = round["status"].as_str();
                         assert!(
@@ -2026,7 +2052,7 @@ mod tests {
             }
         }
         let group = store.save_group(BotGroup {
-            id: None, name: "ACP 顺序群".into(), directory: root.to_owned(),
+            id: None, name: "CLI 顺序群".into(), directory: root.to_owned(),
             members: members.to_vec(), lead: members[0], auto_assign: true, archived: false,
         }).unwrap();
         let scope = MemoryScope::Group { id: group.id.unwrap() };
