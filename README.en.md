@@ -205,6 +205,14 @@ Source commits and SHA-256 files for each installer are listed on the [download 
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md). Sanitize public reports and follow [SECURITY.md](SECURITY.md) for security issues.
 
+### Join the Agent WeChat group
+
+Scan with WeChat to join the Chinese-language discussion on agents and CrewVela. This QR code expires on December 14, 2026.
+
+<img src="docs/media/wechat-agent-group.jpg" alt="QR code to join the Agent WeChat group" width="360" />
+
+[Open the full-size QR code](docs/media/wechat-agent-group.jpg)
+
 ### Contact the maintainer
 
 Add me on WeChat at `weilegexinaaa` to share feedback, discuss agents, or ask to join the Chinese-language discussion group. Please include “CrewVela” in your contact request.

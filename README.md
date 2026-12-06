@@ -205,6 +205,14 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 从[贡献指南](CONTRIBUTING.md)开始。公开反馈前请先脱敏；安全问题按 [SECURITY.md](SECURITY.md) 处理。
 
+### 加入 Agent 交流群
+
+用微信扫码加入群聊，交流 Agent相关技术。本次二维码在 2026 年 12 月 14 日前有效。
+
+<img src="docs/media/wechat-agent-group.jpg" alt="微信 Agent 交流群入群二维码" width="360" />
+
+[查看二维码原图](docs/media/wechat-agent-group.jpg)
+
 ### 联系作者
 
 欢迎加我微信 `weilegexinaaa` 交流 CrewVela 使用体验、功能建议和 Agent 技术，也可询问如何加入交流群。添加时请备注「CrewVela」。
