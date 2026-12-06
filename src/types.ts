@@ -149,7 +149,7 @@ export type BrowserControlSettingsStyle = "classic" | "patchbay";
 export type ArchivedSessionsSettingsStyle = "classic" | "tea";
 export type PrivacySettingsStyle = "classic" | "vault";
 export type AgentDiagnosticsSettingsStyle = "classic" | "sonar";
-export type McpSettingsStyle = "classic" | "cartridge" | "dockyard";
+export type McpSettingsStyle = "classic" | "cartridge";
 
 export interface AppAppearance {
   theme: AppearanceTheme;

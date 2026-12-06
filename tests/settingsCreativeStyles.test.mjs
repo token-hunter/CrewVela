@@ -95,9 +95,6 @@ test("10 项设置页创意风格全部默认为现有经典设计，并支持�
     assert.equal(resolvePrivacySettingsStyle(loaded), "vault");
     assert.equal(resolveAgentDiagnosticsSettingsStyle(loaded), "sonar");
     assert.equal(resolveMcpSettingsStyle(loaded), "cartridge");
-
-    saveAppearance({ ...DEFAULT_APPEARANCE, mcpSettingsStyle: "dockyard" }, "dark");
-    assert.equal(resolveMcpSettingsStyle(loadAppearance()), "dockyard");
   });
 });
 
@@ -116,7 +113,7 @@ test("非法、损坏或已移除的旧页面风格缓存值自动回退到经�
         archivedSessionsSettingsStyle: "invalid_h",
         privacySettingsStyle: "invalid_f",
         agentDiagnosticsSettingsStyle: "invalid_sonar",
-        mcpSettingsStyle: "invalid_mcp",
+        mcpSettingsStyle: "dockyard",
       }),
     );
 

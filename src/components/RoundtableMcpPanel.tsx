@@ -13,7 +13,6 @@ import {
   MCP_AGENT_IDS as agentIds,
   MCP_STATUS_LABELS as statusLabels,
   McpCartridgeView,
-  McpDockyardView,
   mcpTransportName as transportName,
   type McpAgent as Agent,
   type McpConfig as Config,
@@ -270,11 +269,7 @@ export function RoundtableMcpPanel({
     return search.every(term => fields.includes(term));
   });
   const modalOpen = !!editor || importOpen;
-  const pageClass = viewStyle === "cartridge"
-    ? "mcp-page is-cartridge"
-    : viewStyle === "dockyard"
-      ? "mcp-page is-dockyard"
-      : "mcp-page";
+  const pageClass = viewStyle === "cartridge" ? "mcp-page is-cartridge" : "mcp-page";
   return <section className={pageClass} aria-labelledby="settings-title">
     <div className="dialog-heading settings-heading mcp-heading">
       <div><h2 id="settings-title">MCP</h2></div>
@@ -286,7 +281,6 @@ export function RoundtableMcpPanel({
             options={[
               { id: "classic", label: "经典布局" },
               { id: "cartridge", label: "卡匣工具坞" },
-              { id: "dockyard", label: "星港对接坞" },
             ]}
             onChange={onViewStyleChange}
             onOpenAppearanceSettings={onOpenAppearanceSettings}
@@ -324,24 +318,6 @@ export function RoundtableMcpPanel({
       : rows.length === 0 ? <p className="mcp-table-wrap mcp-empty">{t("还没有 MCP 服务")}</p>
       : !visible?.length ? <p className="mcp-table-wrap mcp-empty" role="status">{t("没有匹配的 MCP 服务")}</p>
       : viewStyle === "cartridge" ? <McpCartridgeView
-        allRows={rows}
-        visible={visible}
-        expanded={expanded}
-        onToggleExpand={id => setExpanded(expanded === id ? null : id)}
-        busy={busy}
-        modalOpen={modalOpen}
-        result={result}
-        deleteId={deleteId}
-        onRequestDelete={id => { setExpanded(id); setDeleteId(id); }}
-        onCancelDelete={() => setDeleteId(null)}
-        onConfirmDelete={confirmDelete}
-        onEdit={openEditor}
-        onToggleEnabled={toggleEnabled}
-        onToggleAgent={toggleAgent}
-        onTest={test}
-        t={t}
-      />
-      : viewStyle === "dockyard" ? <McpDockyardView
         allRows={rows}
         visible={visible}
         expanded={expanded}

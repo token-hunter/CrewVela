@@ -373,24 +373,6 @@ function ExtraStylePreview({ module, mode }: { module: ExtraStyleModuleId; mode:
     );
   }
   if (module === "mcp") {
-    if (mode === "dockyard") {
-      return (
-        <span className="appearance-more-preview is-mcp-dockyard" aria-hidden="true">
-          <svg viewBox="0 0 72 48" width="64" height="42">
-            <rect x="4" y="4" width="64" height="40" rx="6" fill="#0d1926" stroke="#d4af68" strokeOpacity="0.55" strokeWidth="1.2" />
-            <rect x="9" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#38d9a9" strokeWidth="1" />
-            <rect x="28.5" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#60a5fa" strokeWidth="1" />
-            <rect x="48" y="8" width="15" height="8" rx="2.2" fill="#14283d" stroke="#f5b951" strokeWidth="1" />
-            <path d="M16.5 16 C16.5 25, 31 23, 31 32" fill="none" stroke="#38d9a9" strokeWidth="1.5" strokeDasharray="3 2.5" />
-            <path d="M36 16 L36 32" fill="none" stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="3 2.5" />
-            <path d="M55.5 16 C55.5 25, 41 23, 41 32" fill="none" stroke="#f5b951" strokeWidth="1.5" strokeDasharray="3 2.5" />
-            <rect x="21" y="32" width="30" height="8" rx="2.5" fill="#182f46" stroke="#d4af68" strokeWidth="1.2" />
-            <circle cx="26" cy="36" r="1.6" fill="#38d9a9" />
-            <rect x="30" y="34.8" width="15" height="2.4" rx="1" fill="#d4af68" opacity="0.8" />
-          </svg>
-        </span>
-      );
-    }
     return (
       <span className="appearance-more-preview is-mcp-cartridge" aria-hidden="true">
         <svg viewBox="0 0 72 48" width="64" height="42">
@@ -663,7 +645,6 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
       options: [
         { id: "classic", label: "经典", hint: "现有服务列表、Agent 加载状态与展开详情布局" },
         { id: "cartridge", label: "卡匣工具坞", hint: "金手指卡匣、6 槽位热插拔与通电脉冲检测" },
-        { id: "dockyard", label: "星港对接坞", hint: "6 泊位动态流光航线与点击泊位实时抛缆分配" },
       ],
       onSelect: (mode) =>
         onChange((current) => ({
@@ -905,10 +886,7 @@ export function AppearanceSettingsPanel({ appearance, onChange, onOpenTerminalFo
                   archivedSessionsSettingsStyle: "tea",
                   privacySettingsStyle: "vault",
                   agentDiagnosticsSettingsStyle: "sonar",
-                  mcpSettingsStyle:
-                    resolveMcpSettingsStyle(current) === "classic"
-                      ? "cartridge"
-                      : resolveMcpSettingsStyle(current),
+                  mcpSettingsStyle: "cartridge",
                 }))
               }
             >

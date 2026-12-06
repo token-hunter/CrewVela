@@ -87,7 +87,6 @@ export const DEFAULT_MCP_SETTINGS_STYLE: McpSettingsStyle = "classic";
 export const MCP_SETTINGS_STYLES: McpSettingsStyle[] = [
   "classic",
   "cartridge",
-  "dockyard",
 ];
 
 export type ProjectGalleryDensity = "large" | "medium" | "compact";
