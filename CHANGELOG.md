@@ -2,6 +2,15 @@
 
 各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
 
+## v0.1.17 Beta · 2026-12-06
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.17-beta.20261206)。
+
+- **Bots** 新增 Kimi Code、MiniMax Code 和 ZCode CLI，可用于私聊、续聊和群聊顺序回复。ZCode CLI 沿用原生默认模型和审批。
+- **终端图片粘贴** 在 Claude Code 输入区上方显示缩略图，可点击放大。Windows 位图先触发原生粘贴，预览在后台读取。图片文件通过二进制传输。
+- **Windows 一键更新** 发布构建内置官方更新公钥，点击「更新」后自动下载、校验、安装并重启。手动下载有单独入口。
+
+
 ## v0.1.16 Beta · 2026-12-06
 
 [Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206)，对应源码提交 `6e78885`。
