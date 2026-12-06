@@ -101,13 +101,13 @@ Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连
 | Codex | 支持 | 支持 | 支持 |
 | Google Antigravity | 支持 | 支持 | 支持 |
 | ZCode CLI | 支持 | 支持 | — |
-| Kimi Code | 支持 | 支持 | — |
-| MiniMax Code | 支持 | 支持 | — |
+| Kimi Code | 支持 | 支持 | 支持 |
+| MiniMax Code | 支持 | 支持 | 支持 |
 | DeepSeek Harness | — | 支持 | 支持 |
 | OpenCode | 支持 | 支持 | 支持 |
 | Pi | 支持 | 支持 | 支持 |
 
-Bots 列对应「新建 Bot」时可选择的运行 Agent。
+Bots 列对应「新建 Bot」时可选择的运行 Agent。Kimi Code 和 MiniMax Code 支持 Bots 私聊和群聊按顺序回复，沿用各自 CLI 的权限。
 
 CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「设置 → 智能体 → Runtime」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
 

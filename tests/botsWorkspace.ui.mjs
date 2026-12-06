@@ -543,8 +543,51 @@ try {
     await reply.scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.CREWVELA_BOT_REPLY_REFERENCES_SCREENSHOT });
   }
+
+  const acpBots = [["Kimi 助手", "kimi_code"], ["MiniMax 助手", "mcode_cli"]];
+  for (const [name, runtime] of acpBots) {
+    await bots.getByRole("button", { name: "新建 Bot 或群聊" }).click();
+    await bots.getByRole("button", { name: "空白 Bot", exact: true }).click();
+    await bots.getByLabel("名称", { exact: true }).fill(name);
+    await bots.getByLabel("职责", { exact: true }).fill("按要求回传测试结果");
+    const agent = bots.getByRole("combobox", { name: "运行 Agent", exact: true });
+    assert.equal(await agent.locator('option[value="zcode_cli"]').count(), 0);
+    await agent.selectOption(runtime);
+    const permission = bots.getByRole("combobox", { name: "权限", exact: true });
+    assert.deepEqual(await permission.locator("option").allTextContents(), ["跟随 Agent"]);
+    await bots.getByRole("button", { name: "保存 Bot", exact: true }).click();
+    await bots.getByRole("heading", { name, exact: true }).waitFor();
+    await page.waitForFunction(([name, runtime]) => window.roundtableFixture.calls.some(call =>
+      call.command === "save_bot_profile" && call.payload.profile.name === name
+      && call.payload.profile.agent === runtime && call.payload.profile.permission === null), [name, runtime]);
+    for (const text of ["开始私聊", "继续上一条"]) {
+      await bots.getByRole("textbox", { name: "Bot 消息" }).fill(text);
+      await bots.getByRole("button", { name: "发送", exact: true }).click();
+      await bots.locator(".bot-user-message").getByText(text, { exact: true }).waitFor();
+    }
+    await bots.getByText(`${name}：已完成验证。`, { exact: true }).nth(1).waitFor();
+  }
+  await bots.getByRole("button", { name: "新建 Bot 或群聊" }).click();
+  await bots.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await bots.getByLabel("名称", { exact: true }).fill("ACP 顺序群");
+  for (const [name] of acpBots) await bots.getByRole("checkbox", { name, exact: true }).check();
+  assert.equal(await bots.getByRole("checkbox", { name: "允许负责人按职责自动分派" }).isDisabled(), true);
+  await bots.getByRole("button", { name: "保存群聊", exact: true }).click();
+  await bots.getByRole("heading", { name: "ACP 顺序群", exact: true }).waitFor();
+  await bots.getByRole("button", { name: "选成员" }).click();
+  await bots.getByRole("button", { name: "全选", exact: true }).click();
+  assert.equal(await sequential.isChecked(), true);
+  assert.equal(await parallel.isDisabled(), true);
+  await bots.getByRole("textbox", { name: "Bot 消息" }).fill("请两位按顺序回复");
+  await bots.getByRole("button", { name: "发送", exact: true }).click();
+  for (const [name] of acpBots) await bots.getByText(`${name}：已完成验证。`, { exact: true }).waitFor();
+  const acpGroupSend = await page.evaluate(() => window.roundtableFixture.calls.filter(call => call.command === "send_bot_message").at(-1).payload.input);
+  assert.equal(acpGroupSend.scope.kind, "group");
+  assert.equal(acpGroupSend.parallel, undefined);
+  assert.equal(acpGroupSend.recipients.length, 2);
+
   assert.deepEqual(errors, []);
-  process.stdout.write("PASS: Bot templates and Skills, private and group attachments, memory suggestions, scheduled runs, GitHub watch and approval, settings and cross-conversation inbox\n");
+  process.stdout.write("PASS: Bot templates and Skills, private and group attachments, memory suggestions, scheduled runs, GitHub watch and approval, settings, cross-conversation inbox, Kimi and MiniMax Bot conversations\n");
 
   const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const directory = "F:/fixture/临时项目";

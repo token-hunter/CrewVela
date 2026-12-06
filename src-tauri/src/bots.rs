@@ -743,7 +743,11 @@ impl BotStore {
                                         .filter(|member| group.members.contains(member)),
                                 );
                             } else if group.auto_assign {
-                                coordinator = profiles.len() > 1 && input.skill.is_none();
+                                coordinator = profiles.len() > 1
+                                    && input.skill.is_none()
+                                    && profiles.iter().any(|(id, profile)| {
+                                        *id == group.lead && profile.agent.supports_read_only_parallel()
+                                    });
                             }
                         }
                     }
@@ -1911,6 +1915,130 @@ mod tests {
                     && prompt.contains("带编号的测试回执")),
             "{prompts:#?}"
         );
+    }
+
+    #[test]
+    fn acp_bots_resume_private_turns_and_reply_sequentially() {
+        use crate::roundtable_runtime::{TurnMode, TurnOutput};
+
+        let root = tempfile::tempdir().unwrap();
+        let runner = RoundtableManager::with_configured_runner(
+            &root.path().join("chat.db"),
+            std::sync::Arc::new(|kind, _, prompt, previous, mode, _, _, live| {
+                assert!(matches!(kind, crate::runtime::AgentRuntimeKind::KimiCode | crate::runtime::AgentRuntimeKind::MCodeCli));
+                assert_eq!(mode, TurnMode::Development);
+                assert!(live.permission.is_none() && !live.parallel_read_only);
+                let marker = if prompt.contains("只回复 CV-BOT-GROUP") {
+                    assert!(previous.is_none(), "群聊必须使用独立的原生会话");
+                    "CV-BOT-GROUP"
+                } else {
+                    if prompt.contains("重复上一条回复") {
+                        assert!(previous.is_some(), "私聊追问必须继续原生会话");
+                    }
+                    "CV-BOT-PRIVATE"
+                };
+                Ok(TurnOutput {
+                    text: marker.into(),
+                    native_session_id: Some(previous.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned)),
+                    checks: Vec::new(),
+                    permissions_limited: false,
+                    usage: None,
+                })
+            }),
+        ).unwrap();
+        exercise_sequential_acp_bots(root.path(), &runner, [Agent::KimiCode, Agent::MCodeCli], Duration::from_secs(8));
+    }
+
+    #[test]
+    #[ignore = "requires an authorized Kimi Code account; sends six text prompts"]
+    fn installed_kimi_bots_reply_in_private_and_group() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = RoundtableManager::open(&root.path().join("chat.db")).unwrap();
+        exercise_sequential_acp_bots(root.path(), &runner, [Agent::KimiCode; 2], Duration::from_secs(60));
+    }
+
+    #[test]
+    #[ignore = "requires an authorized MiniMax Code account; sends six text prompts"]
+    fn installed_minimax_bots_reply_in_private_and_group() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = RoundtableManager::open(&root.path().join("chat.db")).unwrap();
+        exercise_sequential_acp_bots(root.path(), &runner, [Agent::MCodeCli; 2], Duration::from_secs(60));
+    }
+
+    fn exercise_sequential_acp_bots(root: &Path, runner: &RoundtableManager, agents: [Agent; 2], timeout: Duration) {
+        let store = BotStore::new(root.join("bots.db"));
+        let sessions = SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
+        let members: [Uuid; 2] = std::array::from_fn(|index| {
+            let agent = agents[index];
+            let mut profile = templates().remove(0);
+            profile.name = format!("{agent:?} Bot {}", index + 1);
+            profile.instructions = "请严格遵循本次用户的回复格式。".into();
+            profile.directory = Some(root.to_owned());
+            profile.agent = agent;
+            profile.permission = None;
+            store.save_profile(profile).unwrap().id.unwrap()
+        });
+        let send = |scope, text: &str, recipients, parallel| {
+            let id = Uuid::new_v4();
+            store.send(BotMessageInput {
+                id, scope, text: text.into(), recipients, parallel, reply_to: None, skill: None,
+                attachments: Vec::new(), report_back: false,
+            }).map(|()| id)
+        };
+        let complete = |scope, id, expected: &[Uuid], marker: &str| {
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                let views = store.conversations(scope, runner, &sessions).unwrap();
+                let message = views.iter().find(|item| item.id == id).unwrap();
+                assert_eq!(message.runs.iter().map(|entry| entry.run.bot_id).collect::<Vec<_>>(), expected);
+                let mut previous_completed = true;
+                for entry in &message.runs {
+                    assert!(entry.run.error.is_none(), "Bot 派发失败：{:?}", entry.run.error);
+                    if let Some(round) = &entry.round {
+                        assert!(previous_completed, "上一位完成前启动了下一位");
+                        let status = round["status"].as_str();
+                        assert!(
+                            matches!(status, Some("running" | "queued" | "completed")),
+                            "{} 回复失败，状态 {status:?}：{}",
+                            entry.run.bot_name,
+                            round["steps"][0]["error"].as_str().unwrap_or("无错误详情")
+                        );
+                        previous_completed = status == Some("completed");
+                        if previous_completed {
+                            assert!(round["steps"][0]["text"].as_str().is_some_and(|text| text.contains(marker)), "Bot 没有返回核验标识");
+                        }
+                    } else {
+                        previous_completed = false;
+                    }
+                }
+                if previous_completed { break; }
+                assert!(std::time::Instant::now() < deadline, "等待 Bot 回复超时");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        for member in members {
+            let scope = MemoryScope::Bot { id: member };
+            for prompt in [
+                "只回复 CV-BOT-PRIVATE。不要调用工具或修改文件。",
+                "重复上一条回复，不要调用工具或修改文件。",
+            ] {
+                complete(scope, send(scope, prompt, Vec::new(), false).unwrap(), &[member], "CV-BOT-PRIVATE");
+            }
+        }
+        let group = store.save_group(BotGroup {
+            id: None, name: "ACP 顺序群".into(), directory: root.to_owned(),
+            members: members.to_vec(), lead: members[0], auto_assign: true, archived: false,
+        }).unwrap();
+        let scope = MemoryScope::Group { id: group.id.unwrap() };
+        assert!(send(scope, "并行问答", members.to_vec(), true).unwrap_err().to_string().contains("按顺序回复"));
+        let id = send(scope, "只回复 CV-BOT-GROUP。不要调用工具或修改文件。", members.to_vec(), false).unwrap();
+        complete(scope, id, &members, "CV-BOT-GROUP");
+        let direct = send(scope, "由负责人直接回复", Vec::new(), false).unwrap();
+        let messages = BotStore::messages(&store.connect().unwrap(), scope).unwrap();
+        let direct = messages.iter().find(|message| message.id == direct).unwrap();
+        assert!(direct.delegation.is_none() && direct.runs.len() == 1);
+        assert_eq!(direct.runs[0].bot_id, members[0]);
+        assert!(!direct.runs[0].plan_only && !direct.runs[0].read_only);
     }
 
     #[test]

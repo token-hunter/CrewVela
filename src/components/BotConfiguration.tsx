@@ -3,7 +3,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { BookmarkSimple, Check, Copy, DownloadSimple, FolderOpen, MagnifyingGlass, PencilSimple, Plus, Warning, X } from "@phosphor-icons/react";
 import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope, type BotSettings } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
-import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
+import { ROUNDTABLE_AGENTS, supportsReadOnlyParallel, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
@@ -127,7 +127,7 @@ export function AgentPermissions({ agent, permission, onAgent, onPermission }: {
       <label>
         运行 Agent
         <select value={agent} onChange={event => onAgent(event.target.value as RoundtableAgent)}>
-          {ROUNDTABLE_AGENTS.filter(value => value !== "kimi_code" && value !== "mcode_cli" && value !== "zcode_cli").map(value => (
+          {ROUNDTABLE_AGENTS.filter(value => value !== "zcode_cli").map(value => (
             <option key={value} value={value}>{BOT_AGENT_NAMES[value]}</option>
           ))}
         </select>
@@ -535,12 +535,14 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const lead = profiles.find(profile => profile.id === form.lead);
+  const leadCanAutoAssign = !lead || supportsReadOnlyParallel(lead.agent);
   const update = (patch: Partial<BotGroup>) => setForm(old => ({ ...old, ...patch }));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setError("");
-    try { await onSave(form); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
+    try { await onSave({ ...form, autoAssign: leadCanAutoAssign && form.autoAssign }); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
   return (
@@ -587,9 +589,10 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
           </select>
         </label>
         <label className="bot-check">
-          <input type="checkbox" checked={form.autoAssign} onChange={event => update({ autoAssign: event.target.checked })} />
+          <input type="checkbox" checked={leadCanAutoAssign && form.autoAssign} disabled={!leadCanAutoAssign} onChange={event => update({ autoAssign: event.target.checked })} />
           <span>允许负责人按职责自动分派</span>
         </label>
+        {!leadCanAutoAssign && <p className="bot-muted">当前负责人支持按顺序回复。自动分派需要支持只读运行的负责人。</p>}
         {form.id && (
           <label className="bot-check">
             <input type="checkbox" checked={form.archived} onChange={event => update({ archived: event.target.checked })} />
