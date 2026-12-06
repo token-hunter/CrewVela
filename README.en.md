@@ -23,7 +23,7 @@ In **multi-agent chat**, switch the primary agent or ask several members to repl
 
 > **The latest Windows x64 build is v0.1.16-beta.20261206.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
-> At startup, CrewVela shows a notification in the bottom-right corner when it finds a compatible release. Click **Update** to download, verify, and install it in the app. Local builds and other versions without in-app installation open the official installer download directly. [Update and installation details](docs/downloads.en.md#windows-x64)
+> When a compatible signed update is available, Windows x64 release builds show **Update** in the bottom-right corner. Click it to download, verify, install, and restart automatically. When in-app installation is unavailable, the notice offers a separate **Download installer manually** action. [Update and installation details](docs/downloads.en.md#windows-x64)
 
 ## See CrewVela in one minute
 

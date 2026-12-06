@@ -131,7 +131,8 @@ export function AppUpdateNotice() {
   const heading = step === "downloading" ? "下载中" : step === "verifying" ? "正在校验更新"
     : step === "installing" ? "正在重启安装" : step === "ready" ? "更新已下载"
     : step === "retry" ? "更新未完成" : "有新版本";
-  const action = step === "ready" ? "重启安装" : step === "retry" ? "重试" : "更新";
+  const action = step === "ready" ? "重启安装" : step === "retry" ? "重试"
+    : offer.canInstall ? "更新" : "手动下载安装包";
 
   return (
     <section className="app-update-notice" aria-label={t("CrewVela 更新提醒")}>

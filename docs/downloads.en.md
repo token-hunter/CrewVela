@@ -18,7 +18,7 @@ Get-FileHash .\CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe -Algorithm SH
 
 Windows WebView2 is required. The installer can download its bootstrapper if WebView2 is missing. Install and sign in to the agents you plan to use. Some native-chat integrations require Node.js and an ACP adapter. Rust and MSVC are only needed to build CrewVela from source.
 
-**Update checks at startup.** When CrewVela finds a compatible release, click **Update** in the bottom-right notice. Builds that support in-app installation download and verify the package, then restart to install it. If a task is still running, let it finish and click **Restart to install**. If the notice opens a download in your browser, exit CrewVela from the system tray before running the installer. Older builds that still show **Release page** can use the installer above.
+**Update checks at startup.** When a compatible signed update is available, click **Update** in the bottom-right notice of a Windows x64 release build. CrewVela downloads and verifies the package, installs it, and restarts automatically. If a session or task is still running, let it finish and click **Restart to install**. Updating from a `--no-bundle` build launches the new version through the regular Windows installer. If your older build offers only a release page or manual download, exit from the system tray and run the installer above once.
 
 Settings, sessions, and credentials are stored separately from the application. The release notes list the checks performed on each build.
 

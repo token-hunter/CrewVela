@@ -28,11 +28,21 @@ try {
   await manual.notice.getByRole("status").getByText("有新版本", { exact: true }).waitFor();
   assert.deepEqual(await requests(manual.page), { opens: [], downloads: [], installs: [] });
   assert.equal(await manual.notice.getByRole("button", { name: "发布页", exact: true }).count(), 0);
+  assert.equal(await manual.notice.getByRole("button", { name: "更新", exact: true }).count(), 0);
   assert.equal(await manual.notice.getByText("在浏览器下载安装包后，手动安装更新。", { exact: true }).isVisible(), true);
-  await manual.notice.getByRole("button", { name: "更新", exact: true }).click();
+  await manual.notice.getByRole("button", { name: "手动下载安装包", exact: true }).click();
   await manual.notice.waitFor({ state: "detached" });
   assert.deepEqual(await requests(manual.page), { opens: [installer], downloads: [], installs: [] });
   await manual.page.close();
+
+  const idle = await openNotice({});
+  await idle.page.evaluate(() => { window.appSessionMock.updateNotice.busy = false; });
+  await idle.notice.getByRole("button", { name: "更新", exact: true }).click();
+  await idle.notice.getByRole("progressbar", { name: "下载中" }).waitFor();
+  await idle.page.evaluate(() => window.appSessionMock.updateNotice.finish());
+  await idle.notice.getByRole("progressbar", { name: "正在重启安装" }).waitFor();
+  assert.deepEqual(await requests(idle.page), { opens: [], downloads: ["0.1.2-beta.1"], installs: ["0.1.2-beta.1"] });
+  await idle.page.close();
 
   const signed = await openNotice({});
   await signed.notice.getByRole("button", { name: "更新", exact: true }).click();
@@ -48,7 +58,7 @@ try {
   await invalid.page.close();
 
   assert.deepEqual(errors, []);
-  console.log("PASS: startup update prompts, direct installer download, signed update flow, and invalid asset handling");
+  console.log("PASS: signed updates install automatically, busy updates wait, and manual downloads are labeled separately");
 } finally {
   await browser.close();
 }

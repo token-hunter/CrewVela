@@ -23,7 +23,7 @@
 
 > **Windows x64 最新版为 v0.1.16-beta.20261206。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
-> 启动 CrewVela 后，检测到兼容新版时，右下角会出现「有新版本」。点击「更新」可在应用内下载、校验并安装；本地构建版等无法应用内安装的版本会直接打开官方安装包下载。详见[更新与安装说明](docs/downloads.md#windows)。
+> Windows x64 发布构建检测到带签名的兼容新版后，点击右下角的「更新」即可自动下载、校验、安装并重启。无法在应用内安装时，提醒会提供单独的「手动下载安装包」入口。详见[更新与安装说明](docs/downloads.md#windows)。
 
 ## 一分钟看 CrewVela
 

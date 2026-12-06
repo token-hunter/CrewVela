@@ -1,15 +1,23 @@
 use serde::Serialize;
 use tauri::{ipc::Channel, Manager, WebviewWindow};
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn windows_release_key(is_release: bool, configured: Option<&'static str>) -> Option<&'static str> {
+    is_release.then(|| {
+        // Use the public key of the official Windows update channel even when
+        // Cargo is invoked directly and the executable has no NSIS bundle marker.
+        configured.map(str::trim).filter(|key| !key.is_empty())
+            .unwrap_or_else(|| include_str!("../crewvela-windows-updater.pub").trim())
+    })
+}
+
 pub(crate) fn embedded_key() -> Option<&'static str> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use tauri::utils::{config::BundleType, platform::bundle_type};
-        if bundle_type() == Some(BundleType::Nsis) {
-            return option_env!("CREWVELA_UPDATER_PUBLIC_KEY")
-                .map(str::trim)
-                .filter(|key| !key.is_empty());
-        }
+        return windows_release_key(
+            !cfg!(debug_assertions),
+            option_env!("CREWVELA_UPDATER_PUBLIC_KEY"),
+        );
     }
     #[cfg(target_os = "macos")]
     if macos_application_is_writable() {
@@ -17,7 +25,8 @@ pub(crate) fn embedded_key() -> Option<&'static str> {
             .map(str::trim)
             .filter(|key| !key.is_empty());
     }
-    None
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    return None;
 }
 
 #[cfg(target_os = "macos")]
@@ -84,6 +93,17 @@ pub(crate) fn is_ready<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 mod tests {
     use super::*;
     use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn windows_release_builds_enable_signed_updates_without_an_installer_marker_or_build_env() {
+        let default_key = include_str!("../crewvela-windows-updater.pub").trim();
+        assert!(!default_key.is_empty());
+        assert_eq!(windows_release_key(true, None), Some(default_key));
+        assert_eq!(windows_release_key(true, Some(" \n")), Some(default_key));
+        assert_eq!(windows_release_key(true, Some(" custom-key ")), Some("custom-key"));
+        assert_eq!(windows_release_key(false, None), None);
+    }
 
     #[test]
     fn updater_startup_registers_only_after_configuration_is_available() {
