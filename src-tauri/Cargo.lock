@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "crewvela"
-version = "0.1.17-beta.20261206"
+version = "0.1.18-beta.20261206"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -2,6 +2,12 @@
 
 各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
 
+## v0.1.18 Beta · 2026-12-06
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.18-beta.20261206)。
+
+- **Bots** 修复「新建 → Bot」误打开已有群聊的问题。现在直接进入 Bot 创建页，可从模板开始或创建空白 Bot。
+
 ## v0.1.17 Beta · 2026-12-06
 
 [Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.17-beta.20261206)。

@@ -2,24 +2,24 @@
 
 [English](downloads.en.md)
 
-[Windows x64 v0.1.17 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.17-beta.20261206) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
+[Windows x64 v0.1.18 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.18-beta.20261206) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
 
 | 资产 | 用途与当前状态 |
 | --- | --- |
-| [CrewVela-0.1.17-beta.20261206-windows-x64-setup.exe](https://github.com/token-hunter/CrewVela/releases/download/v0.1.17-beta.20261206/CrewVela-0.1.17-beta.20261206-windows-x64-setup.exe) | Windows x64 当前用户安装向导，提供简体中文和 English。应用本体可从源码单独构建 |
-| [SHA256SUMS.txt](https://github.com/token-hunter/CrewVela/releases/download/v0.1.17-beta.20261206/SHA256SUMS.txt) | 上述安装包的完整性校验值 |
+| [CrewVela-0.1.18-beta.20261206-windows-x64-setup.exe](https://github.com/token-hunter/CrewVela/releases/download/v0.1.18-beta.20261206/CrewVela-0.1.18-beta.20261206-windows-x64-setup.exe) | Windows x64 当前用户安装向导，提供简体中文和 English。应用本体可从源码单独构建 |
+| [SHA256SUMS.txt](https://github.com/token-hunter/CrewVela/releases/download/v0.1.18-beta.20261206/SHA256SUMS.txt) | 上述安装包的完整性校验值 |
 | [Apple Silicon DMG 与校验文件](#macos-apple-silicon) | macOS ARM64 安装镜像和 SHA-256 校验步骤 |
 
 ## Windows
 
-Windows 安装包的源码见 [v0.1.17-beta.20261206 标签](https://github.com/token-hunter/CrewVela/tree/v0.1.17-beta.20261206)。
+Windows 安装包的源码见 [v0.1.18-beta.20261206 标签](https://github.com/token-hunter/CrewVela/tree/v0.1.18-beta.20261206)。
 
-下载 `CrewVela-0.1.17-beta.20261206-windows-x64-setup.exe` 并运行安装向导。WebView2 和对应 Agent CLI 仍需本机可用。**使用下载版无需安装 Rust/MSVC 或克隆源码**；运行时使用的 Node、CLI 和 ACP 适配器仍有单独依赖，无源码目录的干净机器验证仍待完成。自行使用 ZIP 分发时，解压后再运行 EXE，不要从压缩包内部启动。
+下载 `CrewVela-0.1.18-beta.20261206-windows-x64-setup.exe` 并运行安装向导。WebView2 和对应 Agent CLI 仍需本机可用。**使用下载版无需安装 Rust/MSVC 或克隆源码**；运行时使用的 Node、CLI 和 ACP 适配器仍有单独依赖，无源码目录的干净机器验证仍待完成。自行使用 ZIP 分发时，解压后再运行 EXE，不要从压缩包内部启动。
 
 运行安装向导前，可在下载目录使用 PowerShell 核对 SHA-256。将 `Hash` 与同一 Release 的 `SHA256SUMS.txt` 比较。
 
 ```powershell
-Get-FileHash .\CrewVela-0.1.17-beta.20261206-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\CrewVela-0.1.18-beta.20261206-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 **启动时检查更新。** Windows x64 发布构建遇到带签名的兼容新版时，点击右下角的「更新」即可自动下载、校验、安装并重启。如果有会话或任务尚在运行，等它结束后点击「重启安装」。从 `--no-bundle` 构建的应用本体发起更新时，安装程序会按正常的 Windows 安装流程启动新版。若旧版本只提供「发布页」或手动下载，可从系统托盘退出后，用上表的安装包升级一次。
@@ -37,7 +37,7 @@ npm run tauri -- build --no-bundle
 npm run bundle:windows
 ```
 
-第二步独立生成 NSIS 安装包，原始输出在 `src-tauri/target/release/bundle/nsis/`，对外统一命名为 `CrewVela-0.1.17-beta.20261206-windows-x64-setup.exe`。这不是给普通 EXE 改名。Windows 专属配置提供当前用户安装、中英语言选择和许可材料；缺少 WebView2 时下载引导程序，需要网络。Node、Agent CLI 与 ACP 依赖不会由该安装包全部安装。
+第二步独立生成 NSIS 安装包，原始输出在 `src-tauri/target/release/bundle/nsis/`，对外统一命名为 `CrewVela-0.1.18-beta.20261206-windows-x64-setup.exe`。这不是给普通 EXE 改名。Windows 专属配置提供当前用户安装、中英语言选择和许可材料；缺少 WebView2 时下载引导程序，需要网络。Node、Agent CLI 与 ACP 依赖不会由该安装包全部安装。
 
 本地发行文件整理在 `output/releases/<tag>/` 并被 Git 忽略。构建、向导检查、签名和安装/卸载验收边界见 [安装包记录](release-installers-validation.md)。
 
