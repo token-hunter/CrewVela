@@ -50,6 +50,12 @@ const botRepositories = new Map<string, string>();
 const botCliSettings = new Map<string, { settings: unknown; hasKey: boolean }>();
 const feishuImBindings = new Map<string, { revision: string; profile: string; target: string; senderId: string; autoReply: boolean }>();
 let feishuImReplyChecks = 0;
+const feishuScenario = params.get("feishu-onboarding");
+let feishuAuthorizationChecks = 0;
+let feishuAuthorized = feishuScenario !== "auth" && feishuScenario !== "new";
+if (feishuScenario === "saved") feishuImBindings.set("bot:reviewer", {
+  revision: "fixture-binding", profile: "work", target: "oc_allowed", senderId: "ou_fixture", autoReply: true,
+});
 const botCliInstallations = new Map<string, { kind: string; phase: string; message: string }>();
 let context7InstallAttempts = 0;
 const cliConnectors = [
@@ -474,20 +480,36 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       else botCliSettings.delete(key);
       return;
     }
-    case "list_feishu_im_profiles": return [{ name: "work", active: true }, { name: "lab", active: false }];
-    case "list_feishu_im_chats": return [{ chat_id: "oc_allowed", name: "新闻资讯" }];
+    case "feishu_im_cli_ready": return feishuScenario !== "new" || botCliInstallations.get("feishu")?.phase === "ready";
+    case "list_feishu_im_profiles": return feishuScenario === "new" && !feishuAuthorized ? [] : [{ name: "work", active: true }];
+    case "list_feishu_im_chats": return feishuScenario === "choice"
+      ? [{ chat_id: "oc_allowed", name: "新闻资讯" }, { chat_id: "oc_other", name: "项目讨论" }]
+      : [{ chat_id: "oc_allowed", name: "新闻资讯" }];
+    case "feishu_im_account": return { authorized: feishuAuthorized, userName: "飞书测试用户" };
+    case "begin_feishu_im_onboarding": feishuAuthorizationChecks = 0; return "fixture-flow";
+    case "feishu_im_onboarding_status": {
+      const n = feishuAuthorizationChecks++;
+      if (n < (feishuScenario === "new" ? 6 : 3)) return { phase: "waiting", creating: feishuScenario === "new" && n < 3,
+        url: "https://open.feishu.cn/page/cli?user_code=fixture",
+        qrPng: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+      feishuAuthorized = true;
+      return { phase: "ready", profile: "work" };
+    }
+    case "cancel_feishu_im_onboarding": return;
+    case "feishu_im_health": return { listening: true, verified: feishuScenario === "saved" || feishuImReplyChecks++ > 0 };
     case "begin_feishu_im_pairing": return { id: "fixture-pairing", code: "CV-0123456789ab" };
     case "feishu_im_pairing_status": return "ou_fixture";
     case "cancel_feishu_im_pairing": return;
     case "list_feishu_im_destinations": return [
       { scope: { kind: "bot", id: "reviewer" }, name: "代码审查", canReply: true, binding: feishuImBindings.get("bot:reviewer") ?? null },
-      { scope: { kind: "group", id: "release" }, name: "发布群", canReply: true, binding: feishuImBindings.get("group:release") ?? null },
+      { scope: { kind: "group", id: "release" }, name: "发布群", canReply: feishuScenario === "choice", binding: feishuImBindings.get("group:release") ?? null },
       { scope: { kind: "bot", id: "unsupported" }, name: "未支持只读的 Bot", canReply: false, binding: null },
     ];
-    case "save_feishu_im_binding": {
+    case "save_feishu_im_binding":
+    case "save_feishu_im_account_binding": {
       const setup = payload.setup as { scope: BotScope; profile: string; target: string; senderId: string };
       if (setup.target === "oc_denied") throw new Error("飞书机器人无法访问这个群");
-      const binding = { revision: "fixture-binding", profile: setup.profile, target: setup.target, senderId: setup.senderId, autoReply: true };
+      const binding = { revision: "fixture-binding", profile: setup.profile, target: setup.target, senderId: setup.senderId ?? "ou_fixture", autoReply: true };
       feishuImBindings.set(`${setup.scope.kind}:${setup.scope.id}`, binding);
       feishuImReplyChecks = 0;
       return binding;

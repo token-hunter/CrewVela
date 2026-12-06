@@ -118,10 +118,18 @@ fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<()> {
 }
 
 fn finish(db: &Connection, reply: &Reply, phase: &str, result: &str) -> Result<()> {
-    db.execute(
+    let transaction = db.unchecked_transaction()?;
+    let changed = transaction.execute(
         "UPDATE bot_lark_replies SET phase=?2,result=?3 WHERE id=?1 AND phase='pending'",
         params![reply.id, phase, result],
     )?;
+    if changed > 0 && phase == "sent" {
+        transaction.execute(
+            "INSERT OR IGNORE INTO bot_lark_verified VALUES (?1)",
+            [&reply.connection_id],
+        )?;
+    }
+    transaction.commit()?;
     Ok(())
 }
 

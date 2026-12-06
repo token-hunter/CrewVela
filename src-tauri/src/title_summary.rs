@@ -238,6 +238,7 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool, mut
             continue;
         }
         if keep_tail {
+            if let Some(observe) = &mut observe { observe(&buffer[..count]); }
             bytes.extend_from_slice(&buffer[..count]);
             if bytes.len() > limit {
                 bytes.drain(..bytes.len() - limit);
@@ -291,7 +292,14 @@ pub(crate) fn run_cli_with_stdout(
     observe: Option<StdoutObserver>,
 ) -> Result<std::process::Output> {
     let input = input.map_or(CliInput::Closed, CliInput::Prompt);
-    run_cli_io(command, input, Some(timeout), stdout_limit, operation, cancel, observe)
+    run_cli_io(command, input, Some(timeout), stdout_limit, operation, cancel, observe, None)
+}
+
+pub(crate) fn run_cli_with_diagnostics(
+    command: Command, timeout: Duration, operation: &str,
+    cancel: &std::sync::atomic::AtomicBool, observe: StdoutObserver,
+) -> Result<std::process::Output> {
+    run_cli_io(command, CliInput::Closed, Some(timeout), 64 * 1024, operation, Some(cancel), None, Some(observe))
 }
 
 pub(crate) fn run_cli_stream(
@@ -300,7 +308,7 @@ pub(crate) fn run_cli_stream(
     cancel: &std::sync::atomic::AtomicBool,
     observe: StdoutObserver,
 ) -> Result<std::process::Output> {
-    run_cli_io(command, CliInput::Open, None, 0, operation, Some(cancel), Some(observe))
+    run_cli_io(command, CliInput::Open, None, 0, operation, Some(cancel), Some(observe), None)
 }
 
 enum CliInput {
@@ -317,6 +325,7 @@ fn run_cli_io(
     operation: &str,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     observe: Option<StdoutObserver>,
+    diagnostics: Option<StdoutObserver>,
 ) -> Result<std::process::Output> {
     use std::io::Write;
     use std::sync::mpsc;
@@ -331,7 +340,7 @@ fn run_cli_io(
         let (stderr_tx, stderr_rx) = mpsc::channel();
         let stderr_limit = if stdout_limit == 0 && observe.is_none() { 0 } else { 256 * 1024 };
         std::thread::spawn(move || { let _ = stdout_tx.send(capture_pipe(stdout, stdout_limit, false, observe)); });
-        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true, None)); });
+        std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true, diagnostics)); });
         // Streaming runs keep the pipe in child.stdin for the process lifetime.
         let input_rx = if let CliInput::Prompt(input) = input {
             let mut stdin = child.stdin.take().context("子进程 stdin 不可用")?;

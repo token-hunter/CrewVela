@@ -15,6 +15,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod pairing;
+pub(crate) mod onboarding;
 mod replies;
 pub(crate) mod wizard;
 

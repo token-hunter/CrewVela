@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS bot_lark_replies (
     expires INTEGER NOT NULL, result TEXT
 );
 CREATE INDEX IF NOT EXISTS bot_lark_replies_due ON bot_lark_replies(phase, due);
+CREATE TABLE IF NOT EXISTS bot_lark_verified (connection_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS bot_boss_job_refs (
     connection_id TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(connection_id,id)

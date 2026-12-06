@@ -107,6 +107,8 @@ pub(crate) struct Binding {
 pub(crate) struct Profile {
     name: String,
     active: bool,
+    #[serde(default, rename = "tokenStatus")]
+    token_status: Option<String>,
 }
 
 #[tauri::command]
@@ -187,6 +189,30 @@ pub(crate) struct Setup {
     sender_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AccountSetup {
+    scope: MemoryScope,
+    revision: Option<Uuid>,
+    profile: String,
+    target: String,
+}
+
+#[tauri::command]
+pub(crate) async fn save_feishu_im_account_binding(
+    setup: AccountSetup, store: State<'_, BotStore>,
+) -> Result<Binding, String> {
+    let store = BotStore::new(store.path.clone());
+    crate::blocking_command(move || {
+        (|| -> Result<Binding> {
+            let sender_id = super::onboarding::authorized_account(&store, &setup.profile)?.sender_id
+                .context("请先授权当前飞书账号")?;
+            save(&store, Setup { scope: setup.scope, revision: setup.revision,
+                profile: setup.profile, target: setup.target, sender_id }, |settings| check_group(&store, settings))
+        })().map_err(crate::to_err)
+    }).await
+}
+
 #[tauri::command]
 pub(crate) async fn save_feishu_im_binding(
     setup: Setup,
@@ -246,7 +272,7 @@ fn save(
     })
 }
 
-fn check_group(store: &BotStore, settings: &Settings) -> Result<()> {
+pub(super) fn check_group(store: &BotStore, settings: &Settings) -> Result<()> {
     let mut command = drivers::command(store, Kind::Feishu)?;
     let params = json!({ "chat_id": settings.target }).to_string();
     command
