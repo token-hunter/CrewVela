@@ -1,6 +1,6 @@
 [package]
 name = "crewvela"
-version = "0.1.15-beta.20261205"
+version = "0.1.16-beta.20261206"
 description = "CrewVela — 本地 AI 工作台"
 authors = ["CrewVela"]
 edition = "2021"

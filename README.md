@@ -8,7 +8,7 @@
 
 把 Claude Code、Codex 等编程 Agent 放进同一个桌面工作台，从临时协作到固定分工都能用。
 
-[![版本 0.1.15 Beta](https://img.shields.io/badge/version-0.1.15--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.15-beta.20261205)
+[![版本 0.1.16 Beta](https://img.shields.io/badge/version-0.1.16--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React 与 TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT 许可](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@
 
 在 **多 Agent 聊天**中切换主 Agent，或请多位成员按顺序回复、进行只读并行问答。用 **Bots** 保存常用角色，发起私聊或群聊，并按需配置 GitHub 和 CLI 连接器。CrewVela 基于 **Tauri 2 + React + Rust**，也提供独立终端、项目工具和会话交接。各 Agent 沿用自己的本机安装、账号和权限机制。
 
-> **Windows x64 最新版为 v0.1.15-beta.20261205。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.15-beta.20261205/CrewVela-0.1.15-beta.20261205-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
+> **Windows x64 最新版为 v0.1.16-beta.20261206。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
 > **Windows x64 已支持应用内一键更新。** 旧版用户手动覆盖安装一次最新版后，后续可直接在右下角的更新提醒中点击「更新」。
 
