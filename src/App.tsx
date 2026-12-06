@@ -380,7 +380,7 @@ export default function App() {
   const chatActive = workspaceTab?.surface === "roundtable";
   const botsActive = workspaceTab?.surface === "bots";
   const previousBotsSurface = useRef<"roundtable" | "sessions">("roundtable");
-  const [botsTarget, setBotsTarget] = useState<{ workspaceId: string; serial: number; target?: BotTarget; directory?: string }>();
+  const [botsTarget, setBotsTarget] = useState<{ workspaceId: string; serial: number; target?: BotTarget; directory?: string; startOnCreate?: boolean }>();
   const [mainNativeChild, setMainNativeChild] = useState<{ workspaceId: string; reference: RoundtableNativeChildRef }>();
   const [nativeChildTitles, setNativeChildTitles] = useState<Record<string, string>>({});
   const rememberNativeChildTitle = useCallback((reference: RoundtableNativeChildRef, title: string) => {
@@ -2194,19 +2194,16 @@ export default function App() {
     onMenuChange: setAppToolsMenuOpen,
   };
 
-  const openBotsWorkspace = (target?: BotTarget, directory?: SessionDirectory) => {
+  const openBotsWorkspace = ({ target, directory, startOnCreate }: { target?: BotTarget; directory?: SessionDirectory; startOnCreate?: boolean }) => {
     if (!botsActive) previousBotsSurface.current = chatActive ? "roundtable" : "sessions";
-    if (target || directory) {
-      setBotsTarget(current => ({
-        workspaceId: workspace.activeTabId,
-        serial: (current?.serial ?? 0) + 1,
-        target,
-        directory: directory?.path ?? (botsActive && current?.workspaceId === workspace.activeTabId ? current.directory : undefined),
-      }));
-      if (target) setSettingsOpen(false);
-    } else if (!botsActive) {
-      setBotsTarget(undefined);
-    }
+    setBotsTarget(current => ({
+      workspaceId: workspace.activeTabId,
+      serial: (current?.serial ?? 0) + 1,
+      target,
+      startOnCreate,
+      directory: directory?.path ?? (botsActive && current?.workspaceId === workspace.activeTabId ? current.directory : undefined),
+    }));
+    if (target) setSettingsOpen(false);
     setSurface("bots");
   };
   const currentBotsTarget = botsTarget?.workspaceId === workspace.activeTabId ? botsTarget : undefined;
@@ -2231,7 +2228,7 @@ export default function App() {
         onOpenFileLocation={openTerminalFile}
         onOpenSettingControl={control => openSettingsSection(control.section, control)}
         onOpenRoundtable={openNewChat}
-        onOpenBots={() => openBotsWorkspace()}
+        onOpenBots={() => openBotsWorkspace({ startOnCreate: true })}
         onStartRoundtable={chatActive ? openNewChat : undefined}
         chatThreads={chatThreads}
         activeChatThreadId={activeChatThreadId}
@@ -2356,6 +2353,7 @@ export default function App() {
                   key={`${workspace.activeTabId}:${currentBotsTarget?.serial ?? 0}`}
                   active={!settingsOpen}
                   initialTarget={currentBotsTarget?.target}
+                  startOnCreate={currentBotsTarget?.startOnCreate}
                   projects={activeProjects}
                   initialDirectory={currentBotsTarget?.directory ?? roundtableDirectory?.path ?? workspaceProject?.path}
                   onBack={() => setSurface(previousBotsSurface.current)}
@@ -2454,7 +2452,7 @@ export default function App() {
                     workspacePet={resolveWorkspacePet(petSettings)}
                     onDirectoryChange={(directory) => setEmptyDirectories(current => ({ ...current, [workspace.activeTabId]: directory }))}
                     onNewChat={openNewChat}
-                    onOpenBots={directory => openBotsWorkspace(undefined, directory)}
+                    onOpenBots={directory => openBotsWorkspace({ directory })}
                     onLaunch={project => setCliLaunchRequest({ project })}
                     onManageAgents={() => openSettingsSection("agentManagement")}
                   />
@@ -2624,7 +2622,7 @@ export default function App() {
           )}
           {settingsOpen && (
             <SettingsDialog
-              onOpenBots={openBotsWorkspace}
+              onOpenBots={target => openBotsWorkspace({ target })}
               botManagementTarget={botManagementTarget}
               quickContext={{ workspaceSessionIds: tabSessions.map(s => s.id), projectId: activeProjectId ?? null, cwd: activeWorkspaceRoot, projects: activeProjects }}
               onSessionsChange={handleSessionSnapshot}
