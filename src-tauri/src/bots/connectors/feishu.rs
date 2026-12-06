@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub(crate) mod pairing;
 pub(crate) mod onboarding;
 mod replies;
+mod cards;
 pub(crate) mod wizard;
 
 const PREFIX: &str = "!crewvela ";

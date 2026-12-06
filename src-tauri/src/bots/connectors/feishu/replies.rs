@@ -1,5 +1,5 @@
 use super::{
-    active_recipient, drivers, identifier, load, parse_scope, BotStore, Connection, Kind,
+    active_recipient, cards, drivers, identifier, load, parse_scope, BotStore, Connection, Kind,
     MemoryScope, Result, RoundtableManager, Uuid,
 };
 use crate::bots::BotMessage;
@@ -67,8 +67,15 @@ pub(super) fn start(store: &BotStore, manager: &RoundtableManager) {
         .name("bot-feishu-replies".into())
         .spawn(move || {
             let store = BotStore::new(worker_path.clone());
-            if let Err(error) = drain(&store, &manager) {
-                tracing::warn!("飞书自动回复队列处理失败：{error}");
+            loop {
+                match drain(&store, &manager) {
+                    Ok(true) => std::thread::sleep(Duration::from_millis(900)),
+                    Ok(false) => break,
+                    Err(error) => {
+                        tracing::warn!("飞书自动回复队列处理失败：{error}");
+                        break;
+                    }
+                }
             }
             if let Ok(mut workers) = WORKERS.lock() {
                 workers.remove(&worker_path);
@@ -80,7 +87,7 @@ pub(super) fn start(store: &BotStore, manager: &RoundtableManager) {
     }
 }
 
-fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<()> {
+fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<bool> {
     let db = store.connect()?;
     let now = chrono::Utc::now().timestamp_millis();
     db.execute(
@@ -91,6 +98,10 @@ fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<()> {
     db.execute(
         "DELETE FROM bot_lark_replies WHERE expires<=?1",
         [now - RETENTION],
+    )?;
+    db.execute(
+        "DELETE FROM bot_lark_reply_cards WHERE reply_id NOT IN (SELECT id FROM bot_lark_replies)",
+        [],
     )?;
     let due = db
         .prepare(
@@ -108,13 +119,17 @@ fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<()> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for reply in due {
-        if let Err(error) = deliver(&db, &reply, manager, |profile, args| {
+        let transport = |profile: &str, method: &str, path: &str, data: &Value| {
+            cards::send_api(store, profile, method, path, data)
+        };
+        if let Err(error) = deliver(&db, &reply, manager, &transport, |profile, args| {
             send(store, profile, args)
         }) {
             tracing::warn!("无法处理飞书自动回复：{error}");
         }
     }
-    Ok(())
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM bot_lark_reply_cards c JOIN bot_lark_replies r ON c.reply_id=r.id
+        WHERE c.fallback=0 AND c.card_id IS NOT NULL AND r.phase='pending' AND r.expires>?1)", [now], |row| row.get(0))?)
 }
 
 fn finish(db: &Connection, reply: &Reply, phase: &str, result: &str) -> Result<()> {
@@ -137,6 +152,7 @@ fn deliver(
     db: &Connection,
     reply: &Reply,
     manager: &RoundtableManager,
+    transport: &cards::Transport<'_>,
     send: impl FnOnce(&str, &[String]) -> Result<String>,
 ) -> Result<()> {
     let scope = parse_scope(&reply.scope)?;
@@ -147,6 +163,7 @@ fn deliver(
         return finish(db, reply, "cancelled", "binding_changed");
     };
     let Some(recipient) = active_recipient(db, scope)? else {
+        cards::stop(db, &reply.id, &config.settings.profile, transport);
         return finish(db, reply, "cancelled", "recipient_unavailable");
     };
     let entry: Option<String> = db
@@ -157,6 +174,7 @@ fn deliver(
         )
         .optional()?;
     let Some(entry) = entry else {
+        cards::stop(db, &reply.id, &config.settings.profile, transport);
         return finish(db, reply, "cancelled", "message_missing");
     };
     let message: BotMessage = serde_json::from_str(&entry)?;
@@ -167,11 +185,41 @@ fn deliver(
             && !run.cancelled
             && run.error.is_none()
     }) else {
+        cards::stop(db, &reply.id, &config.settings.profile, transport);
         return finish(db, reply, "cancelled", "run_unavailable");
     };
     let round = manager.bot_round_snapshot(&run.thread_id, &run.id.to_string())?;
     let status = round.as_ref().and_then(|round| round["status"].as_str());
     let now = chrono::Utc::now().timestamp_millis();
+    if reply.attempts == 0 {
+        // Reserve the reply before any network call. The card message uses the same stable UUID as the text fallback.
+        let claimed = db.execute("UPDATE bot_lark_replies SET due=?2 WHERE id=?1 AND phase='pending' AND due<=?3 AND expires>?3",
+            params![reply.id, now + 900, now])?;
+        if claimed == 0 {
+            return Ok(());
+        }
+        let preview = round.as_ref().unwrap_or(&Value::Null);
+        match cards::drive(
+            db,
+            &reply.id,
+            &reply.remote_message,
+            &config.settings.profile,
+            preview,
+            transport,
+        )? {
+            cards::Outcome::PlainText => {
+                db.execute(
+                    "UPDATE bot_lark_replies SET due=?2 WHERE id=?1 AND phase='pending'",
+                    params![reply.id, now],
+                )?;
+            }
+            cards::Outcome::Waiting => return Ok(()),
+            cards::Outcome::Sent(id) => return finish(db, reply, "sent", &id),
+            cards::Outcome::Failed => {
+                return finish(db, reply, "failed", "card_delivery_unconfirmed")
+            }
+        }
+    }
     if matches!(status, None | Some("queued" | "running")) {
         db.execute(
             "UPDATE bot_lark_replies SET due=?2 WHERE id=?1 AND phase='pending'",
@@ -339,7 +387,12 @@ mod tests {
         .unwrap();
         let sessions =
             SessionManager::open_at(root.join("sessions.json"), root.join("events")).unwrap();
-        deliver(&db, &pending, &manager, |_, _| {
+        let denied_cards = |_: &str, method: &str, path: &str, _: &Value| {
+            assert_eq!(method, "POST");
+            assert_eq!(path, "/open-apis/cardkit/v1/cards");
+            Err(cards::ApiError::Rejected)
+        };
+        deliver(&db, &pending, &manager, &denied_cards, |_, _| {
             panic!("reply attempted before completion")
         })
         .unwrap();
@@ -358,7 +411,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         db.execute("UPDATE bot_lark_replies SET due=0", []).unwrap();
-        deliver(&db, &pending, &manager, |profile, args| {
+        deliver(&db, &pending, &manager, &denied_cards, |profile, args| {
             assert_eq!(profile, "work");
             assert!(args
                 .windows(2)
@@ -373,7 +426,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(latest_phase(&db, binding).unwrap().as_deref(), Some("sent"));
-        deliver(&db, &pending, &manager, |_, _| panic!("duplicate send")).unwrap();
+        assert!(db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_lark_verified WHERE connection_id=?1)",
+                [binding.to_string()],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap());
+        deliver(&db, &pending, &manager, &denied_cards, |_, _| {
+            panic!("duplicate send")
+        })
+        .unwrap();
 
         store
             .send(BotMessageInput {

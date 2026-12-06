@@ -212,6 +212,12 @@ CREATE TABLE IF NOT EXISTS bot_lark_replies (
     expires INTEGER NOT NULL, result TEXT
 );
 CREATE INDEX IF NOT EXISTS bot_lark_replies_due ON bot_lark_replies(phase, due);
+CREATE TABLE IF NOT EXISTS bot_lark_reply_cards (
+    reply_id TEXT PRIMARY KEY, card_id TEXT, message_id TEXT,
+    fallback INTEGER NOT NULL DEFAULT 0, sequence INTEGER NOT NULL DEFAULT 0,
+    post_attempts INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+    last_status TEXT, last_work TEXT, last_answer TEXT
+);
 CREATE TABLE IF NOT EXISTS bot_lark_verified (connection_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS bot_boss_job_refs (
     connection_id TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,

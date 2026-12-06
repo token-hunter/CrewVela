@@ -342,7 +342,7 @@ impl CodexTurn {
             "item/reasoning/summaryTextDelta" => {
                 if let Some(text) = params["delta"].as_str() {
                     if let Ok(mut progress) = live.progress.lock() {
-                        progress.thought_delta(text);
+                        progress.summary_delta(text);
                     }
                 }
             }
