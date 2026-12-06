@@ -2,6 +2,12 @@
 
 各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
 
+## v0.1.19 Beta · 2026-12-07
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.19-beta.20261207)。
+
+- **MCP 设置** 移除「星港对接坞」布局。原来使用此布局的用户会回到经典布局，也可以手动切换到「卡匣工具坞」。
+
 ## v0.1.18 Beta · 2026-12-06
 
 [Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.18-beta.20261206)。
