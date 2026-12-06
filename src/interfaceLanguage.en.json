@@ -168,6 +168,8 @@
   "跟随系统": "Follow system",
   "简体中文": "简体中文",
   "关闭": "Close",
+  "已粘贴图片": "Pasted images",
+  "预览第 {number} 张粘贴图片": "Preview pasted image {number}",
   "取消": "Cancel",
   "保存": "Save",
   "确定": "OK",

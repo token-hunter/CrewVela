@@ -42,6 +42,7 @@ import { launchModeLabel } from "../runtimeLaunch";
 import { resolveTerminalTheme } from "../terminalPalette";
 import { recentPtyOutput, useCliPtyWorking } from "../ptyPolling";
 import { TerminalStatusDetails } from "./TerminalStatusDetails";
+import { TerminalImageTray, type TerminalImage } from "./TerminalImageTray";
 
 interface Props {
   sessionId: number;
@@ -75,9 +76,10 @@ interface Props {
 
 const encoder = new TextEncoder();
 
-interface ClipboardImageFile {
-  fileName: string;
-  bytes: number[];
+type ClipboardSource = { kind: "bitmap"; sequence: number | null } | { kind: "file" | "text" };
+
+function sendImagePaste(sessionId: number) {
+  return invoke("pty_input", { sessionId, bytes: imagePasteSequence(navigator.platform) });
 }
 
 /**
@@ -89,24 +91,27 @@ interface ClipboardImageFile {
  * kitty keyboard 增强，legacy \x16（Ctrl+V）不再被识别，\x1bv（Alt+V）可靠触发
  * "Pasting…" → [Image#1]；claude 粘贴时文本优先于图片，故只在无文本冲突时用。
  */
-async function pasteClipboard(term: Terminal, sessionId: number) {
+async function pasteClipboard(term: Terminal, sessionId: number, onImage?: (image: Blob) => void) {
   try {
-    const hasImage = await invoke<boolean>("clipboard_has_image");
-    if (hasImage) {
-      const imageFile = await invoke<ClipboardImageFile | null>("clipboard_image_file");
-      if (imageFile) {
-        const blob = new Blob([new Uint8Array(imageFile.bytes)]);
-        const image = await decodeImageBlob(blob);
-        await invoke("paste_dropped_image", {
-          fileName: imageFile.fileName,
-          ...image,
-        });
+    const source = await invoke<ClipboardSource>("terminal_clipboard_source");
+    if (source.kind === "bitmap") {
+      await sendImagePaste(sessionId);
+      if (onImage) {
+        // The CLI can begin pasting before we read or encode the preview.
+        void invoke<ArrayBuffer>("terminal_clipboard_preview", { sequence: source.sequence }).then(bytes => {
+          if (bytes.byteLength) onImage(new Blob([bytes], { type: "image/png" }));
+        }).catch(error => console.warn("终端图片预览读取失败:", error));
       }
-      await invoke("pty_input", {
-        sessionId,
-        bytes: imagePasteSequence(navigator.platform),
-      });
       return;
+    }
+    if (source.kind === "file") {
+      const bytes = await invoke<ArrayBuffer>("clipboard_image_file");
+      if (bytes.byteLength) {
+        const blob = new Blob([bytes]);
+        await pasteImageFile(blob, "clipboard.png", sessionId);
+        onImage?.(blob);
+        return;
+      }
     }
   } catch (error) {
     console.error("检查剪贴板位图失败:", error);
@@ -130,7 +135,7 @@ async function decodeImageBlob(blob: Blob) {
     context.drawImage(bitmap, 0, 0);
     const image = context.getImageData(0, 0, bitmap.width, bitmap.height);
     return {
-      rgba: Array.from(image.data),
+      rgba: image.data.buffer,
       width: bitmap.width,
       height: bitmap.height,
     };
@@ -139,18 +144,16 @@ async function decodeImageBlob(blob: Blob) {
   }
 }
 
-async function pasteDroppedImage(file: File, sessionId: number) {
+async function pasteImageFile(file: Blob, fileName: string, sessionId: number) {
   const { rgba, width, height } = await decodeImageBlob(file);
-  await invoke("paste_dropped_image", {
-    fileName: file.name,
-    rgba,
-    width,
-    height,
+  await invoke("paste_dropped_image", rgba, {
+    headers: {
+      "x-crewvela-image-file": encodeURIComponent(fileName),
+      "x-crewvela-image-width": String(width),
+      "x-crewvela-image-height": String(height),
+    },
   });
-  await invoke("pty_input", {
-    sessionId,
-    bytes: imagePasteSequence(navigator.platform),
-  });
+  await sendImagePaste(sessionId);
 }
 
 const STATUS_LABELS: Record<SessionStatus, string> = {
@@ -211,6 +214,10 @@ export function TerminalPane({
   const cliWorking = useCliPtyWorking(cliPetKind && !preview ? sessionId : null);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const previewImages = header.runtimeKind === "claude_code";
+  const [pastedImages, setPastedImages] = useState<TerminalImage[]>([]);
+  const pasteOrder = useRef(0);
+  const pasteRevision = useRef(0);
   const openFileRef = useRef<((path: string) => void) | null>(null);
   const fileLinksEnabled = Boolean(onOpenFile && (header.runtimeKind === "claude_code" || header.runtimeKind === "codex"));
   openFileRef.current = fileLinksEnabled && onOpenFile ? (path) => onOpenFile(cwd, path) : null;
@@ -254,6 +261,19 @@ export function TerminalPane({
   };
   const [imageDropActive, setImageDropActive] = useState(false);
   const [terminalError, setTerminalError] = useState<string | null>(null);
+  function clearImageTray() {
+    pasteRevision.current++;
+    setPastedImages(images => images.length ? [] : images);
+  }
+
+  function imageReceiver() {
+    const revision = pasteRevision.current;
+    const id = ++pasteOrder.current;
+    return (blob: Blob) => {
+      if (pasteRevision.current !== revision) return;
+      setPastedImages(images => [...images, { id, blob }].sort((a, b) => a.id - b.id).slice(-8));
+    };
+  }
   // 从 pane-head-actions（按钮 / 宠物区）按下时阻断整行 dragstart，避免误触发拖拽。
   const blockDragRef = useRef(false);
 
@@ -261,6 +281,7 @@ export function TerminalPane({
     if (preview) return;
     const container = containerRef.current;
     if (!container) return;
+    clearImageTray();
     // Create the terminal before the first poll can deliver output. Settings
     // arrive independently; waiting for them here drops early PTY chunks.
     let disposed = false;
@@ -293,6 +314,8 @@ export function TerminalPane({
       });
 
       term.attachCustomKeyEventHandler((event) => {
+        if (previewImages && event.type === "keydown" && event.key === "Enter" && !event.isComposing
+          && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) clearImageTray();
         if (event.type === "keydown" && !event.isComposing && (event.ctrlKey || event.metaKey)
           && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
           event.preventDefault();
@@ -304,7 +327,7 @@ export function TerminalPane({
 
         event.preventDefault();
         event.stopPropagation();
-        void pasteClipboard(term, sessionId);
+        void pasteClipboard(term, sessionId, previewImages ? imageReceiver() : undefined);
         return false;
       });
       const updateScroll = () => setScrolledBack(term.buffer.active.viewportY < term.buffer.active.baseY);
@@ -360,10 +383,30 @@ export function TerminalPane({
         searchRef.current = null;
         termRef.current = null;
         fitRef.current = null;
+        pasteRevision.current++;
     };
-  }, [preview, sessionId]);
+  }, [preview, previewImages, sessionId]);
 
   useEffect(() => { if (hidden) closeSearch(false); }, [hidden]);
+
+  useEffect(() => {
+    const terminal = termRef.current;
+    const pane = containerRef.current?.parentElement;
+    const screen = terminal?.element?.querySelector<HTMLElement>(".xterm-screen");
+    if (!pastedImages.length || hidden || !terminal || !pane || !screen) return;
+    const positionTray = () => {
+      const buffer = terminal.buffer.active;
+      const cursorRow = buffer.baseY - buffer.viewportY + buffer.cursorY;
+      const rowsBelow = Math.max(1, terminal.rows - cursorRow);
+      const height = screen.clientHeight;
+      const offset = Math.min(height - 104, rowsBelow * height / terminal.rows + 16);
+      pane.style.setProperty("--terminal-image-tray-bottom", `${Math.max(16, offset)}px`);
+    };
+    positionTray();
+    const written = terminal.onWriteParsed(positionTray);
+    const resized = terminal.onResize(positionTray);
+    return () => { written.dispose(); resized.dispose(); };
+  }, [hidden, pastedImages.length, sessionId]);
 
   useEffect(() => {
     const terminal = termRef.current;
@@ -439,8 +482,9 @@ export function TerminalPane({
           }
           const image = files.find(isSupportedImageFile);
           if (image) {
-            void pasteDroppedImage(image, sessionId)
-              .then(() => termRef.current?.focus())
+            const onImage = previewImages ? imageReceiver() : undefined;
+            void pasteImageFile(image, image.name, sessionId)
+              .then(() => { onImage?.(image); termRef.current?.focus(); })
               .catch((error) => console.error("拖放图片到终端失败:", error));
           }
           return;
@@ -624,6 +668,7 @@ export function TerminalPane({
         ) : (
           <div ref={containerRef} className="pane-term-surface" />
         )}
+        {!preview && !hidden && !scrolledBack && pastedImages.length > 0 && <TerminalImageTray images={pastedImages} />}
       </div>
     </div>
   );

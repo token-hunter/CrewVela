@@ -69,13 +69,6 @@ fn clipboard_supported_image_files() -> Vec<PathBuf> {
         .collect()
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClipboardImageFile {
-    file_name: String,
-    bytes: Vec<u8>,
-}
-
 /// 给定毫秒时间戳与一次性 nonce，生成形如 `crewvela-clip-<ts_ms>-<nonce>.png` 的文件名。
 ///
 /// 抽出来是为便于单测；nonce 由调用方保证唯一性（随机串）。
@@ -116,30 +109,59 @@ fn extract_png_bytes(rgba_field: &[u8], width: u32, height: u32) -> Result<Vec<u
     encode_rgba_as_png(rgba_field, width, height)
 }
 
-/// 轻量检查剪贴板是否含位图（供前端决定走原生图片粘贴还是文本粘贴）。
-///
-/// 用 `read_image` 探测：无图或解码失败都视为 false。成功返回的 Image 数据被丢弃，
-/// 真正读取由 claude 自己完成（前端发 Alt+V 让 claude 读系统剪贴板）。
-pub fn clipboard_has_image(app: &AppHandle) -> bool {
-    app.clipboard()
-        .read_image()
-        .map(|image| image.width() > 0 && image.height() > 0)
-        .unwrap_or(false)
-        || !clipboard_supported_image_files().is_empty()
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum TerminalClipboardSource {
+    Bitmap { sequence: Option<u32> },
+    #[cfg(windows)]
+    File,
+    Text,
 }
 
-pub fn read_clipboard_image_file() -> Result<Option<ClipboardImageFile>> {
+#[cfg(windows)]
+pub(crate) fn terminal_clipboard_source() -> TerminalClipboardSource {
+    use clipboard_win::{formats::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP}, is_format_avail, register_format, seq_num};
+    if is_format_avail(CF_HDROP) && !clipboard_supported_image_files().is_empty() {
+        return TerminalClipboardSource::File;
+    }
+    if [CF_BITMAP, CF_DIB, CF_DIBV5].into_iter().any(is_format_avail)
+        || register_format("PNG").is_some_and(|format| is_format_avail(format.get()))
+    {
+        return TerminalClipboardSource::Bitmap { sequence: seq_num().map(|number| number.get()) };
+    }
+    TerminalClipboardSource::Text
+}
+
+#[cfg(not(windows))]
+pub(crate) fn terminal_clipboard_source(app: &AppHandle) -> TerminalClipboardSource {
+    if app.clipboard()
+        .read_image()
+        .is_ok_and(|image| image.width() > 0 && image.height() > 0)
+    {
+        TerminalClipboardSource::Bitmap { sequence: None }
+    } else {
+        TerminalClipboardSource::Text
+    }
+}
+
+pub(crate) fn terminal_clipboard_preview(app: &AppHandle, sequence: Option<u32>) -> Result<Vec<u8>> {
+    #[cfg(windows)]
+    let same_clipboard = || sequence.is_some_and(|expected|
+        clipboard_win::seq_num().is_some_and(|actual| actual.get() == expected));
+    #[cfg(not(windows))]
+    let same_clipboard = || sequence.is_none();
+    if !same_clipboard() {
+        return Ok(Vec::new());
+    }
+    let png = clipboard_png_bytes(app)?;
+    Ok(png.filter(|_| same_clipboard()).unwrap_or_default())
+}
+
+pub fn read_clipboard_image_file() -> Result<Vec<u8>> {
     let Some(path) = clipboard_supported_image_files().into_iter().next() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow!("剪贴板图片文件名无效"))?
-        .to_owned();
-    let bytes = std::fs::read(&path)
-        .with_context(|| format!("读取剪贴板图片文件失败: {}", path.display()))?;
-    Ok(Some(ClipboardImageFile { file_name, bytes }))
+    std::fs::read(&path).with_context(|| format!("读取剪贴板图片文件失败: {}", path.display()))
 }
 
 pub fn write_dropped_image_to_clipboard(

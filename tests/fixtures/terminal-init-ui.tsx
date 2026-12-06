@@ -19,6 +19,7 @@ const listeners = new Map<string, number>();
 const fontSettings = new URLSearchParams(location.search).has("fonts");
 const replayFixture = new URLSearchParams(location.search).has("replay");
 const statusFixture = new URLSearchParams(location.search).has("cli-status");
+const imagePasteFixture = new URLSearchParams(location.search).has("image-paste");
 const initialSettings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontFamily: "Consolas, monospace" };
 const installedFonts = [
   { family: "Arial", aliases: [], monospace: false },
@@ -33,6 +34,10 @@ const fixture = { terminal: null as Terminal | null, pending: null as null | ((v
   cliStatus: { processRunning: true, inputReady: false, working: false, waitingForTrust: false, status: "running", blocker: null, queuedInput: false } as CliTerminalStatus,
   copied: "", exported: "", statusReads: 0, inputs: 0,
   receiptStage: "unconfirmed",
+  pasteSource: { kind: "text" } as { kind: string; sequence?: number },
+  pasteCalls: [] as { command: string; args: any }[],
+  previewReads: new Map<number, (bytes: ArrayBuffer) => void>(),
+  imageFile: new ArrayBuffer(0),
   emitAppearance(settings = { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 24 }) { callbacks.get(listeners.get("general-settings-changed")!)?.({ payload: settings }); },
   release() { fixture.pending?.({ settings: { ...DEFAULT_GENERAL_SETTINGS, terminalFontSize: 10 } }); },
 };
@@ -47,7 +52,24 @@ Terminal.prototype.open = function(element) {
 };
 Object.assign(window, { terminalMock: fixture, __TAURI_INTERNALS__: {
   transformCallback(fn: (event: any) => void) { callbacks.set(++callbackId, fn); return callbackId; },
-  invoke(command: string, args: any) {
+  invoke(command: string, args: any, options?: unknown) {
+    if (imagePasteFixture) {
+      if (command === "terminal_clipboard_source") return Promise.resolve(fixture.pasteSource);
+      if (command === "terminal_clipboard_preview") {
+        fixture.pasteCalls.push({ command, args });
+        return new Promise<ArrayBuffer>(resolve => fixture.previewReads.set(args.sequence, resolve));
+      }
+      if (command === "plugin:clipboard-manager|read_text") return Promise.resolve("测试文本");
+      if (command === "clipboard_image_file") return Promise.resolve(fixture.imageFile);
+      if (command === "paste_dropped_image") {
+        fixture.pasteCalls.push({ command, args: { bytes: args.byteLength, options } });
+        return Promise.resolve(null);
+      }
+      if (command === "pty_input") {
+        fixture.pasteCalls.push({ command, args });
+        return Promise.resolve(null);
+      }
+    }
     if (fontSettings && command === "general_settings_get") return Promise.resolve({ settings: initialSettings, proxyEnvActive: false, keepAwakeActive: null, warning: null });
     if (command === "terminal_fonts_list") {
       fixture.fontReads++;
@@ -116,9 +138,20 @@ function ReplayFixture() {
       cwd="/fixture" status="running" theme="dark" hidden={hidden && index === 0} />)}
   </>;
 }
+function ImagePasteFixture() {
+  const [firstOpen, setFirstOpen] = useState(true);
+  return <>
+    <button onClick={() => setFirstOpen(open => !open)}>切换第一个终端</button>
+    <div className="grid" style={{ gridTemplateColumns: "repeat(2, 1fr)", minHeight: 0 }}>
+      {[51, 52].filter(id => id !== 51 || firstOpen).map(id => <TerminalPane key={id}
+        sessionId={id} title={`图片终端 ${id}`} providerName="fixture" kind="claude" shell={null}
+        cwd="/fixture" status="running" theme="dark" hidden={false} onClose={() => {}} />)}
+    </div>
+  </>;
+}
 function ignoreSnapshot() {}
 document.body.style.cssText = "margin:0;background:#202020;color:#eee;font-family:system-ui";
 document.getElementById("root")!.style.cssText = "height:90vh;display:flex;flex-direction:column";
 createRoot(document.getElementById("root")!).render(replayFixture
   ? <StrictMode><ReplayFixture /></StrictMode>
-  : <Fixture />);
+  : imagePasteFixture ? <ImagePasteFixture /> : <Fixture />);
