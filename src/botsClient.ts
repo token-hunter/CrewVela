@@ -2,6 +2,22 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RoundtableAgent, RoundtableMessageLocation, RoundtableRound } from "./roundtableModel";
 import type { ChatPermission } from "./roundtablePermissions";
 
+export type BotConnectorKind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin" | "douyin";
+export type BotRoutineTrigger = { kind: "interval"; minutes: number } | { kind: "once"; at: number }
+  | { kind: "daily"; hour: number; minute: number } | { kind: "weekly"; weekdays: number[]; hour: number; minute: number };
+export type BotConversationDecision = "confirm" | "dismiss" | "continue" | "take" | "return";
+
+export type BotConversationAction = {
+  id: string;
+  source: RoundtableMessageLocation;
+  phase: "pending" | "taken" | "completed" | "dismissed";
+} & (
+  | { kind: "connector"; connector: BotConnectorKind; reason: "install" | "configure" | "authorize" }
+  | { kind: "routine"; draft: { name: string; prompt: string; trigger: BotRoutineTrigger; github: boolean; quiet: boolean; notifyOnly: boolean } }
+  | { kind: "artifact"; title: string; body: string }
+  | { kind: "browser"; reason: string }
+);
+
 export const BOT_AGENT_NAMES: Record<RoundtableAgent, string> = {
   codex: "Codex", claude_code: "Claude Code", antigravity: "Google Antigravity",
   deepseek_harness: "DeepSeek Harness", opencode: "OpenCode", pi: "Pi",
@@ -82,6 +98,7 @@ export interface BotRun {
   planOnly?: boolean;
   instruction?: string;
   supersedes?: string;
+  actions?: BotConversationAction[];
 }
 
 export interface BotMessage {
@@ -91,6 +108,7 @@ export interface BotMessage {
   parallel?: boolean;
   createdAt: number;
   replyTo?: string | null;
+  handoff?: boolean;
   runs: BotRun[];
 }
 
@@ -132,6 +150,8 @@ export const botsClient = {
     invoke<void>("send_bot_message", { input }),
   changeRun: (scope: BotScope, id: string, retry: boolean, assignee?: string) =>
     invoke<void>("change_bot_run", { scope, id, retry, assignee }),
+  decideConversationAction: (scope: BotScope, id: string, decision: BotConversationDecision) =>
+    invoke<void>("decide_bot_conversation_action", { scope, id, decision }),
   memories: (scope: BotScope) => invoke<BotMemory[]>("list_bot_memories", { scope }),
   searchMemories: (scope: BotScope, query: string) => invoke<BotMemory[]>("search_bot_memories", { scope, query }),
   memoryProposals: (scope: BotScope) => invoke<BotMemoryProposal[]>("list_bot_memory_proposals", { scope }),

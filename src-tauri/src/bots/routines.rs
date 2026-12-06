@@ -15,6 +15,10 @@ pub(crate) struct Routine {
     quiet: bool,
     github: bool,
     #[serde(default)]
+    notify_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipient: Option<Uuid>,
+    #[serde(default)]
     next_run_at: Option<u64>,
     #[serde(default)]
     last_run_at: Option<u64>,
@@ -38,6 +42,11 @@ struct RoutineReceipt {
 }
 
 static TICK: Mutex<()> = Mutex::new(());
+
+pub(super) fn proposed(scope: MemoryScope, recipient: Uuid, name: String, prompt: String, trigger: AutomationTrigger, github: bool, notify_only: bool, quiet: bool) -> Routine {
+    Routine { id: None, scope, name, prompt, trigger, enabled: true, github, notify_only, recipient: Some(recipient),
+        quiet, next_run_at: None, last_run_at: None, last_message_id: None, last_error: None, recent: Vec::new(), last_github_state: None }
+}
 
 pub(super) fn config(path: &Path, scope: MemoryScope) -> Result<Vec<Routine>> {
     let connection = BotStore::new(path.to_owned()).connect()?;
@@ -77,19 +86,31 @@ fn persist(connection: &Connection, routine: &Routine) -> Result<()> {
     Ok(())
 }
 
-fn update(store: &BotStore, mut routine: Routine) -> Result<Routine> {
-    clean_text(&mut routine.name, 80, "任务名称")?;
-    clean_text(&mut routine.prompt, 8000, "任务要求")?;
-    let valid = match routine.trigger {
-        AutomationTrigger::Once { .. } => true,
-        AutomationTrigger::Interval { minutes } => (1..=10_080).contains(&minutes),
-        AutomationTrigger::Daily { hour, minute } => hour < 24 && minute < 60,
-        _ => false,
-    };
-    ensure!(valid, "请选择一次、每天或有效的间隔");
+fn update(store: &BotStore, routine: Routine) -> Result<Routine> {
     let mut connection = store.connect()?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    routine.scope.validate(&transaction)?;
+    let routine = update_in(&transaction, routine)?;
+    transaction.commit()?;
+    Ok(routine)
+}
+
+pub(super) fn update_in(transaction: &Connection, mut routine: Routine) -> Result<Routine> {
+    clean_text(&mut routine.name, 80, "任务名称")?;
+    clean_text(&mut routine.prompt, 8000, "任务要求")?;
+    let valid = match &routine.trigger {
+        AutomationTrigger::Once { .. } => true,
+        AutomationTrigger::Interval { minutes } => (1..=10_080).contains(minutes),
+        AutomationTrigger::Daily { hour, minute } => *hour < 24 && *minute < 60,
+        AutomationTrigger::Weekly { weekdays, hour, minute } => *hour < 24 && *minute < 60
+            && !weekdays.is_empty() && weekdays.len() <= 7 && weekdays.iter().all(|day| (1..=7).contains(day)),
+        _ => false,
+    };
+    ensure!(valid, "请选择有效的运行时间");
+    routine.scope.validate(transaction)?;
+    if routine.recipient.is_some() || routine.notify_only {
+        let bot = routine_recipient(transaction, &routine)?;
+        ensure!(!routine.notify_only || bot.agent.supports_read_only_parallel(), "该 Agent 暂不支持只读提醒，请选择支持只读模式的成员");
+    }
     if routine.github {
         repository(&transaction, routine.scope)?.context("请先绑定 GitHub 仓库")?;
     }
@@ -118,8 +139,23 @@ fn update(store: &BotStore, mut routine: Routine) -> Result<Routine> {
         "请选择未来的运行时间"
     );
     persist(&transaction, &routine)?;
-    transaction.commit()?;
     Ok(routine)
+}
+
+fn routine_recipient(connection: &Connection, routine: &Routine) -> Result<BotProfile> {
+    let recipient = match routine.scope {
+        MemoryScope::Bot { id } => {
+            ensure!(routine.recipient.is_none_or(|recipient| recipient == id), "只能由当前 Bot 执行");
+            id
+        }
+        MemoryScope::Group { id } => {
+            let group = find_group(connection, id)?.context("群聊不存在")?;
+            let recipient = routine.recipient.unwrap_or(group.lead);
+            ensure!(!group.archived && group.members.contains(&recipient), "请在未归档的群聊中选择执行成员");
+            recipient
+        }
+    };
+    find_profile(connection, recipient)?.context("找不到执行 Bot")
 }
 
 pub(super) fn github_repo(value: &str) -> Result<&str> {
@@ -279,26 +315,38 @@ fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -
                 } else {
                     format!("定时任务：{}\n{}", routine.name, routine.prompt)
                 };
-                let text = if routine.quiet && !manual {
+                let text = if routine.notify_only {
+                    format!("{prompt}\n这是只读巡检。仅在条件满足时提示用户；无事可报时仅回复 [[no-update]]。不要代用户执行变更。")
+                } else if routine.quiet && !manual {
                     format!("{prompt}\n如果没有变化，仅回复 [[no-update]]。")
                 } else {
                     prompt
                 };
-                match BotStore::insert_message(
+                let recipients = if routine.notify_only {
+                    routine_recipient(&transaction, &routine).and_then(|profile| {
+                        ensure!(profile.agent.supports_read_only_parallel(), "执行成员已切换为不支持只读的 Agent");
+                        Ok(profile.id.into_iter().collect())
+                    })
+                } else {
+                    Ok(routine.recipient.into_iter().collect())
+                };
+                match recipients.and_then(|recipients| BotStore::insert_message_with_tasks(
                     &transaction,
                     BotMessageInput {
                         id: message_id,
                         scope,
                         text: text.chars().take(12_000).collect(),
-                        recipients: Vec::new(),
+                        recipients,
                         reply_to: None,
                         skill: None,
                         attachments: Vec::new(),
                         parallel: false,
                         report_back: false,
                     },
-                    routine.quiet && !manual,
-                ) {
+                    routine.notify_only || (routine.quiet && !manual),
+                    &[],
+                    routine.notify_only,
+                )) {
                     Ok(()) => {
                         routine.last_message_id = Some(message_id);
                         routine.last_github_state = data;
@@ -343,7 +391,7 @@ pub(crate) fn tick(
     let connection = store.connect()?;
     let now = now_millis();
     super::connectors::jobs::tick(store);
-    super::connectors::feishu::tick(store);
+    super::connectors::feishu::tick(store, manager);
     if let Err(error) = super::memory_review::schedule(store, manager) {
         tracing::warn!("无法安排 Bot 记忆回顾：{error:#}");
     }
@@ -556,6 +604,8 @@ mod tests {
                 enabled: true,
                 quiet: false,
                 github: false,
+                notify_only: false,
+                recipient: None,
                 next_run_at: None,
                 last_run_at: None,
                 last_message_id: None,

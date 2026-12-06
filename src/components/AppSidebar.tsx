@@ -76,6 +76,7 @@ const SIDEBAR_SHORTCUT_ICONS: Record<SettingsSection, () => ReactNode> = {
   quickCommands: () => <TerminalIcon size={17} aria-hidden="true" />,
   browserControl: () => <GlobeIcon size={17} />,
   roundtableMcp: () => <PlugIcon size={17} />,
+  feishuIm: () => <ChatCircleDotsIcon size={17} />,
   skills: () => <ScrollIcon size={17} weight="regular" />,
   archivedSessions: () => <ArchiveIcon size={17} />,
   privacy: () => <LockIcon size={17} />,

@@ -4,7 +4,7 @@ import { Roundtable } from "../../src/components/Roundtable";
 import { ProjectManagementPanel } from "../../src/components/ProjectManagementPanel";
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
-import type { BotGroup, BotMemory, BotMemoryProposal, BotMemoryReview, BotMessage, BotProfile, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
+import type { BotConversationAction, BotGroup, BotMemory, BotMemoryProposal, BotMemoryReview, BotMessage, BotProfile, BotRun, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
 import {
   ROUNDTABLE_AGENTS, isRoundActive, roundtableProjectKey, type RoundtableAgent, type RoundtableGoalInput, type RoundtableHandoffBrief, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
@@ -35,12 +35,21 @@ const botWorkspace: BotWorkspaceData = {
   settings: { defaultAgent: "codex", defaultPermission: "codex_ask", autoAssignNewGroups: false },
 };
 const botConversations = new Map<string, BotMessage[]>();
+if (params.has("bot-workflows")) {
+  botWorkspace.profiles = [
+    { ...botTemplate, id: "lead", name: "发布负责人" },
+    { ...botTemplate, id: "reviewer" },
+  ];
+  botWorkspace.groups = [{ id: "release-group", name: "发布工作群", directory: exampleDirectory, members: ["lead", "reviewer"], lead: "lead" }];
+}
 const botNotes = new Map<string, BotMemory[]>();
 const botReview = new Map<string, BotMemoryReview>();
 const botMemoryProposals = new Map<string, BotMemoryProposal[]>();
 const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
 const botRepositories = new Map<string, string>();
 const botCliSettings = new Map<string, { settings: unknown; hasKey: boolean }>();
+const feishuImBindings = new Map<string, { revision: string; profile: string; target: string; senderId: string; autoReply: boolean }>();
+let feishuImReplyChecks = 0;
 const botCliInstallations = new Map<string, { kind: string; phase: string; message: string }>();
 let context7InstallAttempts = 0;
 const cliConnectors = [
@@ -354,22 +363,47 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     }
     case "load_bot_conversation": return botConversations.get((payload.scope as { id: string }).id) ?? [];
     case "send_bot_message": {
-      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean };
+      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean; replyTo?: string; reportBack?: boolean };
       const group = botWorkspace.groups.find(group => group.id === input.scope.id);
       const members = input.recipients.length ? input.recipients : [group?.lead ?? input.scope.id];
       const reply = fixture.nextBotReply;
       fixture.nextBotReply = undefined;
-      const runs = members.map(id => {
+      const runs = members.map((id): BotRun => {
         const bot = botWorkspace.profiles.find(profile => profile.id === id)!;
-        return { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
+        const run: BotRun = { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
           round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
             steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: reply ?? `${bot.name}：已完成验证。`, hasChanges: true }] } };
+        if (params.has("bot-workflows")) {
+          const source = { threadId: run.threadId, roundId: run.round!.id, stepId: run.round!.steps[0].id };
+          const pending = () => ({ id: crypto.randomUUID(), source, phase: "pending" as const });
+          const artifact: BotConversationAction = { ...pending(), kind: "artifact", title: "发布核查回执", body: input.replyTo ? "补充了验证记录。" : "首轮验证已完成。" };
+          run.actions = input.replyTo ? [artifact] : [
+              { ...pending(), kind: "connector", connector: "douyin", reason: "authorize" },
+              { ...pending(), kind: "routine", draft: { name: "每日发布检查", prompt: "检查发布结果。", trigger: { kind: "daily", hour: 9, minute: 0 }, github: false, quiet: true, notifyOnly: true } },
+              { ...pending(), kind: "browser", reason: "需要你在登录页完成授权。" },
+              artifact,
+            ];
+          if (!input.replyTo) run.instruction = "核对准备工作并汇报。";
+        }
+        return run;
       });
       botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], {
-        id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, runs,
+        id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, replyTo: input.replyTo, handoff: input.reportBack, runs,
       }]);
       return;
     }
+    case "decide_bot_conversation_action": {
+      const items = botConversations.get((payload.scope as BotScope).id) ?? [];
+      const card = items.flatMap(item => item.runs).flatMap(run => run.actions ?? []).find(item => item.id === payload.id);
+      if (!card) throw new Error("找不到会话卡片");
+      if (payload.decision === "confirm" && card.kind === "routine" && card.phase === "pending") {
+        const scope = payload.scope as BotScope;
+        botRoutines.set(scope.id, [...botRoutines.get(scope.id) ?? [], { id: crypto.randomUUID(), scope, enabled: true, ...card.draft }]);
+      }
+      card.phase = payload.decision === "take" ? "taken" : payload.decision === "dismiss" ? "dismissed" : "completed";
+      return;
+    }
+    case "browser_panel_current_url": return "https://example.com/login";
     case "list_bot_memories": return botNotes.get((payload.scope as { id: string }).id) ?? [];
     case "search_bot_memories": {
       const query = String(payload.query).toLowerCase();
@@ -440,6 +474,25 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       else botCliSettings.delete(key);
       return;
     }
+    case "list_feishu_im_profiles": return [{ name: "work", active: true }, { name: "lab", active: false }];
+    case "list_feishu_im_chats": return [{ chat_id: "oc_allowed", name: "新闻资讯" }];
+    case "begin_feishu_im_pairing": return { id: "fixture-pairing", code: "CV-0123456789ab" };
+    case "feishu_im_pairing_status": return "ou_fixture";
+    case "cancel_feishu_im_pairing": return;
+    case "list_feishu_im_destinations": return [
+      { scope: { kind: "bot", id: "reviewer" }, name: "代码审查", canReply: true, binding: feishuImBindings.get("bot:reviewer") ?? null },
+      { scope: { kind: "group", id: "release" }, name: "发布群", canReply: true, binding: feishuImBindings.get("group:release") ?? null },
+      { scope: { kind: "bot", id: "unsupported" }, name: "未支持只读的 Bot", canReply: false, binding: null },
+    ];
+    case "save_feishu_im_binding": {
+      const setup = payload.setup as { scope: BotScope; profile: string; target: string; senderId: string };
+      if (setup.target === "oc_denied") throw new Error("飞书机器人无法访问这个群");
+      const binding = { revision: "fixture-binding", profile: setup.profile, target: setup.target, senderId: setup.senderId, autoReply: true };
+      feishuImBindings.set(`${setup.scope.kind}:${setup.scope.id}`, binding);
+      feishuImReplyChecks = 0;
+      return binding;
+    }
+    case "bot_feishu_reply_status": return feishuImBindings.size && feishuImReplyChecks++ === 0 ? "pending" : "sent";
     case "test_bot_cli_connector":
       if (payload.kind === "agent_reach") throw new Error("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本");
       if (payload.kind === "scrapling") return "Scrapling 0.5.2 正文提取 CLI 可用";

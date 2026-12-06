@@ -1,7 +1,9 @@
 // macOS-only MCP adapter. Windows keeps browser-control-bridge.mjs and CDP.
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { dirname } from 'node:path';
 import { panelScript } from './browser-panel-dom.mjs';
+import { enterBrowserTool } from './browser-handoff.mjs';
 
 const string = description => ({ type: 'string', description });
 const ref = { element: string('目标元素说明'), ref: string('最近 browser_snapshot 返回的 ref') };
@@ -47,7 +49,7 @@ const pause = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', abort, { once: true });
 });
 export class MacOSPanelBridge {
-  constructor({ command, write }) { this.command = command; this.write = write; this.initialized = false; this.ready = false;
+  constructor({ command, write, enterTool }) { this.command = command; this.write = write; this.enterTool = enterTool; this.initialized = false; this.ready = false;
     this.used = false; this.queue = Promise.resolve(); this.requests = new Map(); this.closed = false; }
   async evaluate(action, args, signal) {
     const result = await this.command({ action: 'eval', script: panelScript(action, args) }, signal);
@@ -138,8 +140,10 @@ export class MacOSPanelBridge {
         else if (!this.ready) throw new Error('请先完成 initialize/initialized 握手');
         else if (message.method === 'tools/list') result = { tools: MACOS_PANEL_TOOLS };
         else if (message.method === 'tools/call') {
-          try { result = await this.call(message.params?.name, message.params?.arguments || {}, controller.signal); }
+          let leave;
+          try { leave = this.enterTool?.(); result = await this.call(message.params?.name, message.params?.arguments || {}, controller.signal); }
           catch (error) { result = { isError: true, content: [{ type: 'text', text: error.message }] }; }
+          finally { leave?.(); }
         } else throw new Error('不支持此 MCP 方法');
         controller.signal.throwIfAborted();
         if (!this.closed) this.write({ jsonrpc: '2.0', id, result });
@@ -155,6 +159,7 @@ export class MacOSPanelBridge {
 function main() {
   const configFile = process.env.CREWVELA_BROWSER_MACOS_CONFIG || fileURLToPath(new URL('./panel-macos.json', import.meta.url));
   const bridge = new MacOSPanelBridge({ command: (command, signal) => nativeCommand(configFile, command, signal),
+    enterTool: () => enterBrowserTool(dirname(configFile)),
     write: message => process.stdout.write(`${JSON.stringify(message)}\n`) });
   let buffer = '';
   process.stdin.setEncoding('utf8');

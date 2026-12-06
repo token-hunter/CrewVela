@@ -26,6 +26,7 @@ import { hasOpenModal } from "./ui/modalStack";
 interface Props {
   active: boolean;
   panelId?: string;
+  useLivePage?: boolean;
 }
 
 interface HostRect {
@@ -56,7 +57,7 @@ function sameRect(a: HostRect, b: HostRect): boolean {
  * 原生 HWND 恒在主 webview 之上，CSS 无法遮挡——切走标签页、关栏、全屏弹窗
  * 打开时必须显式 hide，回归时重新对位显示。
  */
-export function BrowserPanel({ active, panelId }: Props) {
+export function BrowserPanel({ active, panelId, useLivePage = false }: Props) {
   const panelInvoke = useCallback(<T,>(command: string, args: Record<string, unknown> = {}) => invoke<T>(command, { ...args, panelId }), [panelId]);
   const persistUrl = (url: string) => { if (!panelId) saveBrowserPanelState({ url }); };
   const [started, setStarted] = useState(() => (panelId ? "" : loadBrowserPanelState().url) !== "");
@@ -74,6 +75,7 @@ export function BrowserPanel({ active, panelId }: Props) {
   const createdRef = useRef(false);
   const openingRef = useRef(false);
   const disposedRef = useRef(false);
+  const loadingLivePage = useRef(false);
   useEffect(() => {
     disposedRef.current = false;
     return () => { disposedRef.current = true; };
@@ -102,7 +104,7 @@ export function BrowserPanel({ active, panelId }: Props) {
   // null），此后 effect 依赖不再变化，必须由 ResizeObserver 首帧兜底重试，
   // 否则面板永远创建不出来（方案 A 自动激活路径实测踩中）。
   const openOrCreatePanel = useCallback(() => {
-    if (disposedRef.current || !startedRef.current) return;
+    if (disposedRef.current || loadingLivePage.current || !startedRef.current) return;
     if (!activeRef.current || overlayRef.current) {
       void panelInvoke("browser_panel_set_visible", { visible: false }).catch(() => {});
       return;
@@ -175,6 +177,30 @@ export function BrowserPanel({ active, panelId }: Props) {
     });
     return () => { disposed = true; void activate.then(dispose => dispose()); void closed.then(dispose => dispose()); };
   }, [openOrCreatePanel, panelInvoke, panelId]);
+
+  useEffect(() => {
+    if (!active || !useLivePage) return;
+    let obsolete = false;
+    loadingLivePage.current = true;
+    void panelInvoke<string>("browser_panel_current_url").then(url => {
+      if (obsolete) return;
+      if (!url) throw new Error("找不到待接管的页面");
+      currentUrlRef.current = url;
+      setCurrentUrl(url);
+      setAddress(url);
+      startedRef.current = true;
+      setStarted(true);
+      saveBrowserPanelState({ url });
+      loadingLivePage.current = false;
+      openOrCreatePanel();
+    }).catch(reason => {
+      if (!obsolete) setError(`无法显示待接管的页面：${String(reason)}`);
+    });
+    return () => {
+      obsolete = true;
+      loadingLivePage.current = false;
+    };
+  }, [active, useLivePage, panelInvoke, openOrCreatePanel]);
 
   useEffect(() => {
     activeRef.current = active;

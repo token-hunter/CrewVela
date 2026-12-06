@@ -15,6 +15,7 @@ import { PulseIcon } from "@phosphor-icons/react/dist/csr/Pulse";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react/dist/csr/ChatCircleDots";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
 import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
@@ -57,6 +58,7 @@ import { WorktreeSettingsPanel } from "./WorktreeSettingsPanel";
 import { ProjectManagementPanel } from "./ProjectManagementPanel";
 import { SkillCenterPanel } from "./SkillCenterPanel";
 import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
+import { FeishuImSettings } from "./FeishuImSettings";
 import { RoundtableMcpPanel } from "./RoundtableMcpPanel";
 import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
 import { searchSettingControls, type SettingControl } from "../settingsSearch";
@@ -116,6 +118,7 @@ export type SettingsSection =
   | "quickCommands"
   | "git"
   | "worktrees"
+  | "feishuIm"
   | "browserControl"
   | "roundtableMcp"
   | "skills"
@@ -317,6 +320,8 @@ export function SettingsDialog({
           keywords: "Skill 技能 中央库 分发 项目 Agent",
           icon: <ScrollIcon size={16} weight="regular" />,
         },
+        { id: "feishuIm" as const, label: "IM即时通信", keywords: "IM 飞书 feishu lark 即时通信 机器人 自动回复 群绑定",
+          icon: <ChatCircleDotsIcon size={16} /> },
       ],
     },
     {
@@ -380,6 +385,7 @@ export function SettingsDialog({
       note: "",
     },
     worktrees: { eyebrow: "WORKTREES", title: "Worktrees", description: "管理独立会话使用的 Git 工作树。", note: "" },
+    feishuIm: { eyebrow: "IM", title: "IM即时通信", description: "", note: "" },
     browserControl: {
       eyebrow: "BROWSER CONTROL",
       title: "浏览器控制",
@@ -516,7 +522,7 @@ export function SettingsDialog({
             className="settings-content-inner"
             data-settings-section={activeSection}
           >
-            {activeSection !== "skills" && activeSection !== "roundtableMcp" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "agentDiagnostics" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
+            {activeSection !== "skills" && activeSection !== "roundtableMcp" && activeSection !== "git" && activeSection !== "companionship" && activeSection !== "agentDiagnostics" && activeSection !== "feishuIm" && (activeSection !== "automation" || automationEditing) && <div className="dialog-heading settings-heading">
                 <div>
                   <h2 id="settings-title">{t(activeSection === "automation" && automationEditing ? automationEditing === "edit" ? "编辑定时任务" : "创建自动化" : sectionCopy.title)}</h2>
                   {sectionCopy.description && !(activeSection === "automation" && automationEditing) && <p>{t(sectionCopy.description)}</p>}
@@ -729,6 +735,8 @@ export function SettingsDialog({
               />
             ) : activeSection === "worktrees" ? (
               <WorktreeSettingsPanel viewStyle={resolveWorktreeSettingsStyle(appearance)} />
+            ) : activeSection === "feishuIm" ? (
+              <FeishuImSettings onOpenBots={() => setActiveSection("bots")} />
             ) : activeSection === "browserControl" ? (
               <BrowserControlSettingsPanel
                 viewStyle={resolveBrowserControlSettingsStyle(appearance)}

@@ -233,7 +233,10 @@ fn capture_pipe(mut pipe: impl std::io::Read, limit: usize, keep_tail: bool, mut
             if let Some(observe) = &mut observe { observe(&[]); }
             break;
         }
-        if limit == 0 { continue; }
+        if limit == 0 {
+            if let Some(observe) = &mut observe { observe(&buffer[..count]); }
+            continue;
+        }
         if keep_tail {
             bytes.extend_from_slice(&buffer[..count]);
             if bytes.len() > limit {
@@ -279,9 +282,37 @@ pub(crate) fn run_cli_until_cancelled(
 }
 
 pub(crate) fn run_cli_with_stdout(
-    mut command: Command,
+    command: Command,
     input: Option<Vec<u8>>,
     timeout: Duration,
+    stdout_limit: usize,
+    operation: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    observe: Option<StdoutObserver>,
+) -> Result<std::process::Output> {
+    let input = input.map_or(CliInput::Closed, CliInput::Prompt);
+    run_cli_io(command, input, Some(timeout), stdout_limit, operation, cancel, observe)
+}
+
+pub(crate) fn run_cli_stream(
+    command: Command,
+    operation: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    observe: StdoutObserver,
+) -> Result<std::process::Output> {
+    run_cli_io(command, CliInput::Open, None, 0, operation, Some(cancel), Some(observe))
+}
+
+enum CliInput {
+    Closed,
+    Prompt(Vec<u8>),
+    Open,
+}
+
+fn run_cli_io(
+    mut command: Command,
+    input: CliInput,
+    timeout: Option<Duration>,
     stdout_limit: usize,
     operation: &str,
     cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -290,18 +321,19 @@ pub(crate) fn run_cli_with_stdout(
     use std::io::Write;
     use std::sync::mpsc;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    command.stdin(if matches!(input, CliInput::Closed) { Stdio::null() } else { Stdio::piped() });
     let (mut child, identity) = crate::acp::spawn_owned_command(&mut command).with_context(|| format!("无法启动{operation}"))?;
-    let deadline = Instant::now() + timeout;
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
     let result = (|| -> Result<std::process::Output> {
         let stdout = child.stdout.take().context("子进程 stdout 不可用")?;
         let stderr = child.stderr.take().context("子进程 stderr 不可用")?;
         let (stdout_tx, stdout_rx) = mpsc::channel();
         let (stderr_tx, stderr_rx) = mpsc::channel();
-        let stderr_limit = if stdout_limit == 0 { 0 } else { 256 * 1024 };
+        let stderr_limit = if stdout_limit == 0 && observe.is_none() { 0 } else { 256 * 1024 };
         std::thread::spawn(move || { let _ = stdout_tx.send(capture_pipe(stdout, stdout_limit, false, observe)); });
         std::thread::spawn(move || { let _ = stderr_tx.send(capture_pipe(stderr, stderr_limit, true, None)); });
-        let input_rx = if let Some(input) = input {
+        // Streaming runs keep the pipe in child.stdin for the process lifetime.
+        let input_rx = if let CliInput::Prompt(input) = input {
             let mut stdin = child.stdin.take().context("子进程 stdin 不可用")?;
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
@@ -316,11 +348,12 @@ pub(crate) fn run_cli_with_stdout(
                 return Err(anyhow!("{operation}已取消"));
             }
             if let Some(status) = crate::acp::try_wait_child_preserving_identity(&mut child).context("读取子进程状态失败")? { break status; }
-            if Instant::now() >= deadline { return Err(anyhow!("{operation}超时")); }
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) { return Err(anyhow!("{operation}超时")); }
             std::thread::sleep(Duration::from_millis(20));
         };
         // A descendant may have inherited a pipe. Never let joining reader threads
         // turn a bounded command into an unbounded wait after its parent exits.
+        let deadline = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(5));
         let stdout = wait_cli_pipe(&stdout_rx, deadline, operation, "stdout", cancel)??;
         let stderr = wait_cli_pipe(&stderr_rx, deadline, operation, "stderr", cancel)??;
         if let Some(rx) = input_rx {
@@ -584,6 +617,28 @@ mod tests {
         assert!(output.stdout[..512 * 1024].iter().all(|byte| *byte == b'A'));
         let echoed: serde_json::Value = serde_json::from_slice(&output.stdout[512 * 1024..]).unwrap();
         assert_eq!(echoed["input"].as_str(), Some(input.as_str()));
+    }
+
+    #[test]
+    fn streaming_cli_keeps_stdin_open_until_it_finishes() {
+        let script = r#"
+            const fs = require('node:fs');
+            process.stdin.once('end', () => process.exit(19));
+            process.stdin.resume();
+            setTimeout(() => {
+                fs.writeSync(1, 'event\n');
+                process.exit(0);
+            }, 250);
+        "#;
+        let closed = run_cli_with_timeout(node_command(script), None, Duration::from_secs(5), 1024, "closed stdin").unwrap();
+        assert_eq!(closed.status.code(), Some(19));
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let collected = received.clone();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let open = run_cli_stream(node_command(script), "open stdin", &stop,
+            Box::new(move |bytes| collected.lock().unwrap().extend_from_slice(bytes))).unwrap();
+        assert!(open.status.success());
+        assert_eq!(*received.lock().unwrap(), b"event\n");
     }
 
     #[test]

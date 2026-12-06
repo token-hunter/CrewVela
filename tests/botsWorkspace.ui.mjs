@@ -276,6 +276,19 @@ try {
     .filter(call => call.command === "authorize_bot_douyin_connector"));
   assert.deepEqual(douyinCalls.map(call => call.payload.action), ["begin", "complete", "logout"]);
   assert.ok(douyinCalls.every(call => call.payload.scope.kind === "group" && call.payload.scope.id === douyinCalls[0].payload.scope.id));
+  await pickCli("feishu");
+  await cliConnectors.getByLabel("飞书 profile", { exact: true }).fill("work");
+  await cliConnectors.getByLabel("飞书群 ID", { exact: true }).fill("oc_fixture");
+  await cliConnectors.getByRole("checkbox", { name: "将指定用户的飞书消息转到此会话" }).check();
+  await cliConnectors.getByLabel("允许发送的用户 Open ID", { exact: true }).fill("ou_fixture");
+  const feishuAutoReply = cliConnectors.getByRole("checkbox", { name: "自动回复飞书原消息" });
+  assert.equal(await feishuAutoReply.isChecked(), false);
+  await feishuAutoReply.check();
+  await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "最近一条已回复" }).waitFor();
+  const feishuSave = await page.evaluate(() => window.roundtableFixture.calls.find(call =>
+    call.command === "save_bot_cli_connector" && call.payload.kind === "feishu"));
+  assert.equal(feishuSave.payload.settings.autoReply, true);
   await pickCli("agent_reach");
   await cliConnectors.getByText("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本", { exact: true }).waitFor();
   await cliConnectors.getByRole("checkbox", { name: "YouTube", exact: true }).uncheck();

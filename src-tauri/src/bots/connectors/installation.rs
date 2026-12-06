@@ -54,7 +54,7 @@ fn source(kind: Kind) -> Source {
             entry: "ctx7/dist/index.js",
         },
         Kind::Feishu => Source::Npm {
-            spec: "@larksuite/cli@1.0.38",
+            spec: "@larksuite/cli@1.0.100",
             entry: "@larksuite/cli/scripts/run.js",
         },
         Kind::Minimax => Source::Npm {

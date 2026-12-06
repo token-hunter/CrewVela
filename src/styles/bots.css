@@ -7,10 +7,10 @@
 /* App Shell integration (preserve exact behavior + auto-yield glance when files open) */
 .app-shell.session-desk-shell.bots-surface { grid-template-columns: minmax(0, 1fr); }
 .bots-surface > .unified-sidebar { display: none; }
-.bots-surface .main-workspace:not(.bots-with-files) { grid-template-columns: minmax(0, 1fr); }
-.bots-surface .main-workspace:not(.bots-with-files) > :is(.right-sidebar-resizer, .unified-right-sidebar) { display: none; }
-.bots-surface .main-workspace.bots-with-files .bots-workspace.with-glance { grid-template-columns: 288px minmax(0, 1fr); }
-.bots-surface .main-workspace.bots-with-files .bots-glance { position: absolute; inset: 64px 0 0 auto; z-index: 15; }
+.bots-surface .main-workspace:not(.bots-with-tools) { grid-template-columns: minmax(0, 1fr); }
+.bots-surface .main-workspace:not(.bots-with-tools) > :is(.right-sidebar-resizer, .unified-right-sidebar) { display: none; }
+.bots-surface .main-workspace.bots-with-tools .bots-workspace.with-glance { grid-template-columns: 288px minmax(0, 1fr); }
+.bots-surface .main-workspace.bots-with-tools .bots-glance { position: absolute; inset: 64px 0 0 auto; z-index: 15; }
 
 /* Scoped OpenBot Studio Hub Tokens (Dark default) */
 .bots-workspace {
@@ -991,6 +991,27 @@
   border-radius: 16px 16px 16px 6px;
   overflow-wrap: anywhere;
 }
+
+.bot-conversation-run { display: contents; }
+
+.bot-conversation-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  overflow-wrap: anywhere;
+}
+.bot-conversation-card header,
+.bot-conversation-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bot-conversation-card header span,
+.bot-conversation-card dt { color: var(--text-dim); }
+.bot-conversation-card p,
+.bot-conversation-card dl,
+.bot-conversation-card dd { margin: 0; }
+.bot-conversation-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
 
 .bot-approval-wrap {
   width: min(480px, 100%);

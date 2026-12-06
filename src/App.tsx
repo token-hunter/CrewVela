@@ -917,7 +917,13 @@ export default function App() {
     const p: ProviderConfig = { ...PREVIEW_PROVIDERS[0], id: "local", name: "Claude Code", baseUrl: "", env: {}, hidden: false };
     setCountPromptFor(p);
   };
-  const botFileSidebarActive = botsActive && sidebarTabKind(activeRightSidebarTab ?? "") === "files";
+  const botSidebarKind = sidebarTabKind(activeRightSidebarTab ?? "");
+  const [botBrowserWorkspace, setBotBrowserWorkspace] = useState<string>();
+  const botBrowserActive = botsActive && botBrowserWorkspace === workspace.activeTabId && activeRightSidebarTab === "browser";
+  const botToolSidebarActive = botsActive && (botSidebarKind === "files" || botBrowserActive);
+  useEffect(() => {
+    if (!botsActive || activeRightSidebarTab !== "browser") setBotBrowserWorkspace(undefined);
+  }, [botsActive, activeRightSidebarTab]);
 
   const handleCountConfirm = (
     count: number,
@@ -2338,13 +2344,13 @@ export default function App() {
           className={[
             "app",
             sidebarCollapsed ? "sidebar-collapsed" : "",
-            rightSidebarOpen && (!botsActive || botFileSidebarActive) ? "right-sidebar-expanded" : "",
+            rightSidebarOpen && (!botsActive || botToolSidebarActive) ? "right-sidebar-expanded" : "",
           ]
             .filter(Boolean)
             .join(" ")}
         >
           <div className="main">
-            <div className={`main-workspace${botFileSidebarActive ? " bots-with-files" : ""}`} style={rightSidebarStyle}>
+            <div className={`main-workspace${botToolSidebarActive ? " bots-with-tools" : ""}`} style={rightSidebarStyle}>
               <div className="terminal-wrap">
                 {botsActive && <BotsWorkspace
                   key={`${workspace.activeTabId}:${currentBotsTarget?.serial ?? 0}`}
@@ -2358,6 +2364,10 @@ export default function App() {
                     setBotManagementTarget(target);
                   }}
                   onOpenVoiceSettings={openVoiceSettings}
+                  onOpenBrowser={() => {
+                    setBotBrowserWorkspace(workspace.activeTabId);
+                    void selectRightSidebarTab("browser");
+                  }}
                   onOpenFile={openRoundtableFile}
                 />}
                 {handoff && <TerminalHandoffDialog key={handoff.session.id} session={handoff.session} onClose={()=>setHandoff(undefined)} onRecords={setTransfers}
@@ -2544,7 +2554,8 @@ export default function App() {
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <WorkspaceToolPanel tool="browser" root={null} browserId={tab === "browser" ? undefined : tab.slice(8)}
-                          active={!botsActive && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
+                          useLiveBrowserPage={botBrowserActive && tab === "browser"}
+                          active={(!botsActive || botBrowserActive) && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("sidechat:")).map(tab => (

@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Plus, X } from "@phosphor-icons/react";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
-import type { BotScope } from "../botsClient";
+import type { BotConnectorKind as Kind, BotScope } from "../botsClient";
 import type { RoundtableMessageLocation } from "../roundtableModel";
 
-type Kind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin" | "douyin";
 type ReachChannel = "bilibili" | "youtube" | "v2ex";
 type FilterMode = "all" | "configured" | "available";
 interface ConnectorInstall {
@@ -24,6 +23,7 @@ interface ConnectorSettings {
   profile: string;
   allowActions: boolean;
   listen: boolean;
+  autoReply?: boolean;
   senderId: string;
   reachChannels?: ReachChannel[];
 }
@@ -62,12 +62,13 @@ const capabilities: Record<Kind, string> = {
   douyin: "查询已授权账号的作品、作品文本和收藏",
 };
 
-const names: Record<Kind, string> = {
+export const BOT_CONNECTOR_NAMES: Record<Kind, string> = {
   firecrawl: "Firecrawl", context7: "Context7", youdao: "有道云笔记",
   feishu: "飞书", minimax: "MiniMax", comfyui: "ComfyUI", agent_desktop: "agent-desktop",
   agent_reach: "Agent Reach", scrapling: "Scrapling",
   boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台",
 };
+const names = BOT_CONNECTOR_NAMES;
 
 function CliConnectorIcon() {
   return <span className="bot-cli-ico" aria-hidden="true"><TerminalIcon size={20} weight="bold" focusable="false" /></span>;
@@ -89,9 +90,9 @@ const targets: Partial<Record<Kind, { label: string; placeholder: string; requir
   agent_desktop: { label: "目标应用名称", placeholder: "使用 agent-desktop 识别的应用名", required: true },
 };
 
-export function BotCliConnectors({ scope }: { scope: BotScope }) {
+export function BotCliConnectors({ scope, initialKind }: { scope: BotScope; initialKind?: Kind }) {
   const [items, setItems] = useState<Connector[]>([]);
-  const [selected, setSelected] = useState<Kind | "">("");
+  const [selected, setSelected] = useState<Kind | "">(initialKind ?? "");
   const [filter, setFilter] = useState<FilterMode>("all");
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -250,9 +251,30 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error?: boolean; text: string }>();
+  const [replyPhase, setReplyPhase] = useState<string | null>(null);
   const target = targets[kind];
   const write = writeLabels[kind];
+  const { kind: scopeKind, id: scopeId } = scope;
   const dirty = !!apiKey.trim() || JSON.stringify(settings) !== JSON.stringify(connector.settings ?? defaults);
+
+  useEffect(() => {
+    setReplyPhase(null);
+    if (kind !== "feishu" || !connector.settings?.autoReply) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkReply() {
+      try {
+        const phase = await invoke<string | null>("bot_feishu_reply_status", { scope: { kind: scopeKind, id: scopeId } });
+        if (active) setReplyPhase(phase);
+      } catch {
+        if (active) setReplyPhase("unknown");
+      } finally {
+        if (active) timer = setTimeout(checkReply, 4000);
+      }
+    }
+    void checkReply();
+    return () => { active = false; clearTimeout(timer); };
+  }, [kind, scopeKind, scopeId, connector.settings?.autoReply]);
 
   async function update(action: "save" | "test" | "disconnect" | "login" | "logout") {
     setBusy(true);
@@ -439,16 +461,17 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
                   type="checkbox"
                   className="bot-switch-input"
                   checked={settings.listen}
-                  onChange={event => setSettings({ ...settings, listen: event.target.checked })}
+                  onChange={event => setSettings({ ...settings, listen: event.target.checked,
+                    autoReply: event.target.checked && settings.autoReply })}
                 />
               </label>
-              <p className="bot-gh-toggle-desc">在绑定的飞书群使用 <code>!crewvela 你的问题</code>，结果显示在 CrewVela 对应会话</p>
+              <p className="bot-gh-toggle-desc">在绑定的飞书群 @机器人 后直接提问，结果会显示在 CrewVela 对应会话。旧版飞书 CLI 可继续使用 <code>!crewvela 你的问题</code>。</p>
             </div>
           )}
         </div>
       )}
 
-      {kind === "feishu" && settings.listen && (
+      {kind === "feishu" && settings.listen && <>
         <label>
           允许发送的用户 Open ID
           <input
@@ -458,7 +481,20 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
             onChange={event => setSettings({ ...settings, senderId: event.target.value })}
           />
         </label>
-      )}
+        <div className="bot-gh-toggle-row">
+          <label className="bot-check bot-gh-switch-label">
+            <span className="bot-gh-switch-title">自动回复飞书原消息</span>
+            <input type="checkbox" className="bot-switch-input" checked={settings.autoReply === true}
+              onChange={event => setSettings({ ...settings, autoReply: event.target.checked })} />
+          </label>
+          <p className="bot-gh-toggle-desc">CrewVela 运行时，将 Bot 的最终文字答复发回绑定的飞书群。群成员可以看到答复。</p>
+          {connector.settings?.autoReply && <p role="status" className="bot-gh-toggle-desc">
+            {replyPhase === "sent" ? "最近一条已回复" : replyPhase === "pending" ? "最近一条等待回复"
+              : replyPhase === "failed" ? "最近一条未能送达" : replyPhase === "cancelled" ? "最近一条已取消"
+              : replyPhase === "unknown" ? "暂时无法读取回复状态" : "等待飞书来信"}
+          </p>}
+        </div>
+      </>}
 
       {feedback && (
         <p className={feedback.error ? "bot-alert-inline" : "bot-cli-feedback-ok"} role={feedback.error ? "alert" : "status"}>
