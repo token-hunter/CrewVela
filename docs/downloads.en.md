@@ -2,7 +2,7 @@
 
 [简体中文](downloads.md)
 
-The [2026-12-06 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206) provides the latest Windows x64 installer. The macOS Apple Silicon installer is available in the [2026-11-26 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.0-beta.20261126).
+[Windows x64 v0.1.16 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
 
 ## Windows x64
 
@@ -18,18 +18,20 @@ Get-FileHash .\CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe -Algorithm SH
 
 Windows WebView2 is required. The installer can download its bootstrapper if WebView2 is missing. Install and sign in to the agents you plan to use. Some native-chat integrations require Node.js and an ACP adapter. Rust and MSVC are only needed to build CrewVela from source.
 
-**One-click in-app updates.** If you're using an older build, exit CrewVela from the system tray and run the latest Windows x64 installer above once to upgrade. When a future release is available, click **Update** in the bottom-right notice. CrewVela downloads and verifies the package, installs it, and restarts automatically. If the notice shows a task is still running, let it finish and then click **Restart to install**.
+**Update checks at startup.** When CrewVela finds a compatible release, click **Update** in the bottom-right notice. Builds that support in-app installation download and verify the package, then restart to install it. If a task is still running, let it finish and click **Restart to install**. If the notice opens a download in your browser, exit CrewVela from the system tray before running the installer. Older builds that still show **Release page** can use the installer above.
 
 Settings, sessions, and credentials are stored separately from the application. The release notes list the checks performed on each build.
 
 ## macOS Apple Silicon
 
-The DMG was built from [`35d1c0e`](https://github.com/token-hunter/CrewVela/commit/35d1c0ea35b141b5b61afe14f7a29758417391ef). It is ad-hoc signed and has not been notarized by Apple.
+The v0.1.10 Beta DMG was built from [`efacbaa`](https://github.com/token-hunter/CrewVela/commit/efacbaaa147a80bacdc99dfcc875327be367509b). It is ad-hoc signed and has not been notarized by Apple.
 
-Download the [ARM64 DMG](https://github.com/token-hunter/CrewVela/releases/download/v0.1.0-beta.20261126/CrewVela_0.1.0_macos_aarch64.dmg) and its [SHA-256 file](https://github.com/token-hunter/CrewVela/releases/download/v0.1.0-beta.20261126/CrewVela_0.1.0_macos_aarch64.dmg.sha256) into the same folder, then run:
+Download the ARM64 DMG and its `.sha256` file into the same folder from the [macOS release page](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201). If the asset links return 404, download both through the GitHub API:
 
 ```sh
-shasum -a 256 -c CrewVela_0.1.0_macos_aarch64.dmg.sha256
+dmg=CrewVela_0.1.10-beta.20261201_macos_aarch64.dmg
+curl -fL -H 'Accept: application/octet-stream' https://api.github.com/repos/token-hunter/CrewVela/releases/assets/815808589 -o "$dmg"
+curl -fL -H 'Accept: application/octet-stream' https://api.github.com/repos/token-hunter/CrewVela/releases/assets/815808590 -o "$dmg.sha256"
 ```
 
-After verification, open the DMG and drag CrewVela into Applications. See the [macOS source build instructions](../README.en.md#run-from-source) to build locally. Intel Mac and Linux currently have no verified installers.
+Run `shasum -a 256 -c CrewVela_0.1.10-beta.20261201_macos_aarch64.dmg.sha256` from the download folder. After verification, open the DMG and drag CrewVela into Applications. See the [macOS source build instructions](../README.en.md#run-from-source) to build locally. Intel Mac and Linux currently have no verified installers.

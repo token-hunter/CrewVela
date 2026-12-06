@@ -6,7 +6,7 @@
 
 ### 多个 Agent，一个工作台。
 
-把 Claude Code、Codex 等编程 Agent 放进同一个桌面工作台，从临时协作到固定分工都能用。
+在桌面上用 Claude Code、Codex 等 Agent 协作，把常用角色保存为 Bots，也能在飞书群里直接提问。
 
 [![版本 0.1.16 Beta](https://img.shields.io/badge/version-0.1.16--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,7 +15,7 @@
 
 [![下载 Windows Beta](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.md)
 
-[宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](#多个-agent如何一起完成工作) · [Bots](#用-bots-保存常用角色) · [使用手册](docs/user-guide.md) · [English](README.en.md)
+[宣传片](#一分钟看-crewvela) · [开始使用](#开始使用) · [协作玩法](#多个-agent如何一起完成工作) · [Bots](#用-bots-保存常用角色) · [飞书](#在飞书群里使用-bots) · [使用手册](docs/user-guide.md) · [English](README.en.md)
 
 </div>
 
@@ -23,7 +23,7 @@
 
 > **Windows x64 最新版为 v0.1.16-beta.20261206。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
-> **Windows x64 已支持应用内一键更新。** 旧版用户手动覆盖安装一次最新版后，后续可直接在右下角的更新提醒中点击「更新」。
+> 启动 CrewVela 后，检测到兼容新版时，右下角会出现「有新版本」。点击「更新」可在应用内下载、校验并安装；本地构建版等无法应用内安装的版本会直接打开官方安装包下载。详见[更新与安装说明](docs/downloads.md#windows)。
 
 ## 一分钟看 CrewVela
 
@@ -40,10 +40,11 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 | 你想怎么干 | 在 CrewVela 里怎么组织 |
 | --- | --- |
 | 让固定角色分工 | 把「代码审查」和「项目简报」Bot 加入同一个群聊，用 `@` 指定谁回复 |
+| 在飞书里问 Bot | 绑定飞书群，在群里 `@` 机器人提问，回复会引用原消息 |
 | 把复现资料发给成员 | 把日志、截图或压缩包拖放或粘贴到普通聊天或 Bots 的输入框，随消息发送 |
 | 一个实现，一个审查 | 打开不同 Agent 的独立 CLI 会话，交换改动与审查结果 |
 | 同时比较几个方案 | 在普通聊天里选至少两位支持并行的成员，开启只读「并行问答」 |
-| 定时检查发布进度 | 给 Bot 绑定 GitHub 仓库，在「定时任务」按天巡检 PR 和 CI |
+| 定时检查发布进度 | 给 Bot 绑定 GitHub 仓库，在对话中提出巡检要求，核对任务卡后创建 |
 | 换个思路继续 | 在原聊天切换主 Agent，或从选定回复分支到新聊天 |
 | 对一段内容单独追问 | 划选聊天中的文字，在侧栏打开侧聊 |
 | 下次打开还能接着做 | 恢复会话，或用「接手项目」把可核对的简报带入草稿 |
@@ -67,7 +68,8 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 | **多 Agent 聊天** | 在原聊天切换主 Agent，从输入框底部选择回复成员和回复方式，按 Agent 设置权限，编辑并重发消息 |
 | **Bots 私聊与群聊** | 为每个 Bot 设置职责、工作目录、运行 Agent、权限和头像。群聊支持 `@` 点名、按顺序回复和只读并行问答 |
 | **Bot 管理与连接器** | 在「设置 → Bots」新建或管理 Bot 和群聊，配置记忆、定时任务、GitHub 和内置 CLI 连接器。适用的连接器 CLI 可从界面安装 |
-| **附件与文件预览** | 在聊天和 Bots 中用拖放、粘贴或文件选择器添加附件。回复中的文件链接显示类型图标和可复制路径，支持打开文件与跳转代码行 |
+| **飞书 IM即时通信** | 将飞书群绑定到 CrewVela Bot 或 Bots 群聊，支持 `@` 提问、引用原消息回复、流式卡片与工作进度 |
+| **附件与文件预览** | 在聊天和 Bots 中拖放、粘贴或选择附件。从回复打开文件或跳到指定代码行，在右侧「文件」中按表格预览 CSV 和 TSV |
 | **跨 Agent 会话通信与交接** | 在受支持的独立 CLI 会话间互发消息、预览交接资料，再把接手期间的进展带回原会话 |
 | **聊天分支与侧聊** | 从一条回复分支到新聊天，或把追问放到侧栏单独聊 |
 | **工作交接与项目记忆** | 回看简报条目来源，将项目约定、验证记录和下一步带入草稿 |
@@ -80,6 +82,14 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 从「新建 → Bot」打开 Bots 工作台，或在「设置 → Bots」直接新建 Bot 和群聊。可以从「代码审查」或「项目简报」模板开始，为 Bot 选择目录、Agent 和权限。把多个 Bot 加入群聊后，发消息时用 `@` 指定回复成员。
 
 Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连接器。内置 GitHub 集成，以及 Firecrawl、Context7、有道云笔记、飞书、MiniMax、ComfyUI、agent-desktop、Agent Reach、Scrapling、BOSS 直聘和抖音开放平台 CLI 连接器。需要账号或 API Key 的服务可在对应连接器中配置。
+
+在 Bot 对话中，可按卡片提示安装或授权连接器后继续原任务，确认「只提醒」或「执行」的定时任务，查看产物的修订历史和证据。群聊中的接力任务可查看分工和进度。遇到登录或授权页面时，可在本轮结束后接管浏览器，处理完成后归还。[Bots 使用手册](docs/user-guide.md#bots)
+
+### 在飞书群里使用 Bots
+
+打开「设置 → 集成 → IM即时通信」，点击「连接飞书」。CrewVela 会复用可用账号与已有绑定，在需要时打开飞书授权。首次绑定时，选择机器人已加入的群和负责回复的 Bot 或 Bots 群聊。
+
+保持 CrewVela 运行，在群里 `@` 机器人后直接提问。支持卡片权限的飞书应用会引用原消息发送流式卡片，卡片中可展开工作进度和可公开的摘要。缺少卡片权限时会发送最终文字回复。[接入与排查步骤](docs/user-guide.md#飞书-im即时通信)
 
 ## 接入你已经在用的 Agent
 
@@ -167,10 +177,10 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 | 平台 | 当前验证范围 |
 | --- | --- |
 | Windows x64 | 提供 NSIS 安装包及 Tauri 更新签名。安装包暂未做 Windows Authenticode 签名，验证范围见对应 Release |
-| macOS Apple Silicon | 提供 ARM64 DMG，使用 ad-hoc 签名，未经 Apple 公证 |
+| macOS Apple Silicon | 最新公开 DMG 为 v0.1.10 Beta，使用 ad-hoc 签名，未经 Apple 公证 |
 | macOS Intel / Linux | 未完成原生验收，当前不提供已验证安装包 |
 
-各平台安装包对应的源码提交与 SHA-256 见[下载页](docs/downloads.md)和对应 Release。平台验收、隐私脱敏、依赖风险与素材来源见[发布检查清单](docs/release-checklist.md)、[安全说明](SECURITY.md)及[素材记录](docs/asset-provenance.md)。
+各平台安装包对应的源码提交与 SHA-256 见[下载页](docs/downloads.md)和对应 Release。[更新记录](CHANGELOG.md)列出版本变化。[发布检查清单](docs/release-checklist.md)、[安全说明](SECURITY.md)和[素材记录](docs/asset-provenance.md)提供验收与来源信息。
 
 ## 常见问题
 
@@ -193,17 +203,9 @@ APPLE_SIGNING_IDENTITY=- npm run build:macos
 
 从[贡献指南](CONTRIBUTING.md)开始。公开反馈前请先脱敏；安全问题按 [SECURITY.md](SECURITY.md) 处理。
 
-### 加入 Agent 交流群
-
-用微信扫码加入群聊，交流 Agent相关技术。本次二维码在 2026 年 12 月 4 日前有效。
-
-<img src="docs/media/wechat-agent-group.jpg" alt="微信 Agent 交流群入群二维码" width="360" />
-
-[查看二维码原图](docs/media/wechat-agent-group.jpg)
-
 ### 联系作者
 
-想聊 CrewVela 的使用体验、功能建议或合作，欢迎加我微信 `weilegexinaaa`。添加时请备注「CrewVela」。
+欢迎加我微信 `weilegexinaaa` 交流 CrewVela 使用体验、功能建议和 Agent 技术，也可询问如何加入交流群。添加时请备注「CrewVela」。
 
 ## 给作者加个鸡腿 🍗
 

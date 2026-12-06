@@ -2,14 +2,13 @@
 
 [English](downloads.en.md)
 
-[2026-12-06 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206) 提供最新的 Windows x64 安装包。macOS Apple Silicon 安装包见 [2026-11-26 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.0-beta.20261126)。
+[Windows x64 v0.1.16 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
 
 | 资产 | 用途与当前状态 |
 | --- | --- |
 | [CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) | Windows x64 当前用户安装向导，提供简体中文和 English。应用本体可从源码单独构建 |
 | [SHA256SUMS.txt](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/SHA256SUMS.txt) | 上述安装包的完整性校验值 |
-| [CrewVela_0.1.0_macos_aarch64.dmg](https://github.com/token-hunter/CrewVela/releases/download/v0.1.0-beta.20261126/CrewVela_0.1.0_macos_aarch64.dmg) | macOS Apple Silicon 安装镜像 |
-| [CrewVela_0.1.0_macos_aarch64.dmg.sha256](https://github.com/token-hunter/CrewVela/releases/download/v0.1.0-beta.20261126/CrewVela_0.1.0_macos_aarch64.dmg.sha256) | macOS 安装镜像校验值 |
+| [Apple Silicon DMG 与校验文件](#macos-apple-silicon) | macOS ARM64 安装镜像和 SHA-256 校验步骤 |
 
 ## Windows
 
@@ -23,7 +22,7 @@ Windows 安装包的源码见 [v0.1.16-beta.20261206 标签](https://github.com/
 Get-FileHash .\CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe -Algorithm SHA256
 ```
 
-**应用内一键更新。** 旧版用户先从系统托盘退出 CrewVela，再运行上表中的最新 Windows x64 安装包覆盖安装一次。后续检测到新版本时，点击右下角提醒里的「更新」。CrewVela 会下载并校验更新包，安装完成后自动重启。如果卡片提示有任务在运行，等任务结束后点击「重启安装」。
+**启动时检查更新。** 检测到兼容新版时，点击右下角提醒里的「更新」。支持应用内安装时，CrewVela 会下载并校验更新包，然后重启安装。如果卡片提示有任务在运行，等任务结束后点击「重启安装」。目前运行的版本若只能下载安装包，可在浏览器下载后先从系统托盘退出 CrewVela，再运行安装包覆盖安装。仍显示「发布页」的旧版也可以用上表的安装包升级。
 
 应用界面语言在「设置 → 常规」切换，独立于安装向导所选语言。
 
@@ -46,13 +45,15 @@ npm run bundle:windows
 
 ## macOS Apple Silicon
 
-DMG 由提交 [`35d1c0e`](https://github.com/token-hunter/CrewVela/commit/35d1c0ea35b141b5b61afe14f7a29758417391ef) 构建，使用 ad-hoc 签名，未经 Apple 公证。将 DMG 和对应的 `.sha256` 文件下载到同一目录，运行：
+v0.1.10 Beta 的 DMG 由提交 [`efacbaa`](https://github.com/token-hunter/CrewVela/commit/efacbaaa147a80bacdc99dfcc875327be367509b) 构建，使用 ad-hoc 签名，未经 Apple 公证。在 [macOS 发布页](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201) 下载 DMG 和对应的 `.sha256` 文件。若附件链接返回 404，可在下载目录通过 GitHub API 下载：
 
 ```sh
-shasum -a 256 -c CrewVela_0.1.0_macos_aarch64.dmg.sha256
+dmg=CrewVela_0.1.10-beta.20261201_macos_aarch64.dmg
+curl -fL -H 'Accept: application/octet-stream' https://api.github.com/repos/token-hunter/CrewVela/releases/assets/815808589 -o "$dmg"
+curl -fL -H 'Accept: application/octet-stream' https://api.github.com/repos/token-hunter/CrewVela/releases/assets/815808590 -o "$dmg.sha256"
 ```
 
-通过校验后，打开 DMG 并将 CrewVela 拖入「应用程序」。源码构建及原生验收步骤见 [Mac 指南](../MACOS-CODEX-HANDOFF.md)。Intel Mac 和 Linux 暂无已验证的安装包。
+在下载目录运行 `shasum -a 256 -c CrewVela_0.1.10-beta.20261201_macos_aarch64.dmg.sha256`。通过校验后，打开 DMG 并将 CrewVela 拖入「应用程序」。源码构建及原生验收步骤见 [Mac 指南](../MACOS-CODEX-HANDOFF.md)。Intel Mac 和 Linux 暂无已验证的安装包。
 
 ## 升级与卸载
 

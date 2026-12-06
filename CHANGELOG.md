@@ -1,6 +1,23 @@
 # 更新记录
 
-当前 Windows x64 发行版为 **v0.1.3 Beta**，应用版本为 `0.1.3-beta.20261128`。下载、源码提交与校验值见[发布列表](https://github.com/token-hunter/CrewVela/releases)。
+各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
+
+## v0.1.16 Beta · 2026-12-06
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206)，对应源码提交 `6e78885`。
+
+- **飞书群聊**。在「设置 → 集成 → IM即时通信」复用已有账号和绑定，按提示完成首次授权。群里 `@` 机器人即可提问。回复支持引用原消息、流式卡片和可展开的工作进度。
+- **Bots 会话**。可在配置连接器后续跑原任务，从对话确认定时任务，查看产物版本与证据，管理群聊接力任务，以及接管和归还浏览器。
+- **文件预览**。右侧「文件」面板可按行列预览 CSV 和 TSV。
+- **会话管理**。「运行中」筛选与批量停止覆盖正在执行的普通聊天、CLI 和终端。批量删除会预览范围，并要求输入「确认」。
+- **Windows 更新提醒**。检测到兼容新版时显示「更新」。可在应用内安装的版本会下载并校验更新包，其余版本可直接打开安装包下载。
+
+## v0.1.10 Beta · 2026-12-01
+
+[Windows 与 macOS Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)。
+
+- 右侧「文件」面板支持渲染 Markdown，文档内的相对文件链接可在同一面板打开，章节链接可直接跳转。
+- 提供 macOS Apple Silicon DMG，使用 ad-hoc 签名，供手动安装。
 
 ## v0.1.3 Beta · 2026-11-28
 

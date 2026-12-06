@@ -6,7 +6,7 @@
 
 ### Multiple agents. One workspace.
 
-Bring Claude Code, Codex, and other coding agents into one desktop workspace for quick collaboration and recurring team roles.
+Work with Claude Code, Codex, and other coding agents on your desktop, save recurring roles as Bots, and ask them questions from Feishu groups.
 
 [![Version 0.1.16 Beta](https://img.shields.io/badge/version-0.1.16--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.16-beta.20261206)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
@@ -15,7 +15,7 @@ Bring Claude Code, Codex, and other coding agents into one desktop workspace for
 
 [![Download Windows Beta](https://img.shields.io/badge/download-Windows_Beta-2563EB?style=for-the-badge&logo=github&logoColor=white)](docs/downloads.en.md)
 
-[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](#how-multiple-agents-work-together) · [Bots](#save-reusable-roles-with-bots) · [User guide](docs/user-guide.md) · [简体中文](README.md)
+[Watch the film](#see-crewvela-in-one-minute) · [Get started](#get-started) · [Workflow guide](#how-multiple-agents-work-together) · [Bots](#save-reusable-roles-with-bots) · [Feishu](#use-bots-in-feishu-groups) · [User guide](docs/user-guide.md) · [简体中文](README.md)
 
 </div>
 
@@ -23,7 +23,7 @@ In **multi-agent chat**, switch the primary agent or ask several members to repl
 
 > **The latest Windows x64 build is v0.1.16-beta.20261206.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
-> **Windows x64 supports one-click in-app updates.** If you're using an older build, run the latest installer once to upgrade. For future releases, click **Update** in the bottom-right notice.
+> At startup, CrewVela shows a notification in the bottom-right corner when it finds a compatible release. Click **Update** to download, verify, and install it in the app. Local builds and other versions without in-app installation open the official installer download directly. [Update and installation details](docs/downloads.en.md#windows-x64)
 
 ## See CrewVela in one minute
 
@@ -40,10 +40,11 @@ Preparing a release can involve sharing evidence, reviewing changes, checking pr
 | Your workflow | How to organize it |
 | --- | --- |
 | Split work among recurring roles | Add code review and project briefing Bots to one group and `@` mention whoever should reply |
+| Ask a Bot from Feishu | Connect a Feishu group and `@` mention the bot. Its reply quotes your original message |
 | Share reproduction materials | Drop or paste logs, screenshots, or archives into the composer in Chat or Bots, then send them with your message |
 | Implement and review with different agents | Open standalone CLI sessions and exchange changes and review findings |
 | Compare several approaches | In Chat, select at least two eligible members and enable read-only parallel replies |
-| Check release progress on a schedule | Bind a GitHub repository to a Bot and schedule daily PR and CI checks |
+| Check release progress on a schedule | Link a GitHub repository to a Bot, ask for recurring PR and CI checks in the conversation, and confirm the task card |
 | Continue with a different approach | Switch the primary agent in the same chat or branch a reply into a new chat |
 | Follow up on specific text | Select text in the conversation and open a side chat in the sidebar |
 | Continue in a later session | Resume the conversation or add a project handoff brief to your draft |
@@ -67,7 +68,8 @@ Use Chat when you need several agents to answer the same question. Use a Bot gro
 | **Multi-agent chat** | Switch the primary agent, choose reply members and reply mode from the composer, set per-agent permissions, and edit and resend messages |
 | **Bot direct messages and groups** | Give each Bot a role, working directory, runtime, permissions, and avatar. Groups support `@` mentions, sequential replies, and read-only parallel replies |
 | **Bot management and connectors** | Create Bots and groups in **Settings → Bots**, configure memory, schedules, GitHub, and built-in CLI connectors, and install supported connector CLIs from the interface |
-| **Attachments and file previews** | Add files to Chat and Bots by dropping, pasting, or picking them. File links in replies have type icons and copyable paths, with file previews and jumps to code lines |
+| **Feishu messaging** | Connect a Feishu group to a CrewVela Bot or group. Mention the Feishu bot to get a quoted reply with streaming cards and progress when available |
+| **Attachments and file previews** | Add files to Chat and Bots by dropping, pasting, or picking them. Open files or jump to a code line from a reply, and preview CSV and TSV files as tables in the Files pane |
 | **Cross-agent messaging and handoff** | Exchange messages between supported CLI sessions, preview a handoff, and bring the resulting progress back to the original session |
 | **Chat branches and side chats** | Start a new chat from a reply or take a follow-up question to the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
@@ -80,6 +82,14 @@ Use Chat when you need several agents to answer the same question. Use a Bot gro
 Open the Bots workspace from **New → Bot**, or create a Bot or group in **Settings → Bots**. Start from a code review or project briefing template, then choose a working directory, agent, and permissions. Add Bots to a group and `@` mention the members you want to reply.
 
 Bots can use their selected agent's native tools under the same permissions. They can also use configured connectors. The built-in options include GitHub and CLI connectors for Firecrawl, Context7, Youdao Note, Feishu, MiniMax, ComfyUI, agent-desktop, Agent Reach, Scrapling, BOSS Zhipin, and the Douyin Open Platform. Use the connector settings to supply credentials or authorize the account when required.
+
+In a Bot conversation, follow a card to install or authorize a connector and resume the original request, confirm a reminder or execution schedule, or review evidence and earlier revisions of a deliverable. Bot groups show who is handling each delegated task and its progress. For a login or authorization page, take over the browser when the turn ends, then hand it back. [Bots guide (Chinese)](docs/user-guide.md#bots)
+
+### Use Bots in Feishu groups
+
+Open **Settings → Integrations → Instant Messaging** and click **Connect Feishu**. CrewVela reuses available accounts and saved connections and opens Feishu authorization when needed. For a new connection, choose a group the Feishu bot has joined and select a CrewVela Bot or group to reply.
+
+Keep CrewVela running and `@` mention the bot in Feishu. With card permissions, the bot quotes the original message with a streaming card that shows expandable progress and public summaries. Feishu apps without card permissions send a final text reply. [Setup and troubleshooting (Chinese)](docs/user-guide.md#飞书-im即时通信)
 
 ## Bring the agents you already use
 
@@ -167,10 +177,10 @@ Select Codex and open **+ → Goal**. For example, enter “Fix CSV exports that
 | Platform | Current validation |
 | --- | --- |
 | Windows x64 | NSIS installer with a Tauri updater signature. Windows Authenticode signing is pending. See the release notes for verification details |
-| macOS Apple Silicon | An ARM64 DMG is available. It is ad-hoc signed and has not been notarized by Apple |
+| macOS Apple Silicon | The latest public DMG is v0.1.10 Beta. It is ad-hoc signed and has not been notarized by Apple |
 | macOS Intel / Linux | Native acceptance incomplete; no verified downloads offered |
 
-Source commits and SHA-256 files for each installer are listed on the [download page](docs/downloads.en.md) and the corresponding GitHub Release. See the [release checklist (Chinese)](docs/release-checklist.md), [security policy](SECURITY.md), and [asset record (Chinese)](docs/asset-provenance.md) for validation details.
+Source commits and SHA-256 files for each installer are listed on the [download page](docs/downloads.en.md) and the corresponding GitHub Release. See the [changelog (Chinese)](CHANGELOG.md) for version history and the [release checklist (Chinese)](docs/release-checklist.md), [security policy](SECURITY.md), and [asset record (Chinese)](docs/asset-provenance.md) for validation details.
 
 ## Common questions
 
@@ -193,17 +203,9 @@ Source commits and SHA-256 files for each installer are listed on the [download 
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md). Sanitize public reports and follow [SECURITY.md](SECURITY.md) for security issues.
 
-### Join the Agent WeChat group
-
-Scan with WeChat to join the Chinese-language discussion on agents and CrewVela. This QR code is valid until December 4, 2026.
-
-<img src="docs/media/wechat-agent-group.jpg" alt="QR code to join the Agent WeChat group" width="360" />
-
-[Open the full-size QR code](docs/media/wechat-agent-group.jpg)
-
 ### Contact the maintainer
 
-For feedback, feature ideas, or collaboration, add me on WeChat at `weilegexinaaa`. Please include “CrewVela” in your contact request.
+Add me on WeChat at `weilegexinaaa` to share feedback, discuss agents, or ask to join the Chinese-language discussion group. Please include “CrewVela” in your contact request.
 
 ## A drumstick for the author 🍗
 
