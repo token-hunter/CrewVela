@@ -52,6 +52,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 crc32fast = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 calamine = "0.35"
+csv = "1"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 tauri-plugin-notification = "2.0.0-rc.5"

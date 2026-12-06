@@ -19,13 +19,27 @@ pub(crate) struct SpreadsheetPreview {
 
 pub(crate) fn preview(root: &str, relative_path: &str, sheet: usize) -> Result<SpreadsheetPreview> {
     let path = crate::workspace_files::resolve_path(root, relative_path)?;
-    ensure!(
-        path.is_file()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsx")),
-        "请选择工作区中的 .xlsx 文件"
-    );
+    ensure!(path.is_file(), "请选择工作区中的表格文件");
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if let Some(delimiter) = match extension.as_str() {
+        "csv" => Some(b','),
+        "tsv" => Some(b'\t'),
+        _ => None,
+    } {
+        ensure!(sheet == 0, "找不到这个工作表");
+        let text = crate::workspace_files::read_text(root, relative_path)?;
+        let name = path
+            .file_name()
+            .context("无法识别文件名")?
+            .to_string_lossy()
+            .into_owned();
+        return preview_delimited(&text, delimiter, name);
+    }
+    ensure!(extension == "xlsx", "请选择 .xlsx、.csv 或 .tsv 文件");
     let file = File::open(path)?;
     ensure!(
         file.metadata()?.len() <= MAX_WORKBOOK_BYTES,
@@ -64,12 +78,7 @@ pub(crate) fn preview(root: &str, relative_path: &str, sheet: usize) -> Result<S
             continue;
         }
         let value = Data::from(cell.get_value().clone()).to_string();
-        rows[row][col] = if let Some((end, _)) = value.char_indices().nth(MAX_CELL_CHARS) {
-            limited = true;
-            format!("{}…", &value[..end])
-        } else {
-            value
-        };
+        rows[row][col] = limit_cell(value, &mut limited);
         height = height.max(row + 1);
         width = width.max(col + 1);
     }
@@ -84,10 +93,97 @@ pub(crate) fn preview(root: &str, relative_path: &str, sheet: usize) -> Result<S
     })
 }
 
+fn limit_cell(value: String, limited: &mut bool) -> String {
+    let Some((end, _)) = value.char_indices().nth(MAX_CELL_CHARS) else {
+        return value;
+    };
+    *limited = true;
+    format!("{}…", &value[..end])
+}
+
+fn preview_delimited(text: &str, delimiter: u8, name: String) -> Result<SpreadsheetPreview> {
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let mut rows = Vec::new();
+    let mut width = 0;
+    let mut limited = false;
+    let mut record = csv::StringRecord::new();
+    while reader
+        .read_record(&mut record)
+        .context("无法读取表格内容")?
+    {
+        if rows.len() == MAX_ROWS {
+            limited = true;
+            break;
+        }
+        let columns = record.len().min(MAX_COLUMNS);
+        limited |= columns < record.len();
+        width = width.max(columns);
+        rows.push(
+            record
+                .iter()
+                .take(columns)
+                .map(|value| limit_cell(value.to_owned(), &mut limited))
+                .collect::<Vec<_>>(),
+        );
+    }
+    for row in &mut rows {
+        row.resize(width, String::new());
+    }
+    Ok(SpreadsheetPreview {
+        sheets: vec![name],
+        rows,
+        limited,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn previews_csv_and_tsv_with_quoted_cells_and_uneven_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        std::fs::write(
+            root.path().join("报价.CSV"),
+            "\u{feff}名称,说明,数值\r\n\"一,二\",\"他说\"\"好\"\"\n继续\",001\r\n末行,\r\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("结果.tsv"), "名称\t数值\n测试\t0\n").unwrap();
+        let csv = preview(path, "报价.CSV", 0).unwrap();
+        assert_eq!(csv.sheets, ["报价.CSV"]);
+        assert_eq!(
+            csv.rows,
+            [
+                ["名称", "说明", "数值"],
+                ["一,二", "他说\"好\"\n继续", "001"],
+                ["末行", "", ""],
+            ]
+        );
+        assert!(!csv.limited);
+        let tsv = preview(path, "结果.tsv", 0).unwrap();
+        assert_eq!(tsv.rows, [["名称", "数值"], ["测试", "0"]]);
+        assert!(preview(path, "结果.tsv", 1).is_err());
+    }
+
+    #[test]
+    fn delimited_previews_limit_rows_columns_and_cell_characters() {
+        let line = vec!["数".repeat(MAX_CELL_CHARS + 1); MAX_COLUMNS + 1].join(",");
+        let text = format!("{line}\n{}", "x\n".repeat(MAX_ROWS));
+        let result = preview_delimited(&text, b',', "sample.csv".into()).unwrap();
+        assert!(result.limited);
+        assert_eq!(result.rows.len(), MAX_ROWS);
+        assert_eq!(result.rows[0].len(), MAX_COLUMNS);
+        assert_eq!(
+            result.rows[0][0],
+            format!("{}…", "数".repeat(MAX_CELL_CHARS))
+        );
+    }
 
     #[test]
     fn streams_worksheet_values_and_rejects_paths_outside_the_workspace() {

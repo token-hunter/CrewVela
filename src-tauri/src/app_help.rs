@@ -30,6 +30,7 @@ pub struct AppUpdateCheck {
     pub(crate) latest_version: Option<String>,
     pub(crate) status: &'static str,
     release_url: Option<String>,
+    installer_asset: Option<String>,
     release_notes: String,
     can_install: bool,
     #[serde(skip)]
@@ -62,6 +63,10 @@ struct ReleaseAsset {
     digest: Option<String>,
 }
 
+fn is_safe_asset_name(name: &str) -> bool {
+    name.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))
+}
+
 fn find_signed_update(release: &Release, os: &str, arch: &str) -> Option<SignedUpdate> {
     let matches_package = |asset: &ReleaseAsset| match (os, arch) {
         ("windows", "x86_64") => asset.name.ends_with("-setup.exe") && is_compatible_installer(asset, os, arch),
@@ -82,7 +87,7 @@ fn find_signed_update(release: &Release, os: &str, arch: &str) -> Option<SignedU
     release.assets.iter().find_map(|asset| {
         let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
         (sha256.len() == 64 && sha256.bytes().all(|c| c.is_ascii_hexdigit())
-            && asset.name.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))
+            && is_safe_asset_name(&asset.name)
             && asset.state == "uploaded"
             && asset.size > 0
             && asset.size <= 512 * 1024 * 1024
@@ -100,7 +105,7 @@ fn is_beta(version: &Version) -> bool {
 }
 
 fn is_compatible_installer(asset: &ReleaseAsset, os: &str, arch: &str) -> bool {
-    if asset.state != "uploaded" || asset.size == 0 {
+    if asset.state != "uploaded" || asset.size == 0 || !is_safe_asset_name(&asset.name) {
         return false;
     }
     let name = asset.name.to_ascii_lowercase();
@@ -134,7 +139,7 @@ fn matches_architecture(stem: &str, architectures: &[&str]) -> bool {
     })
 }
 
-fn eligible_version(release: &Release, allow_beta: bool, os: &str, arch: &str) -> Option<Version> {
+fn eligible_version(release: &Release, allow_beta: bool) -> Option<Version> {
     if release.draft {
         return None;
     }
@@ -145,8 +150,7 @@ fn eligible_version(release: &Release, allow_beta: bool, os: &str, arch: &str) -
     } else {
         version.pre.is_empty()
     };
-    (eligible_channel && release.assets.iter().any(|asset| is_compatible_installer(asset, os, arch)))
-        .then_some(version)
+    eligible_channel.then_some(version)
 }
 
 fn response_error(status: u16) -> String {
@@ -175,14 +179,17 @@ async fn fetch_release_page(client: &reqwest::Client, endpoint: &str, current: &
 async fn fetch_update(client: reqwest::Client, endpoint: &str, current: &str, os: &str, arch: &str) -> Result<AppUpdateCheck, String> {
     let current_version = Version::parse(current).map_err(|_| "当前程序版本无效，无法比较更新。")?;
     let allow_beta = is_beta(&current_version);
-    let mut newest: Option<(Version, Release)> = None;
+    let mut newest: Option<(Version, Release, String)> = None;
     for page in 1.. {
         let releases = fetch_release_page(&client, endpoint, current, page).await?;
         let has_more = releases.len() == RELEASE_PAGE_SIZE;
         for release in releases {
-            if let Some(version) = eligible_version(&release, allow_beta, os, arch) {
-                if newest.as_ref().is_none_or(|(best, _)| version.cmp_precedence(best).is_gt()) {
-                    newest = Some((version, release));
+            if let Some(version) = eligible_version(&release, allow_beta) {
+                if newest.as_ref().is_none_or(|(best, ..)| version.cmp_precedence(best).is_gt()) {
+                    if let Some(installer) = release.assets.iter().find(|asset| is_compatible_installer(asset, os, arch)) {
+                        let name = installer.name.clone();
+                        newest = Some((version, release, name));
+                    }
                 }
             }
         }
@@ -190,12 +197,13 @@ async fn fetch_update(client: reqwest::Client, endpoint: &str, current: &str, os
             break;
         }
     }
-    let Some((latest, release)) = newest else {
+    let Some((latest, release, installer_asset)) = newest else {
         return Ok(AppUpdateCheck {
             current_version: current_version.to_string(),
             latest_version: None,
             status: "unavailable",
             release_url: None,
+            installer_asset: None,
             release_notes: String::new(),
             can_install: false,
             signed_update: None,
@@ -213,6 +221,7 @@ async fn fetch_update(client: reqwest::Client, endpoint: &str, current: &str, os
         status,
         // Construct the link from the pinned repository and validated SemVer tag.
         release_url: Some(format!("{REPOSITORY}/releases/tag/{}", release.tag_name)),
+        installer_asset: Some(installer_asset),
         release_notes: release.body.unwrap_or_default().chars().take(6000).collect(),
         can_install: false,
         signed_update,
@@ -291,6 +300,7 @@ mod tests {
         }
         let manual = check_releases(&[value.clone()], "0.1.10-beta.20261201", "macos", "aarch64").await;
         assert_eq!(manual.status, "available");
+        assert_eq!(manual.installer_asset.as_deref(), Some(MAC_INSTALLER));
         assert!(manual.signed_update.is_none(), "a signed DMG is still manual");
         value["assets"].as_array_mut().unwrap().push(serde_json::json!({
             "name": ARCHIVE, "state": "uploaded", "size": 456, "digest": format!("sha256:{}", "b".repeat(64)),
@@ -341,6 +351,7 @@ mod tests {
             release("v4.0.0-rc.1", true, WINDOWS_INSTALLER),
             release("v3.0.0-beta.1", false, WINDOWS_INSTALLER),
             release("v2.0.0", false, MAC_INSTALLER),
+            release("v1.5.0", false, "CrewVela-../unsafe-x64-setup.exe"),
             release("v1.0.0", false, "SHA256SUMS.txt"),
             release("v0.1.1-beta.20261128", true, WINDOWS_INSTALLER),
             release("v0.1.0", false, WINDOWS_INSTALLER),
@@ -350,6 +361,7 @@ mod tests {
         assert_eq!(beta.status, "available");
         assert_eq!(beta.latest_version.as_deref(), Some("0.1.1-beta.20261128"));
         assert_eq!(beta.release_url.as_deref(), Some("https://github.com/token-hunter/CrewVela/releases/tag/v0.1.1-beta.20261128"));
+        assert_eq!(beta.installer_asset.as_deref(), Some(WINDOWS_INSTALLER));
         let stable = check_releases(&releases, "0.1.0", "windows", "x86_64").await;
         assert_eq!(stable.status, "current");
         assert_eq!(stable.latest_version.as_deref(), Some("0.1.0"));
@@ -368,6 +380,7 @@ mod tests {
             assert_eq!(check.status, "unavailable");
             assert_eq!(check.latest_version, None);
             assert_eq!(check.release_url, None);
+            assert_eq!(check.installer_asset, None);
         }
     }
     #[test]

@@ -93,6 +93,20 @@ try {
   assert.equal(paths.length, 10);
   assert.ok(paths.every(path => path === "F:/fixture/worktrees/preview"));
 
+  const csv = chat.getByRole("button", { name: "CSV 节拍表", exact: true });
+  await csv.click();
+  await openedFile("loud_beats.csv").waitFor();
+  await sheet.getByRole("cell", { name: "2.389", exact: true }).waitFor();
+  assert.equal(await sheet.getByRole("combobox").count(), 0);
+  await filePanel.getByRole("button", { name: "编辑文件", exact: true }).click();
+  const csvEditor = filePanel.getByRole("textbox", { name: "编辑 loud_beats.csv" });
+  await csvEditor.waitFor();
+  assert.match(await csvEditor.inputValue(), /B1,1,2\.389/);
+  await filePanel.getByRole("button", { name: "取消", exact: true }).click();
+  await sheet.getByRole("cell", { name: "2.389", exact: true }).waitFor();
+  await chat.getByRole("button", { name: "loud_beats.csv:2", exact: true }).click();
+  await filePanel.locator(".source-target[data-source-line='2']").getByText("B1,1,2.389").waitFor();
+
   const menu = page.getByRole("menu", { name: "文件链接操作" });
   const openMenu = async (link, name) => {
     await link.click({ button: "right" });

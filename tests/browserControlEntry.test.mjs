@@ -15,6 +15,7 @@ for (const throughAlias of [false, true]) {
     const alias = path.join(directory, 'CrewVela');
     mkdirSync(physical);
     copyFileSync(fileURLToPath(new URL('../src-tauri/resources/browser-control-bridge.mjs', import.meta.url)), path.join(physical, 'bridge.mjs'));
+    copyFileSync(fileURLToPath(new URL('../src-tauri/resources/browser-handoff.mjs', import.meta.url)), path.join(physical, 'browser-handoff.mjs'));
     if (throughAlias) symlinkSync(physical, alias, process.platform === 'win32' ? 'junction' : 'dir');
     const engine = path.join(directory, 'engine.mjs');
     writeFileSync(engine, `import { createInterface } from 'node:readline';

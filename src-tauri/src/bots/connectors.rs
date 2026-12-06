@@ -153,7 +153,7 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Settings {
     #[serde(default)]
@@ -164,6 +164,8 @@ pub(crate) struct Settings {
     allow_actions: bool,
     #[serde(default)]
     listen: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_reply: bool,
     #[serde(default)]
     sender_id: String,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -204,6 +206,19 @@ CREATE TABLE IF NOT EXISTS bot_lark_events (
     scope TEXT NOT NULL, epoch TEXT NOT NULL, message_id TEXT NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(scope, epoch, message_id)
 );
+CREATE TABLE IF NOT EXISTS bot_lark_replies (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, connection_id TEXT NOT NULL, remote_message TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL,
+    expires INTEGER NOT NULL, result TEXT
+);
+CREATE INDEX IF NOT EXISTS bot_lark_replies_due ON bot_lark_replies(phase, due);
+CREATE TABLE IF NOT EXISTS bot_lark_reply_cards (
+    reply_id TEXT PRIMARY KEY, card_id TEXT, message_id TEXT,
+    fallback INTEGER NOT NULL DEFAULT 0, sequence INTEGER NOT NULL DEFAULT 0,
+    post_attempts INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+    last_status TEXT, last_work TEXT, last_answer TEXT
+);
+CREATE TABLE IF NOT EXISTS bot_lark_verified (connection_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS bot_boss_job_refs (
     connection_id TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(connection_id,id)
@@ -241,6 +256,17 @@ fn credential_id(id: Uuid) -> String {
     format!("bots/connector/{id}")
 }
 
+fn persist_settings(db: &Connection, scope: MemoryScope, kind: Kind, previous: Option<&ConnectionConfig>, value: &Settings, credential: Option<Uuid>) -> Result<Uuid> {
+    let id = previous.filter(|item| kind == Kind::Douyin || (kind == Kind::Feishu
+        && item.settings.profile == value.profile && item.settings.target == value.target
+        && item.settings.sender_id == value.sender_id && item.settings.auto_reply == value.auto_reply
+        && item.settings.listen == value.listen)).map_or_else(Uuid::new_v4, |item| item.id);
+    db.execute("INSERT INTO bot_cli_connections(scope,kind,id,credential,settings) VALUES(?1,?2,?3,?4,?5)
+        ON CONFLICT(scope,kind) DO UPDATE SET id=excluded.id,credential=excluded.credential,settings=excluded.settings",
+        params![scope.key(), kind.key(), id.to_string(), credential.map(|id| id.to_string()), serde_json::to_string(value)?])?;
+    Ok(id)
+}
+
 fn secret(config: &ConnectionConfig) -> Result<Option<String>> {
     config
         .secret_id
@@ -274,6 +300,7 @@ fn valid_setting(kind: Kind, settings: &Settings) -> Result<()> {
                 && !settings.target.is_empty()),
         "监听需要绑定飞书群和允许发消息的用户"
     );
+    ensure!(!settings.auto_reply || (kind == Kind::Feishu && settings.listen), "请先启用飞书消息监听");
     if kind == Kind::AgentReach {
         ensure!(
             !settings.reach_channels.is_empty(),
@@ -380,6 +407,52 @@ pub(super) struct TurnAccess<'a> {
 
 pub(super) use drivers::DesktopRefs;
 
+fn setup_reason(store: &BotStore, db: &Connection, scope: MemoryScope, kind: Kind) -> Result<Option<super::conversation_actions::SetupReason>> {
+    use super::conversation_actions::SetupReason;
+    let installed = match kind {
+        Kind::BossZhipin => boss::command(store).is_ok(),
+        Kind::AgentReach | Kind::Scrapling => web_read::version(kind, store, &AtomicBool::new(false)).is_ok(),
+        _ => drivers::command(store, kind).is_ok(),
+    };
+    if !installed { return Ok(Some(SetupReason::Install)); }
+    let Some(config) = load(db, scope, kind)? else { return Ok(Some(SetupReason::Configure)); };
+    if kind.credential().is_some() && secret(&config)?.is_none() {
+        return Ok(Some(SetupReason::Configure));
+    }
+    if kind == Kind::Douyin && douyin::probe(store, scope, config.id).is_err() {
+        return Ok(Some(SetupReason::Authorize));
+    }
+    if kind == Kind::BossZhipin && boss::probe(store, config.id).is_err() {
+        return Ok(Some(SetupReason::Authorize));
+    }
+    Ok(None)
+}
+
+pub(super) fn request_setup(store: &BotStore, db: &Connection, binding: &super::memory_tools::Binding,
+    source: &crate::roundtable::MessageLocation, kind: Kind) -> Result<Value> {
+    authorize(db, binding)?;
+    match setup_reason(store, db, binding.scope, kind)? {
+        Some(reason) => super::conversation_actions::connector(db, binding, source, kind, reason),
+        None => Ok(json!({"status":"ready","note":"连接器已配置。可按当前权限继续调用。"})),
+    }
+}
+
+pub(super) fn verify_ready(store: &BotStore, db: &Connection, scope: MemoryScope, kind: Kind) -> Result<Uuid> {
+    ensure!(setup_reason(store, db, scope, kind)?.is_none(), "连接器尚未就绪，请完成安装、配置或授权后再试");
+    let config = load(db, scope, kind)?.context("找不到连接配置")?;
+    match kind {
+        Kind::Douyin | Kind::BossZhipin => Ok(()),
+        Kind::AgentReach | Kind::Scrapling => web_read::probe(kind, &config.settings, store).map(|_| ()),
+        _ => drivers::probe(store, kind, &config, secret(&config)?.as_deref()).map(|_| ()),
+    }?;
+    Ok(config.id)
+}
+
+pub(super) fn confirm_connection(db: &Connection, scope: MemoryScope, kind: Kind, verified: Uuid) -> Result<()> {
+    ensure!(load(db, scope, kind)?.is_some_and(|config| config.id == verified), "连接配置已变更，请重新检测");
+    Ok(())
+}
+
 pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -399,7 +472,14 @@ pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
     let store = BotStore::new(access.binding.path.clone());
     let mut conn = store.connect()?;
     authorize(&conn, access.binding)?;
-    let config = load(&conn, scope, kind)?.context("当前 Bot 或群聊尚未连接此服务")?;
+    let Some(config) = load(&conn, scope, kind)? else {
+        return request_setup(&store, &conn, access.binding, access.source, kind);
+    };
+    if matches!(kind, Kind::Douyin | Kind::BossZhipin) {
+        if let Some(reason) = setup_reason(&store, &conn, scope, kind)? {
+            return super::conversation_actions::connector(&conn, access.binding, access.source, kind, reason);
+        }
+    }
     if kind == Kind::BossZhipin {
         let reply = boss::call(
             &store,
@@ -452,6 +532,9 @@ pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
         load(&conn, scope, kind)?.is_some_and(|latest| latest.id == config.id),
         "连接已变化，请重新发起操作"
     );
+    if let Some(reason) = setup_reason(&store, &conn, scope, kind)? {
+        return super::conversation_actions::connector(&conn, access.binding, access.source, kind, reason);
+    }
     let credential = secret(&config)?;
     if kind.credential().is_some() {
         ensure!(credential.is_some(), "请先在连接器设置保存 API Key");
@@ -562,6 +645,9 @@ pub(crate) async fn save_bot_cli_connector(
                 value.profile = value.profile.trim().into();
                 value.sender_id = value.sender_id.trim().into();
                 valid_setting(kind, &value)?;
+                if value.auto_reply {
+                    feishu::validate_auto_reply(&transaction, scope, &value)?;
+                }
                 let key = api_key.as_deref().filter(|value| !value.trim().is_empty());
                 let retained = if let Some(key) = key {
                     ensure!(kind.credential().is_some() && key.len() <= 1024 && !key.chars().any(char::is_whitespace), "API Key 格式无效");
@@ -570,10 +656,7 @@ pub(crate) async fn save_bot_cli_connector(
                     replacement = Some(id);
                     Some(id)
                 } else { old_secret };
-                let id = previous.as_ref().filter(|_| kind == Kind::Douyin).map_or_else(Uuid::new_v4, |item| item.id);
-                transaction.execute("INSERT INTO bot_cli_connections(scope,kind,id,credential,settings) VALUES(?1,?2,?3,?4,?5)
-                    ON CONFLICT(scope,kind) DO UPDATE SET id=excluded.id,credential=excluded.credential,settings=excluded.settings",
-                    params![scope.key(), kind.key(), id.to_string(), retained.map(|id| id.to_string()), serde_json::to_string(&value)?])?;
+                persist_settings(&transaction, scope, kind, previous.as_ref(), &value, retained)?;
                 retained
             } else {
                 if let Some(lease) = &boss_lease {
@@ -672,6 +755,7 @@ mod tests {
             path: path.clone(),
             scope,
             bot: first,
+            run: Uuid::nil(),
         };
         let registered = list_tools(&binding).unwrap();
         assert_eq!(registered[0]["connector"], "feishu");
@@ -680,6 +764,7 @@ mod tests {
             path: path.clone(),
             scope: MemoryScope::Bot { id: second },
             bot: second,
+            run: Uuid::nil(),
         })
         .unwrap()
         .as_array()
@@ -688,7 +773,8 @@ mod tests {
         assert!(list_tools(&super::super::memory_tools::Binding {
             path,
             scope,
-            bot: second
+            bot: second,
+            run: Uuid::nil(),
         })
         .is_err());
     }
@@ -718,7 +804,7 @@ mod tests {
         std::thread::scope(|threads| {
             let worker = threads.spawn(|| {
                 call(TurnAccess {
-                    binding: &super::super::memory_tools::Binding { path, scope, bot },
+                    binding: &super::super::memory_tools::Binding { path, scope, bot, run: Uuid::nil() },
                     source: &crate::roundtable::MessageLocation {
                         thread_id: "bot:test".into(), round_id: "test".into(), step_id: None,
                     },

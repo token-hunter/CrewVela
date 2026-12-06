@@ -1,9 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useId, useState } from "react";
 import { Check, Clock, GitPullRequest, Play, Plus } from "@phosphor-icons/react";
-import { botsClient, type BotScope, type GithubAction, type GithubWatch, type GithubWatchOptions, type GithubWrite } from "../botsClient";
+import { botsClient, type BotRoutineTrigger as Trigger, type BotScope, type GithubAction, type GithubWatch, type GithubWatchOptions, type GithubWrite } from "../botsClient";
 
-type Trigger = { kind: "interval"; minutes: number } | { kind: "once"; at: number } | { kind: "daily"; hour: number; minute: number };
 type Routine = {
   id?: string;
   scope: BotScope;
@@ -13,6 +12,8 @@ type Routine = {
   enabled: boolean;
   github: boolean;
   quiet: boolean;
+  notifyOnly?: boolean;
+  recipient?: string;
   nextRunAt?: number | null;
   lastRunAt?: number | null;
   lastError?: string | null;
@@ -27,10 +28,13 @@ function fresh(scope: BotScope): Routine {
   return { scope, name: "", prompt: "", trigger: { kind: "interval", minutes: 60 }, enabled: true, github: false, quiet: false };
 }
 
-function formatTrigger(trigger: Trigger) {
+const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+export function formatTrigger(trigger: Trigger) {
   if (trigger.kind === "interval") return `每 ${trigger.minutes} 分钟`;
-  if (trigger.kind === "daily") return `每天 ${String(trigger.hour).padStart(2, "0")}:${String(trigger.minute).padStart(2, "0")}`;
-  return "只运行一次";
+  if (trigger.kind === "once") return `只运行一次 · ${formatTime(trigger.at)}`;
+  const days = trigger.kind === "daily" ? "每天" : trigger.weekdays.map(day => WEEKDAYS[day - 1]).join("、");
+  return `${days} ${String(trigger.hour).padStart(2, "0")}:${String(trigger.minute).padStart(2, "0")}`;
 }
 
 export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?: (id: string) => void }) {
@@ -56,6 +60,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
     if (!draft) return;
     const trigger: Trigger = kind === "once"
       ? { kind, at: Date.now() + 3600_000 }
+      : kind === "weekly" ? { kind, hour: 9, minute: 0, weekdays: [1, 2, 3, 4, 5] }
       : kind === "daily"
         ? { kind, hour: 9, minute: 0 }
         : { kind: "interval", minutes: 60 };
@@ -63,6 +68,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
   };
 
   const enabledCount = rows.filter(item => item.enabled).length;
+  const weekly = draft?.trigger.kind === "weekly" ? draft.trigger : undefined;
 
   return (
     <div className="bot-form bot-rt-surface">
@@ -128,6 +134,9 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                 <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "daily"} onClick={() => setTriggerKind("daily")}>
                   每天
                 </button>
+                <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "weekly"} onClick={() => setTriggerKind("weekly")}>
+                  每周
+                </button>
                 <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "once"} onClick={() => setTriggerKind("once")}>
                   只运行一次
                 </button>
@@ -147,7 +156,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                 />
               </label>
             )}
-            {draft.trigger.kind === "daily" && (
+            {(draft.trigger.kind === "daily" || draft.trigger.kind === "weekly") && (
               <label>
                 运行时间
                 <input
@@ -156,7 +165,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                   value={`${String(draft.trigger.hour).padStart(2, "0")}:${String(draft.trigger.minute).padStart(2, "0")}`}
                   onChange={event => {
                     const [hour, minute] = event.target.value.split(":").map(Number);
-                    setDraft({ ...draft, trigger: { kind: "daily", hour, minute } });
+                    setDraft({ ...draft, trigger: weekly ? { ...weekly, hour, minute } : { kind: "daily", hour, minute } });
                   }}
                 />
               </label>
@@ -176,6 +185,15 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
               </label>
             )}
           </div>
+          {weekly && <div className="bot-form-row" role="group" aria-label="运行日期">
+            {WEEKDAYS.map((label, index) => {
+              const day = index + 1;
+              const checked = weekly.weekdays.includes(day);
+              return <label key={day}><input type="checkbox" checked={checked} onChange={() => setDraft({ ...draft,
+                trigger: { ...weekly, weekdays: checked ? weekly.weekdays.filter(value => value !== day) : [...weekly.weekdays, day].sort() },
+              })} />{label}</label>;
+            })}
+          </div>}
 
           <div className="bot-gh-toggle-list">
             <div className="bot-gh-toggle-row">
@@ -269,6 +287,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                 <span aria-hidden="true">·</span>
                 <span>最近 {formatTime(routine.lastRunAt)}</span>
                 {routine.github && <span className="bot-rt-tag">附 GitHub PR/CI</span>}
+                {routine.notifyOnly && <span className="bot-rt-tag">只提醒</span>}
                 {routine.quiet && <span className="bot-rt-tag">无变化静默</span>}
               </div>
 

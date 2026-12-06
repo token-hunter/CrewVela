@@ -21,6 +21,8 @@ pub(crate) struct TurnProgress {
     pub(crate) preview: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) thinking: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) public_summary: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) thinking_unavailable: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -33,6 +35,7 @@ impl TurnProgress {
     pub(crate) fn is_empty(&self) -> bool {
         self.preview.is_empty()
             && self.thinking.is_empty()
+            && self.public_summary.is_empty()
             && !self.thinking_unavailable
             && self.tools.is_empty()
             && self.children.is_empty()
@@ -57,6 +60,11 @@ impl TurnProgress {
     pub(super) fn replace_answer(&mut self, text: &str) { set(&mut self.preview, text, MAX_PREVIEW); }
 
     pub(super) fn thought_delta(&mut self, text: &str) { append(&mut self.thinking, text, MAX_SUMMARY); }
+
+    pub(super) fn summary_delta(&mut self, text: &str) {
+        self.thought_delta(text);
+        append(&mut self.public_summary, text, MAX_SUMMARY);
+    }
 
     pub(super) fn tool(&mut self, id: Option<&str>, name: Option<&str>, status: ToolStatus) {
         let name = name.filter(|value| {
@@ -411,11 +419,14 @@ fn observe_codex(event: &Value, progress: &mut TurnProgress) {
             return;
         }
         Some("reasoning") => {
+            let summary = item["text"].as_str().unwrap_or_default();
             set(
                 &mut progress.thinking,
-                item["text"].as_str().unwrap_or_default(),
+                summary,
                 MAX_SUMMARY,
             );
+            // The Codex JSONL reasoning item is a summary; raw reasoning is a different event.
+            set(&mut progress.public_summary, summary, MAX_SUMMARY);
             return;
         }
         Some("command_execution") => "command_execution",
@@ -574,6 +585,7 @@ mod tests {
         );
         let view = view.lock().unwrap();
         assert_eq!(view.thinking, "可见摘要");
+        assert_eq!(view.public_summary, "可见摘要");
         assert_eq!(view.tools.len(), 1);
         assert_eq!(view.tools[0].status, ToolStatus::Denied);
         let stored = serde_json::to_string(&*view).unwrap();

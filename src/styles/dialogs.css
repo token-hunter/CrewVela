@@ -181,6 +181,47 @@
   justify-content: center;
   margin-top: 22px;
 }
+.session-bulk-delete-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.session-bulk-delete-option,
+.session-bulk-delete-input {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+  text-align: left;
+}
+.session-bulk-delete-option input {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 3px;
+}
+.session-bulk-delete-option code,
+.session-bulk-delete-option small {
+  display: block;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+.session-bulk-delete-input {
+  flex-direction: column;
+}
+.session-bulk-delete-input input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.session-bulk-delete-dialog .danger-solid:disabled {
+  opacity: .5;
+  cursor: default;
+  filter: none;
+}
 .hint {
   font-size: var(--text-md);
   color: var(--text-dim);

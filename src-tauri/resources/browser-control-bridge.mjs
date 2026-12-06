@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { enterBrowserTool } from "./browser-handoff.mjs";
 
 export function parseBridgeArgs(argv) {
   const separator = argv.indexOf("--");
@@ -163,10 +164,11 @@ async function killProcessTree(child) {
 
 /** JSON-RPC 代理：发现工具不使用浏览器，真实操作前才能决定 CDP 接管模式。 */
 export class BrowserBridge {
-  constructor(parsed, { ensurePanel, write, spawnEngine = spawn } = {}) {
+  constructor(parsed, { ensurePanel, write, spawnEngine = spawn, enterTool } = {}) {
     this.parsed = parsed;
     this.ensurePanel = ensurePanel;
     this.write = write;
+    this.enterTool = enterTool;
     this.spawnEngine = spawnEngine;
     this.pending = new Map();
     this.clientRequests = new Map();
@@ -282,8 +284,10 @@ export class BrowserBridge {
     }
     this.queue = this.queue.then(async () => {
       if (this.closed) return;
+      let leave;
       try {
         if (clientRequest.cancelled) throw new Error("请求已取消");
+        if (message.method === "tools/call") leave = this.enterTool?.();
         if (message.method === "initialize") this.initialization = message;
         if (needsPanel(message)) {
           this.binding = batch.promise ??= this.bindPanel();
@@ -307,6 +311,7 @@ export class BrowserBridge {
       } catch (error) {
         if (!this.closed) this.write({ jsonrpc: "2.0", id: message.id, error: { code: clientRequest.cancelled ? -32800 : -32603, message: error.message } });
       } finally {
+        leave?.();
         if (this.clientRequests.get(message.id) === clientRequest) this.clientRequests.delete(message.id);
         if (batch && --batch.count === 0 && this.activationBatch === batch) this.activationBatch = null;
       }
@@ -337,6 +342,7 @@ async function main() {
   const requestFile = path.join(path.dirname(configFile), "panel-request.json");
   const bridge = new BrowserBridge(parsed, {
     ensurePanel: () => requestPanel(requestFile),
+    enterTool: () => enterBrowserTool(path.dirname(configFile)),
     write: (message) => process.stdout.write(`${JSON.stringify(message)}\n`),
   });
   const input = createInterface({ input: process.stdin });

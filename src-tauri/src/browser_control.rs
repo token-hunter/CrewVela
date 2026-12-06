@@ -315,6 +315,119 @@ fn bridge_path_at(config_dir: &Path) -> PathBuf {
     config_dir.join("browser-control").join("bridge.mjs")
 }
 
+const HANDOFF_FILE: &str = "bot-browser-handoff.json";
+
+pub(crate) fn bot_handoff_available() -> Result<bool> {
+    let root = crate::providers::config_dir()?;
+    let settings = load_settings_at(&settings_path_at(&root))?;
+    if !settings.enabled || !settings.uses_panel() { return Ok(false); }
+    Ok(if cfg!(windows) { panel_cdp_port_alive(&root) }
+        else if cfg!(target_os = "macos") { bridge_path_at(&root).with_file_name("panel-macos.json").is_file() }
+        else { false })
+}
+
+pub(crate) fn take_bot_browser(id: uuid::Uuid) -> Result<()> {
+    take_bot_browser_at(&crate::providers::config_dir()?.join("browser-control"), id)
+}
+
+fn take_bot_browser_at(directory: &Path, id: uuid::Uuid) -> Result<()> {
+    use std::io::Write;
+    let path = directory.join(HANDOFF_FILE);
+    let open = || std::fs::OpenOptions::new().write(true).create_new(true).open(&path);
+    let mut file = match open() {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let owner: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
+                .context("浏览器已有待归还的接管")?;
+            let pid = owner["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+            if pid.is_none_or(browser_process_alive) {
+                bail!("浏览器已有待归还的接管");
+            }
+            std::fs::remove_file(&path)?;
+            open().context("浏览器已有待归还的接管")?
+        }
+        result => result?,
+    };
+    let result = (|| -> Result<()> {
+        let owner = serde_json::json!({"id": id, "pid": std::process::id()});
+        file.write_all(owner.to_string().as_bytes())?;
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(run) = name.to_str().and_then(|value| value.strip_prefix("bot-browser-active-")) else { continue; };
+            let pid = run.split_once('-').and_then(|(pid, _)| pid.parse().ok());
+            if pid.is_none_or(browser_process_alive) && entry.path().exists() {
+                bail!("浏览器正在处理 Agent 操作，请稍后接管");
+            }
+        }
+        Ok(())
+    })();
+    drop(file);
+    if result.is_err() { std::fs::remove_file(&path)?; }
+    result
+}
+
+#[cfg(windows)]
+fn browser_process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    if pid == 0 {
+        return true;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let wait = WaitForSingleObject(handle, 0);
+        CloseHandle(handle);
+        wait != WAIT_OBJECT_0
+    }
+}
+
+#[cfg(unix)]
+fn browser_process_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false; };
+    pid == 0 || unsafe { libc::kill(pid, 0) == 0 }
+        || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+pub(crate) fn release_bot_browser(id: uuid::Uuid) -> Result<()> {
+    release_bot_browser_at(&crate::providers::config_dir()?.join("browser-control"), id)
+}
+
+fn release_bot_browser_at(directory: &Path, id: uuid::Uuid) -> Result<()> {
+    let path = directory.join(HANDOFF_FILE);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let owner: serde_json::Value = serde_json::from_str(&raw)?;
+    if owner["id"].as_str() != Some(id.to_string().as_str()) { bail!("浏览器由另一项任务接管"); }
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn bot_browser_handoff_waits_for_live_bridge_calls_and_checks_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let active = path.join(format!("bot-browser-active-{}-test", std::process::id()));
+    std::fs::write(&active, "").unwrap();
+    let id = uuid::Uuid::new_v4();
+    assert!(take_bot_browser_at(path, id).is_err());
+    assert!(!path.join(HANDOFF_FILE).exists());
+
+    std::fs::remove_file(active).unwrap();
+    take_bot_browser_at(path, id).unwrap();
+    let other = uuid::Uuid::new_v4();
+    assert!(take_bot_browser_at(path, other).is_err());
+    assert!(release_bot_browser_at(path, other).is_err());
+    release_bot_browser_at(path, id).unwrap();
+    assert!(!path.join(HANDOFF_FILE).exists());
+}
+
 fn materialize_bridge_at(config_dir: &Path) -> Result<PathBuf> {
     let path = bridge_path_at(config_dir);
     if let Some(parent) = path.parent() {
@@ -324,6 +437,7 @@ fn materialize_bridge_at(config_dir: &Path) -> Result<PathBuf> {
         &path,
         bridge_source(),
     )?;
+    std::fs::write(path.with_file_name("browser-handoff.mjs"), include_str!("../resources/browser-handoff.mjs"))?;
     #[cfg(target_os = "macos")]
     std::fs::write(path.with_file_name("browser-panel-dom.mjs"), include_str!("../resources/browser-panel-dom.mjs"))?;
     Ok(path)
@@ -339,6 +453,12 @@ fn bridge_source() -> &'static str {
 fn refresh_bridge_materialization(config_dir: &Path) {
     let builtin = bridge_source();
     let path = bridge_path_at(config_dir);
+    if std::fs::read_to_string(path.with_file_name("browser-handoff.mjs")).ok().as_deref() != Some(include_str!("../resources/browser-handoff.mjs")) {
+        if let Err(error) = materialize_bridge_at(config_dir) {
+            eprintln!("[crewvela] 刷新浏览器接管脚本失败：{error:#}");
+        }
+        return;
+    }
     match std::fs::read_to_string(&path) {
         Ok(current) if current == builtin && (!cfg!(target_os = "macos") ||
             std::fs::read_to_string(path.with_file_name("browser-panel-dom.mjs")).ok().as_deref() == Some(include_str!("../resources/browser-panel-dom.mjs"))) => {}

@@ -917,7 +917,13 @@ export default function App() {
     const p: ProviderConfig = { ...PREVIEW_PROVIDERS[0], id: "local", name: "Claude Code", baseUrl: "", env: {}, hidden: false };
     setCountPromptFor(p);
   };
-  const botFileSidebarActive = botsActive && sidebarTabKind(activeRightSidebarTab ?? "") === "files";
+  const botSidebarKind = sidebarTabKind(activeRightSidebarTab ?? "");
+  const [botBrowserWorkspace, setBotBrowserWorkspace] = useState<string>();
+  const botBrowserActive = botsActive && botBrowserWorkspace === workspace.activeTabId && activeRightSidebarTab === "browser";
+  const botToolSidebarActive = botsActive && (botSidebarKind === "files" || botBrowserActive);
+  useEffect(() => {
+    if (!botsActive || activeRightSidebarTab !== "browser") setBotBrowserWorkspace(undefined);
+  }, [botsActive, activeRightSidebarTab]);
 
   const handleCountConfirm = (
     count: number,
@@ -1322,8 +1328,17 @@ export default function App() {
     }
   }, [refreshSessions, selectedSessionId, sessions, showError]);
 
-  const stopAll = useCallback(async () => {
-    for (const session of liveSessions) {
+  const refreshBulkChats = useCallback(async () => {
+    setChatListRevision(current => current + 1);
+    try {
+      await refreshChatThreads();
+    } catch (reason) {
+      showError(t("重新加载聊天列表失败：{reason}", { reason: String(reason) }));
+    }
+  }, [refreshChatThreads, showError, t]);
+
+  const stopAll = useCallback(async (targets: readonly SessionRecord[], chats: readonly RoundtableSummary[]) => {
+    for (const session of targets) {
       try {
         await invoke("stop_session", { sessionId: session.id });
       } catch (error) {
@@ -1331,13 +1346,20 @@ export default function App() {
         showError(`停止「${session.title}」失败：${String(error)}`);
       }
     }
-    await refreshSessions();
-  }, [liveSessions, refreshSessions, showError]);
+    for (const thread of chats) {
+      if (!thread.activeRoundId) continue;
+      try {
+        await nativeRoundtableClient.stop(thread.id, thread.activeRoundId);
+      } catch (error) {
+        showError(t("停止「{title}」失败：{reason}", { title: thread.title, reason: String(error) }));
+      }
+    }
+    await Promise.all([targets.length ? refreshSessions() : undefined, chats.length ? refreshBulkChats() : undefined]);
+  }, [refreshSessions, refreshBulkChats, showError, t]);
 
-  const deleteAllSessions = useCallback(async () => {
-    if (tabSessions.length === 0) return;
+  const deleteAllSessions = useCallback(async (targets: readonly SessionRecord[], chats: readonly RoundtableSummary[]) => {
     const removed = new Set<string>();
-    for (const session of tabSessions) {
+    for (const session of targets) {
       try {
         await invoke("delete_session", { sessionId: session.id });
         removed.add(session.id);
@@ -1346,9 +1368,19 @@ export default function App() {
         showError(`删除「${session.title}」失败：${String(error)}`);
       }
     }
+    const removedChats = new Set<string>();
+    for (const thread of chats) {
+      try {
+        await manageRoundtableThread(thread.id, { kind: "delete" });
+        removedChats.add(thread.id);
+      } catch (error) {
+        showError(t("删除「{title}」失败：{reason}", { title: thread.title, reason: String(error) }));
+      }
+    }
     setSelectedSessionId(current => current && removed.has(current) ? null : current);
-    await refreshSessions();
-  }, [refreshSessions, showError, tabSessions]);
+    if (removedChats.size) setAllChatThreads(current => current.filter(thread => !removedChats.has(thread.id)));
+    await Promise.all([targets.length ? refreshSessions() : undefined, chats.length ? refreshBulkChats() : undefined]);
+  }, [refreshSessions, refreshBulkChats, showError, t]);
 
   const showLaunchedTerminal = useCallback((session: SessionRecord, originTabId: string) => {
     const { tabs, activeTabId } = workspaceRef.current;
@@ -2103,11 +2135,6 @@ export default function App() {
       showError(t("重新加载聊天列表失败：{reason}", { reason: String(reason) }));
     }
   }, [openChatThread, refreshChatThreads, showError, t]);
-  const stopAllSessions = useCallback(() => void stopAll(), [stopAll]);
-  const deleteAllTabSessions = useCallback(
-    () => void deleteAllSessions(),
-    [deleteAllSessions],
-  );
   const toggleSidebar = useCallback(
     () => setSidebarCollapsed((current) => !current),
     [],
@@ -2256,10 +2283,10 @@ export default function App() {
         viewSwitchDisabled={liveSessions.length === 0}
         onFocusView={focusFirstLiveSession}
         onOverviewView={clearSelectedSession}
-        stopAllDisabled={liveSessions.length === 0}
-        onStopAll={stopAllSessions}
-        deleteAllDisabled={tabSessions.length === 0}
-        onDeleteAll={deleteAllTabSessions}
+        bulkChatDirectory={roundtableDirectory?.path ?? emptyDirectory?.path}
+        sidebarTerminalIds={sidebarTerminalIds}
+        onStopAll={stopAll}
+        onDeleteAll={deleteAllSessions}
         onOpenSection={openSettingsSection}
         onOpenSettings={openGeneralSettings}
         onOpenAttentionSession={openAttentionSession}
@@ -2317,13 +2344,13 @@ export default function App() {
           className={[
             "app",
             sidebarCollapsed ? "sidebar-collapsed" : "",
-            rightSidebarOpen && (!botsActive || botFileSidebarActive) ? "right-sidebar-expanded" : "",
+            rightSidebarOpen && (!botsActive || botToolSidebarActive) ? "right-sidebar-expanded" : "",
           ]
             .filter(Boolean)
             .join(" ")}
         >
           <div className="main">
-            <div className={`main-workspace${botFileSidebarActive ? " bots-with-files" : ""}`} style={rightSidebarStyle}>
+            <div className={`main-workspace${botToolSidebarActive ? " bots-with-tools" : ""}`} style={rightSidebarStyle}>
               <div className="terminal-wrap">
                 {botsActive && <BotsWorkspace
                   key={`${workspace.activeTabId}:${currentBotsTarget?.serial ?? 0}`}
@@ -2337,6 +2364,10 @@ export default function App() {
                     setBotManagementTarget(target);
                   }}
                   onOpenVoiceSettings={openVoiceSettings}
+                  onOpenBrowser={() => {
+                    setBotBrowserWorkspace(workspace.activeTabId);
+                    void selectRightSidebarTab("browser");
+                  }}
                   onOpenFile={openRoundtableFile}
                 />}
                 {handoff && <TerminalHandoffDialog key={handoff.session.id} session={handoff.session} onClose={()=>setHandoff(undefined)} onRecords={setTransfers}
@@ -2523,7 +2554,8 @@ export default function App() {
                     {[...mountedRightSidebarTabs].filter(tab => sidebarTabKind(tab) === "browser").map(tab => (
                       <div key={tab} className={`right-sidebar-panel${activeRightSidebarTab === tab ? " active" : ""}`}>
                         <WorkspaceToolPanel tool="browser" root={null} browserId={tab === "browser" ? undefined : tab.slice(8)}
-                          active={!botsActive && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
+                          useLiveBrowserPage={botBrowserActive && tab === "browser"}
+                          active={(!botsActive || botBrowserActive) && activeRightSidebarTab === tab && !sidebarMenuOpen && !appToolsMenuOpen} />
                       </div>
                     ))}
                     {[...mountedRightSidebarTabs].filter(tab => tab.startsWith("sidechat:")).map(tab => (

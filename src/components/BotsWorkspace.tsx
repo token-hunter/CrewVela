@@ -33,6 +33,7 @@ import {
   BOT_AGENT_NAMES,
   botsClient,
   type BotGroup,
+  type BotConnectorKind,
   type BotInboxItem,
   type BotManagementTarget,
   type BotMemory,
@@ -58,7 +59,8 @@ import { BotInbox, needsBotAttention } from "./BotInbox";
 import { BotMemorySource } from "./BotMemorySource";
 import { BotLearningSuggestions } from "./BotLearningSuggestions";
 import { BotGithub } from "./BotRoutines";
-import { BotConnectorReceipts, useBotConnectorJobs } from "./BotCliConnectors";
+import { BotCliConnectors, BotConnectorReceipts, useBotConnectorJobs } from "./BotCliConnectors";
+import { BotConversationCard, priorBotArtifacts } from "./BotConversationCards";
 import { InlineMessageEditor } from "./InlineMessageEditor";
 import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidence";
 import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
@@ -92,6 +94,7 @@ type Drawer =
   | { kind: "memory"; initial?: BotMemory }
   | { kind: "inbox" }
   | { kind: "github"; comment?: string }
+  | { kind: "connector"; connector: BotConnectorKind }
   | { kind: "source"; source: RoundtableMessageLocation }
   | { kind: "evidence"; source: RoundtableEvidenceSelection };
 
@@ -103,6 +106,7 @@ type Props = {
   onSettings: (target?: BotManagementTarget) => void;
   onOpenVoiceSettings?: () => void;
   onOpenFile?: RoundtableOpenFile;
+  onOpenBrowser?: () => void;
   initialTarget?: BotTarget;
 };
 
@@ -210,14 +214,16 @@ function formatTurnTime(timestamp: number) {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
-function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange, onEvidence, onMemory, onSkill, onHandoff, onGithubComment }: {
+function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, onChange, onEvidence, onMemory, onSkill, onHandoff, onGithubComment, onFollowUp }: {
   run: BotRun; group: BotProfile[]; isGroup: boolean; directory?: string; onOpenFile?: RoundtableOpenFile;
+  lead?: string;
   message: BotMessage;
   onChange: (retry: boolean, assignee?: string) => void;
   onEvidence: (source: RoundtableEvidenceSelection) => void;
   onMemory: (memory: BotMemory) => void;
   onSkill: (source: SkillDraftSource) => void;
   onHandoff?: () => void;
+  onFollowUp: () => void;
   onGithubComment: (text: string) => void;
 }) {
   const t = useRoundtableText();
@@ -233,6 +239,8 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
   const retryable = !run.planOnly && ["失败", "已中断", "已取消"].includes(status) && !step?.submissionUncertain
     && (!message.parallel || !message.runs.some(attempt => attempt.supersedes === run.id));
   const active = ["排队中", "执行中", "等待审批", "等待回答"].includes(status);
+  const waitingForUser = run.actions?.some(card =>
+    (card.kind === "browser" || card.kind === "connector") && (card.phase === "pending" || card.phase === "taken"));
   const isAttentionStatus = status !== "已完成";
   const showSender = isGroup || isAttentionStatus;
 
@@ -272,10 +280,17 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
         </header>
       )}
 
-      {run.instruction && (
-        <p className="bot-instruction-note bot-prewrap">
-          <span>分派：</span>{run.instruction}
-        </p>
+      {(run.instruction || message.handoff) && (
+        <section className="bot-conversation-card" aria-label={`接力任务 · ${run.botName}`}>
+          <header><strong>{run.botName} · 接力任务</strong><span>{waitingForUser && !active ? "等你处理" : status}</span></header>
+          {lead && <dl><dt>负责人</dt><dd>{lead}</dd><dt>接手成员</dt><dd>{run.botName}</dd></dl>}
+          <p className="bot-prewrap">{run.instruction || message.text}</p>
+          <div className="bot-conversation-card-actions">
+            <button type="button" className="btn secondary" onClick={onFollowUp}>追问此成员</button>
+            {active && <button type="button" className="btn secondary" onClick={() => onChange(false)}>停止任务</button>}
+            {retryable && <button type="button" className="btn secondary" onClick={() => onChange(true)}>重试任务</button>}
+          </div>
+        </section>
       )}
 
       {text && (
@@ -391,7 +406,7 @@ function RunCard({ run, message, group, isGroup, directory, onOpenFile, onChange
   );
 }
 
-export function BotsWorkspace({ active = true, projects, initialDirectory, onBack, onSettings, onOpenVoiceSettings, onOpenFile, initialTarget }: Props) {
+export function BotsWorkspace({ active = true, projects, initialDirectory, onBack, onSettings, onOpenVoiceSettings, onOpenFile, onOpenBrowser, initialTarget }: Props) {
   const t = useRoundtableText();
   const [data, setData] = useState<BotWorkspaceData>();
   const [scope, setScope] = useState<BotScope | undefined>(initialTarget?.scope);
@@ -401,6 +416,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
   const [query, setQuery] = useState("");
   const [listFilter, setListFilter] = useState<"all" | "bot" | "group" | "archived">("all");
   const [messages, setMessages] = useState<BotMessage[]>([]);
+  const messagesById = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const [conversationReady, setConversationReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [text, setText] = useState("");
@@ -1072,12 +1088,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                     {message.runs.length > 0 && (
                       <div className="bot-runs-stack">
                         {message.runs.map(run => (
+                          <div key={run.id} className="bot-conversation-run">
                           <RunCard
-                            key={run.id}
                             run={run}
                             message={message}
                             group={members}
                             isGroup={Boolean(group)}
+                            lead={members.find(item => item.id === group?.lead)?.name}
                             directory={directory}
                             onOpenFile={onOpenFile}
                             onChange={(retry, assignee) => {
@@ -1093,7 +1110,33 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                               setReportBack(true);
                             } : undefined}
                             onMemory={initial => setDrawer({ kind: "memory", initial })}
+                            onFollowUp={() => {
+                              setReplyTo(message);
+                              setRecipients([run.botId]);
+                              setParallel(false);
+                              setReportBack(false);
+                            }}
                           />
+                          {scope && run.actions?.map(card => <BotConversationCard key={card.id} card={card} run={run}
+                            destination={targetName ?? "当前对话"} directory={directory} onOpenFile={onOpenFile}
+                            onConfigure={connector => setDrawer({ kind: "connector", connector })}
+                            onOpenBrowser={onOpenBrowser}
+                            onDecide={async decision => {
+                              await botsClient.decideConversationAction(scope, card.id, decision);
+                              refreshConversation();
+                            }}
+                            onEvidence={run.round && card.source.stepId ? () => setDrawer({ kind: "evidence",
+                              source: { threadId: card.source.threadId, roundId: card.source.roundId, stepId: card.source.stepId! },
+                            }) : undefined}
+                            previousArtifacts={card.kind === "artifact" ? priorBotArtifacts(message, run, messagesById) : []}
+                            onRevise={() => {
+                              setReplyTo(message);
+                              setRecipients([run.botId]);
+                              setParallel(false);
+                              setReportBack(false);
+                              setText(value => value || "请修订这份产物：");
+                            }} />)}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -1566,6 +1609,11 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
         {drawer?.kind === "github" && scope && (
           <BotDrawer title="GitHub 写入审批" onClose={closeDrawer} active={active}>
             <BotGithub key={scope.id} scope={scope} initialComment={drawer.comment} conversationActions onManage={() => onSettings({ scope, tab: "github" })} />
+          </BotDrawer>
+        )}
+        {drawer?.kind === "connector" && scope && (
+          <BotDrawer title="配置当前任务的连接器" onClose={closeDrawer} active={active}>
+            <BotCliConnectors key={`${scope.id}:${drawer.connector}`} scope={scope} initialKind={drawer.connector} />
           </BotDrawer>
         )}
 

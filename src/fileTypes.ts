@@ -1,5 +1,9 @@
 import type { FilePreviewKind } from "./filePreviewSettings";
 
+export function isDelimitedSpreadsheet(extension: string): boolean {
+  return /^(?:csv|tsv)$/i.test(extension);
+}
+
 const PREVIEW_EXTENSIONS = {
   image: new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"]),
   video: new Set(["mp4", "webm", "mov", "m4v", "ogv"]),
@@ -18,7 +22,7 @@ export function knownFilePreviewKind(extension: string): Exclude<FilePreviewKind
   if (PREVIEW_EXTENSIONS.image.has(normalized)) return "image";
   if (PREVIEW_EXTENSIONS.video.has(normalized)) return "video";
   if (PREVIEW_EXTENSIONS.audio.has(normalized)) return "audio";
-  if (PREVIEW_EXTENSIONS.spreadsheet.has(normalized)) return "spreadsheet";
+  if (PREVIEW_EXTENSIONS.spreadsheet.has(normalized) || isDelimitedSpreadsheet(normalized)) return "spreadsheet";
   if (PREVIEW_EXTENSIONS.markdown.has(normalized)) return "markdown";
   if (PREVIEW_EXTENSIONS.html.has(normalized)) return "html";
   if (PREVIEW_EXTENSIONS.pdf.has(normalized)) return "pdf";

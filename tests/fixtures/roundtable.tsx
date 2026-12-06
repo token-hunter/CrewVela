@@ -4,7 +4,7 @@ import { Roundtable } from "../../src/components/Roundtable";
 import { ProjectManagementPanel } from "../../src/components/ProjectManagementPanel";
 import { Modal } from "../../src/components/ui/Modal";
 import type { ProjectMemoryNote, ProjectMemoryReference } from "../../src/projectMemory";
-import type { BotGroup, BotMemory, BotMemoryProposal, BotMemoryReview, BotMessage, BotProfile, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
+import type { BotConversationAction, BotGroup, BotMemory, BotMemoryProposal, BotMemoryReview, BotMessage, BotProfile, BotRun, BotWorkspaceData, BotScope, GithubAction, GithubWatch, GithubWatchOptions, GithubWrite } from "../../src/botsClient";
 import {
   ROUNDTABLE_AGENTS, isRoundActive, roundtableProjectKey, type RoundtableAgent, type RoundtableGoalInput, type RoundtableHandoffBrief, type RoundtableMessageLocation, type RoundtableOrigin, type RoundtableRequest, type RoundtableRound, type RoundtableSearchHit, type RoundtableSummary, type RoundtableThread,
 } from "../../src/roundtableModel";
@@ -35,12 +35,27 @@ const botWorkspace: BotWorkspaceData = {
   settings: { defaultAgent: "codex", defaultPermission: "codex_ask", autoAssignNewGroups: false },
 };
 const botConversations = new Map<string, BotMessage[]>();
+if (params.has("bot-workflows")) {
+  botWorkspace.profiles = [
+    { ...botTemplate, id: "lead", name: "发布负责人" },
+    { ...botTemplate, id: "reviewer" },
+  ];
+  botWorkspace.groups = [{ id: "release-group", name: "发布工作群", directory: exampleDirectory, members: ["lead", "reviewer"], lead: "lead" }];
+}
 const botNotes = new Map<string, BotMemory[]>();
 const botReview = new Map<string, BotMemoryReview>();
 const botMemoryProposals = new Map<string, BotMemoryProposal[]>();
 const botRoutines = new Map<string, Array<{ id: string; [key: string]: unknown }>>();
 const botRepositories = new Map<string, string>();
 const botCliSettings = new Map<string, { settings: unknown; hasKey: boolean }>();
+const feishuImBindings = new Map<string, { revision: string; profile: string; target: string; senderId: string; autoReply: boolean }>();
+let feishuImReplyChecks = 0;
+const feishuScenario = params.get("feishu-onboarding");
+let feishuAuthorizationChecks = 0;
+let feishuAuthorized = feishuScenario !== "auth" && feishuScenario !== "new";
+if (feishuScenario === "saved") feishuImBindings.set("bot:reviewer", {
+  revision: "fixture-binding", profile: "work", target: "oc_allowed", senderId: "ou_fixture", autoReply: true,
+});
 const botCliInstallations = new Map<string, { kind: string; phase: string; message: string }>();
 let context7InstallAttempts = 0;
 const cliConnectors = [
@@ -133,6 +148,8 @@ const legacyThread: RoundtableThread = {
 const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
 const previewDirectory = "F:/fixture/worktrees/preview";
 const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm", "语音记录.wav", "报价汇总.xlsx", "交付资料.zip"];
+const previewFiles = [...demoFiles, "loud_beats.csv"];
+const delimitedPreview = "name,start,end\nB1,1,2.389\n";
 const botReferenceFiles = [...demoFiles, "使用说明.pdf", "src/reader.PY", "src/export.dart"];
 const previewThread: RoundtableThread = {
   ...sample, title: "修复 CSV 导出", worktree: { cwd: previewDirectory, branch:"crewvela/preview", baseRef:"HEAD", baseCommit:"fixture" },
@@ -146,6 +163,7 @@ const previewThread: RoundtableThread = {
       "- [视频引用](<操作演示.webm>)",
       "- [音频引用](<语音记录.wav>)",
       "- [Excel 报价表](<报价汇总.xlsx>)",
+      "- [CSV 节拍表](<loud_beats.csv>) · `loud_beats.csv:2`",
       "- [文件夹引用](src/)",
       `- [压缩包引用](<交付资料.zip>) — \`${previewDirectory}/交付资料.zip\``,
       "", "[不存在的文件](missing.txt)",
@@ -351,22 +369,47 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     }
     case "load_bot_conversation": return botConversations.get((payload.scope as { id: string }).id) ?? [];
     case "send_bot_message": {
-      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean };
+      const input = payload.input as { id: string; scope: { id: string; kind: string }; text: string; attachments?: string[]; recipients: string[]; parallel?: boolean; replyTo?: string; reportBack?: boolean };
       const group = botWorkspace.groups.find(group => group.id === input.scope.id);
       const members = input.recipients.length ? input.recipients : [group?.lead ?? input.scope.id];
       const reply = fixture.nextBotReply;
       fixture.nextBotReply = undefined;
-      const runs = members.map(id => {
+      const runs = members.map((id): BotRun => {
         const bot = botWorkspace.profiles.find(profile => profile.id === id)!;
-        return { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
+        const run: BotRun = { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
           round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
             steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: reply ?? `${bot.name}：已完成验证。`, hasChanges: true }] } };
+        if (params.has("bot-workflows")) {
+          const source = { threadId: run.threadId, roundId: run.round!.id, stepId: run.round!.steps[0].id };
+          const pending = () => ({ id: crypto.randomUUID(), source, phase: "pending" as const });
+          const artifact: BotConversationAction = { ...pending(), kind: "artifact", title: "发布核查回执", body: input.replyTo ? "补充了验证记录。" : "首轮验证已完成。" };
+          run.actions = input.replyTo ? [artifact] : [
+              { ...pending(), kind: "connector", connector: "douyin", reason: "authorize" },
+              { ...pending(), kind: "routine", draft: { name: "每日发布检查", prompt: "检查发布结果。", trigger: { kind: "daily", hour: 9, minute: 0 }, github: false, quiet: true, notifyOnly: true } },
+              { ...pending(), kind: "browser", reason: "需要你在登录页完成授权。" },
+              artifact,
+            ];
+          if (!input.replyTo) run.instruction = "核对准备工作并汇报。";
+        }
+        return run;
       });
       botConversations.set(input.scope.id, [...botConversations.get(input.scope.id) ?? [], {
-        id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, runs,
+        id: input.id, text: input.text, attachments: input.attachments, parallel: input.parallel, createdAt: stamp, replyTo: input.replyTo, handoff: input.reportBack, runs,
       }]);
       return;
     }
+    case "decide_bot_conversation_action": {
+      const items = botConversations.get((payload.scope as BotScope).id) ?? [];
+      const card = items.flatMap(item => item.runs).flatMap(run => run.actions ?? []).find(item => item.id === payload.id);
+      if (!card) throw new Error("找不到会话卡片");
+      if (payload.decision === "confirm" && card.kind === "routine" && card.phase === "pending") {
+        const scope = payload.scope as BotScope;
+        botRoutines.set(scope.id, [...botRoutines.get(scope.id) ?? [], { id: crypto.randomUUID(), scope, enabled: true, ...card.draft }]);
+      }
+      card.phase = payload.decision === "take" ? "taken" : payload.decision === "dismiss" ? "dismissed" : "completed";
+      return;
+    }
+    case "browser_panel_current_url": return "https://example.com/login";
     case "list_bot_memories": return botNotes.get((payload.scope as { id: string }).id) ?? [];
     case "search_bot_memories": {
       const query = String(payload.query).toLowerCase();
@@ -437,6 +480,41 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       else botCliSettings.delete(key);
       return;
     }
+    case "feishu_im_cli_ready": return feishuScenario !== "new" || botCliInstallations.get("feishu")?.phase === "ready";
+    case "list_feishu_im_profiles": return feishuScenario === "new" && !feishuAuthorized ? [] : [{ name: "work", active: true }];
+    case "list_feishu_im_chats": return feishuScenario === "choice"
+      ? [{ chat_id: "oc_allowed", name: "新闻资讯" }, { chat_id: "oc_other", name: "项目讨论" }]
+      : [{ chat_id: "oc_allowed", name: "新闻资讯" }];
+    case "feishu_im_account": return { authorized: feishuAuthorized, userName: "飞书测试用户" };
+    case "begin_feishu_im_onboarding": feishuAuthorizationChecks = 0; return "fixture-flow";
+    case "feishu_im_onboarding_status": {
+      const n = feishuAuthorizationChecks++;
+      if (n < (feishuScenario === "new" ? 6 : 3)) return { phase: "waiting", creating: feishuScenario === "new" && n < 3,
+        url: "https://open.feishu.cn/page/cli?user_code=fixture",
+        qrPng: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+      feishuAuthorized = true;
+      return { phase: "ready", profile: "work" };
+    }
+    case "cancel_feishu_im_onboarding": return;
+    case "feishu_im_health": return { listening: true, verified: feishuScenario === "saved" || feishuImReplyChecks++ > 0 };
+    case "begin_feishu_im_pairing": return { id: "fixture-pairing", code: "CV-0123456789ab" };
+    case "feishu_im_pairing_status": return "ou_fixture";
+    case "cancel_feishu_im_pairing": return;
+    case "list_feishu_im_destinations": return [
+      { scope: { kind: "bot", id: "reviewer" }, name: "代码审查", canReply: true, binding: feishuImBindings.get("bot:reviewer") ?? null },
+      { scope: { kind: "group", id: "release" }, name: "发布群", canReply: feishuScenario === "choice", binding: feishuImBindings.get("group:release") ?? null },
+      { scope: { kind: "bot", id: "unsupported" }, name: "未支持只读的 Bot", canReply: false, binding: null },
+    ];
+    case "save_feishu_im_binding":
+    case "save_feishu_im_account_binding": {
+      const setup = payload.setup as { scope: BotScope; profile: string; target: string; senderId: string };
+      if (setup.target === "oc_denied") throw new Error("飞书机器人无法访问这个群");
+      const binding = { revision: "fixture-binding", profile: setup.profile, target: setup.target, senderId: setup.senderId ?? "ou_fixture", autoReply: true };
+      feishuImBindings.set(`${setup.scope.kind}:${setup.scope.id}`, binding);
+      feishuImReplyChecks = 0;
+      return binding;
+    }
+    case "bot_feishu_reply_status": return feishuImBindings.size && feishuImReplyChecks++ === 0 ? "pending" : "sent";
     case "test_bot_cli_connector":
       if (payload.kind === "agent_reach") throw new Error("检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本");
       if (payload.kind === "scrapling") return "Scrapling 0.5.2 正文提取 CLI 可用";
@@ -543,21 +621,24 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     case "workspace_resolve_terminal_file": {
       const root = String(payload.root);
       const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "");
-      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      const files = root === previewDirectory ? previewFiles : root === exampleDirectory ? botReferenceFiles : [];
       if (!files.includes(path)) throw new Error("文件不属于当前工作区");
       return { name: path.split("/").pop(), relativePath: path, extension: path.split(".").pop(), size: 1024, directory: false };
     }
     case "workspace_reference_info": {
       const root = String(payload.root);
       const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "").replace(/\/$/, "");
-      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      const files = root === previewDirectory ? previewFiles : root === exampleDirectory ? botReferenceFiles : [];
       const directory = root === previewDirectory ? path === "src" : root === exampleDirectory && path === "assets";
       if (!directory && !files.includes(path)) throw new Error("文件不存在或不属于当前工作区");
       return { relativePath: path, absolutePath: `${root}/${path}`,
         terminalDirectory: `${root}/src`, directory, copyableText: path === "src/export.ts", wsl: directory };
     }
-    case "workspace_read_text": return payload.relativePath === "验证报告.md"
-      ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
+    case "workspace_read_text": {
+      if (payload.relativePath === "loud_beats.csv") return delimitedPreview;
+      if (payload.relativePath === "验证报告.md") return "# CSV 导出验证\n\n表头顺序通过。";
+      return Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
+    }
     case "workspace_media_path": {
       if (payload.relativePath === "操作演示.webm") return "/tests/fixtures/conversation-preview.webm";
       if (payload.relativePath === "语音记录.wav") {
@@ -579,7 +660,9 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       }
       return "/src/assets/agent-codex.png";
     }
-    case "workspace_spreadsheet_preview": return {
+    case "workspace_spreadsheet_preview": return payload.path === "loud_beats.csv" ? {
+      sheets: ["loud_beats.csv"], rows: delimitedPreview.trimEnd().split("\n").map(line => line.split(",")), limited: false,
+    } : {
       sheets: ["报价汇总", "说明"],
       rows: payload.sheet === 1 ? [["金额以人民币计"]] : [["产品", "金额"], ["报价 A", "1200"]],
       limited: false,

@@ -24,6 +24,7 @@ export const SIDEBAR_SHORTCUT_OPTIONS: SidebarShortcutOption[] = [
   { id: "browserControl", label: "浏览器控制", group: "集成" },
   { id: "roundtableMcp", label: "MCP", group: "集成" },
   { id: "skills", label: "Skills", group: "集成" },
+  { id: "feishuIm", label: "IM即时通信", group: "集成" },
   { id: "archivedSessions", label: "归档会话", group: "数据" },
   { id: "privacy", label: "隐私", group: "数据" },
 ];

@@ -36,7 +36,7 @@ import {
   type FilePreviewKind,
   type FilePreviewSettings,
 } from "../filePreviewSettings";
-import { fileDisplayKind, knownFilePreviewKind } from "../fileTypes";
+import { fileDisplayKind, isDelimitedSpreadsheet, knownFilePreviewKind } from "../fileTypes";
 import { MarkdownFilePreview } from "./MarkdownFilePreview";
 import { SpreadsheetFilePreview } from "./SpreadsheetFilePreview";
 
@@ -76,6 +76,7 @@ const PREVIEW_LABELS: Record<FilePreviewKind, string> = {
 };
 
 function previewKind(entry: WorkspaceFileEntry): FilePreviewKind {
+  if (entry.line && isDelimitedSpreadsheet(entry.extension ?? "")) return "code";
   return knownFilePreviewKind(entry.extension ?? "") ?? "code";
 }
 
@@ -485,7 +486,7 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
   };
 
   const enterEdit = async () => {
-    if (!root || !selected || !kind || !EDITABLE_KINDS.has(kind)) return;
+    if (!root || !selected || !canEdit) return;
     setError(null);
     const loadId = ++previewLoadRef.current;
     try {
@@ -598,6 +599,8 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
   };
 
   const kind = selected ? previewKind(selected) : null;
+  const delimited = isDelimitedSpreadsheet(selected?.extension ?? "");
+  const canEdit = Boolean(kind && (EDITABLE_KINDS.has(kind) || delimited));
   const codeLines = content.split(/\r?\n/);
   const targetLine = selected?.line ? Math.min(codeLines.length, Math.max(1, selected.line)) : null;
   const targetColumn = selected?.column ?? 1;
@@ -633,7 +636,7 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
                 <span>{formatBytes(selected.size)} · {PREVIEW_LABELS[kind]}</span>
               </div>
               <div className="file-preview-header-actions">
-                {EDITABLE_KINDS.has(kind) && !editing && (
+                {canEdit && !editing && (
                   <button type="button" aria-label="编辑文件" title="编辑并保存" onClick={() => void enterEdit()}><PencilSimpleIcon size={15} /></button>
                 )}
                 <button type="button" aria-label="打开所在目录" title="在资源管理器中显示" onClick={() => void revealSelected()}><FolderOpenIcon size={15} /></button>
@@ -685,7 +688,7 @@ export function FileExplorerPanel({ root, active, openFile, focusPreview, memory
               <div className="file-preview-media">{mediaUrl && <audio src={mediaUrl} controls preload="metadata" aria-label={selected.name}
                 onError={() => setError("无法播放此音频，可通过标题栏使用系统应用打开。")} />}</div>
             ) : kind === "spreadsheet" && root ? (
-              <SpreadsheetFilePreview key={fileKey(root, selected.relativePath)} root={root} path={selected.relativePath} />
+              <SpreadsheetFilePreview key={fileKey(root, selected.relativePath)} root={root} path={selected.relativePath} delimited={delimited} />
             ) : kind === "pdf" ? (
               <iframe className="file-preview-frame" title={selected.name} src={mediaUrl} />
             ) : kind === "html" && !selected.line ? (

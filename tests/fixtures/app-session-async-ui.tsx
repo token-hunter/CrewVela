@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import App from "../../src/App";
 import type { CommunicationDelivery, SessionRecord } from "../../src/types";
+import type { RoundtableSummary } from "../../src/roundtableModel";
 import { GENERAL_SETTINGS_PREVIEW } from "../../src/generalSettings";
 import "../../src/styles.css";
 import "../../src/styles/cowork.css";
@@ -13,6 +14,13 @@ let sessions: SessionRecord[] = ["one", "two"].map((id, i) => ({
   titleLocked: true, exitCode: 0, lastError: null, createdAt: i, updatedAt: i,
 }));
 const bulkFixture = new URLSearchParams(location.search).get("bulk-actions");
+const bulkChatFixture = bulkFixture === "chats";
+let bulkChats: RoundtableSummary[] = bulkChatFixture ? [
+  { id: "active-chat", title: "当前目录运行聊天", directory: "c:/fixture", primary: "codex", updatedAt: 1, activeRoundId: "active-round" },
+  { id: "idle-chat", title: "当前目录空闲聊天", directory: "C:\\fixture", primary: "codex", updatedAt: 2 },
+  { id: "external-chat", title: "其他目录运行聊天", directory: "C:\\other", primary: "codex", updatedAt: 3, activeRoundId: "external-round" },
+  { id: "archived-chat", title: "已归档聊天", directory: "C:\\fixture", primary: "codex", updatedAt: 4, archivedAt: 4 },
+] : [];
 const appUpdateFixture = new URLSearchParams(location.search).has("app-update-notice");
 const appUpdateDemo = new URLSearchParams(location.search).get("update-demo");
 const terminalFilesFixture = new URLSearchParams(location.search).has("terminal-files");
@@ -43,7 +51,7 @@ if (terminalFilesFixture) {
   Object.assign(window, { terminalFiles });
   Object.assign(window.__TAURI_INTERNALS__, { convertFileSrc: (path: string) => `/media-fixture/${encodeURIComponent(path)}` });
 }
-if (appUpdateFixture) {
+if (appUpdateFixture || bulkChatFixture) {
   document.documentElement.dataset.view = "main";
   Object.assign(window, { isTauri: true });
 }
@@ -54,7 +62,7 @@ if (bulkFixture) {
     { ...sessions[1], id: "four", title: "fixture-hidden", kind: "claude", agentRuntimeKind: "codex", providerId: "local", providerName: "Codex", shell: null },
     { ...sessions[0], id: "other", title: "other-workspace", status: "running", ptyId: 5 },
   ];
-  if (bulkFixture === "empty") sessions = sessions.filter(session => session.id === "other");
+  if (bulkFixture === "empty" || bulkChatFixture) sessions = sessions.filter(session => session.id === "other");
   if (bulkFixture === "stopped") sessions = sessions.map(session => session.id === "other" ? session : { ...session, status: "stopped", ptyId: null });
 }
 if (new URLSearchParams(location.search).has("pi-terminal")) {
@@ -114,6 +122,8 @@ const api = {
   bulkCalls: [] as Array<{command:string;sessionId:string}>,
   rejectBulkDelete: "", rejectBulkStop: "",
   bulkSessions: () => structuredClone(sessions),
+  bulkChats: () => structuredClone(bulkChats),
+  addBulkChat() { bulkChats = [...bulkChats, { id: "new-chat", title: "新到聊天", directory: "C:\\fixture", primary: "codex", updatedAt: 5 }]; },
   setSessions(next: SessionRecord[]) { sessions = structuredClone(next); },
   addBulkSession() { sessions = [...sessions, { ...sessions[0], id: "arrived", title: "newly-arrived", status: "stopped", ptyId: null }]; },
   replaceBulkSession() { sessions = sessions.map((session,index) => index === 0 ? { ...session, id: "replacement", title: "replacement-session" } : session); },
@@ -258,6 +268,22 @@ const api = {
       if(command==="runtime_probe_all")return [{kind:"codex",installed:true,executable:"fixture",version:"fixture",capabilities:[],error:null}];
       if(["create_automation","run_automation_now","set_automation_enabled","stop_automation_run","delete_automation"].includes(command))throw Error("Appearance fixture must not mutate automations");
     }
+    if (command === "roundtable_list") return structuredClone(bulkChats);
+    if (bulkChatFixture && command === "roundtable_manage_thread") {
+      if ((args?.action as { kind?: string })?.kind !== "delete") throw Error("Unexpected chat action");
+      const sessionId = String(args?.threadId);
+      api.bulkCalls.push({ command, sessionId });
+      if (bulkChats.find(thread => thread.id === sessionId)?.activeRoundId) throw Error("Chat still running");
+      bulkChats = bulkChats.filter(thread => thread.id !== sessionId);
+      return null;
+    }
+    if (bulkChatFixture && command === "roundtable_stop") {
+      const sessionId = String(args?.threadId);
+      api.bulkCalls.push({ command, sessionId });
+      if (bulkChats.find(thread => thread.id === sessionId)?.activeRoundId !== args?.roundId) throw Error("Round mismatch");
+      bulkChats = bulkChats.map(thread => thread.id === sessionId ? { ...thread, activeRoundId: undefined } : thread);
+      return null;
+    }
     if (bulkFixture && ["stop_session", "delete_session"].includes(command)) {
       const sessionId = String(args?.sessionId); api.bulkCalls.push({ command, sessionId });
       if (command === "delete_session") {
@@ -280,6 +306,7 @@ const api = {
         update.checks++;
         return { currentVersion: "0.1.1-beta.20261128", latestVersion: "0.1.2-beta.1", status: "available",
           releaseUrl: "https://github.com/token-hunter/CrewVela/releases/tag/v0.1.2-beta.1",
+          installerAsset: new URLSearchParams(location.search).has("invalid-installer") ? "../CrewVela-x64-setup.exe" : "CrewVela-0.1.2-beta.1-windows-x64-setup.exe",
           releaseNotes: "", canInstall: update.canInstall };
       }
       if (command === "app_download_update") {
@@ -346,7 +373,7 @@ localStorage.setItem("crewvela-notification-settings-v1", JSON.stringify({ enabl
 if ((!coldRestore && !cliToolsFixture) || !localStorage.getItem("crewvela-workspace-tabs")) {
   localStorage.setItem("crewvela-workspace-tabs", JSON.stringify({
     tabs: [
-      { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}), ...(cliToolsFixture ? { projectId: "fixture-project" } : {}) },
+      { id: "a", surface: "sessions", title: new URLSearchParams(location.search).get("workspace-name") ?? "工作区 A", ...(coldRestore ? { lastSessionId: "one" } : {}), ...(cliToolsFixture ? { projectId: "fixture-project" } : {}), ...(bulkChatFixture ? { directory: { name: "fixture", path: "C:\\fixture" } } : {}) },
       { id: "b", title: "工作区 B", surface: backgroundLaunchFixture ? "roundtable" : "sessions",
         ...(new URLSearchParams(location.search).has("cli-project-owner") ? { projectId: "fixture-project" } : {}) },
     ],

@@ -272,6 +272,7 @@ mod tests {
         let origin = BotStore::messages(&conn, scope).unwrap().remove(0);
         let child = origin.delegation.unwrap();
         let mut planner = BotRunView {
+            actions: Vec::new(),
             run: origin.runs[0].clone(),
             round: Some(json!({"status":"cancelled"})),
         };

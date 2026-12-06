@@ -7,7 +7,7 @@ interface SheetPreview {
   limited: boolean;
 }
 
-export function SpreadsheetFilePreview({ root, path }: { root: string; path: string }) {
+export function SpreadsheetFilePreview({ root, path, delimited }: { root: string; path: string; delimited: boolean }) {
   const [sheet, setSheet] = useState(0);
   const [preview, setPreview] = useState<SheetPreview>();
   const [error, setError] = useState("");
@@ -23,7 +23,7 @@ export function SpreadsheetFilePreview({ root, path }: { root: string; path: str
   }, [root, path, sheet]);
 
   return <section className="file-preview-spreadsheet" aria-label="电子表格预览">
-    {preview && <label>
+    {preview && !delimited && <label>
       <span>工作表</span>
       <select value={sheet} disabled={loading} onChange={event => {
         setLoading(true);
@@ -31,7 +31,7 @@ export function SpreadsheetFilePreview({ root, path }: { root: string; path: str
         setSheet(Number(event.currentTarget.value));
       }}>{preview.sheets.map((name, index) => <option key={index} value={index}>{name}</option>)}</select>
     </label>}
-    {loading ? <p role="status">正在读取工作表…</p> : error ? <p role="alert">{error}</p>
+    {loading ? <p role="status">正在读取表格…</p> : error ? <p role="alert">{error}</p>
       : preview?.rows.length ? <>
         <div className="file-preview-sheet-grid">
           <table aria-label={preview.sheets[sheet]}>
@@ -43,7 +43,7 @@ export function SpreadsheetFilePreview({ root, path }: { root: string; path: str
             </tr>)}</tbody>
           </table>
         </div>
-        {preview.limited && <p>仅显示部分单元格，可用系统应用查看完整工作簿。</p>}
-      </> : <p>这张工作表没有可显示的单元格。</p>}
+        {preview.limited && <p>仅显示部分单元格，可用系统应用查看完整文件。</p>}
+      </> : <p>表格没有可显示的单元格。</p>}
   </section>;
 }
