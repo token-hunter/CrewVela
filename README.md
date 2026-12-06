@@ -23,7 +23,7 @@
 
 > **Windows x64 最新版为 v0.1.16-beta.20261206。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
-> 启动 CrewVela 后，检测到兼容新版时，右下角会出现「有新版本」。点击「更新」可在应用内下载、校验并安装；本地构建版等无法应用内安装的版本会直接打开官方安装包下载。详见[更新与安装说明](docs/downloads.md#windows)。
+> Windows x64 发布构建检测到带签名的兼容新版后，点击右下角的「更新」即可自动下载、校验、安装并重启。无法在应用内安装时，提醒会提供单独的「手动下载安装包」入口。详见[更新与安装说明](docs/downloads.md#windows)。
 
 ## 一分钟看 CrewVela
 
@@ -100,14 +100,14 @@ Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连
 | Claude Code | 支持 | 支持 | 支持 |
 | Codex | 支持 | 支持 | 支持 |
 | Google Antigravity | 支持 | 支持 | 支持 |
-| ZCode CLI | 支持 | 支持 | 支持（待合入） |
-| Kimi Code | 支持 | 支持 | 支持（待合入） |
-| MiniMax Code | 支持 | 支持 | 支持（待合入） |
+| ZCode CLI | 支持 | 支持 | 支持 |
+| Kimi Code | 支持 | 支持 | 支持 |
+| MiniMax Code | 支持 | 支持 | 支持 |
 | DeepSeek Harness | — | 支持 | 支持 |
 | OpenCode | 支持 | 支持 | 支持 |
 | Pi | 支持 | 支持 | 支持 |
 
-Kimi Code、MiniMax Code 和 ZCode CLI 已在开发中接入 Bots 私聊与群聊顺序回复，相关改动待合入默认分支。当前 Windows v0.1.16 Beta 安装包尚未包含这三项接入。
+Bots 列对应「新建 Bot」时可选择的运行 Agent。Kimi Code、MiniMax Code 和 ZCode CLI 支持 Bots 私聊与群聊按顺序回复。ZCode CLI 沿用原生默认模型和审批，暂不支持 Bot 专属 MCP。
 
 CrewVela 沿用各 Agent 自己的账号、订阅和模型配置。打开「设置 → 智能体 → Runtime」可管理 CLI 的启用状态、默认启动模式、排序、安装和版本。详见 [CLI 安装与版本管理](docs/runtime-installation.md)和[使用手册](docs/user-guide.md)。
 

@@ -3,7 +3,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { BookmarkSimple, Check, Copy, DownloadSimple, FolderOpen, MagnifyingGlass, PencilSimple, Plus, Warning, X } from "@phosphor-icons/react";
 import { BOT_AGENT_NAMES, botsClient, type BotGroup, type BotMemory, type BotProfile, type BotScope, type BotSettings } from "../botsClient";
 import { nativeRoundtableClient } from "../roundtableClient";
-import { ROUNDTABLE_AGENTS, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
+import { ROUNDTABLE_AGENTS, supportsReadOnlyParallel, supportsRoundtableSkills, type RoundtableAgent, type RoundtableMessageLocation, type RoundtableModelOptions, type RoundtableSkill } from "../roundtableModel";
 import { permissionChoices, type ChatPermission } from "../roundtablePermissions";
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
@@ -127,7 +127,7 @@ export function AgentPermissions({ agent, permission, onAgent, onPermission }: {
       <label>
         运行 Agent
         <select value={agent} onChange={event => onAgent(event.target.value as RoundtableAgent)}>
-          {ROUNDTABLE_AGENTS.filter(value => value !== "kimi_code" && value !== "mcode_cli" && value !== "zcode_cli").map(value => (
+          {ROUNDTABLE_AGENTS.map(value => (
             <option key={value} value={value}>{BOT_AGENT_NAMES[value]}</option>
           ))}
         </select>
@@ -172,6 +172,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   const [saving, setSaving] = useState(false);
   const update = (patch: Partial<BotProfile>) => setForm(old => ({ ...old, ...patch }));
   const { agent, directory, model } = form;
+  const isZcodeBot = agent === "zcode_cli";
   const enabledBuiltIns = form.skills.filter(id => builtInSkills.some(skill => skill.id === id));
 
   useEffect(() => {
@@ -201,7 +202,8 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
     event.preventDefault();
     setSaving(true);
     setError("");
-    try { await onSave(form); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
+    const profile = isZcodeBot ? { ...form, model: null, reasoning: null, mcpServers: [] } : form;
+    try { await onSave(profile); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
   const currentAvatar = resolveAvatarKey(form.avatar);
@@ -376,14 +378,14 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <div className="bot-form-row bot-studio-scope-row">
           <label>
             模型
-            <input list="bot-models" value={model ?? ""} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
+            <input list="bot-models" value={isZcodeBot ? "" : model ?? ""} disabled={isZcodeBot} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
             <datalist id="bot-models">
               {options?.model.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
             </datalist>
           </label>
           <label>
             推理等级
-            <input list="bot-reasoning" value={form.reasoning ?? ""} onChange={event => update({ reasoning: event.target.value || null })} placeholder="跟随 Agent" />
+            <input list="bot-reasoning" value={isZcodeBot ? "" : form.reasoning ?? ""} disabled={isZcodeBot} onChange={event => update({ reasoning: event.target.value || null })} placeholder="跟随 Agent" />
             <datalist id="bot-reasoning">
               {options?.reasoning.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
             </datalist>
@@ -483,10 +485,14 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <section className="bot-studio-card" aria-label="可调用的 MCP">
           <div className="bot-studio-card-head">
             <h4 className="bot-studio-card-title">可调用的 MCP</h4>
-            <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>
+            {!isZcodeBot && <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>}
           </div>
-          <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
-          {enabledServices.length > 0 ? (
+          {isZcodeBot ? (
+            <p className="bot-muted">ZCode CLI 沿用原生默认模型和审批，暂不支持附加 Bot 专属 MCP。</p>
+          ) : (
+            <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
+          )}
+          {!isZcodeBot && (enabledServices.length > 0 ? (
             <div className="bot-chip-grid bot-chip-scroll">
               {enabledServices.map(service => {
                 const inherited = service.config.agents.includes(agent);
@@ -512,7 +518,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
             </div>
           ) : (
             <p className="bot-muted">可在「设置 → MCP」为此 Agent 添加服务。</p>
-          )}
+          ))}
         </section>
       </div>
 
@@ -535,12 +541,14 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const lead = profiles.find(profile => profile.id === form.lead);
+  const leadCanAutoAssign = !lead || supportsReadOnlyParallel(lead.agent);
   const update = (patch: Partial<BotGroup>) => setForm(old => ({ ...old, ...patch }));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setError("");
-    try { await onSave(form); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
+    try { await onSave({ ...form, autoAssign: leadCanAutoAssign && form.autoAssign }); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
   return (
@@ -587,9 +595,10 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
           </select>
         </label>
         <label className="bot-check">
-          <input type="checkbox" checked={form.autoAssign} onChange={event => update({ autoAssign: event.target.checked })} />
+          <input type="checkbox" checked={leadCanAutoAssign && form.autoAssign} disabled={!leadCanAutoAssign} onChange={event => update({ autoAssign: event.target.checked })} />
           <span>允许负责人按职责自动分派</span>
         </label>
+        {!leadCanAutoAssign && <p className="bot-muted">当前负责人支持按顺序回复。自动分派需要支持只读运行的负责人。</p>}
         {form.id && (
           <label className="bot-check">
             <input type="checkbox" checked={form.archived} onChange={event => update({ archived: event.target.checked })} />

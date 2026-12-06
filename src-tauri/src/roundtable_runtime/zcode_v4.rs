@@ -38,8 +38,10 @@ pub(super) fn run(
         );
         ensure!(!selection.is_custom(), "ZCode CLI 使用原生默认模型");
         ensure!(
-            live.goal.is_none() && live.bot_mcp.is_none() && live.bot_memory.is_none(),
-            "ZCode CLI 当前仅支持聊天"
+            live.goal.is_none()
+                && live.bot_mcp.as_ref().is_none_or(Vec::is_empty)
+                && live.bot_memory.is_none(),
+            "ZCode CLI 当前不支持应用目标或 Bot 专属工具"
         );
         ensure!(prior.is_none_or(valid_session), "ZCode 原生会话 ID 无效");
         command()

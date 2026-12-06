@@ -606,8 +606,21 @@ fn paste_clipboard_image(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn clipboard_has_image(app: AppHandle) -> bool {
-    clipboard_image::clipboard_has_image(&app)
+async fn terminal_clipboard_source(app: AppHandle) -> Result<clipboard_image::TerminalClipboardSource, String> {
+    blocking_command(move || {
+        #[cfg(windows)]
+        let source = { let _ = app; clipboard_image::terminal_clipboard_source() };
+        #[cfg(not(windows))]
+        let source = clipboard_image::terminal_clipboard_source(&app);
+        Ok(source)
+    }).await
+}
+
+#[tauri::command]
+async fn terminal_clipboard_preview(app: AppHandle, sequence: Option<u32>) -> Result<tauri::ipc::Response, String> {
+    blocking_command(move || {
+        clipboard_image::terminal_clipboard_preview(&app, sequence).map(tauri::ipc::Response::new).map_err(to_err)
+    }).await
 }
 
 /// 剪贴板 CF_HDROP 文件列表（资源管理器复制的原始文件路径），供聊天输入框粘贴附件直引。
@@ -699,20 +712,23 @@ async fn check_codex_quota_updates(
 }
 
 #[tauri::command]
-fn clipboard_image_file() -> Result<Option<clipboard_image::ClipboardImageFile>, String> {
-    clipboard_image::read_clipboard_image_file().map_err(to_err)
+async fn clipboard_image_file() -> Result<tauri::ipc::Response, String> {
+    blocking_command(|| clipboard_image::read_clipboard_image_file().map(tauri::ipc::Response::new).map_err(to_err)).await
 }
 
 #[tauri::command]
-fn paste_dropped_image(
-    app: AppHandle,
-    file_name: String,
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
-    clipboard_image::write_dropped_image_to_clipboard(&app, &file_name, rgba, width, height)
-        .map_err(to_err)
+async fn paste_dropped_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let header = |name| request.headers().get(name).and_then(|value| value.to_str().ok());
+    let file_name = header("x-crewvela-image-file").ok_or("图片文件名无效")?.to_owned();
+    let width = header("x-crewvela-image-width").and_then(|value| value.parse().ok()).ok_or("图片宽度无效")?;
+    let height = header("x-crewvela-image-height").and_then(|value| value.parse().ok()).ok_or("图片高度无效")?;
+    let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
+        return Err("图片像素数据无效".into());
+    };
+    let rgba = rgba.clone();
+    blocking_command(move || {
+        clipboard_image::write_dropped_image_to_clipboard(&app, &file_name, rgba, width, height).map_err(to_err)
+    }).await
 }
 
 // ---- Multi-Agent 控制平面 ----
@@ -3598,7 +3614,8 @@ pub fn run() {
             restart_codex_app,
             claude_path,
             paste_clipboard_image,
-            clipboard_has_image,
+            terminal_clipboard_source,
+            terminal_clipboard_preview,
             clipboard_file_paths,
             chat_attachments::begin_chat_attachment,
             chat_attachments::append_chat_attachment,

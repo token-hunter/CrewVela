@@ -23,7 +23,7 @@ In **multi-agent chat**, switch the primary agent or ask several members to repl
 
 > **The latest Windows x64 build is v0.1.16-beta.20261206.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.16-beta.20261206/CrewVela-0.1.16-beta.20261206-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
-> At startup, CrewVela shows a notification in the bottom-right corner when it finds a compatible release. Click **Update** to download, verify, and install it in the app. Local builds and other versions without in-app installation open the official installer download directly. [Update and installation details](docs/downloads.en.md#windows-x64)
+> When a compatible signed update is available, Windows x64 release builds show **Update** in the bottom-right corner. Click it to download, verify, install, and restart automatically. When in-app installation is unavailable, the notice offers a separate **Download installer manually** action. [Update and installation details](docs/downloads.en.md#windows-x64)
 
 ## See CrewVela in one minute
 
@@ -100,14 +100,14 @@ CrewVela connects to nine agent families. Availability depends on the installed 
 | Claude Code | Supported | Supported | Supported |
 | Codex | Supported | Supported | Supported |
 | Google Antigravity | Supported | Supported | Supported |
-| ZCode CLI | Supported | Supported | Supported (pending merge) |
-| Kimi Code | Supported | Supported | Supported (pending merge) |
-| MiniMax Code | Supported | Supported | Supported (pending merge) |
+| ZCode CLI | Supported | Supported | Supported |
+| Kimi Code | Supported | Supported | Supported |
+| MiniMax Code | Supported | Supported | Supported |
 | DeepSeek Harness | — | Supported | Supported |
 | OpenCode | Supported | Supported | Supported |
 | Pi | Supported | Supported | Supported |
 
-Bot direct messages and sequential group replies for Kimi Code, MiniMax Code, and ZCode CLI have been implemented in development and are pending merge into the default branch. The current Windows v0.1.16 Beta installer does not include these integrations.
+The Bots column shows which agents you can select when creating a Bot. Kimi Code, MiniMax Code, and ZCode CLI support Bot direct messages and sequential group replies. ZCode CLI uses its native default model and approvals. Per-Bot MCP is currently unavailable for ZCode CLI.
 
 CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Settings → Agents → Runtime** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
 
