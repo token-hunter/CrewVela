@@ -95,17 +95,19 @@ Keep CrewVela running and `@` mention the bot in Feishu. With card permissions, 
 
 CrewVela connects to nine agent families. Availability depends on the installed CLI, adapter, account, and model configuration.
 
-| Agent | Standalone terminal | Chat |
-| --- | --- | --- |
-| Claude Code | Supported | Supported |
-| Codex | Supported | Supported |
-| Google Antigravity | Supported | Supported |
-| ZCode CLI | Supported | Supported |
-| Kimi Code | Supported | Supported |
-| MiniMax Code | Supported | Supported |
-| DeepSeek Harness | — | Supported |
-| OpenCode | Supported | Supported |
-| Pi | Supported | Supported |
+| Agent | Standalone terminal | Chat | Bots |
+| --- | --- | --- | --- |
+| Claude Code | Supported | Supported | Supported |
+| Codex | Supported | Supported | Supported |
+| Google Antigravity | Supported | Supported | Supported |
+| ZCode CLI | Supported | Supported | — |
+| Kimi Code | Supported | Supported | — |
+| MiniMax Code | Supported | Supported | — |
+| DeepSeek Harness | — | Supported | Supported |
+| OpenCode | Supported | Supported | Supported |
+| Pi | Supported | Supported | Supported |
+
+The Bots column shows which agents you can select when creating a Bot.
 
 CrewVela uses your existing agent accounts, subscriptions, and model settings. Open **Settings → Agents → Runtime** to enable, reorder, configure, or install supported CLIs. See [CLI installation and version management (Chinese)](docs/runtime-installation.md) and the [user guide (Chinese)](docs/user-guide.md).
 
