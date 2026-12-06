@@ -133,6 +133,8 @@ const legacyThread: RoundtableThread = {
 const ungrouped = { ...sample, id: "ungrouped", title: "未分组测试聊天", directory: otherDirectory };
 const previewDirectory = "F:/fixture/worktrees/preview";
 const demoFiles = ["src/export.ts", "验证报告.md", "导出预览.png", "操作演示.webm", "语音记录.wav", "报价汇总.xlsx", "交付资料.zip"];
+const previewFiles = [...demoFiles, "loud_beats.csv"];
+const delimitedPreview = "name,start,end\nB1,1,2.389\n";
 const botReferenceFiles = [...demoFiles, "使用说明.pdf", "src/reader.PY", "src/export.dart"];
 const previewThread: RoundtableThread = {
   ...sample, title: "修复 CSV 导出", worktree: { cwd: previewDirectory, branch:"crewvela/preview", baseRef:"HEAD", baseCommit:"fixture" },
@@ -146,6 +148,7 @@ const previewThread: RoundtableThread = {
       "- [视频引用](<操作演示.webm>)",
       "- [音频引用](<语音记录.wav>)",
       "- [Excel 报价表](<报价汇总.xlsx>)",
+      "- [CSV 节拍表](<loud_beats.csv>) · `loud_beats.csv:2`",
       "- [文件夹引用](src/)",
       `- [压缩包引用](<交付资料.zip>) — \`${previewDirectory}/交付资料.zip\``,
       "", "[不存在的文件](missing.txt)",
@@ -543,21 +546,24 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     case "workspace_resolve_terminal_file": {
       const root = String(payload.root);
       const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "");
-      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      const files = root === previewDirectory ? previewFiles : root === exampleDirectory ? botReferenceFiles : [];
       if (!files.includes(path)) throw new Error("文件不属于当前工作区");
       return { name: path.split("/").pop(), relativePath: path, extension: path.split(".").pop(), size: 1024, directory: false };
     }
     case "workspace_reference_info": {
       const root = String(payload.root);
       const path = String(payload.path).replace(/\\/g, "/").replace(`${root}/`, "").replace(/\/$/, "");
-      const files = root === previewDirectory ? demoFiles : root === exampleDirectory ? botReferenceFiles : [];
+      const files = root === previewDirectory ? previewFiles : root === exampleDirectory ? botReferenceFiles : [];
       const directory = root === previewDirectory ? path === "src" : root === exampleDirectory && path === "assets";
       if (!directory && !files.includes(path)) throw new Error("文件不存在或不属于当前工作区");
       return { relativePath: path, absolutePath: `${root}/${path}`,
         terminalDirectory: `${root}/src`, directory, copyableText: path === "src/export.ts", wsl: directory };
     }
-    case "workspace_read_text": return payload.relativePath === "验证报告.md"
-      ? "# CSV 导出验证\n\n表头顺序通过。" : Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
+    case "workspace_read_text": {
+      if (payload.relativePath === "loud_beats.csv") return delimitedPreview;
+      if (payload.relativePath === "验证报告.md") return "# CSV 导出验证\n\n表头顺序通过。";
+      return Array.from({ length: 44 }, (_, i) => `// line ${i + 1}`).join("\n");
+    }
     case "workspace_media_path": {
       if (payload.relativePath === "操作演示.webm") return "/tests/fixtures/conversation-preview.webm";
       if (payload.relativePath === "语音记录.wav") {
@@ -579,7 +585,9 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       }
       return "/src/assets/agent-codex.png";
     }
-    case "workspace_spreadsheet_preview": return {
+    case "workspace_spreadsheet_preview": return payload.path === "loud_beats.csv" ? {
+      sheets: ["loud_beats.csv"], rows: delimitedPreview.trimEnd().split("\n").map(line => line.split(",")), limited: false,
+    } : {
       sheets: ["报价汇总", "说明"],
       rows: payload.sheet === 1 ? [["金额以人民币计"]] : [["产品", "金额"], ["报价 A", "1200"]],
       limited: false,
