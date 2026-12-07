@@ -60,13 +60,14 @@ const capabilities: Record<Kind, string> = {
   scrapling: "在本机提取公开网页正文，支持 CSS 选择器",
   boss_zhipin: "搜索职位、查看详情和管理本地收藏",
   douyin: "查询已授权账号的作品、作品文本和收藏",
+  vercel: "查询项目、近期部署和部署状态",
 };
 
 export const BOT_CONNECTOR_NAMES: Record<Kind, string> = {
   firecrawl: "Firecrawl", context7: "Context7", youdao: "有道云笔记",
   feishu: "飞书", minimax: "MiniMax", comfyui: "ComfyUI", agent_desktop: "agent-desktop",
   agent_reach: "Agent Reach", scrapling: "Scrapling",
-  boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台",
+  boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台", vercel: "Vercel",
 };
 const names = BOT_CONNECTOR_NAMES;
 
@@ -88,6 +89,7 @@ const targets: Partial<Record<Kind, { label: string; placeholder: string; requir
   feishu: { label: "飞书群 ID", placeholder: "oc_…" },
   comfyui: { label: "工作流 JSON 绝对路径", placeholder: "C:\\workflows\\example.json", required: true },
   agent_desktop: { label: "目标应用名称", placeholder: "使用 agent-desktop 识别的应用名", required: true },
+  vercel: { label: "Vercel 团队标识（可选）", placeholder: "团队 slug，留空由 Vercel CLI 选择" },
 };
 
 export function BotCliConnectors({ scope, initialKind }: { scope: BotScope; initialKind?: Kind }) {
@@ -377,13 +379,13 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
 
       {connector.needsKey && (
         <label>
-          API Key
+          {kind === "vercel" ? "Vercel Access Token" : "API Key"}
           <input
             type="password"
             autoComplete="off"
             value={apiKey}
             required={!connector.hasKey}
-            placeholder={connector.hasKey ? "已保存，留空保留原密钥" : "输入此连接专用的 API Key"}
+            placeholder={connector.hasKey ? "已保存，留空保留原密钥" : kind === "vercel" ? "输入 Vercel 访问令牌" : "输入此连接专用的 API Key"}
             onChange={event => setApiKey(event.target.value)}
           />
         </label>

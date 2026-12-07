@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RoundtableAgent, RoundtableMessageLocation, RoundtableRound } from "./roundtableModel";
 import type { ChatPermission } from "./roundtablePermissions";
 
-export type BotConnectorKind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin" | "douyin";
+export type BotConnectorKind = "firecrawl" | "context7" | "youdao" | "feishu" | "minimax" | "comfyui" | "agent_desktop" | "agent_reach" | "scrapling" | "boss_zhipin" | "douyin" | "vercel";
 export type BotRoutineTrigger = { kind: "interval"; minutes: number } | { kind: "once"; at: number }
   | { kind: "daily"; hour: number; minute: number } | { kind: "weekly"; weekdays: number[]; hour: number; minute: number };
 export type BotConversationDecision = "confirm" | "dismiss" | "continue" | "take" | "return";

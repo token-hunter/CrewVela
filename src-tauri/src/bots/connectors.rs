@@ -32,9 +32,10 @@ pub(crate) enum Kind {
     Scrapling,
     BossZhipin,
     Douyin,
+    Vercel,
 }
 
-const KINDS: [Kind; 11] = [
+const KINDS: [Kind; 12] = [
     Kind::Firecrawl,
     Kind::Context7,
     Kind::Youdao,
@@ -46,6 +47,7 @@ const KINDS: [Kind; 11] = [
     Kind::Scrapling,
     Kind::BossZhipin,
     Kind::Douyin,
+    Kind::Vercel,
 ];
 
 impl Kind {
@@ -62,6 +64,7 @@ impl Kind {
             Self::Scrapling => "scrapling",
             Self::BossZhipin => "boss_zhipin",
             Self::Douyin => "douyin",
+            Self::Vercel => "vercel",
         }
     }
 
@@ -78,6 +81,7 @@ impl Kind {
             Self::Scrapling => "Scrapling",
             Self::BossZhipin => "BOSS 直聘",
             Self::Douyin => "抖音开放平台",
+            Self::Vercel => "Vercel",
         }
     }
 
@@ -87,6 +91,7 @@ impl Kind {
             Self::Context7 => Some("CONTEXT7_API_KEY"),
             Self::Youdao => Some("YOUDAONOTE_API_KEY"),
             Self::Minimax => Some("MINIMAX_API_KEY"),
+            Self::Vercel => Some("VERCEL_TOKEN"),
             _ => None,
         }
     }
@@ -136,6 +141,10 @@ impl Kind {
                 ("video_list", "optional count 1–30; list the authorized account's published videos"),
                 ("video_text", "videoId (positive integer as a string); get video text"),
                 ("favorites", "optional count 1–30; list the authorized account's favorited videos"),
+            ],
+            Self::Vercel => &[
+                ("list_projects", "no arguments; list up to 20 projects in the configured Vercel team"),
+                ("list_deployments", "project (project name or ID); list up to 10 recent deployments and their status"),
             ],
         }
     }
@@ -344,6 +353,11 @@ fn valid_setting(kind: Kind, settings: &Settings) -> Result<()> {
                 && !settings.target.starts_with('-')
                 && settings.target.len() <= 160,
             "请输入指定的桌面应用名称"
+        ),
+        Kind::Vercel => ensure!(
+            settings.target.is_empty()
+                || (identifier(&settings.target, 100) && !settings.target.starts_with('-')),
+            "Vercel 团队标识无效"
         ),
         Kind::Firecrawl
         | Kind::Context7
@@ -751,6 +765,9 @@ mod tests {
             ],
         )
         .unwrap();
+        let settings = Settings { target: "my-team".into(), ..Settings::default() };
+        valid_setting(Kind::Vercel, &settings).unwrap();
+        persist_settings(&db, scope, Kind::Vercel, None, &settings, None).unwrap();
         let binding = super::super::memory_tools::Binding {
             path: path.clone(),
             scope,
@@ -760,6 +777,10 @@ mod tests {
         let registered = list_tools(&binding).unwrap();
         assert_eq!(registered[0]["connector"], "feishu");
         assert_eq!(registered[0]["actions"].as_array().unwrap().len(), 3);
+        assert_eq!(registered[1]["connector"], "vercel");
+        let vercel_actions = registered[1]["actions"].as_array().unwrap();
+        assert_eq!(vercel_actions.len(), 2);
+        assert!(vercel_actions.iter().all(|action| action["approval"] == false));
         assert!(list_tools(&super::super::memory_tools::Binding {
             path: path.clone(),
             scope: MemoryScope::Bot { id: second },

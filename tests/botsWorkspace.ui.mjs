@@ -219,11 +219,11 @@ try {
   const cliConnectors = editor.getByRole("region", { name: "CLI 连接器" });
   const pickCli = kind => cliConnectors.locator(`button[data-connector-kind="${kind}"]`).click();
   await cliConnectors.locator('button[data-connector-kind="firecrawl"]').waitFor();
-  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 11);
+  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 12);
   const tileIcons = cliConnectors.locator('button[data-connector-kind] .bot-cli-ico[aria-hidden="true"] > svg');
-  assert.equal(await tileIcons.count(), 11);
+  assert.equal(await tileIcons.count(), 12);
   const tileIconPaths = await tileIcons.locator("path").evaluateAll(paths => paths.map(path => path.getAttribute("d")));
-  assert.equal(tileIconPaths.length, 11);
+  assert.equal(tileIconPaths.length, 12);
   assert.equal(new Set(tileIconPaths).size, 1);
   await pickCli("context7");
   const installContext = cliConnectors.getByRole("button", { name: "一键安装", exact: true });
@@ -276,6 +276,23 @@ try {
     .filter(call => call.command === "authorize_bot_douyin_connector"));
   assert.deepEqual(douyinCalls.map(call => call.payload.action), ["begin", "complete", "logout"]);
   assert.ok(douyinCalls.every(call => call.payload.scope.kind === "group" && call.payload.scope.id === douyinCalls[0].payload.scope.id));
+  await pickCli("vercel");
+  await cliConnectors.getByRole("button", { name: "一键安装", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "CLI 安装完成" }).waitFor();
+  const vercelToken = cliConnectors.getByLabel("Vercel Access Token", { exact: true });
+  assert.equal(await vercelToken.getAttribute("type"), "password");
+  await vercelToken.fill("fixture-vercel-token");
+  await cliConnectors.getByLabel("Vercel 团队标识（可选）", { exact: true }).fill("example-team");
+  await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "已保存连接配置" }).waitFor();
+  assert.equal(await vercelToken.inputValue(), "");
+  await cliConnectors.getByRole("button", { name: "测试连接", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "连接检查通过" }).waitFor();
+  const vercelSave = await page.evaluate(() => window.roundtableFixture.calls.find(call =>
+    call.command === "save_bot_cli_connector" && call.payload.kind === "vercel"));
+  assert.equal(vercelSave.payload.scope.kind, "group");
+  assert.equal(vercelSave.payload.settings.target, "example-team");
+  assert.equal(vercelSave.payload.apiKey, "fixture-vercel-token");
   await pickCli("feishu");
   await cliConnectors.getByLabel("飞书 profile", { exact: true }).fill("work");
   await cliConnectors.getByLabel("飞书群 ID", { exact: true }).fill("oc_fixture");

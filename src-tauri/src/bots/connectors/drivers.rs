@@ -19,6 +19,7 @@ pub(super) fn executable(kind: Kind) -> &'static str {
         Kind::Scrapling => "scrapling",
         Kind::BossZhipin => "boss",
         Kind::Douyin => "douyin-open-cli",
+        Kind::Vercel => "vercel",
     }
 }
 
@@ -189,6 +190,15 @@ impl Fields {
 
 fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn vercel_query(args: &[&str], team: &str) -> Vec<String> {
+    let mut args = words(args);
+    args.push("--non-interactive".into());
+    if !team.is_empty() {
+        args.extend(words(&["--scope", team]));
+    }
+    args
 }
 
 pub(super) fn prepare(
@@ -406,6 +416,18 @@ pub(super) fn prepare(
             super::web_read::prepare_reach(action, &mut fields, &settings.reach_channels)?
         }
         (Kind::Scrapling, "extract") => super::web_read::prepare_scrapling(&mut fields)?,
+        (Kind::Vercel, "list_projects") => {
+            vercel_query(&["project", "list", "--limit", "20", "--json"], target)
+        }
+        (Kind::Vercel, "list_deployments") => {
+            let project = fields.take("project", 100)?;
+            ensure!(
+                project.as_bytes()[0].is_ascii_alphanumeric()
+                    && project.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+                "Vercel 项目名称或 ID 无效"
+            );
+            vercel_query(&["list", &project, "--limit", "10", "--json"], target)
+        }
         _ => bail!("未知的连接器操作"),
     };
     ensure!(fields.0.is_empty(), "连接器调用包含未知参数");
@@ -449,6 +471,9 @@ pub(super) fn run_in(
     }
     if kind == Kind::Context7 {
         command.env_remove("CONTEXT7_BASE_URL");
+    }
+    if kind == Kind::Vercel {
+        command.env("VERCEL_TELEMETRY_DISABLED", "1");
     }
     if let Some(key) = kind.credential() {
         command.env_remove(key);
@@ -528,6 +553,7 @@ pub(super) fn probe(
             words(&["--json", "jobs", "ls"])
         }
         Kind::AgentDesktop => words(&["status"]),
+        Kind::Vercel => vercel_query(&["project", "list", "--limit", "1", "--json"], target),
         Kind::AgentReach | Kind::Scrapling | Kind::BossZhipin | Kind::Douyin => {
             bail!("此连接器需检查 CLI 和连接状态")
         }
@@ -538,6 +564,34 @@ pub(super) fn probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vercel_connector_only_prepares_scoped_read_commands() {
+        let config = ConnectionConfig {
+            id: Uuid::new_v4(),
+            secret_id: None,
+            settings: serde_json::from_value(json!({"target":"my-team"})).unwrap(),
+        };
+        let desktop = DesktopRefs::new();
+        let call = |action, input| prepare(Kind::Vercel, action, &config, input, &desktop, Uuid::new_v4());
+        let projects = call("list_projects", json!({})).unwrap();
+        assert_eq!(projects.args, words(&[
+            "project", "list", "--limit", "20", "--json", "--non-interactive", "--scope", "my-team",
+        ]));
+        for project in ["my-app.example", "prj_abc123"] {
+            let deployments = call("list_deployments", json!({"project":project})).unwrap();
+            assert_eq!(deployments.args, words(&[
+                "list", project, "--limit", "10", "--json", "--non-interactive", "--scope", "my-team",
+            ]));
+            assert!(deployments.job.is_none());
+        }
+        for project in ["--all", "../other", "my app", "https://example.com"] {
+            assert!(call("list_deployments", json!({"project":project})).is_err());
+        }
+        assert!(call("list_projects", json!({"scope":"other-team"})).is_err());
+        assert!(call("list_deployments", json!({})).is_err());
+        assert!(call("deploy", json!({})).is_err());
+    }
 
     #[test]
     fn public_web_connectors_generate_fixed_arguments_for_enabled_channels() {

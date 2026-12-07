@@ -65,6 +65,10 @@ fn source(kind: Kind) -> Source {
             spec: "agent-desktop@1.4.0",
             entry: "agent-desktop/bin/agent-desktop",
         },
+        Kind::Vercel => Source::Npm {
+            spec: "vercel@68.6.0",
+            entry: "vercel/dist/vc.js",
+        },
         Kind::Comfyui => Source::Python("comfy-cli==1.20.0"),
         Kind::AgentReach => Source::Python(
             "https://github.com/Panniantong/Agent-Reach/releases/download/v1.6.1/agent-reach.zip",
@@ -239,8 +243,15 @@ fn install(base: &Path, kind: Kind, publish_status: impl Fn(&'static str, &str))
                     .arg(&directory)
                     .arg(spec)
                     .current_dir(&directory);
+                let timeout = if kind == Kind::Vercel {
+                    // The platform executable ships in an optional npm dependency.
+                    command.args(["--include=optional", "--fetch-timeout=900000"]);
+                    1200
+                } else {
+                    540
+                };
                 crate::runtime_dependencies::prepend_path(&mut command, &node);
-                execute(command, 540, "安装 npm CLI")?;
+                execute(command, timeout, "安装 npm CLI")?;
             }
             Source::Python(spec) => {
                 publish_status("installing", "正在准备独立 Python 环境并安装 CLI…");

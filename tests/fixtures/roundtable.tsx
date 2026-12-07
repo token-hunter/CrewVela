@@ -67,6 +67,7 @@ const cliConnectors = [
   ["scrapling", "Scrapling", "scrapling", false],
   ["boss_zhipin", "BOSS 直聘", "boss", false],
   ["douyin", "抖音开放平台", "douyin-open-cli", false],
+  ["vercel", "Vercel", "vercel", true],
 ] as const;
 const githubWatches = new Map<string, GithubWatch>();
 const githubWrites: GithubWrite[] = [];
@@ -467,7 +468,7 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       const scope = payload.scope as { kind: string; id: string };
       return cliConnectors.map(([kind, title, executable, needsKey]) => ({
         kind, title, executable, needsKey,
-        available: !["agent_reach", "context7", "douyin"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
+        available: !["agent_reach", "context7", "douyin", "vercel"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
         settings: null, hasKey: false,
         ...(kind === "agent_reach" ? { availabilityMessage: "检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本" } : {}),
         ...botCliSettings.get(`${scope.kind}:${scope.id}:${kind}`),
