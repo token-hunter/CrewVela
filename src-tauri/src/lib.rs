@@ -3509,6 +3509,7 @@ pub fn run() {
             bots::connectors::test_bot_cli_connector,
             bots::connectors::boss::login_bot_boss_connector,
             bots::connectors::douyin::authorize_bot_douyin_connector,
+            bots::connectors::libtv::login_bot_libtv_connector,
             bots::connectors::boss::logout_bot_boss_connector,
             bots::connectors::jobs::list_bot_cli_jobs,
             bots::connectors::jobs::open_bot_cli_artifact,

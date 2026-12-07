@@ -68,6 +68,7 @@ const cliConnectors = [
   ["boss_zhipin", "BOSS 直聘", "boss", false],
   ["douyin", "抖音开放平台", "douyin-open-cli", false],
   ["vercel", "Vercel", "vercel", true],
+  ["libtv", "LibTV", "libtv", false],
 ] as const;
 const githubWatches = new Map<string, GithubWatch>();
 const githubWrites: GithubWrite[] = [];
@@ -468,7 +469,7 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       const scope = payload.scope as { kind: string; id: string };
       return cliConnectors.map(([kind, title, executable, needsKey]) => ({
         kind, title, executable, needsKey,
-        available: !["agent_reach", "context7", "douyin", "vercel"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
+        available: !["agent_reach", "context7", "douyin", "vercel", "libtv"].includes(kind) || botCliInstallations.get(kind)?.phase === "ready",
         settings: null, hasKey: false,
         ...(kind === "agent_reach" ? { availabilityMessage: "检测到 Agent Reach 1.4.0，需要 1.6.1 或更高版本" } : {}),
         ...botCliSettings.get(`${scope.kind}:${scope.id}:${kind}`),
@@ -529,13 +530,21 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       };
       return { status: payload.action === "complete" ? "authorized" : "logged_out" };
     case "login_bot_boss_connector":
+    case "login_bot_libtv_connector":
     case "logout_bot_boss_connector": return;
     case "list_bot_cli_jobs": {
       const scope = payload.scope as { kind: string; id: string };
-      return botCliSettings.has(`${scope.kind}:${scope.id}:firecrawl`) ? [{
+      const jobs = [];
+      const source = { threadId: "historical", roundId: "historical" };
+      if (botCliSettings.has(`${scope.kind}:${scope.id}:firecrawl`)) jobs.push({
         id: "cli-job-test", kind: "firecrawl", phase: "completed", files: ["crawl.json"],
-        source: { threadId: "historical", roundId: "historical" },
-      }] : [];
+        source,
+      });
+      if (botCliSettings.has(`${scope.kind}:${scope.id}:libtv`)) jobs.push({
+        id: "libtv-job-test", kind: "libtv", phase: "completed", files: [],
+        canvasId: "2922d4e3-8dd7-439e-96f9-aa807f88049c", source,
+      });
+      return jobs;
     }
     case "open_bot_cli_artifact": return;
     case "save_bot_routine": {

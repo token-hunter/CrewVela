@@ -41,6 +41,7 @@ enum Source {
     Python(&'static str),
     Youdao,
     Douyin,
+    Libtv,
 }
 
 fn source(kind: Kind) -> Source {
@@ -77,6 +78,7 @@ fn source(kind: Kind) -> Source {
         Kind::BossZhipin => Source::Python("boss-agent-cli==3.9.89"),
         Kind::Youdao => Source::Youdao,
         Kind::Douyin => Source::Douyin,
+        Kind::Libtv => Source::Libtv,
     }
 }
 
@@ -111,6 +113,7 @@ fn entry(kind: Kind) -> PathBuf {
         Source::Python(_) => python_bin(drivers::executable(kind)),
         Source::Youdao => PathBuf::from(executable_name("youdaonote")),
         Source::Douyin => PathBuf::from(executable_name(drivers::executable(kind))),
+        Source::Libtv => PathBuf::from(executable_name("libtv")),
     }
 }
 
@@ -290,6 +293,10 @@ fn install(base: &Path, kind: Kind, publish_status: impl Fn(&'static str, &str))
                 publish_status("downloading", "正在获取抖音开放平台 CLI…");
                 install_douyin(&directory)?;
             }
+            Source::Libtv => {
+                publish_status("downloading", "正在获取 LibTV 官方 CLI…");
+                install_libtv(&directory)?;
+            }
         }
         let path = directory.join(managed_entry(kind));
         ensure!(path.is_file(), "安装包未生成 CLI 入口");
@@ -400,6 +407,38 @@ fn install_douyin(directory: &Path) -> Result<()> {
         std::io::copy(&mut binary, &mut output)?;
     } else {
         extract_tar(&archive_path, directory, Some(&name))?;
+    }
+    fs::remove_file(archive_path)?;
+    Ok(())
+}
+
+fn install_libtv(directory: &Path) -> Result<()> {
+    let (os, arch) = platform()?;
+    // Hashes of the pinned 1.2.0 archives from the official LibTV CDN.
+    let (asset_suffix, binary_folder, sha256) = match (os, arch) {
+        ("win", "x64") => ("windows-amd64", "win-x64", "01e3bdf36c77d224593eef8fbca822aaa98ad79af0094d81d37f4aabf4b42247"),
+        ("win", "arm64") => ("windows-arm64", "win-arm64", "d8c81bef96e31eaaa7c4e69bed797c1f9a76014d7d134221e027e195b47ad61c"),
+        ("darwin", "x64") => ("macos-x64", "macos-x64", "cee6c0d5f4c61255f90106c15395524a3024f6bd2d859fd0e7bcc5ea14bbb586"),
+        ("darwin", "arm64") => ("macos-arm64", "macos-arm64", "a43bfd4fe8faef4454f6446b9e250b5b17d0c237eabfd42e230a4b40bb02b541"),
+        ("linux", "x64") => ("linux-x64", "linux-x64", "e94944e5e57e9cdf3d6f6ac2519dc49241a97c04b173bce12757cf7cab03fb62"),
+        ("linux", "arm64") => ("linux-arm64", "linux-arm64", "d5646d2114c5f0d835edd07d315cb8c832de519f64715a5fa74a26a0ee07a164"),
+        _ => bail!("当前平台暂无 LibTV CLI 安装包"),
+    };
+    let name = executable_name("libtv");
+    let archive_path = directory.join("libtv.zip");
+    download(&format!("https://liblibai-web-static.liblib.cloud/cli/1.2.0/libtv-{asset_suffix}.zip"), &archive_path, Some(sha256))?;
+    let binary_path = directory.join(&name);
+    {
+        let mut zip = zip::ZipArchive::new(File::open(&archive_path)?)?;
+        let mut binary = zip.by_name(&format!("libtv-{binary_folder}/{name}"))?;
+        ensure!(binary.is_file() && binary.size() <= MAX_EXTRACTED, "LibTV CLI 安装包内容无效");
+        let mut output = fs::OpenOptions::new().create_new(true).write(true).open(&binary_path)?;
+        std::io::copy(&mut binary, &mut output)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(binary_path, fs::Permissions::from_mode(0o755))?;
     }
     fs::remove_file(archive_path)?;
     Ok(())

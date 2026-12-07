@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Plus, X } from "@phosphor-icons/react";
 import { TerminalIcon } from "@phosphor-icons/react/dist/csr/Terminal";
 import type { BotConnectorKind as Kind, BotScope } from "../botsClient";
@@ -44,6 +45,7 @@ interface ConnectorJob {
   kind: Kind;
   phase: "submitting" | "running" | "completed" | "failed" | "cancelled" | "unconfirmed";
   files: string[];
+  canvasId?: string;
   message?: string | null;
   source: RoundtableMessageLocation;
 }
@@ -61,13 +63,14 @@ const capabilities: Record<Kind, string> = {
   boss_zhipin: "搜索职位、查看详情和管理本地收藏",
   douyin: "查询已授权账号的作品、作品文本和收藏",
   vercel: "查询项目、近期部署和部署状态",
+  libtv: "在绑定的 LibTV 画布生成图片和视频",
 };
 
 export const BOT_CONNECTOR_NAMES: Record<Kind, string> = {
   firecrawl: "Firecrawl", context7: "Context7", youdao: "有道云笔记",
   feishu: "飞书", minimax: "MiniMax", comfyui: "ComfyUI", agent_desktop: "agent-desktop",
   agent_reach: "Agent Reach", scrapling: "Scrapling",
-  boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台", vercel: "Vercel",
+  boss_zhipin: "BOSS 直聘", douyin: "抖音开放平台", vercel: "Vercel", libtv: "LibTV",
 };
 const names = BOT_CONNECTOR_NAMES;
 
@@ -82,6 +85,7 @@ const writeLabels: Partial<Record<Kind, string>> = {
   minimax: "允许生成媒体",
   comfyui: "允许运行工作流",
   agent_desktop: "允许点击指定应用的控件",
+  libtv: "允许生成图片和视频",
 };
 
 const targets: Partial<Record<Kind, { label: string; placeholder: string; required?: boolean }>> = {
@@ -90,6 +94,7 @@ const targets: Partial<Record<Kind, { label: string; placeholder: string; requir
   comfyui: { label: "工作流 JSON 绝对路径", placeholder: "C:\\workflows\\example.json", required: true },
   agent_desktop: { label: "目标应用名称", placeholder: "使用 agent-desktop 识别的应用名", required: true },
   vercel: { label: "Vercel 团队标识（可选）", placeholder: "团队 slug，留空由 Vercel CLI 选择" },
+  libtv: { label: "LibTV 画布", placeholder: "粘贴画布链接或 UUID" },
 };
 
 export function BotCliConnectors({ scope, initialKind }: { scope: BotScope; initialKind?: Kind }) {
@@ -278,7 +283,7 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
     return () => { active = false; clearTimeout(timer); };
   }, [kind, scopeKind, scopeId, connector.settings?.autoReply]);
 
-  async function update(action: "save" | "test" | "disconnect" | "login" | "logout") {
+  async function update(action: "save" | "test" | "disconnect" | "login" | "logout" | "libtvLogin") {
     setBusy(true);
     setFeedback(undefined);
     try {
@@ -293,6 +298,10 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
       } else if (action === "logout") {
         await invoke("logout_bot_boss_connector", { scope });
         setFeedback({ text: "已退出当前连接的 BOSS 账号" });
+      } else if (action === "libtvLogin") {
+        setFeedback({ text: "请在打开的浏览器中完成 LibTV 登录。" });
+        await invoke("login_bot_libtv_connector");
+        setFeedback({ text: "LibTV 已登录" });
       } else {
         const values = action === "save" ? { ...settings, target: settings.target.trim(), profile: settings.profile.trim(), senderId: settings.senderId.trim() } : null;
         await invoke("save_bot_cli_connector", { scope, kind, settings: values, apiKey: values ? apiKey.trim() || null : null });
@@ -376,6 +385,13 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
         connector.settings ? <DouyinAuthorization scope={scope} disabled={busy || !connector.available} />
           : <p className="bot-muted">保存连接后，可以为当前 Bot 或群聊扫码授权。</p>
       )}
+      {kind === "libtv" && (
+        <div className="bot-panel-actions">
+          <button type="button" className="btn secondary" disabled={busy || !connector.available}
+            onClick={() => void update("libtvLogin")}>在浏览器登录 LibTV</button>
+          <p className="bot-muted">使用本机 LibTV 登录账户。启用生成时，选择要写入的画布。生成可能消耗账户额度。</p>
+        </div>
+      )}
 
       {connector.needsKey && (
         <label>
@@ -429,7 +445,7 @@ function ConnectorForm({ scope, connector, install, onInstall, onClose, onChange
             <label>
               {target.label}
               <input
-                required={target.required}
+                required={target.required || (kind === "libtv" && settings.allowActions)}
                 placeholder={target.placeholder}
                 value={settings.target}
                 onChange={event => setSettings({ ...settings, target: event.target.value })}
@@ -629,8 +645,14 @@ export function BotConnectorReceipts({ scope, jobs }: { scope: BotScope; jobs: C
   return <div className="bot-run-evidence" aria-label="连接器任务回执">
     {error && <span role="alert">{error}</span>}
     {jobs.map(job => <div key={job.id} className="bot-form">
-      <strong>{names[job.kind]} · {phases[job.phase]}</strong>
+      <strong>{names[job.kind]} · {job.kind === "libtv" && job.phase === "submitting" ? "正在生成" : phases[job.phase]}</strong>
       {job.message && <span>{job.message}</span>}
+      {job.canvasId && <div className="bot-panel-actions">
+        <button type="button" className="btn secondary" onClick={() => {
+          setError("");
+          void openUrl(`https://www.liblib.tv/canvas?projectId=${encodeURIComponent(job.canvasId!)}`).catch(reason => setError(String(reason)));
+        }}>打开 LibTV 画布</button>
+      </div>}
       {job.files.length > 0 && <div className="bot-panel-actions">
         {job.files.map(file => <button key={file} type="button" className="btn secondary"
           onClick={() => {

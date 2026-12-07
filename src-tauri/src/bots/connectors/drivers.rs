@@ -20,6 +20,7 @@ pub(super) fn executable(kind: Kind) -> &'static str {
         Kind::BossZhipin => "boss",
         Kind::Douyin => "douyin-open-cli",
         Kind::Vercel => "vercel",
+        Kind::Libtv => "libtv",
     }
 }
 
@@ -33,6 +34,9 @@ pub(super) fn system_command(kind: Kind) -> Result<Command> {
     let name = executable(kind);
     if kind == Kind::Douyin {
         return super::douyin::system_command();
+    }
+    if kind == Kind::Libtv {
+        return super::libtv::system_command();
     }
     let mut path = which::which(name).with_context(|| format!("找不到 {name} CLI"))?;
     #[cfg(windows)]
@@ -65,6 +69,7 @@ pub(super) enum JobKind {
     Image,
     Video,
     Workflow,
+    Libtv,
 }
 
 pub(super) struct Invocation {
@@ -428,6 +433,23 @@ pub(super) fn prepare(
             );
             vercel_query(&["list", &project, "--limit", "10", "--json"], target)
         }
+        (Kind::Libtv, "list_canvases") => words(&["project", "list", "--page-size", "10"]),
+        (Kind::Libtv, "list_models") => {
+            let media = fields.take("type", 5)?;
+            ensure!(matches!(media.as_str(), "image" | "video"), "类型须为 image 或 video");
+            words(&["model", "search", "--type", &media])
+        }
+        (Kind::Libtv, "generate_image" | "generate_video") => {
+            let canvas = super::libtv::canvas_id(target)?.to_string();
+            let media = if action == "generate_image" { "image" } else { "video" };
+            let node = format!("CrewVela {media} {job_id}");
+            let prompt = fields.take("prompt", 4000)?;
+            let model = fields.take("model", 150)?;
+            let args = words(&["node", "create", &node, "--project", &canvas, "--type", media,
+                "--prompt", &prompt, "--set", &format!("model={model}"), "--run"]);
+            job = Some(JobKind::Libtv);
+            args
+        }
         _ => bail!("未知的连接器操作"),
     };
     ensure!(fields.0.is_empty(), "连接器调用包含未知参数");
@@ -474,6 +496,9 @@ pub(super) fn run_in(
     }
     if kind == Kind::Vercel {
         command.env("VERCEL_TELEMETRY_DISABLED", "1");
+    }
+    if kind == Kind::Libtv {
+        super::libtv::use_browser_credentials(&mut command);
     }
     if let Some(key) = kind.credential() {
         command.env_remove(key);
@@ -554,6 +579,7 @@ pub(super) fn probe(
         }
         Kind::AgentDesktop => words(&["status"]),
         Kind::Vercel => vercel_query(&["project", "list", "--limit", "1", "--json"], target),
+        Kind::Libtv => return super::libtv::probe(store, target),
         Kind::AgentReach | Kind::Scrapling | Kind::BossZhipin | Kind::Douyin => {
             bail!("此连接器需检查 CLI 和连接状态")
         }
@@ -564,6 +590,29 @@ pub(super) fn probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libtv_generation_is_bound_to_the_saved_canvas_and_has_a_unique_node() {
+        let canvas = Uuid::new_v4();
+        let job = Uuid::new_v4();
+        let config = ConnectionConfig {
+            id: Uuid::new_v4(),
+            secret_id: None,
+            settings: serde_json::from_value(json!({"target":canvas})).unwrap(),
+        };
+        let desktop = DesktopRefs::new();
+        for (action, media) in [("generate_image", "image"), ("generate_video", "video")] {
+            assert!(Kind::Libtv.needs_approval(action));
+            let input = json!({"prompt":"A red balloon", "model":"Example model"});
+            let invocation = prepare(Kind::Libtv, action, &config, input, &desktop, job).unwrap();
+            assert_eq!(invocation.args, words(&["node", "create", &format!("CrewVela {media} {job}"),
+                "--project", &canvas.to_string(), "--type", media, "--prompt", "A red balloon", "--set", "model=Example model", "--run"]));
+            assert!(matches!(invocation.job, Some(JobKind::Libtv)));
+            assert!(prepare(Kind::Libtv, action, &config,
+                json!({"prompt":"test", "model":"Example model", "project":Uuid::new_v4()}), &desktop, job).is_err());
+        }
+        assert!(!Kind::Libtv.needs_approval("list_models"));
+    }
 
     #[test]
     fn vercel_connector_only_prepares_scoped_read_commands() {

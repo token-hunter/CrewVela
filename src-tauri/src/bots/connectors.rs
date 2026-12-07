@@ -16,6 +16,7 @@ mod drivers;
 pub(crate) mod feishu;
 pub(crate) mod jobs;
 pub(crate) mod installation;
+pub(crate) mod libtv;
 mod web_read;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -33,9 +34,10 @@ pub(crate) enum Kind {
     BossZhipin,
     Douyin,
     Vercel,
+    Libtv,
 }
 
-const KINDS: [Kind; 12] = [
+const KINDS: [Kind; 13] = [
     Kind::Firecrawl,
     Kind::Context7,
     Kind::Youdao,
@@ -48,6 +50,7 @@ const KINDS: [Kind; 12] = [
     Kind::BossZhipin,
     Kind::Douyin,
     Kind::Vercel,
+    Kind::Libtv,
 ];
 
 impl Kind {
@@ -65,6 +68,7 @@ impl Kind {
             Self::BossZhipin => "boss_zhipin",
             Self::Douyin => "douyin",
             Self::Vercel => "vercel",
+            Self::Libtv => "libtv",
         }
     }
 
@@ -82,6 +86,7 @@ impl Kind {
             Self::BossZhipin => "BOSS 直聘",
             Self::Douyin => "抖音开放平台",
             Self::Vercel => "Vercel",
+            Self::Libtv => "LibTV",
         }
     }
 
@@ -146,6 +151,12 @@ impl Kind {
                 ("list_projects", "no arguments; list up to 20 projects in the configured Vercel team"),
                 ("list_deployments", "project (project name or ID); list up to 10 recent deployments and their status"),
             ],
+            Self::Libtv => &[
+                ("list_canvases", "no arguments; list canvases in the current LibTV account"),
+                ("list_models", "type (image or video); list available LibTV model names"),
+                ("generate_image", "prompt, model (exact name from list_models); generate an image on the bound canvas"),
+                ("generate_video", "prompt, model (exact name from list_models); generate a video on the bound canvas"),
+            ],
         }
     }
 
@@ -158,6 +169,7 @@ impl Kind {
                 | (Self::Minimax, _)
                 | (Self::Comfyui, _)
                 | (Self::AgentDesktop, _)
+                | (Self::Libtv, "generate_image" | "generate_video")
         )
     }
 }
@@ -359,6 +371,11 @@ fn valid_setting(kind: Kind, settings: &Settings) -> Result<()> {
                 || (identifier(&settings.target, 100) && !settings.target.starts_with('-')),
             "Vercel 团队标识无效"
         ),
+        Kind::Libtv => {
+            if settings.allow_actions || !settings.target.is_empty() {
+                libtv::canvas_id(&settings.target)?;
+            }
+        }
         Kind::Firecrawl
         | Kind::Context7
         | Kind::Minimax
@@ -439,6 +456,9 @@ fn setup_reason(store: &BotStore, db: &Connection, scope: MemoryScope, kind: Kin
     if kind == Kind::BossZhipin && boss::probe(store, config.id).is_err() {
         return Ok(Some(SetupReason::Authorize));
     }
+    if kind == Kind::Libtv && !libtv::logged_in(store)? {
+        return Ok(Some(SetupReason::Authorize));
+    }
     Ok(None)
 }
 
@@ -489,7 +509,7 @@ pub(super) fn call(access: TurnAccess<'_>, args: Value) -> Result<Value> {
     let Some(config) = load(&conn, scope, kind)? else {
         return request_setup(&store, &conn, access.binding, access.source, kind);
     };
-    if matches!(kind, Kind::Douyin | Kind::BossZhipin) {
+    if matches!(kind, Kind::Douyin | Kind::BossZhipin | Kind::Libtv) {
         if let Some(reason) = setup_reason(&store, &conn, scope, kind)? {
             return super::conversation_actions::connector(&conn, access.binding, access.source, kind, reason);
         }
@@ -659,6 +679,9 @@ pub(crate) async fn save_bot_cli_connector(
                 value.profile = value.profile.trim().into();
                 value.sender_id = value.sender_id.trim().into();
                 valid_setting(kind, &value)?;
+                if kind == Kind::Libtv && !value.target.is_empty() {
+                    value.target = libtv::canvas_id(&value.target)?.to_string();
+                }
                 if value.auto_reply {
                     feishu::validate_auto_reply(&transaction, scope, &value)?;
                 }
@@ -724,6 +747,9 @@ pub(crate) async fn test_bot_cli_connector(
             }
             if kind == Kind::Douyin {
                 return douyin::probe(&store, scope, config.id).map(Some);
+            }
+            if kind == Kind::Libtv {
+                ensure!(libtv::logged_in(&store)?, "请先在浏览器登录 LibTV");
             }
             let key = secret(&config)?;
             if kind.credential().is_some() {

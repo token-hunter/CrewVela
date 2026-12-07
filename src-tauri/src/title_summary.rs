@@ -282,6 +282,10 @@ pub(crate) fn run_cli_until_cancelled(
     run_cli_with_stdout(command, input, timeout, stdout_limit, operation, cancel, None)
 }
 
+pub(crate) fn run_cli_to_completion(command: Command, stdout_limit: usize, operation: &str) -> Result<std::process::Output> {
+    run_cli_io(command, CliInput::Closed, None, stdout_limit, operation, None, None, None)
+}
+
 pub(crate) fn run_cli_with_stdout(
     command: Command,
     input: Option<Vec<u8>>,

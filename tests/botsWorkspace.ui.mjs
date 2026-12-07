@@ -219,11 +219,11 @@ try {
   const cliConnectors = editor.getByRole("region", { name: "CLI 连接器" });
   const pickCli = kind => cliConnectors.locator(`button[data-connector-kind="${kind}"]`).click();
   await cliConnectors.locator('button[data-connector-kind="firecrawl"]').waitFor();
-  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 12);
+  assert.equal(await cliConnectors.locator("button[data-connector-kind]").count(), 13);
   const tileIcons = cliConnectors.locator('button[data-connector-kind] .bot-cli-ico[aria-hidden="true"] > svg');
-  assert.equal(await tileIcons.count(), 12);
+  assert.equal(await tileIcons.count(), 13);
   const tileIconPaths = await tileIcons.locator("path").evaluateAll(paths => paths.map(path => path.getAttribute("d")));
-  assert.equal(tileIconPaths.length, 12);
+  assert.equal(tileIconPaths.length, 13);
   assert.equal(new Set(tileIconPaths).size, 1);
   await pickCli("context7");
   const installContext = cliConnectors.getByRole("button", { name: "一键安装", exact: true });
@@ -293,6 +293,25 @@ try {
   assert.equal(vercelSave.payload.scope.kind, "group");
   assert.equal(vercelSave.payload.settings.target, "example-team");
   assert.equal(vercelSave.payload.apiKey, "fixture-vercel-token");
+  await pickCli("libtv");
+  const libtvLogin = cliConnectors.getByRole("button", { name: "在浏览器登录 LibTV" });
+  assert.equal(await libtvLogin.isDisabled(), true);
+  await cliConnectors.getByRole("button", { name: "一键安装", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "CLI 安装完成" }).waitFor();
+  await libtvLogin.click();
+  await cliConnectors.getByRole("status").filter({ hasText: "LibTV 已登录" }).waitFor();
+  const canvasId = "2922d4e3-8dd7-439e-96f9-aa807f88049c";
+  await cliConnectors.getByRole("checkbox", { name: "允许生成图片和视频（每次审批）" }).check();
+  await cliConnectors.getByLabel("LibTV 画布", { exact: true }).fill(canvasId);
+  await cliConnectors.getByRole("button", { name: "保存连接", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "已保存连接配置" }).waitFor();
+  await cliConnectors.getByRole("button", { name: "测试连接", exact: true }).click();
+  await cliConnectors.getByRole("status").filter({ hasText: "连接检查通过" }).waitFor();
+  const libtvSave = await page.evaluate(() => window.roundtableFixture.calls.find(call =>
+    call.command === "save_bot_cli_connector" && call.payload.kind === "libtv"));
+  assert.equal(libtvSave.payload.settings.target, canvasId);
+  assert.equal(libtvSave.payload.settings.allowActions, true);
+  assert.equal(libtvSave.payload.apiKey, null);
   await pickCli("feishu");
   await cliConnectors.getByLabel("飞书 profile", { exact: true }).fill("work");
   await cliConnectors.getByLabel("飞书群 ID", { exact: true }).fill("oc_fixture");
@@ -353,6 +372,9 @@ try {
   if (process.env.CREWVELA_BOTS_MANAGEMENT_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOTS_MANAGEMENT_SCREENSHOT });
   await closeSettings();
   await bots.getByRole("button", { name: "打开 crawl.json", exact: true }).click();
+  await bots.getByRole("button", { name: "打开 LibTV 画布", exact: true }).click();
+  await page.waitForFunction(id => window.roundtableFixture.calls.some(call =>
+    call.command === "plugin:opener|open_url" && call.payload.url === `https://www.liblib.tv/canvas?projectId=${id}`), canvasId);
   await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "open_bot_cli_artifact"));
   await openDetails("发布准备群");
   await editor.getByRole("button", { name: "连接器", exact: true }).click();

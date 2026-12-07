@@ -7,8 +7,9 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{atomic::AtomicBool, LazyLock, Mutex},
     time::Duration,
 };
 use tauri::State;
@@ -25,6 +26,8 @@ pub(crate) struct Job {
     phase: String,
     #[serde(default)]
     remote_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canvas_id: Option<Uuid>,
     #[serde(default)]
     files: Vec<String>,
     #[serde(default)]
@@ -32,6 +35,25 @@ pub(crate) struct Job {
     created_at: i64,
     updated_at: i64,
     source: crate::roundtable::MessageLocation,
+}
+
+static ACTIVE_LIBTV: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct LibtvRun(Uuid);
+
+impl LibtvRun {
+    fn track(id: Uuid) -> Result<Self> {
+        ACTIVE_LIBTV.lock().map_err(|_| anyhow::anyhow!("无法登记 LibTV 任务"))?.insert(id);
+        Ok(Self(id))
+    }
+}
+
+impl Drop for LibtvRun {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_LIBTV.lock() {
+            active.remove(&self.0);
+        }
+    }
 }
 
 fn now() -> i64 {
@@ -81,6 +103,12 @@ pub(super) fn start(
         |row| row.get(0),
     )?;
     ensure!(active < 4, "当前会话已有 4 项连接器任务在执行");
+    let canvas_id = if matches!(task, JobKind::Libtv) {
+        Some(super::libtv::canvas_id(&config.settings.target)?)
+    } else {
+        None
+    };
+    let libtv_run = canvas_id.map(|_| LibtvRun::track(id)).transpose()?;
     let mut job = Job {
         id,
         scope,
@@ -89,6 +117,7 @@ pub(super) fn start(
         task,
         phase: "submitting".into(),
         remote_id: None,
+        canvas_id,
         files: Vec::new(),
         message: None,
         created_at: now(),
@@ -103,6 +132,7 @@ pub(super) fn start(
     let spawned = std::thread::Builder::new()
         .name("bot-connector-job".into())
         .spawn(move || {
+            let _libtv_run = libtv_run;
             let store = BotStore::new(path);
             let outcome = (|| -> Result<()> {
                 let db = store.connect()?;
@@ -111,6 +141,12 @@ pub(super) fn start(
                     "连接已变化，任务未提交"
                 );
                 drop(db);
+                if matches!(job.task, JobKind::Libtv) {
+                    let completed = super::libtv::generate(&store, &args, &cwd)?;
+                    job.phase = if completed { "completed" } else { "failed" }.into();
+                    job.message = Some(if completed { "产物已写入绑定的 LibTV 画布" } else { "LibTV 报告生成失败，请查看画布中的节点" }.into());
+                    return Ok(());
+                }
                 let result = drivers::run_in(
                     &store,
                     job.kind,
@@ -161,6 +197,7 @@ pub(super) fn start(
                         );
                         job.phase = "running".into();
                     }
+                    JobKind::Libtv => unreachable!("LibTV returns a terminal status directly"),
                 }
                 Ok(())
             })();
@@ -180,9 +217,12 @@ pub(super) fn start(
         save(&connection, &failed)?;
         bail!("无法启动本地任务执行线程");
     }
-    Ok(
-        json!({"status":"submitted","jobId":id,"note":"任务已登记。最终状态和下载入口会显示在原 Bots 会话中。"}),
-    )
+    let note = if canvas_id.is_some() {
+        "任务已登记。生成结果会写回绑定的 LibTV 画布，原 Bots 会话会显示状态和画布入口。"
+    } else {
+        "任务已登记。最终状态和下载入口会显示在原 Bots 会话中。"
+    };
+    Ok(json!({"status":"submitted","jobId":id,"note":note}))
 }
 
 fn remote_id(task: JobKind, result: &Value) -> Option<String> {
@@ -401,11 +441,13 @@ pub(in crate::bots) fn tick(store: &BotStore) {
 fn poll(store: &BotStore) -> Result<()> {
     let connection = store.connect()?;
     let now = now();
+    let active_libtv = serde_json::to_string(&*ACTIVE_LIBTV.lock().map_err(|_| anyhow::anyhow!("无法读取 LibTV 任务状态"))?)?;
     let jobs: Vec<Job> = super::super::list_json(&connection,
         "SELECT payload FROM bot_cli_jobs WHERE phase='running'
         AND json_extract(payload,'$.updatedAt') <= ?1 OR phase='submitting'
-        AND json_extract(payload,'$.updatedAt') <= ?2 ORDER BY json_extract(payload,'$.updatedAt') LIMIT 4",
-        params![now-12_000,now-900_000])?;
+        AND json_extract(payload,'$.updatedAt') <= ?2 AND id NOT IN (SELECT value FROM json_each(?3))
+        ORDER BY json_extract(payload,'$.updatedAt') LIMIT 4",
+        params![now-12_000,now-900_000,active_libtv])?;
     for mut job in jobs {
         if job.phase == "submitting" || now - job.created_at > 86_400_000 {
             job.phase = "unconfirmed".into();
