@@ -70,8 +70,8 @@
   --ob-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Light theme parity across CrewVela light appearance presets */
-:is(:root[data-theme="light"], :root[data-appearance-theme="sand"], :root[data-appearance-theme="aurora"]) .bots-workspace {
+/* Neutral light defaults */
+:root[data-theme="light"] .bots-workspace {
   --ob-sidebar: #fafafa;
   --ob-stage: #ffffff;
   --ob-surface: #ffffff;
@@ -120,6 +120,36 @@
   --ob-code-bg: #f1f3f7;
   --ob-shadow-island: 0 8px 24px rgba(15, 23, 42, 0.08);
   --ob-shadow-sheet: 0 18px 48px rgba(15, 23, 42, 0.16);
+}
+
+/* Named presets use the same surfaces and text colors as the rest of the app. */
+:root:is([data-appearance-theme="sand"], [data-appearance-theme="aurora"], [data-appearance-theme="ocean"], [data-appearance-theme="purple"]) .bots-workspace {
+  --ob-sidebar: var(--bg-sidebar);
+  --ob-stage: var(--bg);
+  --ob-surface: var(--bg-elev);
+  --ob-surface-raised: var(--bg-hover);
+  --ob-hover: color-mix(in srgb, var(--text) 5%, transparent);
+  --ob-control: color-mix(in srgb, var(--text) 4%, transparent);
+  --ob-control-active: var(--bg-hover);
+  --ob-row-active: color-mix(in srgb, var(--text) 8%, transparent);
+  --ob-border: var(--border);
+  --ob-border-strong: var(--border-strong);
+  --ob-border-focus: var(--border-strong);
+
+  --ob-glass: color-mix(in srgb, var(--bg-elev) 86%, transparent);
+  --ob-glass-strong: color-mix(in srgb, var(--bg-elev) 96%, transparent);
+  --ob-glass-border: var(--border);
+
+  --ob-text: var(--text);
+  --ob-text-secondary: color-mix(in srgb, var(--text) 75%, var(--text-dim));
+  --ob-text-muted: var(--text-dim);
+  --ob-text-dim: var(--text-dim);
+
+  --ob-code-bg: var(--bg-sunken);
+  --ob-user-bubble: color-mix(in srgb, var(--text) 11%, var(--bg));
+  --ob-bot-bubble: color-mix(in srgb, var(--text) 6%, var(--bg));
+  --ob-user-bubble-fg: var(--text);
+  --ob-bot-bubble-fg: var(--text);
 }
 
 /* ============================================================================
