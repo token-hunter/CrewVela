@@ -2,18 +2,18 @@
 
 [简体中文](downloads.md)
 
-[Windows x64 v0.1.20 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
+[Windows x64 v0.1.21 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.21-beta.20261211) · [macOS Apple Silicon v0.1.10 Beta](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.10-beta.20261201)
 
 ## Windows x64
 
-The Windows installer was built from the [v0.1.20-beta.20261211 tag](https://github.com/token-hunter/CrewVela/tree/v0.1.20-beta.20261211).
+The Windows installer was built from the [v0.1.21-beta.20261211 tag](https://github.com/token-hunter/CrewVela/tree/v0.1.21-beta.20261211).
 
-1. Download the [Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.20-beta.20261211/CrewVela-0.1.20-beta.20261211-windows-x64-setup.exe) and [SHA256SUMS.txt](https://github.com/token-hunter/CrewVela/releases/download/v0.1.20-beta.20261211/SHA256SUMS.txt).
+1. Download the [Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.21-beta.20261211/CrewVela-0.1.21-beta.20261211-windows-x64-setup.exe) and [SHA256SUMS.txt](https://github.com/token-hunter/CrewVela/releases/download/v0.1.21-beta.20261211/SHA256SUMS.txt).
 2. In PowerShell, run the command below from your downloads folder. Compare the `Hash` value with the entry in `SHA256SUMS.txt`.
 3. Run the installer. It installs for the current Windows user and offers English and Simplified Chinese. The package has a Tauri updater signature. Windows Authenticode signing is pending. In the app, choose your interface language in **Settings → General**.
 
 ```powershell
-Get-FileHash .\CrewVela-0.1.20-beta.20261211-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\CrewVela-0.1.21-beta.20261211-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 Windows WebView2 is required. The installer can download its bootstrapper if WebView2 is missing. Install and sign in to the agents you plan to use. Some native-chat integrations require Node.js and an ACP adapter. Rust and MSVC are only needed to build CrewVela from source.

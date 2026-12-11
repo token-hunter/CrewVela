@@ -8,7 +8,7 @@
 
 Work with Claude Code, Codex, and other coding agents on your desktop, save recurring roles as Bots, and ask them questions from Feishu groups.
 
-[![Version 0.1.20 Beta](https://img.shields.io/badge/version-0.1.20--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211)
+[![Version 0.1.21 Beta](https://img.shields.io/badge/version-0.1.21--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.21-beta.20261211)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT license](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@ Work with Claude Code, Codex, and other coding agents on your desktop, save recu
 
 In **multi-agent chat**, switch the primary agent or ask several members to reply sequentially or in read-only parallel mode. Use **Bots** to save recurring roles, start direct or group chats, and configure GitHub and CLI connectors. Built with **Tauri 2, React, and Rust**, CrewVela also provides standalone terminals, project tools, and session handoffs. Each agent uses its existing local installation, account, and permission controls.
 
-> **The latest Windows x64 build is v0.1.20-beta.20261211.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.20-beta.20261211/CrewVela-0.1.20-beta.20261211-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
+> **The latest Windows x64 build is v0.1.21-beta.20261211.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.21-beta.20261211/CrewVela-0.1.21-beta.20261211-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
 > When a compatible signed update is available, Windows x64 release builds show **Update** in the bottom-right corner. Click it to download, verify, install, and restart automatically. When in-app installation is unavailable, the notice offers a separate **Download installer manually** action. [Update and installation details](docs/downloads.en.md#windows-x64)
 

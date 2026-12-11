@@ -2,6 +2,12 @@
 
 各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
 
+## v0.1.21 Beta · 2026-12-11
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.21-beta.20261211)。
+
+- **Bots 外观** 聊天区、侧栏、会话标题栏、消息气泡和输入框会随「暖沙」「暖瓷白」「暖夜黑」「石墨黑」切换配色。
+
 ## v0.1.20 Beta · 2026-12-11
 
 [Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211)。
