@@ -8,7 +8,7 @@
 
 在桌面上用 Claude Code、Codex 等 Agent 协作，把常用角色保存为 Bots，也能在飞书群里直接提问。
 
-[![版本 0.1.19 Beta](https://img.shields.io/badge/version-0.1.19--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.19-beta.20261207)
+[![版本 0.1.20 Beta](https://img.shields.io/badge/version-0.1.20--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React 与 TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT 许可](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@
 
 在 **多 Agent 聊天**中切换主 Agent，或请多位成员按顺序回复、进行只读并行问答。用 **Bots** 保存常用角色，发起私聊或群聊，并按需配置 GitHub 和 CLI 连接器。CrewVela 基于 **Tauri 2 + React + Rust**，也提供独立终端、项目工具和会话交接。各 Agent 沿用自己的本机安装、账号和权限机制。
 
-> **Windows x64 最新版为 v0.1.19-beta.20261207。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.19-beta.20261207/CrewVela-0.1.19-beta.20261207-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
+> **Windows x64 最新版为 v0.1.20-beta.20261211。** [下载 Windows 安装包](https://github.com/token-hunter/CrewVela/releases/download/v0.1.20-beta.20261211/CrewVela-0.1.20-beta.20261211-windows-x64-setup.exe) · [校验与安装说明](docs/downloads.md)
 >
 > Windows x64 发布构建检测到带签名的兼容新版后，点击右下角的「更新」即可自动下载、校验、安装并重启。无法在应用内安装时，提醒会提供单独的「手动下载安装包」入口。详见[更新与安装说明](docs/downloads.md#windows)。
 
@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/a3eb08ee-a30e-4619-92aa-b2854f8d690f
 
 从「新建 → Bot」打开 Bots 工作台，或在「设置 → Bots」直接新建 Bot 和群聊。可以从「代码审查」或「项目简报」模板开始，为 Bot 选择目录、Agent 和权限。把多个 Bot 加入群聊后，发消息时用 `@` 指定回复成员。
 
-Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连接器。内置 GitHub 集成，以及 Firecrawl、Context7、有道云笔记、飞书、MiniMax、ComfyUI、agent-desktop、Agent Reach、Scrapling、BOSS 直聘和抖音开放平台 CLI 连接器。需要账号或 API Key 的服务可在对应连接器中配置。
+Bot 可在所选权限下使用 Agent 的原生工具，也可以单独配置连接器。内置 GitHub 集成，以及 Firecrawl、Context7、有道云笔记、飞书、MiniMax、ComfyUI、agent-desktop、Agent Reach、Scrapling、BOSS 直聘、抖音开放平台、Vercel 和 LibTV CLI 连接器。需要账号或 API Key 的服务可在对应连接器中配置。
 
 在 Bot 对话中，可按卡片提示安装或授权连接器后继续原任务，确认「只提醒」或「执行」的定时任务，查看产物的修订历史和证据。群聊中的接力任务可查看分工和进度。遇到登录或授权页面时，可在本轮结束后接管浏览器，处理完成后归还。[Bots 使用手册](docs/user-guide.md#bots)
 

@@ -2,6 +2,13 @@
 
 各平台最新公开安装包与校验文件见[下载与安装](docs/downloads.md)。
 
+## v0.1.20 Beta · 2026-12-11
+
+[Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211)。
+
+- **飞书提醒** 绑定的发送者可以在飞书群提出并确认一次性提醒。CrewVela 运行期间，到点会把提醒发回原群。
+- **Bots CLI 连接器** 新增 Vercel 项目与部署状态查询，以及 LibTV 画布图片和视频生成。
+
 ## v0.1.19 Beta · 2026-12-07
 
 [Windows x64 Beta 发布说明](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.19-beta.20261207)。

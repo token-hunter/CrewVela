@@ -8,7 +8,7 @@
 
 Work with Claude Code, Codex, and other coding agents on your desktop, save recurring roles as Bots, and ask them questions from Feishu groups.
 
-[![Version 0.1.19 Beta](https://img.shields.io/badge/version-0.1.19--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.19-beta.20261207)
+[![Version 0.1.20 Beta](https://img.shields.io/badge/version-0.1.20--beta-8B6CEF?style=flat-square)](https://github.com/token-hunter/CrewVela/releases/tag/v0.1.20-beta.20261211)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square)](src-tauri/Cargo.toml)
 [![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178C6?style=flat-square)](package.json)
 [![MIT license](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
@@ -21,7 +21,7 @@ Work with Claude Code, Codex, and other coding agents on your desktop, save recu
 
 In **multi-agent chat**, switch the primary agent or ask several members to reply sequentially or in read-only parallel mode. Use **Bots** to save recurring roles, start direct or group chats, and configure GitHub and CLI connectors. Built with **Tauri 2, React, and Rust**, CrewVela also provides standalone terminals, project tools, and session handoffs. Each agent uses its existing local installation, account, and permission controls.
 
-> **The latest Windows x64 build is v0.1.19-beta.20261207.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.19-beta.20261207/CrewVela-0.1.19-beta.20261207-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
+> **The latest Windows x64 build is v0.1.20-beta.20261211.** [Download the Windows installer](https://github.com/token-hunter/CrewVela/releases/download/v0.1.20-beta.20261211/CrewVela-0.1.20-beta.20261211-windows-x64-setup.exe) · [Checksums and setup](docs/downloads.en.md)
 >
 > When a compatible signed update is available, Windows x64 release builds show **Update** in the bottom-right corner. Click it to download, verify, install, and restart automatically. When in-app installation is unavailable, the notice offers a separate **Download installer manually** action. [Update and installation details](docs/downloads.en.md#windows-x64)
 
@@ -81,7 +81,7 @@ Use Chat when you need several agents to answer the same question. Use a Bot gro
 
 Open the Bots workspace from **New → Bot**, or create a Bot or group in **Settings → Bots**. Start from a code review or project briefing template, then choose a working directory, agent, and permissions. Add Bots to a group and `@` mention the members you want to reply.
 
-Bots can use their selected agent's native tools under the same permissions. They can also use configured connectors. The built-in options include GitHub and CLI connectors for Firecrawl, Context7, Youdao Note, Feishu, MiniMax, ComfyUI, agent-desktop, Agent Reach, Scrapling, BOSS Zhipin, and the Douyin Open Platform. Use the connector settings to supply credentials or authorize the account when required.
+Bots can use their selected agent's native tools under the same permissions. They can also use configured connectors. The built-in options include GitHub and CLI connectors for Firecrawl, Context7, Youdao Note, Feishu, MiniMax, ComfyUI, agent-desktop, Agent Reach, Scrapling, BOSS Zhipin, the Douyin Open Platform, Vercel, and LibTV. Use the connector settings to supply credentials or authorize the account when required.
 
 In a Bot conversation, follow a card to install or authorize a connector and resume the original request, confirm a reminder or execution schedule, or review evidence and earlier revisions of a deliverable. Bot groups show who is handling each delegated task and its progress. For a login or authorization page, take over the browser when the turn ends, then hand it back. [Bots guide (Chinese)](docs/user-guide.md#bots)
 
