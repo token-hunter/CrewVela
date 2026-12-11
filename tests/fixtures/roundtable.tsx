@@ -449,7 +449,14 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
       botNotes.set(id, [...(botNotes.get(id) ?? []).filter(item => item.id !== memory.id), memory]);
       return memory;
     }
-    case "list_bot_routines": return botRoutines.get((payload.scope as { id: string }).id) ?? [];
+    case "list_bot_routines": {
+      const scope = payload.scope as BotScope;
+      const routines = botRoutines.get(scope.id) ?? [];
+      if (!params.has("feishu-reminder-fixture") || scope.kind !== "group" || !routines.length) return routines;
+      return [...routines, { id: "feishu-reminder", scope, name: "更新证书提醒", prompt: "核对证书有效期",
+        enabled: true, quiet: false, github: false, notifyOnly: true, feishuBinding: "fixture-binding",
+        trigger: { kind: "once", at: 1893456000000 }, nextRunAt: 1893456000000 }];
+    }
     case "roundtable_mcp_list": return params.has("bot-tools-fixture") ? [
       { id: "fixture-inherited", config: { key: "inherited", name: "原生文档服务", agents: ["codex"], enabled: true } },
       { id: "fixture-extra", config: { key: "extra", name: "附加资料服务", agents: ["claude_code"], enabled: true } },

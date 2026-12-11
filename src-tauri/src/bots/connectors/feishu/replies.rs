@@ -1,5 +1,5 @@
 use super::{
-    active_recipient, cards, drivers, identifier, load, parse_scope, BotStore, Connection, Kind,
+    active_recipient, cards, drivers, identifier, load, parse_scope, reminders, BotStore, Connection, Kind,
     MemoryScope, Result, RoundtableManager, Uuid,
 };
 use crate::bots::BotMessage;
@@ -40,13 +40,21 @@ pub(super) fn enqueue(
     Ok(())
 }
 
+pub(super) fn enqueue_notice(db: &Connection, scope: MemoryScope, binding: Uuid, id: Uuid, remote: Option<&str>, text: &str, now: i64) -> Result<()> {
+    enqueue(db, scope, binding, id, remote.unwrap_or(""), now)?;
+    let text: String = text.chars().map(|ch| if ch == '<' { '＜' } else { ch }).collect();
+    db.execute("INSERT INTO bot_lark_notice_text(id,text) VALUES(?1,?2)", params![id.to_string(), text])?;
+    Ok(())
+}
+
 pub(in crate::bots::connectors) fn latest_phase(
     db: &Connection,
     binding: Uuid,
 ) -> Result<Option<String>> {
     Ok(db
         .query_row(
-            "SELECT phase FROM bot_lark_replies WHERE connection_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT phase FROM bot_lark_replies r WHERE connection_id=?1
+            AND NOT EXISTS (SELECT 1 FROM bot_lark_notice_text n WHERE n.id=r.id) ORDER BY rowid DESC LIMIT 1",
             [binding.to_string()],
             |row| row.get(0),
         )
@@ -103,6 +111,8 @@ fn drain(store: &BotStore, manager: &RoundtableManager) -> Result<bool> {
         "DELETE FROM bot_lark_reply_cards WHERE reply_id NOT IN (SELECT id FROM bot_lark_replies)",
         [],
     )?;
+    db.execute("DELETE FROM bot_lark_notice_text WHERE id NOT IN (SELECT id FROM bot_lark_replies)", [])?;
+    db.execute("DELETE FROM bot_lark_reminder_drafts WHERE expires<=?1", [now - RETENTION])?;
     let due = db
         .prepare(
             "SELECT id,scope,connection_id,remote_message,attempts FROM bot_lark_replies
@@ -140,8 +150,8 @@ fn finish(db: &Connection, reply: &Reply, phase: &str, result: &str) -> Result<(
     )?;
     if changed > 0 && phase == "sent" {
         transaction.execute(
-            "INSERT OR IGNORE INTO bot_lark_verified VALUES (?1)",
-            [&reply.connection_id],
+            "INSERT OR IGNORE INTO bot_lark_verified SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM bot_lark_notice_text WHERE id=?2)",
+            params![reply.connection_id, reply.id],
         )?;
     }
     transaction.commit()?;
@@ -162,6 +172,23 @@ fn deliver(
     }) else {
         return finish(db, reply, "cancelled", "binding_changed");
     };
+    let notice: Option<String> = db.query_row("SELECT text FROM bot_lark_notice_text WHERE id=?1", [&reply.id], |row| row.get(0)).optional()?;
+    if let Some(text) = notice {
+        let archived = matches!(scope, MemoryScope::Group { id }
+            if crate::bots::find_group(db, id)?.is_some_and(|group| group.archived));
+        if archived || scope.validate(db).is_err() {
+            return finish(db, reply, "cancelled", "scope_unavailable");
+        }
+        let body = json!({"text": text}).to_string();
+        let (command, target_arg, target) = if reply.remote_message.is_empty() {
+            ("+messages-send", "--chat-id", config.settings.target.as_str())
+        } else {
+            ("+messages-reply", "--message-id", reply.remote_message.as_str())
+        };
+        let args = ["im", command, "--as", "bot", target_arg, target, "--content", &body, "--idempotency-key", &reply.id]
+            .into_iter().map(str::to_owned).collect::<Vec<_>>();
+        return send_pending(db, reply, &config.settings.profile, &args, chrono::Utc::now().timestamp_millis(), send);
+    }
     let Some(recipient) = active_recipient(db, scope)? else {
         cards::stop(db, &reply.id, &config.settings.profile, transport);
         return finish(db, reply, "cancelled", "recipient_unavailable");
@@ -188,9 +215,17 @@ fn deliver(
         cards::stop(db, &reply.id, &config.settings.profile, transport);
         return finish(db, reply, "cancelled", "run_unavailable");
     };
-    let round = manager.bot_round_snapshot(&run.thread_id, &run.id.to_string())?;
-    let status = round.as_ref().and_then(|round| round["status"].as_str());
+    let mut round = manager.bot_round_snapshot(&run.thread_id, &run.id.to_string())?;
     let now = chrono::Utc::now().timestamp_millis();
+    if let Some(value) = round.as_mut().filter(|value| value["status"] == "completed" && value["steps"][0]["submissionUncertain"] != true) {
+        if let Some(answer) = value["steps"][0]["text"].as_str() {
+            if let Some(draft) = reminders::draft_reply(db, scope, binding, Uuid::parse_str(&reply.id)?, answer, now)? {
+                value["steps"][0]["text"] = json!(draft.text);
+                value["feishuReminderPending"] = json!(draft.pending);
+            }
+        }
+    }
+    let status = round.as_ref().and_then(|round| round["status"].as_str());
     if reply.attempts == 0 {
         // Reserve the reply before any network call. The card message uses the same stable UUID as the text fallback.
         let claimed = db.execute("UPDATE bot_lark_replies SET due=?2 WHERE id=?1 AND phase='pending' AND due<=?3 AND expires>?3",
@@ -231,6 +266,10 @@ fn deliver(
     else {
         return finish(db, reply, "failed", "no_shareable_reply");
     };
+    send_pending(db, reply, &config.settings.profile, &args, now, send)
+}
+
+fn send_pending(db: &Connection, reply: &Reply, profile: &str, args: &[String], now: i64, send: impl FnOnce(&str, &[String]) -> Result<String>) -> Result<()> {
     if reply.attempts >= RETRIES {
         return finish(db, reply, "failed", "delivery_unconfirmed");
     }
@@ -244,7 +283,7 @@ fn deliver(
     if claimed == 0 {
         return Ok(());
     }
-    match send(&config.settings.profile, &args) {
+    match send(profile, args) {
         Ok(id) => finish(db, reply, "sent", &id),
         Err(_) if reply.attempts + 1 >= RETRIES => {
             finish(db, reply, "failed", "delivery_unconfirmed")
@@ -318,6 +357,82 @@ mod tests {
     use super::*;
     use crate::{bots::BotMessageInput, roundtable_runtime::TurnOutput, sessions::SessionManager};
     use std::sync::Arc;
+
+    #[test]
+    fn reminder_needs_bound_confirmation_then_queues_one_group_delivery() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let store = BotStore::new(root.join("bots.db"));
+        let mut profile = crate::bots::templates().remove(0);
+        profile.directory = Some(root.to_owned());
+        let scope = MemoryScope::Bot { id: store.save_profile(profile).unwrap().id.unwrap() };
+        let db = store.connect().unwrap();
+        let binding = Uuid::new_v4();
+        db.execute("INSERT INTO bot_cli_connections VALUES(?1,'feishu',?2,NULL,?3)", params![
+            scope.key(), binding.to_string(), r#"{"profile":"work","target":"oc_test","senderId":"ou_test","listen":true,"autoReply":true}"#,
+        ]).unwrap();
+        let request = |remote, sender, chat, text| {
+            super::super::route(&store, "work", None, serde_json::from_value(json!({
+                "type":"im.message.receive_v1", "chat_id":chat, "chat_type":"group", "sender_id":sender,
+                "message_id":remote, "message_type":"text", "content":text,
+                "create_time":chrono::Utc::now().timestamp_millis().to_string(),
+            })).unwrap()).unwrap();
+        };
+        request("om_request", "ou_test", "oc_test", "!crewvela 定时提醒我检查证书");
+        let message = &BotStore::messages(&db, scope).unwrap()[0];
+        assert!(message.runs[0].read_only);
+        let now = chrono::Utc::now();
+        let at = now + chrono::Duration::minutes(5);
+        let answer = format!("草稿\n[[crewvela-reminder:{}]]", json!({
+            "name":"检查证书", "text":"检查证书有效期", "at":at.to_rfc3339(),
+        }));
+        let draft = reminders::draft_reply(&db, scope, binding, message.id, &answer, now.timestamp_millis()).unwrap().unwrap();
+        assert!(draft.pending && draft.text.contains("待确认提醒"));
+        assert!(!draft.text.contains("crewvela-reminder"));
+        let code = message.id.simple().to_string()[..12].to_owned();
+        let confirmation = format!("!crewvela 确认提醒 {code}");
+        request("om_other_sender", "ou_other", "oc_test", &confirmation);
+        request("om_other_group", "ou_test", "oc_other", &confirmation);
+        assert!(crate::bots::routines::config(&store.path, scope).unwrap().is_empty());
+        request("om_confirm", "ou_test", "oc_test", &confirmation);
+        request("om_confirm", "ou_test", "oc_test", &confirmation);
+        request("om_confirm_again", "ou_test", "oc_test", &confirmation);
+        let saved = crate::bots::routines::config(&store.path, scope).unwrap();
+        assert_eq!(saved.len(), 1);
+        let routine: Uuid = serde_json::from_value(serde_json::to_value(&saved[0]).unwrap()["id"].clone()).unwrap();
+        let at = u64::try_from(at.timestamp_millis()).unwrap();
+        let queued_to_group = || db.query_row("SELECT COUNT(*) FROM bot_lark_replies WHERE remote_message=''", [], |row| row.get::<_, i64>(0)).unwrap();
+        assert!(crate::bots::routines::run(&store, scope, routine, true, at - 1).is_err());
+        crate::bots::routines::run(&store, scope, routine, false, at - 1).unwrap();
+        assert_eq!(queued_to_group(), 0);
+        crate::bots::routines::run(&store, scope, routine, false, at).unwrap();
+        crate::bots::routines::run(&store, scope, routine, false, at + 1).unwrap();
+        assert_eq!(queued_to_group(), 1);
+
+        let queue_id: String = db.query_row("SELECT id FROM bot_lark_replies WHERE remote_message=''", [], |row| row.get(0)).unwrap();
+        let manager = RoundtableManager::with_runner(&root.join("roundtable.sqlite"), Arc::new(|_, _, _, _, _, _| panic!("提醒不需要 Agent 执行"))).unwrap();
+        let mut pending = Reply { id: queue_id.clone(), scope: scope.key(), connection_id: binding.to_string(), remote_message: String::new(), attempts: 0 };
+        let transport = |_: &str, _: &str, _: &str, _: &Value| panic!("提醒直接发纯文本");
+        db.execute("UPDATE bot_lark_replies SET due=0 WHERE id=?1", [&queue_id]).unwrap();
+        deliver(&db, &pending, &manager, &transport, |_, args| {
+            assert_eq!(&args[8..], ["--idempotency-key", queue_id.as_str()]);
+            anyhow::bail!("模拟请求超时")
+        }).unwrap();
+        let waiting = crate::bots::routines::config(&store.path, scope).unwrap();
+        assert_eq!(serde_json::to_value(&waiting[0]).unwrap()["feishuDelivery"], "pending");
+        pending.attempts = 1;
+        db.execute("UPDATE bot_lark_replies SET due=0 WHERE id=?1", [&queue_id]).unwrap();
+        deliver(&db, &pending, &manager, &transport, |profile, args| {
+            assert_eq!(profile, "work");
+            assert_eq!(&args[..6], ["im", "+messages-send", "--as", "bot", "--chat-id", "oc_test"]);
+            assert!(args[7].contains("检查证书有效期"));
+            assert_eq!(&args[8..], ["--idempotency-key", queue_id.as_str()]);
+            Ok("om_sent".into())
+        }).unwrap();
+        deliver(&db, &pending, &manager, &transport, |_, _| panic!("已送达的提醒不得重复发送")).unwrap();
+        let saved = crate::bots::routines::config(&store.path, scope).unwrap();
+        assert_eq!(serde_json::to_value(&saved[0]).unwrap()["feishuDelivery"], "sent");
+    }
 
     #[test]
     fn original_feishu_message_gets_one_reply_after_its_isolated_run_completes() {

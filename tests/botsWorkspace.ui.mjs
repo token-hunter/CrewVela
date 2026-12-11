@@ -6,7 +6,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark&bot-tools-fixture", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
+  await page.goto(new URL("/tests/fixtures/roundtable.html?app&theme=dark&bot-tools-fixture&feishu-reminder-fixture", process.env.CREWVELA_UI_URL || "http://127.0.0.1:1460").href);
   await page.getByRole("button", { name: "新建", exact: true }).click();
   const menu = page.locator("#sidebar-new-session-menu");
   const options = await menu.getByRole("menuitem").allTextContents();
@@ -369,6 +369,9 @@ try {
   await editor.getByRole("checkbox", { name: "附上 GitHub PR 与 CI 状态" }).check();
   await editor.getByRole("button", { name: "保存任务" }).click();
   await editor.getByRole("button", { name: "试跑", exact: true }).waitFor();
+  const feishuReminder = editor.getByRole("article").filter({ hasText: "更新证书提醒" });
+  await feishuReminder.getByText("发送到飞书群", { exact: true }).waitFor();
+  assert.equal(await feishuReminder.getByRole("button", { name: "试跑", exact: true }).count(), 0);
   if (process.env.CREWVELA_BOTS_MANAGEMENT_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOTS_MANAGEMENT_SCREENSHOT });
   await closeSettings();
   await bots.getByRole("button", { name: "打开 crawl.json", exact: true }).click();

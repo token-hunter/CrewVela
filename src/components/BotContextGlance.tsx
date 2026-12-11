@@ -10,6 +10,7 @@ type RoutineSummary = {
   id?: string;
   name: string;
   enabled: boolean;
+  feishuBinding?: string;
   nextRunAt?: number | null;
   lastError?: string | null;
 };
@@ -105,7 +106,7 @@ export function BotContextGlance({
             <small>{routine.enabled ? `下次 ${formatShortTime(routine.nextRunAt)}` : "已暂停"}</small>
             {routine.lastError && <p className="bot-management-err">{routine.lastError}</p>}
           </div>
-          {routine.id && <button type="button" className="bots-glance-run-btn" disabled={Boolean(runningRoutineId)}
+          {routine.id && !routine.feishuBinding && <button type="button" className="bots-glance-run-btn" disabled={Boolean(runningRoutineId)}
             aria-label={`快捷试跑 ${routine.name}`} onClick={() => {
               setRunningRoutineId(routine.id!);
               void onRunRoutine(routine.id!).finally(() => setRunningRoutineId(undefined));

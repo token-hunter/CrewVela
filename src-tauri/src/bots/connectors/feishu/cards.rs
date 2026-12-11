@@ -149,12 +149,12 @@ fn content(round: &Value) -> Content {
     let answer = if completed {
         shareable(step["text"].as_str(), 6000, false)
     } else if running && !uncertain {
-        shareable(progress["preview"].as_str(), 6000, true)
+        shareable(progress["preview"].as_str().map(super::reminders::public_text), 6000, true)
     } else {
         String::new()
     };
     let status = if completed && !answer.is_empty() {
-        "已完成"
+        if round["feishuReminderPending"] == true { "待确认" } else { "已完成" }
     } else if !running {
         "本轮未能交付回复"
     } else if round["status"] != "running" {
@@ -210,7 +210,7 @@ fn public_work(progress: &Value, streaming: bool) -> String {
             lines.push(format!("- {action} · {state}"));
         }
     }
-    let summary = shareable(progress["publicSummary"].as_str(), 600, streaming);
+    let summary = shareable(progress["publicSummary"].as_str().map(super::reminders::public_text), 600, streaming);
     if !summary.is_empty() {
         lines.push(format!("**思考摘要**\n\n{summary}"));
     }

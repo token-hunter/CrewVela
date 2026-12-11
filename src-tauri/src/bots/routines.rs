@@ -18,6 +18,12 @@ pub(crate) struct Routine {
     notify_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recipient: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    feishu_binding: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    feishu_notice: Option<Uuid>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    feishu_delivery: Option<String>,
     #[serde(default)]
     next_run_at: Option<u64>,
     #[serde(default)]
@@ -45,17 +51,27 @@ static TICK: Mutex<()> = Mutex::new(());
 
 pub(super) fn proposed(scope: MemoryScope, recipient: Uuid, name: String, prompt: String, trigger: AutomationTrigger, github: bool, notify_only: bool, quiet: bool) -> Routine {
     Routine { id: None, scope, name, prompt, trigger, enabled: true, github, notify_only, recipient: Some(recipient),
+        feishu_binding: None, feishu_notice: None, feishu_delivery: None,
         quiet, next_run_at: None, last_run_at: None, last_message_id: None, last_error: None, recent: Vec::new(), last_github_state: None }
 }
 
 pub(super) fn config(path: &Path, scope: MemoryScope) -> Result<Vec<Routine>> {
     let connection = BotStore::new(path.to_owned()).connect()?;
     scope.validate(&connection)?;
-    list_json(
+    let mut routines: Vec<Routine> = list_json(
         &connection,
         "SELECT payload FROM bot_routines WHERE scope = ?1 ORDER BY rowid",
         [scope.key()],
-    )
+    )?;
+    for routine in &mut routines {
+        if let Some(notice) = routine.feishu_notice {
+            routine.feishu_delivery = connection.query_row(
+                "SELECT phase FROM bot_lark_replies WHERE id=?1 AND scope=?2",
+                params![notice.to_string(), scope.key()], |row| row.get(0),
+            ).optional()?;
+        }
+    }
+    Ok(routines)
 }
 
 fn read(connection: &Connection, scope: MemoryScope, id: Uuid) -> Result<Routine> {
@@ -94,7 +110,16 @@ fn update(store: &BotStore, routine: Routine) -> Result<Routine> {
     Ok(routine)
 }
 
-pub(super) fn update_in(transaction: &Connection, mut routine: Routine) -> Result<Routine> {
+pub(super) fn update_in(transaction: &Connection, routine: Routine) -> Result<Routine> {
+    update_with_delivery(transaction, routine, None)
+}
+
+pub(super) fn save_feishu_reminder(transaction: &Connection, scope: MemoryScope, binding: Uuid, recipient: Uuid, name: String, text: String, at: u64) -> Result<Routine> {
+    let routine = proposed(scope, recipient, name, text, AutomationTrigger::Once { at }, false, true, false);
+    update_with_delivery(transaction, routine, Some(binding))
+}
+
+fn update_with_delivery(transaction: &Connection, mut routine: Routine, feishu_binding: Option<Uuid>) -> Result<Routine> {
     clean_text(&mut routine.name, 80, "任务名称")?;
     clean_text(&mut routine.prompt, 8000, "任务要求")?;
     let valid = match &routine.trigger {
@@ -116,18 +141,28 @@ pub(super) fn update_in(transaction: &Connection, mut routine: Routine) -> Resul
     }
     if let Some(id) = routine.id {
         let previous = read(&transaction, routine.scope, id)?;
+        routine.feishu_binding = previous.feishu_binding;
+        routine.feishu_notice = previous.feishu_notice;
         routine.last_run_at = previous.last_run_at;
         routine.last_message_id = previous.last_message_id;
         routine.last_error = previous.last_error;
         routine.recent = previous.recent;
         routine.last_github_state = previous.last_github_state;
     } else {
+        routine.feishu_binding = feishu_binding;
+        routine.feishu_notice = None;
         routine.id = Some(Uuid::new_v4());
         routine.last_run_at = None;
         routine.last_message_id = None;
         routine.last_error = None;
         routine.recent.clear();
         routine.last_github_state = None;
+    }
+    if routine.feishu_binding.is_some() {
+        ensure!(matches!(routine.trigger, AutomationTrigger::Once { .. }) && !routine.github && routine.notify_only,
+            "飞书提醒仅支持一次性消息");
+        ensure!(routine.prompt.chars().count() <= 1_500 && !crate::handoff_privacy::contains_secret(&format!("{}\n{}", routine.name, routine.prompt)),
+            "飞书提醒正文过长或含有敏感信息");
     }
     let now = now_millis();
     routine.next_run_at = routine
@@ -255,7 +290,7 @@ pub(super) fn repository(connection: &Connection, scope: MemoryScope) -> Result<
         .optional()?)
 }
 
-fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -> Result<()> {
+pub(super) fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -> Result<()> {
     let connection = store.connect()?;
     let original = read(&connection, scope, id)?;
     if !manual && (!original.enabled || original.next_run_at.is_none_or(|time| time > now)) {
@@ -281,6 +316,7 @@ fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -
     if !manual && (!routine.enabled || routine.next_run_at != original.next_run_at) {
         return Ok(());
     }
+    ensure!(!manual || routine.feishu_binding.is_none(), "飞书提醒仅在约定时间发送");
     if routine.github {
         ensure!(
             repository(&transaction, scope)? == repo,
@@ -298,9 +334,19 @@ fn run(store: &BotStore, scope: MemoryScope, id: Uuid, manual: bool, now: u64) -
             _ => schedule_initial(&routine.trigger, now),
         };
     }
-    match data {
-        Err(error) => routine.last_error = Some(error.to_string()),
-        Ok(data) => {
+    match (routine.feishu_binding, data) {
+        (Some(binding), _) => {
+            routine.feishu_notice = None;
+            if super::connectors::feishu::reminders::binding_available(&transaction, scope, binding)? {
+                let text = format!("定时提醒：{}\n{}", routine.name, routine.prompt);
+                routine.feishu_notice = Some(super::connectors::feishu::reminders::enqueue_due(&transaction, scope, binding, &text, i64::try_from(now)?)?);
+                routine.last_error = None;
+            } else {
+                routine.last_error = Some("飞书绑定已变更，提醒未发送".into());
+            }
+        }
+        (None, Err(error)) => routine.last_error = Some(error.to_string()),
+        (None, Ok(data)) => {
             let data = data.map(|snapshot| snapshot.to_string());
             let unchanged =
                 !manual && routine.quiet && data.is_some() && data == routine.last_github_state;
@@ -606,6 +652,9 @@ mod tests {
                 github: false,
                 notify_only: false,
                 recipient: None,
+                feishu_binding: None,
+                feishu_notice: None,
+                feishu_delivery: None,
                 next_run_at: None,
                 last_run_at: None,
                 last_message_id: None,

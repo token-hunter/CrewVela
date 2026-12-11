@@ -14,6 +14,8 @@ type Routine = {
   quiet: boolean;
   notifyOnly?: boolean;
   recipient?: string;
+  feishuBinding?: string;
+  feishuDelivery?: "pending" | "sent" | "failed" | "cancelled";
   nextRunAt?: number | null;
   lastRunAt?: number | null;
   lastError?: string | null;
@@ -113,12 +115,12 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
             />
           </label>
           <label>
-            任务要求
+            {draft.feishuBinding ? "提醒正文" : "任务要求"}
             <textarea
               required
-              maxLength={8000}
+              maxLength={draft.feishuBinding ? 1500 : 8000}
               rows={4}
-              placeholder="写明需要该 Bot 检查什么、按什么格式输出结果…"
+              placeholder={draft.feishuBinding ? "到点发送到飞书群的内容" : "写明需要该 Bot 检查什么、按什么格式输出结果…"}
               value={draft.prompt}
               onChange={event => setDraft({ ...draft, prompt: event.target.value })}
             />
@@ -128,7 +130,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
             <div className="bot-rt-freq-field">
               <span className="bot-dir-label">频率</span>
               <div className="bot-mode-seg" role="group" aria-label="频率">
-                <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "interval"} onClick={() => setTriggerKind("interval")}>
+                {!draft.feishuBinding && <><button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "interval"} onClick={() => setTriggerKind("interval")}>
                   按间隔
                 </button>
                 <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "daily"} onClick={() => setTriggerKind("daily")}>
@@ -136,7 +138,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                 </button>
                 <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "weekly"} onClick={() => setTriggerKind("weekly")}>
                   每周
-                </button>
+                </button></>}
                 <button type="button" className="bot-mode-seg-btn" aria-pressed={draft.trigger.kind === "once"} onClick={() => setTriggerKind("once")}>
                   只运行一次
                 </button>
@@ -195,7 +197,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
             })}
           </div>}
 
-          <div className="bot-gh-toggle-list">
+          {!draft.feishuBinding && <div className="bot-gh-toggle-list">
             <div className="bot-gh-toggle-row">
               <label className="bot-check bot-gh-switch-label">
                 <span className="bot-gh-switch-title">附上 GitHub PR 与 CI 状态</span>
@@ -225,7 +227,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
               </label>
               <p className="bot-gh-toggle-desc">检测内容与上次一致时不发送打扰消息</p>
             </div>
-          </div>
+          </div>}
 
           <div className="bot-form-actions">
             <button type="button" className="btn ghost" onClick={() => setDraft(undefined)}>取消</button>
@@ -248,7 +250,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                   <span className="bot-pill" data-tone="running">{formatTrigger(routine.trigger)}</span>
                 </div>
                 <div className="bot-rt-item-actions">
-                  <button
+                  {!routine.feishuBinding && <button
                     type="button"
                     className="btn secondary"
                     disabled={pending}
@@ -257,7 +259,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                     })}
                   >
                     <Play size={12} aria-hidden="true" /> 试跑
-                  </button>
+                  </button>}
                   <button type="button" className="btn ghost" onClick={() => setDraft(routine)}>编辑</button>
                   <button
                     type="button"
@@ -288,6 +290,10 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                 <span>最近 {formatTime(routine.lastRunAt)}</span>
                 {routine.github && <span className="bot-rt-tag">附 GitHub PR/CI</span>}
                 {routine.notifyOnly && <span className="bot-rt-tag">只提醒</span>}
+                {routine.feishuBinding && <span className="bot-rt-tag">发送到飞书群</span>}
+                {routine.feishuDelivery && <span className="bot-rt-tag">{{
+                  pending: "等待发送", sent: "飞书已发送", failed: "飞书发送未确认", cancelled: "飞书发送已取消",
+                }[routine.feishuDelivery]}</span>}
                 {routine.quiet && <span className="bot-rt-tag">无变化静默</span>}
               </div>
 
@@ -299,7 +305,7 @@ export function BotRoutines({ scope, onMessage }: { scope: BotScope; onMessage?:
                   <div className="bot-routine-history">
                     {routine.recent.map((entry, index) => (
                       <p key={`${entry.at}-${index}`}>
-                        <span>{formatTime(entry.at)} · {entry.manual ? "手动" : "定时"} · {entry.error ?? (entry.messageId ? "已派发" : "无变化")}</span>
+                        <span>{formatTime(entry.at)} · {entry.manual ? "手动" : "定时"} · {entry.error ?? (routine.feishuBinding ? "已加入飞书发送队列" : entry.messageId ? "已派发" : "无变化")}</span>
                         {entry.messageId && onMessage && (
                           <button type="button" className="btn ghost" onClick={() => onMessage(entry.messageId!)}>查看会话</button>
                         )}

@@ -18,6 +18,7 @@ pub(crate) mod pairing;
 pub(crate) mod onboarding;
 mod replies;
 mod cards;
+pub(in crate::bots) mod reminders;
 pub(crate) mod wizard;
 
 const PREFIX: &str = "!crewvela ";
@@ -155,6 +156,13 @@ fn route(store: &BotStore, profile: &str, bot_id: Option<&str>, event: Event) ->
             params![key, profile, event.message_id, now.to_string()],
         )?;
         if added > 0 {
+            if config.settings.auto_reply {
+                if let Some(code) = reminders::confirmation_code(body) {
+                    let text = reminders::confirm(&transaction, scope, config.id, code, now)?;
+                    replies::enqueue_notice(&transaction, scope, config.id, Uuid::new_v4(), Some(&event.message_id), &text, now)?;
+                    continue;
+                }
+            }
             let id = Uuid::new_v4();
             BotStore::insert_message_with_source(
                 &transaction,

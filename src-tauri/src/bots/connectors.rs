@@ -233,6 +233,15 @@ CREATE TABLE IF NOT EXISTS bot_lark_replies (
     expires INTEGER NOT NULL, result TEXT
 );
 CREATE INDEX IF NOT EXISTS bot_lark_replies_due ON bot_lark_replies(phase, due);
+CREATE TABLE IF NOT EXISTS bot_lark_notice_text (
+    id TEXT PRIMARY KEY, text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_lark_reminder_drafts (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, connection_id TEXT NOT NULL,
+    code TEXT NOT NULL, at INTEGER NOT NULL, expires INTEGER NOT NULL,
+    name TEXT NOT NULL, body TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(scope, connection_id, code)
+);
 CREATE TABLE IF NOT EXISTS bot_lark_reply_cards (
     reply_id TEXT PRIMARY KEY, card_id TEXT, message_id TEXT,
     fallback INTEGER NOT NULL DEFAULT 0, sequence INTEGER NOT NULL DEFAULT 0,
