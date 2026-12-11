@@ -66,10 +66,10 @@ Use Chat when you need several agents to answer the same question. Use a Bot gro
 | Capability | Purpose |
 | --- | --- |
 | **Multi-agent chat** | Switch the primary agent, choose reply members and reply mode from the composer, set per-agent permissions, and edit and resend messages |
-| **Bot direct messages and groups** | Give each Bot a role, working directory, runtime, permissions, and avatar. Groups support `@` mentions, sequential replies, and read-only parallel replies |
+| **Bot direct messages and groups** | Give each Bot a role, working directory, runtime, permissions, and avatar. Groups support `@` mentions, sequential replies, and read-only parallel replies for eligible members |
 | **Bot management and connectors** | Create Bots and groups in **Settings → Bots**, configure memory, schedules, GitHub, and built-in CLI connectors, and install supported connector CLIs from the interface |
-| **Feishu messaging** | Connect a Feishu group to a CrewVela Bot or group. Mention the Feishu bot to get a quoted reply with streaming cards and progress when available |
-| **Attachments and file previews** | Add files to Chat and Bots by dropping, pasting, or picking them. Open files or jump to a code line from a reply, and preview CSV and TSV files as tables in the Files pane |
+| **Feishu messaging** | Connect a Feishu group to a CrewVela Bot or group for quoted replies, streaming cards with progress when available, and scheduled group reminders |
+| **Attachments and file previews** | Attach files in Chat and Bots, open files or jump to a code line from a reply, and preview CSV or TSV files in the Files pane. Paste an image into a standalone Claude Code terminal and click its thumbnail to enlarge it |
 | **Cross-agent messaging and handoff** | Exchange messages between supported CLI sessions, preview a handoff, and bring the resulting progress back to the original session |
 | **Chat branches and side chats** | Start a new chat from a reply or take a follow-up question to the sidebar |
 | **Project handoff and memory** | Review the sources for project decisions, verification results, and next steps before adding them to a draft |
@@ -79,9 +79,11 @@ Use Chat when you need several agents to answer the same question. Use a Bot gro
 
 ### Save reusable roles with Bots
 
-Open the Bots workspace from **New → Bot**, or create a Bot or group in **Settings → Bots**. Start from a code review or project briefing template, then choose a working directory, agent, and permissions. Add Bots to a group and `@` mention the members you want to reply.
+Choose **New → Bot** to go directly to the Bot creation screen. Start from a template such as code review or project briefing, or create a blank Bot, then choose a working directory, agent, and permissions. Manage existing Bots and groups in **Settings → Bots**. Add Bots to a group and `@` mention the members you want to reply.
 
 Bots can use their selected agent's native tools under the same permissions. They can also use configured connectors. The built-in options include GitHub and CLI connectors for Firecrawl, Context7, Youdao Note, Feishu, MiniMax, ComfyUI, agent-desktop, Agent Reach, Scrapling, BOSS Zhipin, the Douyin Open Platform, Vercel, and LibTV. Use the connector settings to supply credentials or authorize the account when required.
+
+The Vercel connector provides read-only access to projects and recent deployment statuses. The LibTV connector lists canvases and models and saves generated images or videos to a selected canvas after approval for each generation. [Connector setup (Chinese)](docs/user-guide.md#vercel-与-libtv-连接器)
 
 In a Bot conversation, follow a card to install or authorize a connector and resume the original request, confirm a reminder or execution schedule, or review evidence and earlier revisions of a deliverable. Bot groups show who is handling each delegated task and its progress. For a login or authorization page, take over the browser when the turn ends, then hand it back. [Bots guide (Chinese)](docs/user-guide.md#bots)
 
@@ -90,6 +92,8 @@ In a Bot conversation, follow a card to install or authorize a connector and res
 Open **Settings → Integrations → Instant Messaging** and click **Connect Feishu**. CrewVela reuses available accounts and saved connections and opens Feishu authorization when needed. For a new connection, choose a group the Feishu bot has joined and select a CrewVela Bot or group to reply.
 
 Keep CrewVela running and `@` mention the bot in Feishu. With card permissions, the bot quotes the original message with a streaming card that shows expandable progress and public summaries. Feishu apps without card permissions send a final text reply. [Setup and troubleshooting (Chinese)](docs/user-guide.md#飞书-im即时通信)
+
+An authorized sender can also `@` mention the bot to request a one-time reminder, such as “Remind me tomorrow at 9 a.m. to renew the certificate.” Review the draft and use `确认提醒 <code>` with an `@` mention in the same group. CrewVela sends the reminder back to that group when it is due. [Feishu reminders (Chinese)](docs/user-guide.md#飞书群提醒)
 
 ## Bring the agents you already use
 
