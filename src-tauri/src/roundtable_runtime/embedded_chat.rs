@@ -171,7 +171,7 @@ pub(super) fn run(
         "approval": bridge.sdk_connection(),
         "piSessions": pi_sessions.as_ref().map(|path| runtime::external_command_path(path)),
         "piId": pi_id,
-    }), Some(cancelled), Some(observer), TURN_TIMEOUT)?;
+    }), Some(cancelled), Some(observer), live.timeout())?;
     ensure!(!cancelled.load(Ordering::Acquire), "本次回复已取消");
     let result = response(&output, "final");
     let result = if !frames(&output.stdout).any(|frame| frame["type"] == "submitted") {

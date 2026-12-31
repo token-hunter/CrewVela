@@ -75,6 +75,7 @@ import { RoundtableEvidence, type RoundtableOpenFile } from "./RoundtableEvidenc
 import { RoundtableSkillDraftDialog, type SkillDraftSource } from "./RoundtableSkillDraftDialog";
 import { ApprovalCard, ReplyMarkdown } from "./RoundtableTimeline";
 import { BotToolMenu, BotToolPanel, BotMessageToolMenu, type BotToolPage } from "./BotWorkspaceTools";
+import { BotTopics, type TopicPage } from "./BotTopics";
 import { BotGroupTasks } from "./BotGroupTasks";
 import { BotMessageSearch } from "./BotMessageSearch";
 import { BotReports } from "./BotReports";
@@ -104,6 +105,7 @@ function HandoffMemberIcon() {
 }
 
 type Drawer =
+  | { kind: "topic"; mode: TopicPage }
   | { kind: "new" }
   | { kind: "profile"; draft: BotProfile }
   | { kind: "group"; draft: BotGroup }
@@ -192,11 +194,12 @@ function formatTurnTime(timestamp: number) {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
-function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, onChange, onEvidence, onMemory, onSkill, onHandoff, onGithubComment, onFollowUp, onMore }: {
+function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, onChange, onResetNative, onEvidence, onMemory, onSkill, onHandoff, onGithubComment, onFollowUp, onMore }: {
   run: BotRun; group: BotProfile[]; isGroup: boolean; directory?: string; onOpenFile?: RoundtableOpenFile;
   lead?: string;
   message: BotMessage;
   onChange: (retry: boolean, assignee?: string) => Promise<void>;
+  onResetNative: () => Promise<boolean>;
   onEvidence: (source: RoundtableEvidenceSelection) => void;
   onMemory: (memory: BotMemory) => void;
   onSkill: (source: SkillDraftSource) => void;
@@ -208,6 +211,16 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
   const t = useRoundtableText();
   const body = useRef<HTMLDivElement>(null);
   const [changing, setChanging] = useState(false);
+  const [resetNotice, setResetNotice] = useState("");
+  const resetNative = async () => {
+    if (changing || !window.confirm("重置「" + run.botName + "」在当前会话的原生连接？\n\n下次发送将使用新的原生会话，保留本地聊天和共享记忆。不会删除原会话或自动重发任务。")) return;
+    setChanging(true);
+    try {
+      const changed = await onResetNative();
+      setResetNotice(changed ? "已重置原生会话，下次发送时生效。" : "当前已无原生会话绑定。");
+    } catch (reason) { setResetNotice(String(reason)); }
+    finally { setChanging(false); }
+  };
   const change = async (retry: boolean, assignee?: string) => {
     if (changing) return;
     setChanging(true);
@@ -223,7 +236,7 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
   const preview = run.planOnly ? null : step?.progress?.preview || "";
   const source = round && step && { threadId: run.threadId, roundId: round.id, stepId: step.id };
   const retryable = !run.planOnly && ["失败", "已中断", "已取消"].includes(status) && !step?.submissionUncertain
-    && (!message.parallel || !message.runs.some(attempt => attempt.supersedes === run.id));
+    && !message.runs.some(attempt => attempt.supersedes === run.id);
   const active = ["排队中", "执行中", "等待审批", "等待回答"].includes(status);
   const waitingForUser = run.actions?.some(card =>
     (card.kind === "browser" || card.kind === "connector") && (card.phase === "pending" || card.phase === "taken"));
@@ -251,7 +264,7 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
     || (source && step?.hasChanges)
     || (source && step?.status === "completed" && text)
     || active
-    || retryable
+    || retryable || step?.canResetNative
   );
   const pinActions = Boolean(active || retryable || (source && step?.hasChanges));
 
@@ -295,6 +308,13 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
         </div>
       )}
 
+      {step?.progress?.nativeForked && (
+        <p className="bot-muted" role="status">原会话被占用，本轮已继承历史并切换到独立会话。</p>
+      )}
+      {resetNotice && <p className="bot-muted" role="status">{resetNotice}</p>}
+      {step?.submissionUncertain && (
+        <p className="bot-muted" role="status">执行结果未确认，已停用重试和改派。请先核对原会话。</p>
+      )}
       {(run.error || step?.error) && (
         <p className="bot-bubble-error" role="status">{run.error || step?.error}</p>
       )}
@@ -374,6 +394,10 @@ function RunCard({ run, message, group, isGroup, lead, directory, onOpenFile, on
               disabled={changing} aria-busy={changing || undefined} onClick={() => void change(true)}>
               <ArrowClockwise size={12} aria-hidden="true" /> {changing ? "处理中…" : "重试"}
             </button>
+          )}
+          {step?.canResetNative && !active && (
+            <button type="button" className="bot-action-btn bot-action-chip" aria-label="重置原生会话"
+              disabled={changing} onClick={() => void resetNative()}>重置原生会话</button>
           )}
           {retryable && group.length > 1 && (
             <select
@@ -665,7 +689,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
     await botsClient.decideConversationAction(scope, card.id, decision);
     if (revision === conversationRevision.current) refreshConversation();
   };
-  const group = scope?.kind === "group" ? data?.groups.find(item => item.id === scope.id) : undefined;
+  const topic = scope?.kind === "group" ? data?.topics?.find(item => item.id === scope.id) : undefined;
+  const parent = scope?.kind === "group" ? data?.groups.find(item => item.id === (topic?.parent ?? scope.id)) : undefined;
+  const group = parent && topic ? { ...parent, id: topic.id, archived: parent.archived || !!topic.closedAt } : parent;
+  const settingsScope: BotScope | undefined = parent?.id ? { kind: "group", id: parent.id } : scope;
+  const sessions = data?.topics?.filter(item => item.parent === parent?.id && item.id !== parent?.id) ?? [];
+  const mainClosed = data?.topics?.find(item => item.id === parent?.id)?.closedAt;
+  const openTopics = (mode: TopicPage) => setDrawer({ kind: "topic", mode });
   const directory = profile?.directory || group?.directory || undefined;
   const members = group ? data?.profiles.filter(item => item.id && group.members.includes(item.id)) ?? [] : profile ? [profile] : [];
   const targetName = profile?.name ?? group?.name;
@@ -1035,7 +1065,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               {pinnedItems.map(entry => {
                 const key = `${entry.kind}:${entry.item.id}`;
                 const badge = badgeByScope.get(key);
-                const isSelected = scope?.kind === entry.kind && scope.id === entry.item.id;
+                const isSelected = settingsScope?.kind === entry.kind && settingsScope.id === entry.item.id;
                 const grpMembers = entry.kind === "group"
                   ? allProfiles.filter(item => item.id && entry.item.members.includes(item.id))
                   : [];
@@ -1074,7 +1104,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
             const key = `${entry.kind}:${entry.item.id}`;
             const preview = data?.previews?.[key];
             const badge = badgeByScope.get(key);
-            const isSelected = scope?.kind === entry.kind && scope.id === entry.item.id;
+            const isSelected = settingsScope?.kind === entry.kind && settingsScope.id === entry.item.id;
             const grpMembers = entry.kind === "group"
               ? allProfiles.filter(p => p.id && entry.item.members.includes(p.id))
               : [];
@@ -1143,7 +1173,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                 <div className="bots-island-left">
                   <BotAvatar name={profile?.avatar} group={!!group} members={members} size={34} />
                   <div className="bots-island-title">
-                    <h2><button type="button" className="bots-title-button" title="打开会话详情" onClick={() => scope && onSettings({ scope })}>{targetName}</button></h2>
+                    <h2><button type="button" className="bots-title-button" title="打开会话详情" onClick={() => settingsScope && onSettings({ scope: settingsScope })}>{targetName}</button></h2>
                     <p>
                       {group
                         ? `${group.members.length} 位 Bot · ${members.find(item => item.id === group.lead)?.name ?? ""} 负责${group.archived ? " · 已归档" : ""}`
@@ -1207,6 +1237,22 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               </header>
             </div>
 
+            {group && parent && <div className="bot-topic-bar" role="group" aria-label="群任务会话">
+              <select aria-label="切换任务会话" value={group.id!}
+                onChange={event => choose({ kind: "group", id: event.target.value })}>
+                <option value={parent.id!}>{mainClosed ? "默认会话 · 已归档" : "默认会话"}</option>
+                {sessions.filter(s => !s.closedAt).map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+                {sessions.some(s => s.closedAt) && <optgroup label="已归档">
+                  {sessions.filter(s => s.closedAt).map(s => <option key={s.id} value={s.id}>{s.title} · 已归档</option>)}
+                </optgroup>}
+              </select>
+              <button type="button" className="btn secondary" disabled={parent.archived}
+                onClick={() => openTopics("new")}><Plus size={14} /> 新建任务会话</button>
+              {topic?.closedAt
+                ? <button type="button" className="btn ghost" onClick={() => openTopics("archive")}>查看归档</button>
+                : <button type="button" className="btn ghost" disabled={parent.archived || composerBusy}
+                    onClick={() => openTopics("finish")}>结束并归档</button>}
+            </div>}
             <div className="bots-timeline" ref={timeline} onScroll={event => {
               const node = event.currentTarget;
               followConversation.current = node.scrollHeight - node.scrollTop - node.clientHeight < 65;
@@ -1215,8 +1261,8 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               {conversationReady && !messages.length && (
                 <div className="bot-empty-message">
                   <BotAvatar name={profile?.avatar} group={!!group} members={members} size={56} />
-                  <h3>{group ? "开始群聊" : `和${targetName}聊聊`}</h3>
-                  <p>{group ? "指定成员，或让负责人接手。任务和回执会留在同一条时间线上。" : profile?.instructions}</p>
+                  <h3>{topic ? topic.title : group ? "开始群聊" : `和${targetName}聊聊`}</h3>
+                  <p>{topic ? (topic.closedAt ? "此会话已归档，可查看摘要或恢复任务。" : "在这里开始新任务，消息和任务清单会单独保存。") : group ? "指定成员，或让负责人接手。任务和回执会留在同一条时间线上。" : profile?.instructions}</p>
                 </div>
               )}
 
@@ -1312,6 +1358,13 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                             lead={members.find(item => item.id === group?.lead)?.name}
                             directory={directory}
                             onOpenFile={onOpenFile}
+                            onResetNative={async () => {
+                              if (!scope) return false;
+                              const revision = conversationRevision.current;
+                              const changed = await botsClient.resetNativeSession(scope, run.id);
+                              if (revision === conversationRevision.current) refreshConversation();
+                              return changed;
+                            }}
                             onChange={async (retry, assignee) => {
                               if (!scope) return;
                               const revision = conversationRevision.current;
@@ -1342,7 +1395,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                             onConfigure={connector => setDrawer({ kind: "connector", connector })}
                             onOpenBrowser={onOpenBrowser}
                             onDecide={decision => decideCard(card, decision)}
-                            onManageSchedule={() => onSettings({ scope, tab: "routines" })}
+                            onManageSchedule={() => onSettings({ scope: settingsScope!, tab: "routines" })}
                             onEvidence={run.round && card.source.stepId ? () => setDrawer({ kind: "evidence",
                               source: { threadId: card.source.threadId, roundId: card.source.roundId, stepId: card.source.stepId! },
                             }) : undefined}
@@ -1425,7 +1478,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
                     ref={composerInputRef}
                     rows={1}
                     aria-label="Bot 消息"
-                    placeholder={group?.archived ? "恢复群聊后可以发送"
+                    placeholder={topic?.closedAt ? "查看归档后可恢复任务会话" : group?.archived ? "恢复群聊后可以发送"
                       : directory ? (group ? "发消息给群成员…" : `发消息给${targetName}…`)
                       : t("点击「+」设置工作目录")}
                     disabled={!directory || group?.archived}
@@ -1812,6 +1865,15 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
           </BotDrawer>
         )}
 
+        {drawer?.kind === "topic" && group && parent && (
+          <BotDrawer title={drawer.mode === "new" ? "新建任务会话" : drawer.mode === "finish" ? "结束并归档" : "归档摘要"}
+            onClose={closeDrawer} active={active}>
+            <BotTopics key={group.id} group={group} parent={parent} topic={topic} mode={drawer.mode}
+              refresh={refreshWorkspace} open={id => choose({ kind: "group", id })}
+              done={() => { closeDrawer(); refreshConversation(); }} />
+          </BotDrawer>
+        )}
+
         {drawer?.kind === "memory" && scope && (
           <BotDrawer title={group ? "群共享记忆" : "Bot 私有记忆"} onClose={closeDrawer} active={active}>
             <BotLearningSuggestions
@@ -1830,6 +1892,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
               key={drawer.initial?.source?.roundId ?? scope.id}
               scope={scope}
               initial={drawer.initial}
+              agentMemory={group?.agentMemory}
               contextual
               onSource={source => setDrawer({ kind: "source", source })}
               onChanged={refreshConversation}
@@ -1852,7 +1915,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
 
         {drawer?.kind === "github" && scope && (
           <BotDrawer title="GitHub 写入审批" onClose={closeDrawer} active={active}>
-            <BotGithub key={scope.id} scope={scope} initialComment={drawer.comment} writeId={drawer.writeId} conversationActions onManage={() => onSettings({ scope, tab: "github" })} />
+            <BotGithub key={scope.id} scope={scope} initialComment={drawer.comment} writeId={drawer.writeId} conversationActions onManage={() => onSettings({ scope: settingsScope!, tab: "github" })} />
           </BotDrawer>
         )}
         {drawer?.kind === "connector" && scope && (
@@ -1938,7 +2001,7 @@ export function BotsWorkspace({ active = true, projects, initialDirectory, onBac
           members={members}
           suggestionsCount={suggestionsCount}
           refreshKey={glanceRefreshKey + (active ? 1 : 0)}
-          onManage={tab => onSettings({ scope, tab })}
+          onManage={tab => onSettings({ scope: settingsScope!, tab })}
           onMemorySuggestions={() => setDrawer({ kind: "memory" })}
           onGithubApprovals={() => setDrawer({ kind: "github" })}
           onRunRoutine={async routineId => {

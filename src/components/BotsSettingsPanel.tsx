@@ -186,7 +186,7 @@ export function BotsSettingsPanel({ projects, initialDirectory, initialTarget, o
     {!draft && scope && item && tab === "memory" && (source ? <div className="bot-form">
       <button type="button" className="btn secondary" onClick={() => setSource(undefined)}>返回记忆</button>
       <BotMemorySource source={source} />
-    </div> : <BotMemoryPanel key={scope.id} scope={scope} onSource={setSource} />)}
+    </div> : <BotMemoryPanel key={scope.id} scope={scope} agentMemory={group?.agentMemory} onSource={setSource} />)}
     {!draft && scope && item && tab === "routines" && <BotRoutines key={scope.id} scope={scope}
       onMessage={onOpenConversation && (messageId => onOpenConversation({ scope, messageId }))} />}
     {!draft && scope && item && tab === "github" && <>

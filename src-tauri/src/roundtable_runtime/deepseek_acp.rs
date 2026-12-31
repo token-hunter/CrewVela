@@ -386,7 +386,7 @@ fn wait(
     live: &LiveTurn,
     cancelled: &AtomicBool,
 ) -> Result<Option<Value>> {
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + live.timeout();
     let mut stop_deadline = None;
     loop {
         let stopping = cancelled.load(Ordering::Acquire);

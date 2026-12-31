@@ -647,6 +647,8 @@ mod tests {
                     members: vec![lead, other],
                     lead,
                     auto_assign: false,
+                    shared_work_memory: false,
+                    agent_memory: None,
                     archived: false,
                 })
                 .unwrap();

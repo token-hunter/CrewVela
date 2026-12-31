@@ -263,7 +263,7 @@ pub(crate) fn command_for_entry(path: &Path) -> Result<Command> {
     Ok(command)
 }
 
-fn zcode_data_base_dir() -> Option<PathBuf> {
+pub(crate) fn zcode_data_base_dir() -> Option<PathBuf> {
     ["ZCODE_DATA_BASE_DIR", "HOME"]
         .into_iter()
         .filter_map(|key| std::env::var(key).ok())

@@ -161,7 +161,14 @@ pub(crate) fn cli_options(runtime: AgentRuntimeKind, selection: &Selection) -> R
     } else {
         None
     };
-    let catalog = discover_model_options_with_storage(runtime, model, CodexStorage::Personal)?;
+    let catalog = if runtime == AgentRuntimeKind::Codex {
+        crate::roundtable_runtime::codex_catalog(model).or_else(|err| {
+            if err.is::<crate::title_summary::CliStopPending>() { return Err(err); }
+            discover_model_options_with_storage(runtime, model, CodexStorage::Personal)
+        })?
+    } else {
+        discover_model_options_with_storage(runtime, model, CodexStorage::Personal)?
+    };
     let antigravity_orchestrator = runtime == AgentRuntimeKind::Antigravity
         && model.or_else(|| option(&catalog, true)?.get("currentValue")?.as_str())
             .is_some_and(|value| value.contains("orchestrator"));

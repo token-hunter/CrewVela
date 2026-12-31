@@ -36,8 +36,15 @@ pub(crate) struct LiveTurn {
     pub(crate) goal: Option<goal::LiveGoal>,
     pub(crate) permission: Option<permission::ChatPermission>,
     pub(crate) parallel_read_only: bool,
+    pub(crate) bot_timeout: Option<Duration>,
     pub(crate) bot_mcp: Option<Vec<uuid::Uuid>>,
     pub(crate) bot_memory: Option<Arc<crate::bots::memory_tools::Bridge>>,
+}
+
+impl LiveTurn {
+    pub(crate) fn timeout(&self) -> Duration {
+        self.bot_timeout.unwrap_or(TURN_TIMEOUT)
+    }
 }
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -47,6 +54,16 @@ const PREFLIGHT_POLL: Duration = Duration::from_millis(25);
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(150);
 const MAX_PREFLIGHTS: usize = 4;
 static ACTIVE_PREFLIGHTS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug)]
+pub(crate) struct CodexSubmissionUncertain(String);
+
+impl std::fmt::Display for CodexSubmissionUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}。指令已发出，无法确认执行结果，请先核对原会话，已阻止重复提交", self.0)
+    }
+}
+impl std::error::Error for CodexSubmissionUncertain {}
 
 /// The previous native conversation remains usable after this error.
 #[derive(Debug)]
@@ -237,6 +254,44 @@ pub(crate) fn availability(kind: AgentRuntimeKind) -> Result<()> {
     resolve_command(kind).map(|_| ())
 }
 
+// The same executable handles discovery and delivery. Do not open a thread,
+// launch a model turn, or load project extensions for a picker.
+pub(crate) fn codex_catalog(selected: Option<&str>) -> Result<Vec<Value>> {
+    let mut command = resolve_command(AgentRuntimeKind::Codex)?;
+    command.args(["--disable", "hooks", "--disable", "plugins", "app-server"]);
+    let root = tempfile::tempdir()?;
+    let mut client = rpc::Rpc::spawn(command, root.path(), false)?;
+    let cancelled = AtomicBool::new(false);
+    let result = (|| -> Result<Vec<Value>> {
+        client.request("initialize", json!({"clientInfo":{"name":"crewvela","title":"CrewVela","version":env!("CARGO_PKG_VERSION")}}), &cancelled)?;
+        client.notify("initialized",json!({}))?;
+        let mut all = Vec::new();
+        let mut cursor = Value::Null;
+        for _ in 0..10 {
+            let data = client.request("model/list",json!({"limit":100,"cursor":cursor,"includeHidden":false}),&cancelled)?;
+            all.extend(data["data"].as_array().context("Codex 未返回模型列表")?.iter()
+                .filter(|item| item["hidden"] != true && item["model"].as_str().is_some_and(crate::runtime_launch::valid_model_id))
+                .cloned());
+            cursor = data["nextCursor"].clone();
+            if cursor.as_str().is_none_or(str::is_empty) { break; }
+        }
+        ensure!(!all.is_empty(), "Codex 未提供可选模型");
+        let current = selected.and_then(|id| all.iter().find(|m| m["model"] == id))
+            .or_else(|| all.iter().find(|m| m["isDefault"] == true)).unwrap_or(&all[0]);
+        let values = all.iter().map(|m| {
+            let id = m["model"].as_str().unwrap();
+            let name = m["displayName"].as_str().filter(|s| !s.is_empty()).unwrap_or(id);
+            json!({"name":name,"value":id})
+        }).collect::<Vec<_>>();
+        let efforts = current["supportedReasoningEfforts"].as_array().into_iter().flatten()
+            .filter_map(|e| e["reasoningEffort"].as_str()).map(|s|json!({"name":s,"value":s})).collect::<Vec<_>>();
+        Ok(vec![json!({"type":"select","id":"model","options":values}),
+            json!({"type":"select","id":"reasoning","options":efforts})])
+    })();
+    client.reap()?;
+    result
+}
+
 fn resolve_command(kind: AgentRuntimeKind) -> Result<Command> {
     let path = runtime::resolve_runtime_executable_checked(kind).map_err(anyhow::Error::msg)?;
     if kind == AgentRuntimeKind::ClaudeCode {
@@ -408,7 +463,7 @@ pub(crate) fn run_turn_with_options(
     let mode = if live.parallel_read_only { TurnMode::Review } else { mode };
     if let Some(sdk) = sdk {
         return claude_sdk::run_turn(
-            sdk, cwd, prompt, prior_session, mode, cancelled, TURN_TIMEOUT, selection, live,
+            sdk, cwd, prompt, prior_session, mode, cancelled, live.timeout(), selection, live,
         );
     }
     if kind == AgentRuntimeKind::ClaudeCode {
@@ -443,7 +498,7 @@ pub(crate) fn run_turn_with_options(
         prior_session,
         mode,
         cancelled,
-        TURN_TIMEOUT,
+        live.timeout(),
         selection,
         live.progress.clone(),
         Some(live.approvals.clone()),

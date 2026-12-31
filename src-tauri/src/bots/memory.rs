@@ -1,7 +1,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
-fn normalize(text: &str) -> String {
+pub(super) mod working;
+
+pub(super) fn normalize(text: &str) -> String {
     text.chars()
         .take(4_000)
         .collect::<String>()
@@ -15,7 +17,7 @@ fn normalize(text: &str) -> String {
         .replace("checklist", "检查清单")
 }
 
-fn terms(text: &str) -> BTreeSet<String> {
+pub(super) fn terms(text: &str) -> BTreeSet<String> {
     let mut terms = BTreeSet::new();
     let mut latin = String::new();
     let mut previous = None;

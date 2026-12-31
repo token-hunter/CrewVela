@@ -177,6 +177,30 @@ fn step_progress_is_visible_during_the_round_and_final_reply_replaces_the_previe
 }
 
 #[test]
+fn kimi_clearing_an_explicit_permission_starts_a_fresh_native_session() {
+    use crate::roundtable_runtime::permission::ChatPermission::KimiAuto;
+    let fixture = Fixture::new(false);
+    let (observed, receipts) = mpsc::channel();
+    let runner: Arc<ConfiguredRunner> = Arc::new(move |_, _, _, prior, _, _, _, live| {
+        observed.send((prior.map(str::to_owned), live.permission))?;
+        Ok(output("fixture reply", NATIVE_CODEX))
+    });
+    let manager = RoundtableManager::with_runner_and_admission(
+        &fixture.db(), runner, RuntimeAdmission::default(),
+    ).unwrap();
+    let mut first = fixture.request("kimi-auto", Agent::KimiCode, "start");
+    first.per_agent.insert(Agent::KimiCode, AgentOptions { permission: Some(KimiAuto), ..Default::default() });
+    let id = manager.send(first, fixture.sessions()).unwrap().summary.id;
+    await_round(&manager, &id);
+    assert_eq!(receipts.try_recv().unwrap(), (None, Some(KimiAuto)));
+    let mut next = fixture.request("kimi-default", Agent::KimiCode, "continue");
+    next.thread_id = Some(id.clone());
+    manager.send(next, fixture.sessions()).unwrap();
+    await_round(&manager, &id);
+    assert_eq!(receipts.try_recv().unwrap(), (None, None));
+}
+
+#[test]
 fn preflight_rejection_keeps_the_native_session_for_retry_and_followup() {
     let fixture = Fixture::new(false);
     let (observed, receipts) = mpsc::channel();
@@ -303,6 +327,35 @@ fn stop_releases_the_directory_while_catalog_checks_are_still_running() {
     assert_eq!(completed.rounds[2].steps[0].status, Status::Completed);
     assert_eq!(receipts.recv().unwrap().as_deref(), Some(NATIVE_CODEX));
     finish_probe.send(()).unwrap();
+}
+
+#[test]
+fn zcode_bot_timeout_survives_queue_serialization_but_is_not_a_chat_option() {
+    let request = SendRequest::from(BotTurnRequest {
+        request_id: "bot-timeout".into(),
+        message: "审查".into(),
+        agent: Agent::ZCodeCli,
+        model: None,
+        reasoning: None,
+        skill: None,
+        permission: None,
+        timeout_minutes: Some(45),
+        mcp: Vec::new(),
+        read_only: true,
+        parallel_reply: None,
+        project_recall: None,
+        memory: None,
+    });
+    let mut restored: SendRequest = serde_json::from_value(serde_json::to_value(request).unwrap()).unwrap();
+    restored.normalize_agent_options().unwrap();
+    assert_eq!(restored.per_agent[&Agent::ZCodeCli].bot_timeout_minutes, Some(45));
+
+    let mut chat = Fixture::new(false).request("chat-timeout", Agent::Codex, "测试");
+    chat.per_agent.insert(Agent::Codex, AgentOptions {
+        bot_timeout_minutes: Some(45),
+        ..Default::default()
+    });
+    assert!(chat.ensure_reply().is_err());
 }
 
 #[test]
@@ -477,10 +530,7 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             model: Some("gpt-5".into()),
             reasoning: Some("high".into()),
             skills: Vec::new(),
-            permission: None,
-            bot_mcp: None,
-            bot_read_only: false,
-            bot_memory: None,
+            ..AgentOptions::default()
         },
     );
     next.per_agent.insert(
@@ -489,10 +539,7 @@ fn restores_queued_member_models_and_retries_only_the_failed_member() {
             model: Some("sonnet".into()),
             reasoning: Some("medium".into()),
             skills: Vec::new(),
-            permission: None,
-            bot_mcp: None,
-            bot_read_only: false,
-            bot_memory: None,
+            ..AgentOptions::default()
         },
     );
     next.per_agent.insert(

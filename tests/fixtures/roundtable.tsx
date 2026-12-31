@@ -415,10 +415,47 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
     }
     case "save_bot_template_as": return;
     case "import_bot_template": return { ...botTemplate, ...JSON.parse(String(payload.source)), id: null };
+    case "retry_agent_memory": return;
+    case "agent_memory_history": {
+      const retried = calls.some(call => call.command === "retry_agent_memory");
+      return [{ key: "demo", createdAt: Date.now(), content: "已完成示例交接", receipt: retried ? "fixture-retry" : null, canRetry: !retried }];
+    }
+    case "agent_memory_status": return { managed: false, existing: "D:/fixture/agentmemory" };
+    case "prepare_agent_memory": return;
+    case "search_agent_memory": return [{ id: "fixture-memory", content: "项目验收约定" }];
+    case "publish_agent_memory": return "已共享到 release-fixture · fixture-memory";
+    case "bot_zcode_models": return { model: [{ label: "测试供应商 · sample-model", value: 'zcode:["sample","sample-model"]' }], reasoning: [] };
+    case "create_bot_topic": {
+      const id = crypto.randomUUID();
+      botWorkspace.topics = [{ id, parent: String(payload.groupId), title: String(payload.title), summary: "", createdAt: Date.now() }, ...botWorkspace.topics ?? []];
+      return id;
+    }
+    case "preview_bot_topic": return { summary: "已完成发布验收", revision: "v1", canSummarize: true, canShare: true, project: "release-fixture" };
+    case "finish_bot_topic": {
+      const item = botWorkspace.topics!.find(item => item.id === payload.id)!;
+      item.closedAt = Date.now(); item.canShare = true; item.summary = String(payload.summary);
+      return;
+    }
+    case "share_bot_topic": {
+      const item = botWorkspace.topics!.find(item => item.id === payload.id)!;
+      item.receipt = "topic-shared";
+      return item.receipt;
+    }
+    case "restore_bot_topic": {
+      const item = botWorkspace.topics!.find(item => item.id === payload.id)!;
+      item.closedAt = null; return;
+    }
     case "save_bot_group": {
       const group = { ...payload.group as BotGroup, id: (payload.group as BotGroup).id ?? crypto.randomUUID() };
       botWorkspace.groups = [...botWorkspace.groups.filter(item => item.id !== group.id), group];
       return group;
+    }
+    case "reset_bot_native_session": {
+      const entries = botConversations.get((payload.scope as BotScope).id) ?? [];
+      const step = entries.flatMap(entry => entry.runs).find(run => run.id === payload.id)?.round?.steps[0];
+      if (!step?.canResetNative) throw new Error("会话已更新");
+      step.canResetNative = false;
+      return true;
     }
     case "load_bot_conversation": return botConversations.get((payload.scope as { id: string }).id) ?? [];
     case "send_bot_message": {
@@ -432,6 +469,11 @@ const invoke = async (command: string, payload: Record<string, unknown>, options
         const run: BotRun = { id: crypto.randomUUID(), botId: id, botName: bot.name, threadId: "bot:fixture:" + id, cancelled: false,
           round: { id: crypto.randomUUID(), requestId: input.id, text: input.text, primary: bot.agent, mode: "reply" as const, status: "completed" as const, createdAt: stamp,
             steps: [{ id: crypto.randomUUID(), agent: bot.agent, role: "reply" as const, status: "completed" as const, text: reply ?? `${bot.name}：已完成验证。`, hasChanges: true }] } };
+        if (input.text === "请分别检查发布准备情况" && id === members[0]) {
+          const step = run.round!.steps[0];
+          step.canResetNative = true;
+          step.progress = { nativeForked: true };
+        }
         if (params.has("bot-workflows")) {
           const source = { threadId: run.threadId, roundId: run.round!.id, stepId: run.round!.steps[0].id };
           const pending = () => ({ id: crypto.randomUUID(), source, phase: "pending" as const });

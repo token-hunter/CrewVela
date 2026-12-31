@@ -19,8 +19,8 @@ pub(super) fn run(
         _ => unreachable!("native ACP runtime"),
     };
     let command = before_native_turn((|| {
-        ensure!(mode == TurnMode::Development && !live.parallel_read_only && live.permission.is_none(),
-            "{name} 目前只支持按顺序回复并沿用 CLI 权限");
+        ensure!(mode == TurnMode::Development && !live.parallel_read_only,
+            "{name} 目前只支持按顺序回复");
         ensure!(cwd.is_absolute() && cwd.is_dir(), "工作区目录不存在或无法访问");
         models::validate_chat_acp_selection(selection)?;
         acp::adapter_command(adapter)
@@ -38,6 +38,7 @@ fn run_command(
         let mcp = McpSnapshot::for_turn(agent, live);
         let (id, session, can_close) = open(&mut client, cwd, prior, cancelled, agent, &mcp)?;
         let config = configure(&mut client, &id, &session, selection, cancelled)?;
+        let config = configure_permission(&mut client, &id, config, live, cancelled)?;
         let model = models::option(&config, true).and_then(|item| item["currentValue"].as_str()).map(str::to_owned);
         let mut turn = AcpTurn::new(name, model);
         let request = client.dispatch("session/prompt", json!({"sessionId":id,"prompt":[{"type":"text","text":prompt}]}), cancelled)?;
@@ -117,8 +118,38 @@ fn configure(client: &mut Rpc, id: &str, session: &Value, selection: &Selection,
     Ok(options)
 }
 
+fn configure_permission(
+    client: &mut Rpc, id: &str, options: Vec<Value>, live: &LiveTurn, cancelled: &AtomicBool,
+) -> Result<Vec<Value>> {
+    use super::permission::ChatPermission::*;
+    // MiniMax's "mode" controls planning, independently of its process-local permissions.
+    let (key, value) = match live.permission {
+        None => return Ok(options),
+        Some(McodeAsk) => ("permissionMode", "default"),
+        Some(McodeAuto) => ("permissionMode", "auto"),
+        Some(McodeFull) => ("permissionMode", "bypassPermissions"),
+        Some(KimiManual) => ("mode", "default"),
+        Some(KimiYolo) => ("mode", "yolo"),
+        Some(KimiAuto) => ("mode", "auto"),
+        Some(KimiPlan) => ("mode", "plan"),
+        _ => bail!("权限选项不属于当前 Agent"),
+    };
+    let advertised = options.iter().find(|item| item["id"] == key && item["type"] == "select")
+        .and_then(|item| item["options"].as_array());
+    ensure!(advertised.is_some_and(|choices| choices.iter().any(|choice| {
+        choice["value"] == value || choice["options"].as_array()
+            .is_some_and(|group| group.iter().any(|item| item["value"] == value))
+    })), "当前 CLI 未提供所选权限 {value}，请更新 CLI 或重新选择权限，本轮未发送");
+    let response = client.request("session/set_config_option",
+        json!({"sessionId":id,"configId":key,"value":value}), cancelled)?;
+    let confirmed = response["configOptions"].as_array()
+        .filter(|items| items.iter().any(|item| item["id"] == key && item["currentValue"] == value))
+        .context("Agent 未确认所选权限，本轮未发送")?;
+    Ok(confirmed.clone())
+}
+
 fn wait(client: &mut Rpc, request: u64, id: &str, turn: &mut AcpTurn, live: &LiveTurn, cancelled: &AtomicBool) -> Result<Value> {
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + live.timeout();
     let mut stop_by = None;
     loop {
         let stopping = cancelled.load(Ordering::Acquire);
@@ -251,6 +282,47 @@ mod tests {
             let wrong = run_command(fixture("wrong"), agent, name, cwd.path(), "验证本轮", Some("fixture-native-01"),
                 &AtomicBool::new(false), &Selection::default(), &live);
             assert!(wrong.err().unwrap().is::<NativeTurnNotStarted>());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn acp_permissions_are_applied_before_new_and_resumed_prompts() -> Result<()> {
+        use super::permission::ChatPermission::*;
+        let cwd = tempfile::tempdir()?;
+        for (permission, key, value) in [
+            (McodeAsk, "permissionMode", "default"), (McodeAuto, "permissionMode", "auto"),
+            (McodeFull, "permissionMode", "bypassPermissions"), (KimiManual, "mode", "default"),
+            (KimiYolo, "mode", "yolo"), (KimiAuto, "mode", "auto"), (KimiPlan, "mode", "plan"),
+        ] {
+            let agent = if key == "mode" { McpAgent::KimiCode } else { McpAgent::MCodeCli };
+            let live = LiveTurn { permission: Some(permission), bot_mcp: Some(vec![]), ..LiveTurn::default() };
+            for prior in [None, Some("fixture-native-01")] {
+                let mut command = fixture(if prior.is_some() { "resume" } else { "new" });
+                command.args([key, value]);
+                let selection = Selection { model: Some("test/model".into()), reasoning: None };
+                let output = run_command(command, agent, "ACP", cwd.path(), "验证本轮", prior,
+                    &AtomicBool::new(false), &selection, &live)?;
+                assert_eq!(output.usage.unwrap().model.as_deref(), Some("test/model"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn acp_permissions_fail_before_prompt_if_unavailable_or_unconfirmed() -> Result<()> {
+        use super::permission::ChatPermission::*;
+        let cwd = tempfile::tempdir()?;
+        assert!(McodeFull.validate(AgentRuntimeKind::KimiCode).is_err());
+        assert!(KimiAuto.validate(AgentRuntimeKind::MCodeCli).is_err());
+        let live = LiveTurn { permission: Some(McodeFull), bot_mcp: Some(vec![]), ..LiveTurn::default() };
+        for scenario in ["missing", "unsupported", "unconfirmed"] {
+            let mut command = fixture(scenario);
+            if scenario != "missing" { command.args(["permissionMode", "bypassPermissions"]); }
+            let err = run_command(command, McpAgent::MCodeCli, "ACP", cwd.path(), "验证本轮", None,
+                &AtomicBool::new(false), &Selection::default(), &live).err().unwrap();
+            assert!(err.is::<NativeTurnNotStarted>(), "{err:#}");
+            assert!(format!("{err:#}").contains("所选权限"), "{err:#}");
         }
         Ok(())
     }

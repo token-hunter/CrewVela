@@ -20,6 +20,22 @@ try {
   await model.selectOption("kimi/test");
   await page.keyboard.press("Escape");
 
+  const permissions = page.locator(".roundtable-permissions");
+  await permissions.locator("summary").click();
+  await permissions.getByRole("combobox", { name: "设置权限的 Agent" }).selectOption("zcode_cli");
+  const modes = permissions.getByRole("group", { name: "权限模式" });
+  assert.equal(await modes.getByRole("button", { name: "默认（Guarded）" }).getAttribute("aria-pressed"), "true");
+  await modes.getByRole("button", { name: /完全访问（YOLO）/ }).click();
+  await permissions.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(await modes.getByRole("button", { name: /完全访问（YOLO）/ }).getAttribute("aria-pressed"), "false");
+  await modes.getByRole("button", { name: /规划（Plan）/ }).click();
+  await permissions.getByRole("combobox", { name: "设置权限的 Agent" }).selectOption("kimi_code");
+  await modes.getByRole("button", { name: /手动批准/ }).click();
+  await permissions.getByRole("combobox", { name: "设置权限的 Agent" }).selectOption("mcode_cli");
+  await modes.getByRole("button", { name: /完全访问/ }).click();
+  await permissions.getByRole("button", { name: "确认启用", exact: true }).click();
+  await page.keyboard.press("Escape");
+
   await input.fill("@");
   const mentions = page.getByRole("listbox", { name: "回复成员" });
   await mentions.getByRole("option", { name: "MiniMax Code", exact: true }).waitFor();
@@ -34,6 +50,9 @@ try {
   assert.equal(request.primary, "kimi_code");
   assert.deepEqual(request.recipients, ["kimi_code", "mcode_cli", "zcode_cli"]);
   assert.equal(request.perAgent.kimi_code.model, "kimi/test");
+  assert.equal(request.perAgent.kimi_code.permission, "kimi_manual");
+  assert.equal(request.perAgent.mcode_cli.permission, "mcode_full");
+  assert.equal(request.perAgent.zcode_cli.permission, "zcode_plan");
   assert.equal(request.parallel, undefined);
 
   await input.fill("@codex @claude 比较意见");

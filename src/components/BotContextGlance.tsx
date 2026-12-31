@@ -77,6 +77,8 @@ export function BotContextGlance({
         {group && <>
           <div className="bots-glance-kv"><span>负责人</span><span>{members.find(member => member.id === group.lead)?.name ?? "未指定"}</span></div>
           <div className="bots-glance-kv"><span>成员</span><span title={members.map(member => member.name).join("、")}>{members.map(member => member.name).join("、")}</span></div>
+          {group.agentMemory && <div className="bots-glance-kv"><span>AgentMemory</span><span>{group.agentMemory.project}</span></div>}
+          <div className="bots-glance-kv"><span>共享工作记忆</span><span>{group.sharedWorkMemory ? "已开启" : "已关闭"}</span></div>
           <div className="bots-glance-kv"><span>分派方式</span><span>{group.autoAssign ? "按职责分派" : "手动指定 / 负责人"}</span></div>
         </>}
         {profile && <div className="bots-glance-kv"><span>运行 Agent</span><span>{BOT_AGENT_NAMES[profile.agent]}</span></div>}

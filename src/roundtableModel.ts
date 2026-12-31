@@ -143,6 +143,7 @@ export interface RoundtableHandoffContext {
 
 export interface RoundtableStep {
   submissionUncertain?: boolean;
+  canResetNative?: boolean;
   id: string;
   agent: RoundtableAgent;
   role: "reply" | "implement" | "review" | "test";
@@ -163,6 +164,7 @@ export interface RoundtableStep {
     preview?: string;
     thinking?: string;
     thinkingUnavailable?: boolean;
+    nativeForked?: boolean;
     tools?: { name: string; status: "running" | "completed" | "failed" | "denied" | "unconfirmed" }[];
   };
 }

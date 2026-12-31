@@ -22,6 +22,18 @@ pub(crate) enum ChatPermission {
     ClaudePlan,
     ClaudeAuto,
     ClaudeYolo,
+    McodeAsk,
+    McodeAuto,
+    McodeFull,
+    KimiManual,
+    KimiYolo,
+    KimiAuto,
+    KimiPlan,
+    ZcodePlan,
+    ZcodeBuild,
+    ZcodeEdit,
+    ZcodeGuarded,
+    ZcodeYolo,
 }
 
 impl ChatPermission {
@@ -35,6 +47,9 @@ impl ChatPermission {
             DeepseekReadOnly | DeepseekWorkspace | DeepseekFull | DeepseekAutoReview => {
                 AgentRuntimeKind::DeepSeekHarness
             }
+            McodeAsk | McodeAuto | McodeFull => AgentRuntimeKind::MCodeCli,
+            KimiManual | KimiYolo | KimiAuto | KimiPlan => AgentRuntimeKind::KimiCode,
+            ZcodePlan | ZcodeBuild | ZcodeEdit | ZcodeGuarded | ZcodeYolo => AgentRuntimeKind::ZCodeCli,
             OpencodeRestrictChanges => AgentRuntimeKind::OpenCode,
             PiReadOnly | PiAskEachTool => AgentRuntimeKind::Pi,
             ClaudeManual | ClaudeAcceptEdits | ClaudePlan | ClaudeAuto | ClaudeYolo => {

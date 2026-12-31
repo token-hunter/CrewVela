@@ -25,6 +25,9 @@ pub(crate) mod discord;
 mod im;
 pub(crate) mod conversation_actions;
 pub(crate) mod inbox;
+pub(crate) mod agent_memory;
+pub(crate) mod topics;
+pub(crate) mod zcode_models;
 pub(crate) mod memory;
 pub(crate) mod memory_review;
 pub(crate) mod memory_tools;
@@ -52,6 +55,8 @@ pub(crate) struct BotProfile {
     agent: Agent,
     model: Option<String>,
     reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_minutes: Option<u16>,
     permission: Option<ChatPermission>,
     #[serde(default)]
     skills: Vec<String>,
@@ -74,6 +79,10 @@ pub(crate) struct BotGroup {
     lead: Uuid,
     #[serde(default)]
     auto_assign: bool,
+    #[serde(default)]
+    shared_work_memory: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent_memory: Option<agent_memory::Config>,
     #[serde(default)]
     archived: bool,
 }
@@ -276,6 +285,7 @@ pub(crate) struct BotMemory {
 pub(crate) struct BotWorkspace {
     profiles: Vec<BotProfile>,
     groups: Vec<BotGroup>,
+    topics: Vec<topics::Topic>,
     templates: Vec<BotProfile>,
     settings: BotSettings,
     previews: std::collections::BTreeMap<String, BotPreview>,
@@ -321,6 +331,8 @@ struct BotTemplate {
     agent: Agent,
     model: Option<String>,
     reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_minutes: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skills: Vec<String>,
 }
@@ -336,6 +348,7 @@ impl From<BotProfile> for BotTemplate {
             agent: profile.agent,
             model: profile.model,
             reasoning: profile.reasoning,
+            timeout_minutes: profile.timeout_minutes,
             skills: profile
                 .skills
                 .into_iter()
@@ -363,6 +376,7 @@ impl BotTemplate {
             directory: None,
             model: self.model,
             reasoning: self.reasoning,
+            timeout_minutes: self.timeout_minutes,
             permission: None,
             skills: self.skills,
             _retired_monitor: None,
@@ -407,6 +421,7 @@ fn templates() -> Vec<BotProfile> {
         agent: Agent::Codex,
         model: None,
         reasoning: None,
+        timeout_minutes: None,
         permission: Some(ChatPermission::CodexAsk),
         _retired_monitor: None,
         skills: vec![format!("crewvela:bot:{avatar}")],
@@ -435,6 +450,10 @@ impl BotStore {
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS bot_profiles (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS bot_groups (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS bot_topics (
+                 id TEXT PRIMARY KEY, parent TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL,
+                 closed_at INTEGER, summary TEXT NOT NULL DEFAULT '', receipt TEXT, authorization TEXT);
+             CREATE INDEX IF NOT EXISTS bot_topics_parent ON bot_topics(parent);
              CREATE TABLE IF NOT EXISTS bot_memories (
                  scope TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
                  PRIMARY KEY (scope, id)
@@ -497,9 +516,10 @@ impl BotStore {
         )?;
         let groups = list_json(
             &transaction,
-            "SELECT payload FROM bot_groups ORDER BY rowid",
+            "SELECT payload FROM bot_groups WHERE id NOT IN (SELECT id FROM bot_topics WHERE id <> parent) ORDER BY rowid",
             [],
         )?;
+        let topics = topics::list(&transaction)?;
         let settings = Self::settings_in(&transaction)?;
         let mut templates = templates();
         for template in &mut templates {
@@ -537,6 +557,7 @@ impl BotStore {
         Ok(BotWorkspace {
             profiles,
             groups,
+            topics,
             templates,
             settings,
             previews,
@@ -614,13 +635,17 @@ impl BotStore {
             "群成员不能重复"
         );
         ensure!(group.members.contains(&group.lead), "群负责人必须是群成员");
+        if let Some(config) = &mut group.agent_memory {
+            config.validate(&group.members)?;
+        }
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for member in &group.members {
             find_profile(&transaction, *member)?.context("群成员不存在")?;
         }
         let id = if let Some(id) = group.id {
-            let previous = find_group(&transaction, id)?.context("要更新的群聊不存在")?;
+            ensure!(topics::root(&transaction, id)? == id, "请从所属群聊修改成员和配置");
+            let previous = stored_group(&transaction, id)?.context("要更新的群聊不存在")?;
             if previous.archived && !group.archived {
                 routines::close_archived_period(&transaction, id, crate::automation::now_millis())?;
             }
@@ -634,6 +659,7 @@ impl BotStore {
              ON CONFLICT (id) DO UPDATE SET payload = excluded.payload",
             params![id.to_string(), serde_json::to_string(&group)?],
         )?;
+        topics::sync(&transaction, &group)?;
         transaction.commit()?;
         Ok(group)
     }
@@ -1102,13 +1128,19 @@ impl BotStore {
         let prompt_text = message.prompt_text();
         let profile = find_profile(connection, run.bot_id)?.context("Bot 不存在")?;
         let mut parallel_reply = None;
+        let mut shared = String::new();
+        let mut project_recall = None;
+        let cited = reply_to.and_then(|id| history.iter().find(|entry| entry.id == id));
+        let query = format!("{text}\n{}\n{}", run.instruction.as_deref().unwrap_or_default(), cited.map_or("", |entry| entry.text.as_str()));
         if let MemoryScope::Group { id } = scope {
             let group = find_group(connection, id)?.context("群聊不存在")?;
             ensure!(group.members.contains(&run.bot_id), "该 Bot 已离开当前群");
+            project_recall = agent_memory::Recall::new(self, &group, message, run, &query);
+            shared = memory::working::context(connection, &group, message, history, run, manager, &query);
             if run.plan_only {
                 ensure!(group.lead == run.bot_id, "群负责人已经变更");
                 return routing::start_plan(
-                    &group, connection, directory, &prompt_text, run, &profile, manager, sessions,
+                    &group, connection, directory, &prompt_text, &shared, project_recall, run, &profile, manager, sessions,
                 );
             }
             if message.parallel {
@@ -1151,8 +1183,6 @@ impl BotStore {
                 skill.name, skill.instructions
             ));
         }
-        let cited = reply_to.and_then(|id| history.iter().find(|entry| entry.id == id));
-        let query = format!("{text}\n{}\n{}", run.instruction.as_deref().unwrap_or_default(), cited.map_or("", |entry| entry.text.as_str()));
         let recalled = if message.external_session().is_some() { Vec::new() } else { memory::recall(connection, scope, &query)? };
         if message.feishu_session.is_some() {
             context.push_str("请求来自已绑定的飞书群，你的最终文本可能发回原消息。只回答当前请求，不披露凭据、私有资料或不必要的本机细节。\n");
@@ -1237,6 +1267,9 @@ impl BotStore {
             }
         }
         let user_prompt = format!("\n用户的消息：\n{prompt_text}");
+        if !shared.is_empty() && context.chars().count() + shared.chars().count() + user_prompt.chars().count() <= 32_000 {
+            context.push_str(&shared);
+        }
         if !message.attachments.is_empty() {
             let context_limit = 32_000_usize.saturating_sub(user_prompt.chars().count());
             if let Some((byte, _)) = context.char_indices().nth(context_limit) {
@@ -1254,6 +1287,7 @@ impl BotStore {
                 agent: profile.agent,
                 model: profile.model,
                 reasoning: profile.reasoning,
+                timeout_minutes: profile.timeout_minutes,
                 skill: skill
                     .filter(|key| routing::built_in_skill(key).is_none())
                     .map(str::to_owned),
@@ -1261,6 +1295,7 @@ impl BotStore {
                 mcp: profile.mcp_servers,
                 read_only: run.read_only,
                 parallel_reply,
+                project_recall,
                 memory: (!run.read_only).then(|| memory_tools::Binding { path: self.path.clone(), scope, bot: run.bot_id, run: run.id }),
             },
             sessions.clone(),
@@ -1282,6 +1317,22 @@ impl BotStore {
             ],
         )?;
         Ok(())
+    }
+
+    fn reset_native(&self, scope: MemoryScope, id: Uuid, manager: &RoundtableManager) -> Result<bool> {
+        let _dispatch = BOT_RUN_DISPATCH.lock().ok().context("Bot 派发暂不可用")?;
+        let db = self.connect()?;
+        let messages = Self::messages(&db, scope)?;
+        let runs = || messages.iter().flat_map(|message| &message.runs);
+        let run = runs().find(|run| run.id == id).context("找不到当前会话的任务")?;
+        ensure!(!run.plan_only && !run.read_only, "规划和只读汇报无需重置");
+        if let MemoryScope::Group { id } = scope {
+            let group = find_group(&db, id)?.context("群聊不存在")?;
+            ensure!(!group.archived && group.members.contains(&run.bot_id), "请从当前群成员的最新回复重置");
+        }
+        ensure!(!runs().any(|other| other.thread_id == run.thread_id
+            && !other.dispatched && !other.cancelled && other.error.is_none()), "当前成员还有排队任务");
+        manager.reset_bot_native(&run.thread_id, &id.to_string())
     }
 
     fn change_run(
@@ -1317,6 +1368,8 @@ impl BotStore {
                         .unwrap_or(false)),
                 "无法确认原任务是否已提交，请先核实运行状态"
             );
+            ensure!(!status.as_ref().is_some_and(|r| matches!(r["status"].as_str(),
+                Some("completed" | "running" | "queued"))), "任务已经完成或正在执行，不能重复提交");
             let retryable = run.cancelled
                 || run.error.is_some()
                 || matches!(
@@ -1438,6 +1491,10 @@ impl BotProfile {
         clean_text(&mut self.name, 80, "Bot 名称")?;
         clean_text(&mut self.instructions, 12_000, "职责")?;
         ensure!(
+            self.timeout_minutes.is_none_or(|minutes| (1..=1440).contains(&minutes)),
+            "回复超时须为 1 到 1440 之间的整数分钟"
+        );
+        ensure!(
             bot_avatar_labels().contains_key(&self.avatar),
             "未知的 Bot 头像"
         );
@@ -1506,6 +1563,14 @@ fn find_profile(connection: &Connection, id: Uuid) -> Result<Option<BotProfile>>
 }
 
 fn find_group(connection: &Connection, id: Uuid) -> Result<Option<BotGroup>> {
+    let mut group = stored_group(connection, id)?;
+    if let Some(g) = &mut group {
+        g.archived |= topics::closed(connection, id)?;
+    }
+    Ok(group)
+}
+
+fn stored_group(connection: &Connection, id: Uuid) -> Result<Option<BotGroup>> {
     let payload: Option<String> = connection
         .query_row(
             "SELECT payload FROM bot_groups WHERE id = ?1",
@@ -1648,7 +1713,7 @@ pub(crate) async fn generate_bot_draft(
             BotTemplate {
                 version: 1, name: draft.name, avatar: "bot".into(), instructions: draft.instructions,
                 _retired_monitor: None,
-                agent, model: None, reasoning: None, skills: Vec::new(),
+                agent, model: None, reasoning: None, timeout_minutes: None, skills: Vec::new(),
             }.into_draft()
         })().map_err(crate::to_err)
     }).await
@@ -1754,6 +1819,20 @@ pub(crate) async fn load_bot_conversation(
 }
 
 #[tauri::command]
+pub(crate) async fn reset_bot_native_session(
+    scope: MemoryScope,
+    id: Uuid,
+    store: State<'_, BotStore>,
+    state: State<'_, RoundtableState>,
+) -> Result<bool, String> {
+    let path = store.path.clone();
+    let manager = state.manager()?.clone();
+    crate::blocking_command(move || {
+        BotStore::new(path).reset_native(scope, id, &manager).map_err(crate::to_err)
+    }).await
+}
+
+#[tauri::command]
 pub(crate) async fn change_bot_run(
     scope: MemoryScope,
     id: Uuid,
@@ -1852,6 +1931,8 @@ mod tests {
             members: vec![first, second],
             lead: first,
             auto_assign: false,
+            shared_work_memory: false,
+            agent_memory: None,
             archived: false,
         };
         assert!(store
@@ -1885,6 +1966,27 @@ mod tests {
     }
 
     #[test]
+    fn bot_timeout_defaults_and_validates_whole_minutes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = BotStore::new(root.path().join("bots.db"));
+        let mut legacy = serde_json::to_value(templates().remove(0)).unwrap();
+        assert!(legacy.get("timeoutMinutes").is_none());
+        let mut profile: BotProfile = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(profile.timeout_minutes, None);
+        for minutes in [0, 1441] {
+            profile.timeout_minutes = Some(minutes);
+            assert!(store.save_profile(profile.clone()).is_err());
+        }
+        for minutes in [1, 1440] {
+            profile.timeout_minutes = Some(minutes);
+            let saved = store.save_profile(profile.clone()).unwrap();
+            assert_eq!(store.copy_draft(saved.id.unwrap()).unwrap().timeout_minutes, Some(minutes));
+        }
+        legacy["timeoutMinutes"] = serde_json::json!(1.5);
+        assert!(serde_json::from_value::<BotProfile>(legacy).is_err());
+    }
+
+    #[test]
     fn exported_templates_do_not_transfer_local_bindings_or_permissions() {
         let directory = tempfile::tempdir().unwrap();
         let store = BotStore::new(directory.path().join("bots.db"));
@@ -1892,10 +1994,12 @@ mod tests {
         draft.directory = Some(directory.path().to_owned());
         draft.mcp_servers = vec![Uuid::new_v4()];
         draft.permission = Some(ChatPermission::CodexFull);
+        draft.timeout_minutes = Some(60);
         let saved = store.save_profile(draft).unwrap();
         let source = store.export_template(saved.id.unwrap()).unwrap();
         let imported = import_bot_template(source).unwrap();
         assert_eq!(imported.name, saved.name);
+        assert_eq!(imported.timeout_minutes, Some(60));
         assert!(imported.id.is_none());
         assert!(imported.directory.is_none());
         assert!(imported.permission.is_none());
@@ -1988,6 +2092,8 @@ mod tests {
                 members: members.clone(),
                 lead: members[0],
                 auto_assign: true,
+                shared_work_memory: true,
+                agent_memory: None,
                 archived: false,
             })
             .unwrap();
@@ -2072,6 +2178,9 @@ mod tests {
                 .count(),
             2
         );
+        assert!(!prompts[0].contains("群共享工作记忆"));
+        assert!(prompts[1].contains("群共享工作记忆") && prompts[1].contains("带编号的测试回执"));
+        assert!(prompts[1].contains(&root_message.to_string()));
         assert!(prompts.iter().any(|prompt| prompt.contains("使用群内测试流程")));
         assert!(prompts.iter().all(|prompt| !prompt.contains("个人测试清单")));
         assert!(
@@ -2095,7 +2204,14 @@ mod tests {
                 std::sync::Arc::new(|kind, _, prompt, previous, mode, _, selection, live| {
                     assert!(matches!(kind, AgentRuntimeKind::KimiCode | AgentRuntimeKind::MCodeCli | AgentRuntimeKind::ZCodeCli));
                     assert_eq!(mode, TurnMode::Development);
-                    assert!(live.permission.is_none() && !live.parallel_read_only);
+                    assert!(!live.parallel_read_only);
+                    let expected = match kind {
+                        AgentRuntimeKind::ZCodeCli => ChatPermission::ZcodeBuild,
+                        AgentRuntimeKind::KimiCode => ChatPermission::KimiManual,
+                        AgentRuntimeKind::MCodeCli => ChatPermission::McodeAsk,
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(live.permission, Some(expected));
                     if kind == AgentRuntimeKind::ZCodeCli {
                         assert!(!selection.is_custom());
                         assert!(live.bot_mcp.as_ref().is_some_and(Vec::is_empty));
@@ -2158,7 +2274,12 @@ mod tests {
             profile.instructions = "请严格遵循本次用户的回复格式。".into();
             profile.directory = Some(root.to_owned());
             profile.agent = agent;
-            profile.permission = None;
+            profile.permission = match agent {
+                Agent::KimiCode => Some(ChatPermission::KimiManual),
+                Agent::MCodeCli => Some(ChatPermission::McodeAsk),
+                Agent::ZCodeCli => Some(ChatPermission::ZcodeBuild),
+                _ => None,
+            };
             if agent == Agent::ZCodeCli {
                 // Older imported profiles can contain settings from other runtimes.
                 profile.model = Some("fixture-model".into());
@@ -2219,7 +2340,7 @@ mod tests {
         }
         let group = store.save_group(BotGroup {
             id: None, name: "CLI 顺序群".into(), directory: root.to_owned(),
-            members: members.to_vec(), lead: members[0], auto_assign: true, archived: false,
+            members: members.to_vec(), lead: members[0], auto_assign: true, shared_work_memory: false, agent_memory: None, archived: false,
         }).unwrap();
         let scope = MemoryScope::Group { id: group.id.unwrap() };
         assert!(send(scope, "并行问答", members.to_vec(), true).unwrap_err().to_string().contains("按顺序回复"));
@@ -2255,6 +2376,7 @@ mod tests {
             Arc::new(move |kind, _, prompt, _, _, cancelled, _, live| {
                 assert_eq!(kind, Agent::Codex.kind());
                 let bot_a = prompt.contains("你的 Bot 名称：并行甲");
+                assert_eq!(live.timeout(), Duration::from_secs(if bot_a { 3600 } else { 900 }));
                 let parallel = prompt.contains("本轮为并行问答。");
                 assert_eq!(live.parallel_read_only, parallel);
                 if parallel {
@@ -2298,6 +2420,7 @@ mod tests {
             let mut profile = templates().remove(0);
             profile.name = name.into();
             profile.agent = Agent::Codex;
+            profile.timeout_minutes = (name == "并行甲").then_some(60);
             profile.permission = Some(ChatPermission::CodexFull);
             profile.directory = Some(root.path().to_owned());
             store.save_profile(profile).unwrap().id.unwrap()
@@ -2309,6 +2432,8 @@ mod tests {
             members: members.to_vec(),
             lead: members[0],
             auto_assign: true,
+            shared_work_memory: false,
+            agent_memory: None,
             archived: false,
         }).unwrap().id.unwrap() };
         let scope = make_group("同一条并行消息");
@@ -2348,6 +2473,7 @@ mod tests {
         let mut first = [receive(), receive()];
         first.sort_unstable();
         assert_eq!(first, [(true, false, 0), (true, true, 1)]);
+        assert!(store.reset_native(scope, a.id, &runner).is_err());
         let other = store.conversations(another_group, &runner, &sessions).unwrap();
         assert!(other[0].runs.iter().all(|run| run.round.is_none() && run.run.error.is_none()));
 
@@ -2400,6 +2526,8 @@ mod tests {
                 members: vec![lead, reviewer],
                 lead,
                 auto_assign: true,
+                shared_work_memory: false,
+                agent_memory: None,
                 archived: false,
             })
             .unwrap();
@@ -2410,6 +2538,58 @@ mod tests {
             lead,
             reviewer,
         )
+    }
+
+    #[test]
+    fn bot_native_reset_keeps_receipts_and_scopes_the_next_turn() {
+        use std::sync::Arc;
+        let root = tempfile::tempdir().unwrap();
+        let store = BotStore::new(root.path().join("bots.db"));
+        let (scope, lead, _) = release_group(root.path(), &store);
+        let sessions = SessionManager::open_at(root.path().join("sessions.json"), root.path().join("events")).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let native = Uuid::new_v4().to_string();
+        let child = Uuid::new_v4().to_string();
+        let replies = [native.clone(), child.clone(), child.clone(), Uuid::new_v4().to_string()];
+        let manager = RoundtableManager::with_runner(&root.path().join("chat.db"), Arc::new(move |_,_,_,prior,_,_| {
+            let mut seen = log.lock().unwrap();
+            let id = replies[seen.len()].clone();
+            seen.push(prior.map(str::to_owned));
+            Ok(crate::roundtable_runtime::TurnOutput {
+                text:"已完成验证".into(), native_session_id:Some(id), checks:vec![],permissions_limited:false,usage:None,
+            })
+        })).unwrap();
+        let send = || {
+            let id = Uuid::new_v4();
+            store.send(BotMessageInput { id, scope, text:"检查当前项目".into(), recipients:vec![lead],
+                reply_to:None,skill:None,attachments:vec![],report_back:false,parallel:false }).unwrap();
+            let end = std::time::Instant::now()+Duration::from_secs(8);
+            loop {
+                let views = store.conversations(scope,&manager,&sessions).unwrap();
+                let view = &views.last().unwrap().runs[0];
+                if view.round.as_ref().is_some_and(|r| r["status"]=="completed") && !manager.has_active() {
+                    return view.run.id;
+                }
+                assert!(std::time::Instant::now()<end);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        };
+        let first = send();
+        send();
+        let second = send();
+        assert!(store.reset_native(scope,first,&manager).is_err());
+        assert!(store.reset_native(MemoryScope::Bot{id:lead},second,&manager).is_err());
+        let before = store.conversations(scope,&manager,&sessions).unwrap();
+        assert_eq!(before[2].runs[0].round.as_ref().unwrap()["steps"][0]["canResetNative"],true);
+        assert!(store.reset_native(scope,second,&manager).unwrap());
+        assert!(!store.reset_native(scope,second,&manager).unwrap());
+        assert!(store.change_run(scope,second,true,None,&manager).is_err());
+        let after = store.conversations(scope,&manager,&sessions).unwrap();
+        assert_eq!(after.len(),3);
+        assert_eq!(after[1].runs[0].round.as_ref().unwrap()["status"],"completed");
+        send();
+        assert_eq!(*seen.lock().unwrap(),vec![None,Some(native),Some(child),None]);
     }
 
     fn verify_release_group(

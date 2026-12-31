@@ -150,7 +150,7 @@ fn turn(
     )?;
     let mut state = AcpTurn::new("Antigravity", config_current(&session, "model")
         .map(str::to_owned).or_else(|| selection.model.clone()));
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + live.timeout();
     let mut stop_by = None;
     loop {
         let stopping = cancelled.load(Ordering::Acquire);

@@ -622,6 +622,8 @@ mod tests {
                 members: vec![bot],
                 lead: bot,
                 auto_assign: false,
+                shared_work_memory: false,
+                agent_memory: None,
                 archived: true,
             })
             .unwrap()

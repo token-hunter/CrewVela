@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
 
 const scenario = process.argv[2];
+const expectedMode = process.argv[3] ?? "guarded";
+const expectedPlan = process.argv[4] === "true";
+function checkPermission(config) {
+  assert.equal(config.mode, expectedMode);
+  assert.equal(config.planEnabled, expectedPlan);
+}
 const sessionId = "sess_3bd0f260-d117-43cc-9e61-893b134bf779";
 const subscriptionId = "fixture-sub";
 const topic = `conversation/${sessionId}`;
@@ -48,23 +54,27 @@ for await (const line of createInterface({ input: process.stdin })) {
       { kind: "assistantText", rowId: 2, turnId: "old", text: "old answer" },
     ];
     // The initial frame may be delivered before the subscribe response.
-    const config = scenario === "no-model" ? {} : { modelSelection: { providerId: "fixture", modelId: "fixture" } };
+    // Simulate a different mode in the native session than the one selected for this turn.
+    const config = scenario === "no-model" ? {} : { mode: "yolo", planEnabled: true, modelSelection: { providerId: "fixture", modelId: "fixture" } };
     frame({ kind: "snapshot", snapshot: {
       sessionId, logEpoch: "epoch", seq: seq + 1, rows: { window: rows }, config,
       inputRouting: { mode: "startNow" },
     } });
     result(id, { ack: { mode: "snapshot", subscriptionId, logEpoch: "epoch" } });
   } else if (method === "v4/command" && params.type === "createSession") {
-    assert.equal(params.payload.config.mode, "guarded");
+    checkPermission(params.payload.config);
+    if (scenario === "selected") assert.deepEqual(params.payload.config.modelSelection, { providerId: "a", modelId: "org/b" });
     accept(request, { sessionId });
   } else if (method === "v4/command" && params.type === "sendText") {
     assert.notEqual(scenario, "no-model");
-    assert.equal(params.payload.modelSelection.modelId, "fixture");
+    checkPermission(params.payload);
+    if (scenario === "selected") assert.deepEqual(params.payload.modelSelection, { providerId: "a", modelId: "org/b" });
+    else assert.equal(params.payload.modelSelection.modelId, "fixture");
     assert.equal(params.sessionId, sessionId);
     sourceCommandId = params.commandId;
     reply = params.payload.text;
     update(header("running"), { kind: "assistantText", rowId: 4, turnId, text: "streaming" });
-    if (scenario === "success" || scenario === "wrong-ack") complete();
+    if (scenario === "success" || scenario === "selected" || scenario === "wrong-ack") complete();
     if (scenario === "wrong-ack") result(id, { commandId: "unrelated", status: "accepted" });
     else accept(request, { inputId: "new-input" });
     if (scenario === "approval") emit({ id: "approval", method: "interaction/requestPermission", params: {

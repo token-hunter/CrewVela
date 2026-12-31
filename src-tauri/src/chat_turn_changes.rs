@@ -22,6 +22,13 @@ pub(crate) struct TurnChanges {
 }
 
 impl TurnChanges {
+    pub(crate) fn shareable_paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().filter(|file| !file.private_material
+            && !crate::handoff_privacy::sensitive_path(&file.path)
+            && !crate::handoff_privacy::contains_secret(&file.patch))
+            .map(|file| file.path.as_str())
+    }
+
     pub(crate) fn handoff_excerpt(&self, max_bytes: usize) -> String {
         let mut excerpt = String::new();
         let mut limited = self.limited;

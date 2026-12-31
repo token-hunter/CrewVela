@@ -40,11 +40,28 @@ export interface BotProfile {
   agent: RoundtableAgent;
   model?: string | null;
   reasoning?: string | null;
+  timeoutMinutes?: number | null;
   permission?: ChatPermission | null;
   skills: string[];
   mcpServers: string[];
   routingKeywords?: string[];
 }
+
+export type AgentMemorySource = { kind: "managed" } | { kind: "existing"; home: string };
+export type AgentMemoryAccess = "off" | "read" | "propose" | "auto";
+export interface AgentMemoryConfig {
+  project: string;
+  source: AgentMemorySource;
+  members: Record<string, AgentMemoryAccess>;
+}
+export interface AgentMemoryRecord {
+  key: string;
+  createdAt: number;
+  content: string;
+  receipt: string | null;
+  canRetry: boolean;
+}
+export interface AgentMemoryHit { id: string; content: string }
 
 export interface BotGroup {
   id?: string | null;
@@ -53,6 +70,8 @@ export interface BotGroup {
   members: string[];
   lead: string;
   autoAssign: boolean;
+  sharedWorkMemory?: boolean;
+  agentMemory?: AgentMemoryConfig | null;
   archived: boolean;
 }
 
@@ -62,7 +81,25 @@ export interface BotSettings {
   autoAssignNewGroups: boolean;
 }
 
+export interface BotTopic {
+  id: string;
+  parent: string;
+  title: string;
+  createdAt: number;
+  closedAt?: number | null;
+  summary: string;
+  receipt?: string | null;
+  canShare: boolean;
+}
+export interface TopicDraft {
+  summary: string;
+  revision: string;
+  canSummarize: boolean;
+  canShare: boolean;
+  project?: string | null;
+}
 export interface BotWorkspaceData {
+  topics?: BotTopic[];
   profiles: BotProfile[];
   groups: BotGroup[];
   templates: BotProfile[];
@@ -147,16 +184,35 @@ export interface BotSuggestion {
 }
 
 export const botsClient = {
+  agentMemoryStatus: () => invoke<{ managed: boolean; existing?: string | null }>("agent_memory_status"),
+  prepareAgentMemory: (source: AgentMemorySource) => invoke<void>("prepare_agent_memory", { source }),
+  searchAgentMemory: (groupId: string, expected: AgentMemoryConfig, query: string) =>
+    invoke<AgentMemoryHit[]>("search_agent_memory", { groupId, expected, query }),
+  agentMemoryHistory: (groupId: string, expected: AgentMemoryConfig) =>
+    invoke<AgentMemoryRecord[]>("agent_memory_history", { groupId, expected }),
+  retryAgentMemory: (groupId: string, expected: AgentMemoryConfig, key: string) =>
+    invoke<void>("retry_agent_memory", { groupId, expected, key }),
+  publishAgentMemory: (groupId: string, expected: AgentMemoryConfig, note: BotMemory) =>
+    invoke<string>("publish_agent_memory", { groupId, expected, note }),
   workspace: () => invoke<BotWorkspaceData>("list_bot_workspace"),
   saveSettings: (settings: BotSettings) => invoke<BotSettings>("save_bot_settings", { settings }),
   saveProfile: (profile: BotProfile) => invoke<BotProfile>("save_bot_profile", { profile }),
   copy: (id: string) => invoke<BotProfile>("copy_bot_draft", { id }),
   exportTemplate: (id: string) => invoke<string>("export_bot_template", { id }),
   importTemplate: (source: string) => invoke<BotProfile>("import_bot_template", { source }),
+  createTopic: (groupId: string, title: string) => invoke<string>("create_bot_topic", { groupId, title }),
+  previewTopic: (id: string) => invoke<TopicDraft>("preview_bot_topic", { id }),
+  summarizeTopic: (id: string, revision: string) => invoke<void>("summarize_bot_topic", { id, revision }),
+  finishTopic: (id: string, revision: string, summary: string) => invoke<void>("finish_bot_topic", { id, revision, summary }),
+  restoreTopic: (id: string) => invoke<void>("restore_bot_topic", { id }),
+  shareTopic: (id: string, summary: string, expected: AgentMemoryConfig) =>
+    invoke<string>("share_bot_topic", { id, summary, expected }),
   saveGroup: (group: BotGroup) => invoke<BotGroup>("save_bot_group", { group }),
   load: (scope: BotScope) => invoke<BotMessage[]>("load_bot_conversation", { scope }),
   send: (input: { id: string; scope: BotScope; text: string; attachments?: string[]; recipients: string[]; replyTo?: string; skill?: string; reportBack?: boolean; parallel?: boolean }) =>
     invoke<void>("send_bot_message", { input }),
+  resetNativeSession: (scope: BotScope, id: string) =>
+    invoke<boolean>("reset_bot_native_session", { scope, id }),
   changeRun: (scope: BotScope, id: string, retry: boolean, assignee?: string) =>
     invoke<void>("change_bot_run", { scope, id, retry, assignee }),
   decideConversationAction: (scope: BotScope, id: string, decision: BotConversationDecision) =>

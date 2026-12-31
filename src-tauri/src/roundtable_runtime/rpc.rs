@@ -226,10 +226,40 @@ impl Rpc {
     }
 }
 
+// Match the server's explicit rejection of this thread only. Never infer a
+// writer conflict from arbitrary error data or a translated display string.
+#[derive(Debug)]
+pub(super) struct ActiveWriter(pub(super) uuid::Uuid);
+
+impl std::fmt::Display for ActiveWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("thread/resume：另一个客户端持有此会话的写入权，即使空闲也可能被占用")
+    }
+}
+impl std::error::Error for ActiveWriter {}
+
 pub(super) fn response(frame: &Value, method: &str) -> Result<Value> {
     if let Some(error) = frame.get("error") {
         let details = error.to_string();
-        let description = failure_description(&details).unwrap_or("运行时拒绝了协议请求");
+        let code = error["code"].as_i64();
+        if method == "thread/resume" && code == Some(-32600) {
+            if let Some(id) = error["message"].as_str().map(str::trim)
+                .and_then(|s| s.strip_prefix("thread "))
+                .and_then(|s| s.strip_suffix(" already has an active writer"))
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            {
+                return Err(ActiveWriter(id).into());
+            }
+        }
+        let description = failure_description(&details).unwrap_or(match (method, code) {
+            ("thread/fork", Some(-32601)) => "当前 Codex 不支持会话分叉，请升级或重置原生会话",
+            ("thread/resume", Some(-32600)) => "Codex 拒绝恢复该会话，请核对会话状态或重置原生会话",
+            (_, Some(-32601)) => "运行时不支持此方法，请核对版本",
+            (_, Some(-32602)) => "运行时不接受请求参数，请核对版本和配置",
+            (_, Some(-32603)) => "运行时内部错误",
+            _ => "运行时拒绝了协议请求",
+        });
+        if let Some(code) = code { bail!("{method}：{description}（{code}）"); }
         bail!("{method}：{description}");
     }
     frame

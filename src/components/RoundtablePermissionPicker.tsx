@@ -5,6 +5,13 @@ import { permissionChoices, type ChatPermission, type ChatPermissions } from "..
 import type { RoundtableText, RoundtableTextKey } from "../roundtableText";
 
 const labels: Record<ChatPermission, RoundtableTextKey> = {
+  mcode_ask: "请求批准（Ask）", mcode_auto: "自动（Auto）", mcode_full: "完全访问",
+  kimi_manual: "手动批准", kimi_plan: "规划（Plan）", kimi_yolo: "常规自动批准（YOLO）", kimi_auto: "自动（Auto）",
+  zcode_plan: "规划（Plan）",
+  zcode_build: "请求批准（Build）",
+  zcode_edit: "允许编辑（Edit）",
+  zcode_guarded: "危险命令确认（Guarded）",
+  zcode_yolo: "完全访问（YOLO）",
   codex_ask: "请求批准", codex_auto_review: "帮我批准", codex_full: "完全访问",
   antigravity_review: "请求审查", antigravity_default: "默认权限", antigravity_auto: "自动", antigravity_turbo: "Turbo",
   deepseek_read_only: "仅可查看", deepseek_workspace: "工作区内修改", deepseek_full: "完全权限", deepseek_auto_review: "自动审查 EXP",
@@ -13,6 +20,18 @@ const labels: Record<ChatPermission, RoundtableTextKey> = {
   claude_manual: "Manual", claude_accept_edits: "Accept Edits", claude_plan: "Plan", claude_auto: "Auto", claude_yolo: "YOLO",
 };
 const descriptions: Record<ChatPermission, RoundtableTextKey> = {
+  mcode_ask: "按 MiniMax 的权限规则请求批准。",
+  mcode_auto: "由 MiniMax 判断哪些操作可以自动批准。",
+  mcode_full: "跳过 MiniMax 常规工具审批，仅建议在隔离环境使用。",
+  kimi_manual: "按 Kimi 的权限规则手动批准工具操作。",
+  kimi_plan: "先制定计划。策略可能保留当前权限，命令仍可运行。",
+  kimi_yolo: "自动批准常规操作，敏感操作可能仍需确认。",
+  kimi_auto: "可自动批准敏感操作，仍遵守明确的禁止规则。",
+  zcode_plan: "限制常规写入和命令执行，适合分析和制定计划。",
+  zcode_build: "常规写入和有副作用的工具操作通常需要批准。",
+  zcode_edit: "允许工作区内文件编辑，其他操作沿用 Build 规则。",
+  zcode_guarded: "常规工具可直接运行，危险命令仍需逐次批准。",
+  zcode_yolo: "跳过 ZCode 常规工具审批，仅建议在隔离环境使用。",
   codex_ask: "工作区内可修改，访问受限资源时请求确认。",
   codex_auto_review: "保留沙盒，由 Codex 审查符合条件的请求。",
   codex_full: "允许访问当前用户可访问的文件和网络。",
@@ -33,8 +52,9 @@ const descriptions: Record<ChatPermission, RoundtableTextKey> = {
   claude_auto: "由 Claude 审查工具调用，需模型和账号支持。",
   claude_yolo: "允许跳过 Claude 常规权限提示，仍受管理规则约束。",
 };
-const expanded = new Set<ChatPermission>(["codex_full", "antigravity_turbo", "deepseek_full", "claude_yolo"]);
+const expanded = new Set<ChatPermission>(["codex_full", "antigravity_turbo", "deepseek_full", "claude_yolo", "zcode_yolo", "mcode_full", "kimi_yolo", "kimi_auto"]);
 export const permissionLabel = (t: RoundtableText, choice: ChatPermission) => t(labels[choice]);
+export const permissionDescription = (t: RoundtableText, choice: ChatPermission) => t(descriptions[choice]);
 export const expandsChatPermission = (choice: ChatPermission) => expanded.has(choice);
 
 export function RoundtablePermissionPicker({ t, primary, value, disabled, onChange }: {
@@ -77,14 +97,14 @@ export function RoundtablePermissionPicker({ t, primary, value, disabled, onChan
       </select>
       <div role="group" aria-label={t("权限模式")}>
         <button type="button" disabled={disabled} aria-pressed={!value[agent]}
-          onClick={() => { setConfirm(undefined); onChange(agent); }}>{t(permissionChoices[agent].length ? "默认" : "CLI 默认")}</button>
+          onClick={() => { setConfirm(undefined); onChange(agent); }}>{t(agent === "zcode_cli" ? "默认（Guarded）" : permissionChoices[agent].length ? "默认" : "CLI 默认")}</button>
         {permissionChoices[agent].map(choice => <button type="button" key={choice}
           disabled={disabled || choice === "deepseek_auto_review"} aria-pressed={value[agent] === choice}
           onClick={() => {
             if (expandsChatPermission(choice) && value[agent] !== choice) { setConfirm(choice); return; }
             setConfirm(undefined);
             onChange(agent, choice);
-          }}><span>{t(labels[choice])}</span><small>{t(descriptions[choice])}</small></button>)}
+          }}><span>{t(labels[choice])}</span><small>{permissionDescription(t, choice)}</small></button>)}
       </div>
       {confirm && <div className="roundtable-permission-confirm" role="group" aria-label={t("确认扩大权限")}>
         <p><ShieldWarning size={15} />{t("这将扩大此 Agent 在本聊天中的访问范围。")}</p>

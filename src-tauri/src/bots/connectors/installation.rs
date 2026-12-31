@@ -82,7 +82,7 @@ fn source(kind: Kind) -> Source {
     }
 }
 
-fn root(store: &BotStore) -> Result<PathBuf> {
+pub(in crate::bots) fn root(store: &BotStore) -> Result<PathBuf> {
     Ok(store
         .path
         .parent()
@@ -210,7 +210,7 @@ fn output(command: Command, timeout: u64, label: &str) -> Result<Output> {
     )
 }
 
-fn execute(command: Command, seconds: u64, label: &str) -> Result<()> {
+pub(in crate::bots) fn execute(command: Command, seconds: u64, label: &str) -> Result<()> {
     let result = output(command, seconds, label)?;
     ensure!(
         result.status.success(),
@@ -559,7 +559,7 @@ fn node_asset() -> Result<(String, &'static str)> {
     ))
 }
 
-fn managed_node(base: &Path) -> Option<PathBuf> {
+pub(in crate::bots) fn managed_node(base: &Path) -> Option<PathBuf> {
     let folder = base.join("dependencies").join(node_asset().ok()?.0);
     let path = if cfg!(windows) {
         folder.join("node.exe")
@@ -602,7 +602,7 @@ fn supported_node(node: &Path) -> bool {
         })
 }
 
-fn ensure_node(base: &Path) -> Result<(PathBuf, PathBuf)> {
+pub(in crate::bots) fn ensure_node(base: &Path) -> Result<(PathBuf, PathBuf)> {
     let _lock = DEPENDENCIES
         .lock()
         .map_err(|_| anyhow::anyhow!("CLI 依赖安装暂不可用"))?;

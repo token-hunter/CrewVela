@@ -9,8 +9,9 @@ import { permissionChoices, type ChatPermission } from "../roundtablePermissions
 import { useRoundtableText } from "../roundtableText";
 import type { Project } from "../types";
 import { BOT_AVATAR_GROUPS, BotAvatar, botAvatarLabel, resolveAvatarKey } from "./BotAvatarVisual";
+import { AgentMemorySetup, useAgentMemoryPanel } from "./BotAgentMemory";
 import { BotMemoryProposalList, BotMemoryReviewPopover, useBotMemoryReview } from "./BotMemoryControls";
-import { expandsChatPermission, permissionLabel } from "./RoundtablePermissionPicker";
+import { expandsChatPermission, permissionDescription, permissionLabel } from "./RoundtablePermissionPicker";
 
 export { BotAvatar };
 
@@ -36,6 +37,7 @@ export function newBotGroupDraft(settings?: BotSettings, directory = ""): BotGro
     lead: "",
     directory,
     autoAssign: settings?.autoAssignNewGroups ?? false,
+    sharedWorkMemory: false,
     archived: false,
   };
 }
@@ -143,7 +145,7 @@ export function AgentPermissions({ agent, permission, onAgent, onPermission }: {
             onPermission(next);
           }}
         >
-          <option value="">跟随 Agent</option>
+          <option value="">{agent === "zcode_cli" ? t("默认（Guarded）") : "跟随 Agent"}</option>
           {permissionChoices[agent]
             .filter(choice => choice !== "deepseek_auto_review")
             .map(choice => (
@@ -166,6 +168,9 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
   const [options, setOptions] = useState<RoundtableModelOptions>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const [modelError, setModelError] = useState("");
+  const [fetchingModels, setFetchingModels] = useState(false);
   const [skills, setSkills] = useState<RoundtableSkill[]>([]);
   const [services, setServices] = useState<{ id: string; config: { name: string; key: string; agents: string[]; enabled: boolean } }[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -178,10 +183,20 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
 
   useEffect(() => {
     let alive = true;
-    setOptions(undefined);
-    void nativeRoundtableClient.modelOptions(agent, model ?? undefined).then(data => { if (alive) setOptions(data); }).catch(() => {});
+    setModelError("");
+    setFetchingModels(true);
+    const read = agent === "zcode_cli" ? invoke<RoundtableModelOptions>("bot_zcode_models")
+      : nativeRoundtableClient.modelOptions(agent, model ?? undefined);
+    void read.then(data => {
+      if (alive) setOptions(data);
+    }).catch(reason => {
+      if (alive) {
+        setModelError(String(reason));
+        setOptions(old => old && { ...old, reasoning: [] });
+      }
+    }).finally(() => { if (alive) setFetchingModels(false); });
     return () => { alive = false; };
-  }, [agent, model]);
+  }, [agent, model, catalogRevision]);
 
   useEffect(() => {
     let alive = true;
@@ -203,7 +218,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
     event.preventDefault();
     setSaving(true);
     setError("");
-    const profile = isZcodeBot ? { ...form, model: null, reasoning: null, mcpServers: [] } : form;
+    const profile = isZcodeBot ? { ...form, model: model?.startsWith("zcode:") ? model : null, reasoning: null, mcpServers: [] } : form;
     try { await onSave(profile); } catch (reason) { setError(String(reason)); } finally { setSaving(false); }
   };
 
@@ -212,7 +227,10 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
   const enabledServices = services.filter(service =>
     service.config.enabled && (agent !== "deepseek_harness" || service.config.key.length <= 32));
   const parsedKeywords = form.routingKeywords ?? [];
-  const currentPermLabel = form.permission ? permissionLabel(t, form.permission) : "跟随 Agent";
+  const currentPermLabel = form.permission ? permissionLabel(t, form.permission)
+    : isZcodeBot ? t("默认（Guarded）") : "跟随 Agent";
+  const describedPermission = isZcodeBot ? (form.permission ?? "zcode_guarded")
+    : agent === "kimi_code" || agent === "mcode_cli" ? form.permission : null;
   const permTone = !form.permission ? "neutral" : expandsChatPermission(form.permission) ? "warn" : "accent";
   const showSkills = builtInSkills.length > 0 || supportsRoundtableSkills(agent);
   const selectedSkillCount = form.skills.length;
@@ -373,25 +391,56 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
         <AgentPermissions
           agent={agent}
           permission={form.permission}
-          onAgent={nextAgent => update({ agent: nextAgent, permission: null, model: null, reasoning: null, skills: enabledBuiltIns, mcpServers: [] })}
+          onAgent={nextAgent => { setOptions(undefined); update({ agent: nextAgent, permission: null, model: null, reasoning: null, skills: enabledBuiltIns, mcpServers: [] }); }}
           onPermission={permission => update({ permission })}
         />
+        {describedPermission && <p className="bot-muted" aria-live="polite">
+          {permissionDescription(t, describedPermission)}
+        </p>}
         <div className="bot-form-row bot-studio-scope-row">
           <label>
             模型
-            <input list="bot-models" value={isZcodeBot ? "" : model ?? ""} disabled={isZcodeBot} onChange={event => update({ model: event.target.value || null, reasoning: null })} placeholder="跟随 Agent" />
-            <datalist id="bot-models">
+            <select aria-label="模型" value={model ?? ""} onChange={event => {
+              update({ model: event.target.value || null, reasoning: null });
+            }}>
+              <option value="">跟随 Agent</option>
+              {model && !options?.model.some(item => item.value === model) &&
+                <option value={model}>{model} · {fetchingModels ? "核对中" : "不在当前目录"}</option>}
               {options?.model.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </datalist>
+            </select>
           </label>
           <label>
             推理等级
-            <input list="bot-reasoning" value={isZcodeBot ? "" : form.reasoning ?? ""} disabled={isZcodeBot} onChange={event => update({ reasoning: event.target.value || null })} placeholder="跟随 Agent" />
-            <datalist id="bot-reasoning">
+            <select aria-label="推理等级" value={isZcodeBot ? "" : form.reasoning ?? ""}
+              disabled={isZcodeBot || fetchingModels || (!options?.reasoning.length && !form.reasoning)}
+              onChange={event => update({ reasoning: event.target.value || null })}>
+              <option value="">跟随 Agent</option>
+              {!isZcodeBot && form.reasoning && !options?.reasoning.some(item => item.value === form.reasoning) &&
+                <option value={form.reasoning}>{form.reasoning} · 待核对</option>}
               {options?.reasoning.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </datalist>
+            </select>
           </label>
         </div>
+        <div className="bot-card-actions">
+          <span className="bot-muted" role="status">{fetchingModels ? "正在读取模型目录…" : modelError
+            ? "模型目录读取失败" : options?.model.length ? "可选模型 " + options.model.length + " 个" : "当前 Agent 未提供可选模型"}</span>
+          <button type="button" className="btn ghost" disabled={fetchingModels} onClick={() => setCatalogRevision(v => v + 1)}>刷新模型</button>
+        </div>
+        {modelError && <p className="bot-alert-inline" role="alert">{modelError}</p>}
+        {isZcodeBot && <p className="bot-muted">显示 ZCode 中已启用的供应商和模型。推理等级由 ZCode 管理。</p>}
+                <label>
+          回复超时（分钟）
+          <input
+            type="number"
+            min={1}
+            max={1440}
+            step={1}
+            placeholder="15"
+            value={form.timeoutMinutes ?? ""}
+            onChange={event => update({ timeoutMinutes: event.target.value === "" ? null : event.target.valueAsNumber })}
+          />
+        </label>
+        <p className="bot-muted">每轮回复可用 1 到 1440 分钟，留空默认 15 分钟。仅对该 Bot 的新回复生效。</p>
       </section>
 
       {/* 4. 能力挂载：宽屏双栏并排（窄屏/抽屉自动折单列） */}
@@ -489,7 +538,7 @@ export function BotProfileForm({ initial, projects, builtInSkills = [], onSave, 
             {!isZcodeBot && <span className="bot-settings-count">继承 {inheritedMcpCount} · 附加 {selectedMcpCount}</span>}
           </div>
           {isZcodeBot ? (
-            <p className="bot-muted">ZCode CLI 沿用原生默认模型和审批，暂不支持附加 Bot 专属 MCP。</p>
+            <p className="bot-muted">ZCode CLI 使用自己的 MCP 配置，暂不支持附加 Bot 专属 MCP。</p>
           ) : (
             <p className="bot-muted">继承所选 Agent 的 MCP，也可以为此 Bot 附加其他已启用的服务。</p>
           )}
@@ -542,6 +591,7 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const lead = profiles.find(profile => profile.id === form.lead);
   const leadCanAutoAssign = !lead || supportsReadOnlyParallel(lead.agent);
   const update = (patch: Partial<BotGroup>) => setForm(old => ({ ...old, ...patch }));
@@ -573,7 +623,11 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
                 onChange={event => {
                   const id = profile.id!;
                   const members = event.target.checked ? [...form.members, id] : form.members.filter(member => member !== id);
-                  update({ members, lead: members.includes(form.lead) ? form.lead : members[0] ?? "" });
+                  const config = form.agentMemory;
+                  const agentMemory = config && event.target.checked && !config.members[id]
+                    ? { ...config, members: { ...config.members, [id]: "auto" as const } }
+                    : config;
+                  update({ members, agentMemory, lead: members.includes(form.lead) ? form.lead : members[0] ?? "" });
                 }}
               />
               <BotAvatar name={profile.avatar} size={24} />
@@ -599,6 +653,12 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
           <input type="checkbox" checked={leadCanAutoAssign && form.autoAssign} disabled={!leadCanAutoAssign} onChange={event => update({ autoAssign: event.target.checked })} />
           <span>允许负责人按职责自动分派</span>
         </label>
+        <label className="bot-check">
+          <input type="checkbox" checked={!!form.sharedWorkMemory} aria-describedby="group-memory-help"
+            onChange={event => update({ sharedWorkMemory: event.target.checked })} />
+          <span>共享工作记忆</span>
+        </label>
+        <p className="bot-muted" id="group-memory-help">分派和回复时，将本群当前目录下其他成员的近期或相关回复摘录发送给所用模型。按顺序回复时可接续上一位成员的结果。负责人分派时也能参考群长期记忆。</p>
         {!leadCanAutoAssign && <p className="bot-muted">当前负责人支持按顺序回复。自动分派需要支持只读运行的负责人。</p>}
         {form.id && (
           <label className="bot-check">
@@ -608,10 +668,12 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
         )}
       </div>
 
+      <AgentMemorySetup group={form} profiles={profiles} busy={preparing} setBusy={setPreparing}
+        onChange={agentMemory => update({ agentMemory })} />
       {error && <p className="bot-alert-inline" role="alert">{error}</p>}
 
       <div className="bot-form-actions">
-        <button className="btn primary" type="submit" disabled={saving || !form.members.length || !form.directory}>
+        <button className="btn primary" type="submit" disabled={preparing || saving || !form.members.length || !form.directory}>
           保存群聊
         </button>
       </div>
@@ -619,13 +681,15 @@ export function BotGroupForm({ initial, profiles, projects, onSave }: {
   );
 }
 
-export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual = false }: {
+export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual = false, agentMemory }: {
+  agentMemory?: BotGroup["agentMemory"];
   scope: BotScope;
   initial?: BotMemory;
   onSource: (source: RoundtableMessageLocation) => void;
   onChanged?: () => void;
   contextual?: boolean;
 }) {
+  const project = useAgentMemoryPanel(scope, agentMemory);
   const [memories, setMemories] = useState<BotMemory[]>([]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ query: string; memories: BotMemory[] }>();
@@ -699,6 +763,7 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
   if (contextual) {
     return (
       <div className="bot-form bot-mem-surface">
+        {project.panel}
         {composeForm}
         <div className="bot-mem-stream">
           {displayed.map(memory => (
@@ -707,9 +772,10 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
                 <strong className="bot-mem-row-title">{memory.title}</strong>
                 <p className="bot-mem-row-body">{memory.body}</p>
               </div>
-              {memory.source && (
+              {(memory.source || agentMemory) && (
                 <div className="bot-mem-row-actions">
-                  <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>
+                  {project.action(memory)}
+                  {memory.source && <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>}
                 </div>
               )}
             </article>
@@ -722,6 +788,7 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
 
   return (
     <div className="bot-form bot-mem-surface">
+      {project.panel}
       {/* 1. 一字极简顶栏：全部记忆 / 待审阅 + 搜索 + 后台回顾浮层按钮 + 添加记忆 */}
       <div className="bot-mem-toolbar">
         <div className="bot-mem-subtabs" role="tablist" aria-label="记忆分类">
@@ -863,6 +930,7 @@ export function BotMemoryPanel({ scope, initial, onSource, onChanged, contextual
                 {memory.source && (
                   <button type="button" className="btn ghost" onClick={() => onSource(memory.source!)}>查看来源</button>
                 )}
+                {project.action(memory)}
                 <button type="button" className="btn ghost" onClick={() => setForm(memory)}>编辑</button>
                 <button
                   type="button"

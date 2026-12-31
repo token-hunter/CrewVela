@@ -8,9 +8,9 @@ export const permissionChoices = {
   opencode: ["opencode_restrict_changes"],
   pi: ["pi_read_only", "pi_ask_each_tool"],
   claude_code: ["claude_manual", "claude_accept_edits", "claude_plan", "claude_auto", "claude_yolo"],
-  kimi_code: [],
-  mcode_cli: [],
-  zcode_cli: [],
+  kimi_code: ["kimi_manual", "kimi_plan", "kimi_yolo", "kimi_auto"],
+  mcode_cli: ["mcode_ask", "mcode_auto", "mcode_full"],
+  zcode_cli: ["zcode_plan", "zcode_build", "zcode_edit", "zcode_guarded", "zcode_yolo"],
 } as const;
 export type ChatPermission = typeof permissionChoices[RoundtableAgent][number];
 export type ChatPermissions = Partial<Record<RoundtableAgent, ChatPermission>>;

@@ -725,7 +725,7 @@ fn message_execution(
     })
 }
 
-fn save(
+pub(super) fn save(
     store: &BotStore,
     group_id: Uuid,
     input: TaskInput,
@@ -1037,6 +1037,8 @@ mod tests {
                 members: vec![member],
                 lead: member,
                 auto_assign: false,
+                shared_work_memory: false,
+                agent_memory: None,
                 archived: false,
             })
             .unwrap()

@@ -36,7 +36,7 @@ pub(super) fn run(
             matches!(mode, TurnMode::Development),
             "ZCode CLI 当前仅支持独立回复"
         );
-        ensure!(!selection.is_custom(), "ZCode CLI 使用原生默认模型");
+        ensure!(selection.reasoning.is_none(), "ZCode 推理等级跟随所选模型");
         ensure!(
             live.goal.is_none()
                 && live.bot_mcp.as_ref().is_none_or(Vec::is_empty)
@@ -46,9 +46,17 @@ pub(super) fn run(
         ensure!(prior.is_none_or(valid_session), "ZCode 原生会话 ID 无效");
         command()
     })())?;
-    run_command(command, cwd, prompt, prior, cancelled, live)
+    let model = before_native_turn(
+        selection
+            .model
+            .as_deref()
+            .map(crate::bots::zcode_models::selection)
+            .transpose(),
+    )?;
+    run_selected(command, cwd, prompt, prior, cancelled, live, model)
 }
 
+#[cfg(test)]
 fn run_command(
     command: Command,
     cwd: &Path,
@@ -56,6 +64,18 @@ fn run_command(
     prior: Option<&str>,
     cancelled: &AtomicBool,
     live: &LiveTurn,
+) -> Result<TurnOutput> {
+    run_selected(command, cwd, prompt, prior, cancelled, live, None)
+}
+
+fn run_selected(
+    command: Command,
+    cwd: &Path,
+    prompt: &str,
+    prior: Option<&str>,
+    cancelled: &AtomicBool,
+    live: &LiveTurn,
+    model: Option<Value>,
 ) -> Result<TurnOutput> {
     let rpc = before_native_turn(rpc::Rpc::spawn(command, cwd, false))?;
     let mut client = Client {
@@ -67,7 +87,7 @@ fn run_command(
         wire: Wire::default(),
         projection: Projection::default(),
     };
-    let result = client.converse(cwd, prompt, prior, cancelled, live);
+    let result = client.converse(cwd, prompt, prior, cancelled, live, model);
     if result.is_ok()
         || result
             .as_ref()
@@ -140,7 +160,19 @@ impl Client {
         prior: Option<&str>,
         cancelled: &AtomicBool,
         live: &LiveTurn,
+        model: Option<Value>,
     ) -> Result<TurnOutput> {
+        use permission::ChatPermission::*;
+        // V4 planEnabled is separate from the underlying permission mode.
+        // Pin both on each submission so a resumed session cannot retain YOLO or Plan.
+        let (mode, plan_enabled) = match live.permission {
+            None | Some(ZcodeGuarded) => ("guarded", false),
+            Some(ZcodeBuild) => ("build", false),
+            Some(ZcodeEdit) => ("edit", false),
+            Some(ZcodePlan) => ("build", true),
+            Some(ZcodeYolo) => ("yolo", false),
+            Some(_) => bail!("权限选项不属于当前 Agent"),
+        };
         let directory = runtime::external_command_path(cwd);
         let workspace = json!({"workspaceKey":directory,"workspacePath":directory});
         if let Some(id) = prior {
@@ -157,11 +189,15 @@ impl Client {
             );
             self.session = id.to_owned();
         } else {
+            let mut config = json!({"mode":mode,"planEnabled":plan_enabled});
+            if let Some(selected) = &model {
+                config["modelSelection"] = selected.clone();
+            }
             let (id, params) = envelope(
                 None,
                 "createSession",
                 json!({
-                    "workspaceId":directory,"permissionScope":"session","config":{"mode":"guarded"},
+                    "workspaceId":directory,"permissionScope":"session","config":config,
                     "mcpServers":[],"dynamicWorkflowEnabled":false
                 }),
             );
@@ -186,16 +222,16 @@ impl Client {
                     .any(|row| row["kind"] == "turnHeader" && row["state"] == "running"),
             "ZCode 原生会话仍有正在执行或待处理的任务"
         );
-        let model_selection = self
-            .projection
-            .model_selection
+        let model_selection = model
             .as_ref()
+            .or(self.projection.model_selection.as_ref())
             .context(MODEL_MISSING)?;
         let (id, command) = envelope(
             Some(&self.session),
             "sendText",
             json!({
-                "text":prompt,"modelSelection":model_selection,"requestedDelivery":"startNow","mode":"guarded"
+                "text":prompt,"modelSelection":model_selection,"requestedDelivery":"startNow",
+                "mode":mode,"planEnabled":plan_enabled
             }),
         );
         let request = self.rpc.dispatch("v4/command", command, cancelled)?;
@@ -251,7 +287,7 @@ impl Client {
         let mut stop = None;
         let mut confirmed = false;
         loop {
-            let expired = started.elapsed() >= TURN_TIMEOUT;
+            let expired = started.elapsed() >= live.timeout();
             if stop.is_none() && (cancelled.load(Ordering::Acquire) || expired) {
                 let (id, params) = envelope(Some(&self.session), "stop", json!({}));
                 stop = Some((self.rpc.send("v4/command", params)?, id, Instant::now()));
@@ -596,6 +632,24 @@ mod tests {
     }
 
     #[test]
+    fn selected_model_reaches_new_and_resumed_turns() -> Result<()> {
+        let cwd = tempfile::tempdir()?;
+        for prior in [None, Some(SESSION)] {
+            let output = run_selected(
+                fixture("selected"),
+                cwd.path(),
+                "选定模型",
+                prior,
+                &AtomicBool::new(false),
+                &LiveTurn::default(),
+                Some(json!({"providerId":"a","modelId":"org/b"})),
+            )?;
+            assert_eq!(output.text, "选定模型");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn zcode_v4_accepts_only_the_current_command_and_resumes_the_exact_session() -> Result<()> {
         let cwd = tempfile::tempdir()?;
         let cancelled = AtomicBool::new(false);
@@ -643,6 +697,61 @@ mod tests {
             .unwrap()
             .to_string()
             .contains("命令回执身份不匹配"));
+        Ok(())
+    }
+
+    #[test]
+    fn zcode_permissions_apply_to_new_and_resumed_turns() -> Result<()> {
+        use permission::ChatPermission;
+        let cwd = tempfile::tempdir()?;
+        let cancelled = AtomicBool::new(false);
+        for (key, mode, plan) in [
+            ("zcode_guarded", "guarded", false),
+            ("zcode_build", "build", false),
+            ("zcode_edit", "edit", false),
+            ("zcode_plan", "build", true),
+            ("zcode_yolo", "yolo", false),
+        ] {
+            let choice: ChatPermission = serde_json::from_value(json!(key))?;
+            choice.validate(AgentRuntimeKind::ZCodeCli)?;
+            assert!(choice.validate(AgentRuntimeKind::Codex).is_err());
+            let live = LiveTurn {
+                permission: Some(choice),
+                ..LiveTurn::default()
+            };
+            for prior in [None, Some(SESSION)] {
+                let mut command = fixture("success");
+                command.arg(mode).arg(plan.to_string());
+                let reply = run_command(command, cwd.path(), "权限测试", prior, &cancelled, &live)?;
+                assert_eq!(reply.text, "权限测试");
+            }
+        }
+        assert!(ChatPermission::CodexFull
+            .validate(AgentRuntimeKind::ZCodeCli)
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn zcode_v4_stops_when_the_bot_reply_timeout_expires() -> Result<()> {
+        let cwd = tempfile::tempdir()?;
+        let live = LiveTurn {
+            bot_timeout: Some(Duration::from_millis(150)),
+            ..LiveTurn::default()
+        };
+        let cancelled = AtomicBool::new(false);
+        let error = run_command(
+            fixture("cancel"),
+            cwd.path(),
+            "超时测试",
+            None,
+            &cancelled,
+            &live,
+        )
+        .err()
+        .context("超时后不应返回成功")?;
+        assert!(error.to_string().contains("ZCode 回复超时"), "{error:#}");
+        assert!(!cancelled.load(Ordering::Acquire));
         Ok(())
     }
 

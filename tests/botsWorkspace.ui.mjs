@@ -40,7 +40,14 @@ try {
     await bots.getByRole("button", { name: /代码审查 检查文件差异/ }).click();
     assert.equal(await bots.getByRole("checkbox", { name: "代码审查", exact: true }).isChecked(), true);
     await bots.getByLabel("名称", { exact: true }).fill(name);
+    const timeout = bots.getByRole("spinbutton", { name: "回复超时（分钟）" });
+    assert.equal(await timeout.inputValue(), "");
     if (name === "发布检查") {
+      for (const value of ["0", "1.5", "1441"]) {
+        await timeout.fill(value);
+        assert.equal(await timeout.evaluate(input => input.checkValidity()), false);
+      }
+      await timeout.fill("60");
       await bots.getByRole("button", { name: "更换形象", exact: true }).click();
       const picker = bots.getByRole("group", { name: "快捷选择头像" });
       const groups = [
@@ -85,6 +92,8 @@ try {
     await bots.getByRole("heading", { name, exact: true }).waitFor();
     if (name === "发布检查") {
       await openDetails(name);
+      assert.equal(await editor.getByRole("spinbutton", { name: "回复超时（分钟）" }).inputValue(),
+        name === "发布检查" ? "60" : "");
       assert.equal(await editor.getByText("形象：墨羽符师", { exact: true }).count(), 1);
       await editor.getByRole("button", { name: "更换形象", exact: true }).click();
       const picker = editor.getByRole("group", { name: "快捷选择头像" });
@@ -112,10 +121,12 @@ try {
       assert.equal(await mcp.getByRole("checkbox", { name: /已停用的服务/ }).count(), 0);
       const extraMcp = mcp.getByRole("checkbox", { name: /附加资料服务/ });
       await extraMcp.check();
+      await editor.getByRole("spinbutton", { name: "回复超时（分钟）" }).fill("");
       await mcp.getByText("继承 1 · 附加 1").waitFor();
       await editor.getByRole("button", { name: "保存 Bot", exact: true }).click();
       await page.waitForFunction(() => window.roundtableFixture.calls.some(call => call.command === "save_bot_profile"
-        && call.payload.profile?.mcpServers?.join(",") === "fixture-extra"));
+        && call.payload.profile?.mcpServers?.join(",") === "fixture-extra"
+        && call.payload.profile.timeoutMinutes === null));
       if (process.env.CREWVELA_BOT_TOOLS_SCREENSHOT) {
         await mcp.scrollIntoViewIfNeeded();
         await page.screenshot({ path: process.env.CREWVELA_BOT_TOOLS_SCREENSHOT });
@@ -128,6 +139,8 @@ try {
       await closeSettings();
     } else {
       await openDetails(name);
+      assert.equal(await editor.getByRole("spinbutton", { name: "回复超时（分钟）" }).inputValue(),
+        name === "发布检查" ? "60" : "");
       await editor.getByText("形象：铜铃巨灵", { exact: true }).waitFor();
       await closeSettings();
     }
@@ -135,12 +148,45 @@ try {
   await bots.getByRole("button", { name: "新建 Bot 或群聊" }).click();
   await bots.getByRole("button", { name: "新建群聊", exact: true }).click();
   await bots.getByLabel("名称", { exact: true }).fill("发布准备群");
+  const sharing = bots.getByRole("checkbox", { name: "共享工作记忆", exact: true });
+  assert.equal(await sharing.isChecked(), false);
+  await sharing.check();
   await bots.getByRole("checkbox", { name: "发布检查", exact: true }).check();
+  await bots.getByRole("button", { name: "设置 AgentMemory", exact: true }).click();
+  await bots.getByRole("button", { name: "连接已有 AgentMemory", exact: true }).waitFor();
+  await bots.getByRole("button", { name: "一键安装并连接" }).click();
+  await bots.getByLabel("项目标识", { exact: true }).fill("release-fixture");
+  assert.equal(await bots.getByLabel("发布检查 的项目记忆权限").inputValue(), "auto");
   await bots.getByRole("checkbox", { name: "代码审查", exact: true }).check();
+  assert.equal(await bots.getByLabel("代码审查 的项目记忆权限").inputValue(), "auto");
+  await bots.getByRole("button", { name: "停止自动写入" }).click();
+  assert.equal(await bots.getByLabel("代码审查 的项目记忆权限").inputValue(), "read");
+  await bots.getByRole("button", { name: "全部自动读写" }).click();
+  await bots.getByLabel("发布检查 的项目记忆权限").selectOption("propose");
   await bots.getByRole("button", { name: "保存群聊" }).click();
   await bots.getByRole("heading", { name: "发布准备群" }).waitFor();
   for (const name of ["记忆", "定时任务", "连接器"]) assert.equal(await tools.getByRole("button", { name, exact: true }).count(), 0);
   assert.equal(await bots.getByRole("complementary", { name: "当前会话上下文速览" }).count(), 0);
+  const topicSwitcher = bots.getByLabel("切换任务会话");
+  const originalGroup = await topicSwitcher.inputValue();
+  await bots.getByRole("textbox", { name: "Bot 消息" }).fill("默认会话草稿");
+  await bots.getByRole("button", { name: "新建任务会话" }).click();
+  await bots.getByLabel("任务会话名称").fill("试卷导出升级");
+  await bots.getByRole("button", { name: "创建并进入" }).click();
+  await topicSwitcher.locator("option").filter({ hasText: "试卷导出升级" }).waitFor({ state:"attached" });
+  assert.notEqual(await topicSwitcher.inputValue(), originalGroup);
+  assert.equal(await bots.getByRole("textbox", { name: "Bot 消息" }).inputValue(), "");
+  if (process.env.CREWVELA_TOPICS_SCREENSHOT) await bots.locator(".bots-conversation").screenshot({ path: process.env.CREWVELA_TOPICS_SCREENSHOT });
+  await bots.getByRole("button", { name: "结束并归档" }).click();
+  await bots.getByLabel("交接摘要").fill("试卷回归通过，待部署");
+  await bots.getByRole("button", { name: "确认归档并共享" }).click();
+  await bots.getByRole("button", { name: "查看归档" }).click();
+  await bots.getByText("已共享 · topic-shared", { exact:true }).waitFor();
+  await bots.getByRole("button", { name: "恢复任务会话" }).click();
+  await bots.getByRole("button", { name: "结束并归档" }).waitFor();
+  await topicSwitcher.selectOption(originalGroup);
+  assert.equal(await bots.getByRole("textbox", { name: "Bot 消息" }).inputValue(), "默认会话草稿");
+  await bots.getByRole("textbox", { name: "Bot 消息" }).fill("");
   const glanceToggle = tools.getByRole("button", { name: "切换右侧上下文速览" });
   const glance = bots.getByRole("complementary", { name: "当前会话上下文速览" });
   await glanceToggle.click();
@@ -159,6 +205,7 @@ try {
   assert.equal(await bots.getByRole("button", { name: "移除文件 · 发布 清单.csv", exact: true }).count(), 1);
   await bots.getByRole("button", { name: "移除文件 · 忽略.png", exact: true }).click();
   await glance.getByText("群聊概况", { exact: true }).waitFor();
+  await glance.locator(".bots-glance-kv").filter({ hasText: "共享工作记忆" }).getByText("已开启").waitFor();
   assert.equal(await glance.getByRole("button", { name: /管理记忆|管理任务|连接器设置|快捷派发/ }).count(), 0);
   await glanceToggle.click();
   await bots.getByRole("button", { name: "选成员" }).click();
@@ -182,6 +229,21 @@ try {
   await bots.getByText("发布检查：已完成验证。", { exact: true }).waitFor();
   await bots.getByText("代码审查：已完成验证。", { exact: true }).waitFor();
   await bots.locator(".bot-user-message").getByText("发布 清单.csv", { exact: true }).waitFor();
+  await bots.getByText("原会话被占用，本轮已继承历史并切换到独立会话。").waitFor();
+  const resetButton = bots.getByRole("button", { name: "重置原生会话", exact: true });
+  if (process.env.CREWVELA_RESET_SCREENSHOT) {
+    const card = bots.locator("article.bot-run").filter({ has: page.getByRole("button", { name: "重置原生会话" }) });
+    await card.hover();
+    await card.screenshot({ path: process.env.CREWVELA_RESET_SCREENSHOT });
+  }
+  page.once("dialog", dialog => dialog.dismiss());
+  await resetButton.click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.some(c => c.command === "reset_bot_native_session")), false);
+  page.once("dialog", dialog => dialog.accept());
+  await resetButton.click();
+  await bots.getByText("已重置原生会话，下次发送时生效。").waitFor();
+  await resetButton.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.filter(c => c.command === "send_bot_message").length), 1);
   const groupSend = await page.evaluate(() => window.roundtableFixture.calls.find(call => call.command === "send_bot_message").payload.input);
   assert.deepEqual(groupSend.attachments, [groupFile]);
   assert.equal(groupSend.recipients.length, 2);
@@ -205,6 +267,11 @@ try {
   if (process.env.CREWVELA_BOTS_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOTS_SCREENSHOT });
   await bots.getByRole("textbox", { name: "Bot 消息" }).fill("切换设置时保留草稿");
   await openDetails("发布准备群");
+  assert.equal(await editor.getByLabel("发布检查 的项目记忆权限").inputValue(), "propose");
+  assert.equal(await editor.getByLabel("代码审查 的项目记忆权限").inputValue(), "auto");
+  if (process.env.CREWVELA_PROJECT_MEMORY_SCREENSHOT) {
+    await editor.locator("fieldset").filter({ hasText: "跨群项目记忆" }).screenshot({ path: process.env.CREWVELA_PROJECT_MEMORY_SCREENSHOT });
+  }
   await editor.getByRole("button", { name: "保存群聊", exact: true }).click();
   await editor.getByRole("status").filter({ hasText: "已保存群聊" }).waitFor();
   // The initial local binding and watch reads may lag behind a user's save.
@@ -380,6 +447,22 @@ try {
   if (process.env.CREWVELA_BOT_CONNECTOR_SCREENSHOT) await page.screenshot({ path: process.env.CREWVELA_BOT_CONNECTOR_SCREENSHOT });
   await editor.getByRole("button", { name: "记忆", exact: true }).click();
   await editor.getByText("后台回顾", { exact: true }).waitFor();
+  await editor.getByLabel("检索项目记忆").fill("验收");
+  await editor.getByRole("button", { name: "检索", exact: true }).click();
+  await editor.getByText("项目验收约定", { exact: true }).waitFor();
+  await editor.getByText("最近交接", { exact: true }).click();
+  await editor.getByText("已完成示例交接", { exact: true }).waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await editor.getByRole("button", { name: "重试共享" }).click();
+  await editor.getByText(/已共享 · fixture-retry/).waitFor();
+  await editor.getByText("最近交接", { exact: true }).click();
+  const shareNote = editor.getByRole("button", { name: "共享到 AgentMemory", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await shareNote.click();
+  assert.equal(await page.evaluate(() => window.roundtableFixture.calls.some(call => call.command === "publish_agent_memory")), false);
+  page.once("dialog", dialog => dialog.accept());
+  await shareNote.click();
+  await editor.getByText("已共享到 release-fixture · fixture-memory").waitFor();
   await editor.getByRole("button", { name: "查看来源", exact: true }).click();
   await editor.getByText("记忆来源原文", { exact: true }).waitFor();
   await editor.getByRole("button", { name: "返回记忆", exact: true }).click();
@@ -616,17 +699,49 @@ try {
     const agent = bots.getByRole("combobox", { name: "运行 Agent", exact: true });
     await agent.selectOption(runtime);
     const permission = bots.getByRole("combobox", { name: "权限", exact: true });
-    assert.deepEqual(await permission.locator("option").allTextContents(), ["跟随 Agent"]);
+    const chosen = { kimi_code: "kimi_auto", mcode_cli: "mcode_full", zcode_cli: "zcode_edit" }[runtime];
     if (runtime === "zcode_cli") {
-      assert.equal(await bots.getByLabel("模型", { exact: true }).isDisabled(), true);
+      assert.deepEqual(await permission.locator("option").evaluateAll(list => list.map(item => item.value)),
+        ["", "zcode_plan", "zcode_build", "zcode_edit", "zcode_guarded", "zcode_yolo"]);
+      assert.equal(await permission.inputValue(), "");
+      await permission.selectOption("zcode_build");
+      page.once("dialog", dialog => dialog.dismiss());
+      await permission.selectOption("zcode_yolo");
+      assert.equal(await permission.inputValue(), "zcode_build");
+      await permission.selectOption("zcode_edit");
+      await bots.getByText("允许工作区内文件编辑，其他操作沿用 Build 规则。", { exact: true }).waitFor();
+      await bots.getByLabel("模型", { exact: true }).selectOption({ label: "测试供应商 · sample-model" });
+      if (process.env.CREWVELA_MODELS_SCREENSHOT) await bots.locator(".bot-studio-card").filter({ hasText: "模型与权限" }).screenshot({ path: process.env.CREWVELA_MODELS_SCREENSHOT });
       assert.equal(await bots.getByLabel("推理等级", { exact: true }).isDisabled(), true);
       assert.equal(await bots.getByRole("region", { name: "可调用的 MCP" }).getByRole("checkbox").count(), 0);
+    } else {
+      const choices = runtime === "kimi_code" ? ["", "kimi_manual", "kimi_plan", "kimi_yolo", "kimi_auto"]
+        : ["", "mcode_ask", "mcode_auto", "mcode_full"];
+      assert.deepEqual(await permission.locator("option").evaluateAll(list => list.map(item => item.value)), choices);
+      assert.equal(await permission.inputValue(), "");
+      await permission.selectOption(choices[1]);
+      page.once("dialog", dialog => dialog.dismiss());
+      await permission.selectOption(chosen);
+      assert.equal(await permission.inputValue(), choices[1]);
+      page.once("dialog", dialog => dialog.accept());
+      await permission.selectOption(chosen);
+      assert.equal(await permission.inputValue(), chosen);
+    }
+    const model = runtime === "zcode_cli" ? 'zcode:["sample","sample-model"]' : runtime === "kimi_code" ? "kimi/test" : "minimax/test";
+    if (runtime !== "zcode_cli") {
+      await bots.getByLabel("模型", { exact: true }).selectOption(model);
+      await bots.getByLabel("推理等级", { exact: true }).selectOption("high");
     }
     await bots.getByRole("button", { name: "保存 Bot", exact: true }).click();
     await bots.getByRole("heading", { name, exact: true }).waitFor();
-    await page.waitForFunction(([name, runtime]) => window.roundtableFixture.calls.some(call =>
+    await page.waitForFunction(([name, runtime, chosen]) => window.roundtableFixture.calls.some(call =>
       call.command === "save_bot_profile" && call.payload.profile.name === name
-      && call.payload.profile.agent === runtime && call.payload.profile.permission === null), [name, runtime]);
+      && call.payload.profile.agent === runtime
+      && call.payload.profile.permission === chosen), [name, runtime, chosen]);
+    await openDetails(name);
+    assert.equal(await editor.getByLabel("模型", { exact: true }).inputValue(), model);
+    assert.equal(await editor.getByRole("combobox", { name: "权限", exact: true }).inputValue(), chosen);
+    await closeSettings();
     for (const text of ["开始私聊", "继续上一条"]) {
       await bots.getByRole("textbox", { name: "Bot 消息" }).fill(text);
       await bots.getByRole("button", { name: "发送", exact: true }).click();

@@ -163,16 +163,48 @@ fn turn(
         })())?;
     }
     let names = configure_mcp(client, &mut config, cwd, &mcp, cancelled);
-    let thread = client.request(method, config, cancelled)?;
-    confirm_codex_policy(&expected, &thread)?;
+    let (thread, forked) = match client.request(method, config.clone(), cancelled) {
+        Ok(thread) => (thread, false),
+        Err(error) => {
+            let busy = error.downcast_ref::<rpc::ActiveWriter>();
+            let same = busy.is_some_and(|busy| prior.and_then(|id| Uuid::parse_str(id).ok()) == Some(busy.0));
+            if !same {
+                return before_native_turn(Err(error));
+            }
+            // A fork copies native history without sending a prompt. Reuse the
+            // exact requested sandbox, reviewer, model, cwd and per-turn MCP.
+            check_before_native_turn(cancelled)?;
+            let thread = before_native_turn(client.request("thread/fork", config, cancelled)
+                .map_err(|reason| anyhow!("原会话被占用，创建独立会话失败。本轮未发送。{reason}")))?;
+            (thread, true)
+        }
+    };
+    before_native_turn(confirm_codex_policy(&expected, &thread))?;
     if live.parallel_read_only {
         before_native_turn((|| {
             ensure!(thread["approvalPolicy"] == "never" && thread["sandbox"]["type"] == "readOnly", "Codex 未确认并行问答的只读沙盒");
             Ok(())
         })())?;
     }
-    let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
-    ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
+    let id = before_native_turn((|| {
+        let id = session_id(&thread["thread"]["id"]).context("Codex 未返回原生会话 ID")?;
+        if forked {
+            let source = prior.context("分叉缺少来源会话")?;
+            let new_id = Uuid::parse_str(&id).context("独立会话 ID 无效")?;
+            ensure!(Some(new_id) != Uuid::parse_str(source).ok()
+                && thread["thread"]["forkedFromId"].as_str() == Some(source)
+                && thread["thread"]["ephemeral"] != true,
+                "Codex 未确认独立会话的历史来源，本轮未发送");
+            ensure!(thread["approvalPolicy"] == policy && thread["sandbox"]["type"] == sandbox_type,
+                "Codex 未确认独立会话的权限，本轮未发送");
+        } else {
+            ensure!(prior.is_none_or(|old| old == id), "Codex 未确认接回原会话");
+        }
+        Ok(id)
+    })())?;
+    if forked {
+        if let Ok(mut progress) = live.progress.lock() { progress.native_forked = true; }
+    }
     observe_mcp(client, &id, &mcp, &names, cancelled);
     let mut params = json!({
         "threadId":id, "input":[{"type":"text","text":prompt,"text_elements":[]}],
@@ -191,7 +223,7 @@ fn turn(
             .or_else(|| selection.model.clone()),
         ..Default::default()
     };
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + live.timeout();
     let mut stop_by = None;
     let mut interrupt_sent = false;
     let mut children = ChildReads::default();
@@ -209,14 +241,16 @@ fn turn(
                 }
             }
         } else if Instant::now() >= deadline {
-            bail!("Codex 本轮回复超时");
+            return Err(CodexSubmissionUncertain("Codex 本轮回复超时".into()).into());
         }
-        let Some(frame) = client.poll()? else {
+        let Some(frame) = client.poll().map_err(|error|
+            error.context(CodexSubmissionUncertain("Codex 的回复连接已断开".into())))? else {
             continue;
         };
         if frame.get("method").is_none() {
             children.receive(&frame, live);
             if frame["id"] == request_id {
+                // Never re-enter setup after turn/start, even for a writer error.
                 let result = rpc::response(&frame, "turn/start")?;
                 state.identify(&result["turn"])?;
             }

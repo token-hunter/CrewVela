@@ -25,6 +25,8 @@ pub(crate) struct TurnProgress {
     pub(crate) public_summary: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) thinking_unavailable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) native_forked: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tools: Vec<ToolActivity>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -37,6 +39,7 @@ impl TurnProgress {
             && self.thinking.is_empty()
             && self.public_summary.is_empty()
             && !self.thinking_unavailable
+            && !self.native_forked
             && self.tools.is_empty()
             && self.children.is_empty()
     }

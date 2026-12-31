@@ -912,6 +912,8 @@ mod tests {
             members: vec![member],
             lead: member,
             auto_assign: false,
+            shared_work_memory: false,
+            agent_memory: None,
             archived: false,
         }).unwrap();
         let scope = MemoryScope::Group { id: group.id.unwrap() };

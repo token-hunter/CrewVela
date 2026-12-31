@@ -277,6 +277,42 @@ fn protocol_turn(
 }
 
 #[test]
+fn codex_fork_only_on_matching_writer_before_dispatch() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/fork_fixture.mjs");
+    for scenario in ["success", "mismatch", "invalid", "same", "wrong", "policy", "unsupported", "disconnect", "rejected"] {
+        let root = tempfile::tempdir().unwrap();
+        let mut command = Command::new(crate::runtime_dependencies::node_executable().unwrap());
+        command.arg(&fixture).arg(scenario);
+        let live = LiveTurn {
+            permission: (scenario != "unsupported").then_some(permission::ChatPermission::CodexAsk),
+            ..Default::default()
+        };
+        let result = protocol_turn(AgentRuntimeKind::Codex,command,root.path(),"单次执行",Some(SESSION),
+            TurnMode::Development,&AtomicBool::new(false),&live);
+        let calls = fs::read_to_string(root.path().join("calls.log")).unwrap();
+        let expected = match scenario {
+            "invalid" | "mismatch" => vec!["thread/resume"],
+            "success" | "disconnect" | "rejected" => vec!["thread/resume", "thread/fork", "turn/start"],
+            _ => vec!["thread/resume", "thread/fork"],
+        };
+        assert_eq!(calls.lines().collect::<Vec<_>>(), expected, "{scenario}");
+        if scenario == "success" {
+            let out = result.unwrap().unwrap();
+            assert_eq!(out.native_session_id.as_deref(),Some("48ed15dc-c3c1-460f-982c-507faef5f044"));
+            assert_eq!(out.text,"已处理");
+            assert!(live.progress.lock().unwrap().native_forked);
+        } else {
+            let error = result.err().expect("an error must not fall back to CLI");
+            assert!(!format!("{error:#}").contains("private fixture"));
+            if scenario == "disconnect" { assert!(error.is::<CodexSubmissionUncertain>()); }
+            if scenario == "invalid" { assert!(error.to_string().contains("-32602")); }
+            if scenario == "unsupported" { assert!(error.to_string().contains("不支持会话分叉")); }
+            assert_eq!(error.is::<NativeTurnNotStarted>(), !matches!(scenario, "disconnect" | "rejected"));
+        }
+    }
+}
+
+#[test]
 fn roundtable_rpc_protocols_resume_approve_cancel_and_do_not_replay_sent_tasks() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/roundtable_runtime/rpc_fixture.mjs");
     for kind in [AgentRuntimeKind::Codex, AgentRuntimeKind::Antigravity] {

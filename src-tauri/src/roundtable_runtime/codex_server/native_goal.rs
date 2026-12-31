@@ -135,7 +135,7 @@ pub(super) fn run(
         activate,
         cancelled,
     )?));
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + live.timeout();
     let mut idle_since = Instant::now();
     let mut stopping_by = None;
     let mut interrupt_sent = false;

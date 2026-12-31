@@ -56,7 +56,7 @@ impl Bridge {
         cancelled: Arc<AtomicBool>,
         approval: Arc<crate::roundtable_approval::ApprovalInbox>,
     ) -> Result<Self> {
-        Self::start_bridge(binding, source, cancelled, approval, None)
+        Self::start_bridge(binding, source, cancelled, approval, None, None)
     }
 
     pub(crate) fn start_with_tasks_manager(
@@ -65,10 +65,11 @@ impl Bridge {
         cancelled: Arc<AtomicBool>,
         approval: Arc<crate::roundtable_approval::ApprovalInbox>,
         manager: RoundtableManager,
+        recall: Option<super::agent_memory::Recall>,
     ) -> Result<Self> {
         let task_manager = (matches!(binding.scope, MemoryScope::Group { .. })
             && !source.thread_id.contains(":feishu:")).then_some(manager);
-        Self::start_bridge(binding, source, cancelled, approval, task_manager)
+        Self::start_bridge(binding, source, cancelled, approval, task_manager, recall)
     }
 
     fn start_bridge(
@@ -77,6 +78,7 @@ impl Bridge {
         cancelled: Arc<AtomicBool>,
         approval: Arc<crate::roundtable_approval::ApprovalInbox>,
         task_manager: Option<RoundtableManager>,
+        recall: Option<super::agent_memory::Recall>,
     ) -> Result<Self> {
         let listener =
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("无法启动 Bot 记忆工具")?;
@@ -106,6 +108,7 @@ impl Bridge {
                                 &approval,
                                 &mut desktop,
                                 task_manager.as_ref(),
+                                recall.as_ref(),
                             ) {
                                 tracing::debug!("Bot 记忆工具请求关闭：{error}");
                             }
@@ -198,6 +201,7 @@ fn handle(
     approval: &crate::roundtable_approval::ApprovalInbox,
     desktop: &mut super::connectors::DesktopRefs,
     task_manager: Option<&RoundtableManager>,
+    recall: Option<&super::agent_memory::Recall>,
 ) -> Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
@@ -227,6 +231,17 @@ fn handle(
                     )?;
                     Ok(decision.approved)
                 })
+            })
+        }
+        "search_memories" if recall.is_some() => {
+            execute(binding, source, &call.name, call.arguments.clone()).map(|mut value| {
+                if let (Some(recall), Some(query)) = (recall, call.arguments["query"].as_str()) {
+                    match recall.lookup(query, cancelled) {
+                        Ok(hits) => value["projectMemories"] = json!(hits),
+                        Err(_) => value["projectMemoryUnavailable"] = json!(true),
+                    }
+                }
+                value
             })
         }
         _ => execute(binding, source, &call.name, call.arguments),
@@ -368,7 +383,7 @@ pub fn run_stdio() -> Result<()> {
         tools,
         |name, arguments| {
             let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
-            stream.set_read_timeout(Some(if matches!(name, "call_connector" | "propose_group_task_change") { Duration::from_secs(180) } else { TIMEOUT }))?;
+            stream.set_read_timeout(Some(if matches!(name, "call_connector" | "propose_group_task_change") { Duration::from_secs(180) } else if name == "search_memories" { Duration::from_secs(12) } else { TIMEOUT }))?;
             stream.set_write_timeout(Some(TIMEOUT))?;
             write_frame(
                 &mut stream,

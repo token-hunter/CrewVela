@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
 
-const [scenario] = process.argv.slice(2);
+const [scenario, key, expected] = process.argv.slice(2);
 const sessionId = "fixture-native-01";
 const next = createInterface({ input: process.stdin });
 const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const response = (id, result) => send({ id, result });
 const update = event => send({ method: "session/update", params: { sessionId, update: event } });
+let mode = "initial";
 let model = "local-default";
 let promptId;
 let bound = false;
 const config = () => [{ id: "provider-model", category: "model", type: "select", currentValue: model,
-  options: [{ value: "local-default", name: "Local" }, { value: "test/model", name: "Test" }] }];
+  options: [{ value: "local-default", name: "Local" }, { value: "test/model", name: "Test" }] },
+  ...(key ? [{ id: key, type: "select", currentValue: mode,
+    options: [{ value: scenario === "unsupported" ? "other" : expected }] }] : [])];
 
 for await (const line of next) {
   const frame = JSON.parse(line);
@@ -30,6 +33,14 @@ for await (const line of next) {
       response(id, { sessionId: scenario === "wrong" ? "different" : sessionId, configOptions: config() });
       break;
     case "session/set_config_option":
+      if (key && params.configId === key) {
+        assert.equal(params.sessionId, sessionId);
+        assert.equal(params.value, expected);
+        assert.notEqual(scenario, "unsupported");
+        if (scenario !== "unconfirmed") mode = params.value;
+        response(id, { configOptions: config() });
+        break;
+      }
       assert.equal(params.configId, "provider-model");
       assert.equal(params.value, "test/model");
       model = params.value;
@@ -37,6 +48,7 @@ for await (const line of next) {
       break;
     case "session/prompt":
       assert.ok(bound);
+      if (key) assert.equal(mode, expected);
       assert.equal(params.sessionId, sessionId);
       assert.equal(params.prompt[0].text, "验证本轮");
       assert.notEqual(scenario, "wrong");
